@@ -1,54 +1,47 @@
 #!/usr/bin/env python3
-"""Every #define NASA's header has, the translation has too.
+"""Every NASA #define the translation needs must exist in the translation.
 
-WHAT THE OTHER GATES DO NOT ASK. check_constants.py compares the VALUE of every constant that is
-in the translation against NASA's; check_coverage.py compares the set of FUNCTIONS. Neither asks
-whether a translated header is COMPLETE -- a #define that was never translated is simply not there
-to compare, and every gate passes.
+TWO PASSES, AND THE SECOND EXISTS BECAUSE THE FIRST COVERS ABOUT HALF.
 
-HOW THAT BIT. HS's hs_eventids.HC was extracted with
+PASS ONE pairs a translated file with the NASA header of the SAME BASENAME (plus a small ALIASES
+map and the `default_` spelling) and demands every #define that header carries. It is precise
+about WHO should carry what, and it is blind to consolidation: the translation routinely folds
+several NASA headers into one file -- `sc_cfg.HC` alone carries five -- so 137 app headers paired
+with nothing and demanded nothing, while this gate's summary read "all defined somewhere".
 
-    grep -E '^#define HS_[A-Z0-9_]+_EID'
+PASS TWO asks the question that actually matters: **a #define the compiled code never mentions
+does not need translating; one it DOES mention must exist.** So the demand is derived from the
+gated sources -- every NASA #define appearing on a LIVE line of a source in SRC_C, whatever
+header it came from. 1,486 constants against pass one's 875, with no per-header bookkeeping.
 
-which is case-sensitive, and eight of NASA's 77 event ids are the four table validators' pairs --
-HS_AMTVal_INF_EID, HS_AMTVal_ERR_EID and six more, each with a lowercase "Val" in the middle. The
-pattern matched none of them. The file shipped eight ids short, and the comment at the top asserted
-that 50 through 57 were GAPS where features had been removed. They are the ids hs_monitors.c uses
-most. check_constants reported 2,108 constants matching and was right: the 2,108 that were there
-did match.
+THE DESIGN THAT WAS TRIED FIRST AND MEASURED AWAY. The obvious repair is a declared mapping: each
+translated file carries a `// NASA-HEADERS:` line naming what it consolidates, and the gate
+refuses any NASA header no file claims. It was built far enough to measure and then removed.
+Claiming every header demands 1,529 constants, and most are CONFIGURATION THE PORT LEGITIMATELY
+DOES NOT USE -- `cfe_es_internal_cfg.h` alone is 80 defines with nothing in the translation
+referencing any of them -- so it needed an exemption list bigger than the rule. Use beats
+membership, and it cannot rot.
 
-What found it was reading another source and seeing a name in a call. That is not a gate.
+LIVENESS IS LOAD-BEARING. A raw token scan reported `CFE_TIME_OUT_OF_RANGE` absent; its three
+uses are all inside `#if CFE_PLATFORM_TIME_CFG_SRC_*` arms this configuration excludes.
+`cfs_live.live_raw` blanks the lines the configuration does not compile -- the same machinery
+check_members uses, moved into a shared module rather than copied, which is what `cfs_text.py`
+exists to prevent.
 
-WHAT THIS COMPARES. Every object-like #define in every NASA header that has a translated
-counterpart by basename, against the set of names the translation defines ANYWHERE.
+WHAT IT CANNOT SEE, SAID PLAINLY
 
-**NOT against the same-named file**, and that distinction is the whole design. This port groups
-NASA's constants by subject rather than by header: hk_app.h's five return codes live in
-hk_global.HC beside the type they belong to, and hk_utils.h's flag constants live in hk_tbl.HC
-beside the structures they describe. A gate that demanded hk_app.HC carry hk_app.h's #defines
-would report seven files "missing" constants that are translated and correct -- which is what the
-first version of this gate did, and a gate that cries wolf on a deliberate choice gets an
-exemption list instead of a fix.
+  * A constant the translation spells as something other than a `#define` -- a C compound literal
+    becomes a function, a struct constant becomes a global. Those are in USED_NOT_DEFINED with
+    the form each takes, and an entry that becomes untrue FAILS: the gate refuses an exemption
+    for a name the translation now defines.
+  * A #define used only through a macro that expands to it. The scan is of identifiers in the
+    live text, so a name that only ever appears inside another macro's body in a header is not
+    counted as used.
+  * WHETHER THE VALUE IS RIGHT. That is check_constants, which compares values through its own
+    probe-header list. This gate only answers "is it there at all".
 
-The failure this catches is the one that actually happened: a constant that is **nowhere**. The
-reverse direction -- a name the translation invents -- is check_constants' "names NASA does not
-define" and is not repeated here.
-
-WHAT IS SKIPPED, AND WHY EACH IS SAFE:
-
-  include guards            `#ifndef FOO_H / #define FOO_H`, which a translation renames to
-                            `FOO_HC` by convention. Matched by the guard's own name appearing in
-                            the `#ifndef` immediately above it.
-  function-like macros      `#define F(x) ...`. A translation may write these out as functions
-                            (a header `static inline` does), so a missing NAME is not a missing
-                            definition. check_header_inlines owns that question.
-  token-paste call sites    `#define HS_PIPE_DEPTH HS_INTERNAL_CFGVAL(PIPE_DEPTH)`. HolyC has no
-                            `##`, so the port writes the RESOLVED value and the CFGVAL spelling
-                            never appears. The DEFAULT_ name beside it carries the value and IS
-                            required, which is the half that matters.
-  the eds_ variants         CFE_EDS_ENABLED is off in this configuration, so eds_*.h is not built.
-
-Run it with -v to list what was compared rather than only what was missing.
+    tools/cfs/check_defines.py $INC $SRC_C      # both passes
+    tools/cfs/check_defines.py                  # pass one only; pass two REFUSES and says so
 """
 import os
 import re
@@ -56,6 +49,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cfs_dirs import HCDIRS, app_dirs  # noqa: E402  -- one copy of these lists
+from cfs_live import live_raw         # noqa: E402  -- shared with check_members
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -120,6 +114,38 @@ ALIASES = {
 # reason. An entry is a CLAIM and a stale one fails, because the names are listed explicitly.
 PARTIAL_OK = {}
 
+# NASA headers that no translated file claims, each with the reason it contributes nothing.
+# **AN ENTRY IS A CLAIM AND A STALE ONE SHOULD FAIL**, so each names the header exactly; a header
+# that later grows a #define still has to be dealt with, because the reverse check reads the file.
+# NASA #defines that a gated source USES and the translation deliberately does not spell as a
+# #define, each with the form it takes instead. An entry is a CLAIM: the name must still be
+# reachable in the translation, just not as a `#define`.
+USED_NOT_DEFINED = {
+    "CFE_SB_DEFAULT_QOS":
+        "a CFE_SB_Qos_t STRUCT constant in C; the translation provides it as a global, and"
+        " hs_app.HC passes it to CFE_SB_SubscribeEx",
+    "CFE_SBR_INVALID_ROUTE_ID":
+        "a C compound literal; cfe_sbr_route_unsorted.HC makes it a FUNCTION, which is what"
+        " HolyC can spell",
+    "CFE_TIME_ZERO_VALUE":
+        "a C compound literal `(CFE_TIME_SysTime_t){0, 0}`; cfe_tbl_internal.HC and"
+        " cfe_tbl_load.HC each zero the two fields at the site",
+    "CFE_ES_TASK_STACK_ALLOCATE":
+        "NULL -- 'let ES allocate the stack'; the translation passes NULL directly, noted at"
+        " cfe_es_backgroundtask.HC and cfe_time_task.HC",
+    "CFE_PSP_RST_SUBTYPE_PUSH_BUTTON":
+        "one of the PSP reset subtypes; this port never raises it and cfe_es_start.HC lists it"
+        " in the comment enumerating the set",
+    "MM_INTERNAL_OPT_CODE_MEM8_MEMTYPE":
+        "a DEFINED-or-not configuration switch rather than a value; mm_mem8.HC and mm_msg.HC"
+        " resolve it by hand because HolyC limit #19 makes `#if` unconditionally true",
+    "MM_INTERNAL_OPT_CODE_MEM16_MEMTYPE": "as MEM8 above",
+    "MM_INTERNAL_OPT_CODE_MEM32_MEMTYPE": "as MEM8 above",
+}
+
+
+TOKEN = re.compile(r"\b[A-Za-z_]\w*\b")
+
 
 def nasa_defines(path):
     """(object-like names, function-like count, paste-call count) in one NASA header."""
@@ -161,6 +187,16 @@ def hc_defines(path):
 
 def main(argv):
     verbose = "-v" in argv
+    # The gated sources, the same list the smoke hands check_coverage. The use-scoped pass below
+    # needs them; without them it would compare nothing and says so rather than passing.
+    srcs = [a for a in argv if a.endswith(".c") and os.path.exists(a)]
+    # **THE INCLUDE PATH COMES FROM THE CALLER, NOT FROM A SECOND COPY OF IT.** The first version
+    # rebuilt it from NASA_DIRS and the preprocessor refused 133 of the 134 sources: the real path
+    # has 65 entries including the GENERATED config directories, which no list in tools/cfs knows
+    # about. The smoke already computes it as $INC for the compiler, so it passes the same flags
+    # here and the two cannot drift.
+    inc = [a for a in argv if a.startswith("-I")]
+    cc = os.environ.get("CC", "cc")
     # NASA header basename -> path. First match wins, and the directory order above is the same
     # one check_structs uses, so a name that exists twice resolves the same way in both.
     index = {}
@@ -227,15 +263,100 @@ def main(argv):
                 print("        %s" % n, file=sys.stderr)
         return 1
 
+    # ---- THE SECOND QUESTION, AND THE ONE THAT CLOSES THE HOLE --------------------------------
+    #
+    # Everything above pairs a translated file with the NASA header of the SAME BASENAME. The
+    # translation CONSOLIDATES -- sc_cfg.HC alone carries five NASA headers -- so 137 app headers
+    # paired with nothing and their #defines were demanded of nobody, while this gate reported
+    # "all defined somewhere" over roughly half the headers.
+    #
+    # The first repair attempted was a declared `// NASA-HEADERS:` mapping per file. Measuring it
+    # killed it: claiming every header demands 1,529 constants, most of which are CONFIGURATION
+    # THE PORT LEGITIMATELY DOES NOT USE -- cfe_es_internal_cfg.h alone is 80 defines the
+    # translation has no reason to carry -- so it would have needed an exemption list bigger than
+    # the gate.
+    #
+    # **THE QUESTION THAT MATTERS IS USE, NOT MEMBERSHIP.** A #define the compiled code never
+    # mentions does not need translating; one it DOES mention must exist. So the demand is derived
+    # from the gated sources themselves: every NASA #define that appears on a LIVE line of a
+    # source in SRC_C. That needs no per-header bookkeeping, cannot rot, and covers 1,486
+    # constants against the 875 the pairing above reaches.
+    #
+    # LIVENESS IS NOT OPTIONAL HERE. A raw token scan reported CFE_TIME_OUT_OF_RANGE missing; its
+    # three uses are all inside `#if CFE_PLATFORM_TIME_CFG_SRC_*` arms this configuration
+    # excludes. cfs_live.live_raw blanks the lines the configuration does not compile, which is
+    # the same machinery check_members uses and for the same reason.
+    if srcs and not inc:
+        print("FAIL cfs-defines — gated sources were given with no -I flags, so the preprocessor"
+              " cannot resolve their #if conditions and the use-scoped pass would read dead code"
+              " as live. Pass $INC alongside $SRC_C.", file=sys.stderr)
+        return 1
+
+    if srcs:
+        used = set()
+        refused = []
+        for sp in srcs:
+            raw = live_raw(sp, inc, cc)
+            if raw is None:
+                refused.append(sp)
+                continue
+            used |= set(TOKEN.findall(raw))
+        if refused:
+            print("FAIL cfs-defines — the preprocessor refused %d gated source(s), so the"
+                  " use-scoped check below saw less than the whole program." % len(refused),
+                  file=sys.stderr)
+            for sp in refused[:5]:
+                print("    %s" % os.path.relpath(sp, ROOT), file=sys.stderr)
+            return 1
+
+        every = {}
+        for d in NASA_DIRS:
+            if not os.path.isdir(d):
+                continue
+            for f in sorted(os.listdir(d)):
+                if f.endswith(".h") and not f.startswith("eds_"):
+                    w, _, _ = nasa_defines(os.path.join(d, f))
+                    for n in w:
+                        every.setdefault(n, f)
+        demanded = {n: h for n, h in every.items() if n in used}
+        absent = sorted(n for n in demanded
+                        if n not in ALL_HC and n not in USED_NOT_DEFINED)
+        stale = sorted(n for n in USED_NOT_DEFINED if n in ALL_HC)
+        if absent:
+            print("FAIL cfs-defines — %d NASA #define(s) are USED on a live line of a gated"
+                  " source and do not exist in the translation." % len(absent), file=sys.stderr)
+            print("  These are the ones basename pairing cannot see: the header they come from"
+                  " has no translated file of the same name.", file=sys.stderr)
+            print("  Translate them, or add a USED_NOT_DEFINED entry naming the form the"
+                  " translation uses instead.", file=sys.stderr)
+            for n in absent:
+                print("    %-46s (%s)" % (n, demanded[n]), file=sys.stderr)
+            return 1
+        if stale:
+            print("FAIL cfs-defines — USED_NOT_DEFINED names %d constant(s) the translation DOES"
+                  " define. An exemption that is no longer true is a false claim." % len(stale),
+                  file=sys.stderr)
+            for n in stale:
+                print("    %s" % n, file=sys.stderr)
+            return 1
+        used_scoped = len(demanded)
+    else:
+        print("FAIL cfs-defines — no gated sources were given, so the use-scoped check compared"
+              " nothing. Pass SRC_C the way the smoke does.", file=sys.stderr)
+        return 1
+
     if pairs == 0:
         print("FAIL cfs-defines — no translated file was paired with a NASA header, so this", file=sys.stderr)
         print("  compared NOTHING. The pairing is by basename; check the search path.", file=sys.stderr)
         return 1
 
-    print("cfs-defines: %d constants in %d NASA headers are all defined somewhere in the "
-          "translation "
+    print("cfs-defines: %d constants in %d NASA headers paired by name, and %d NASA #defines "
+          "USED on a live line of a gated source, are all defined somewhere in the translation "
           "(%d function-like and %d token-paste macros not compared, %d translated files have no "
-          "NASA header of that name)" % (compared, pairs, skipped_fun, skipped_paste, unpaired))
+          "NASA header of that name but the use-scoped pass covers what they carry, %d used "
+          "constants the translation spells as something other than a #define)"
+          % (compared, pairs, used_scoped, skipped_fun, skipped_paste, unpaired,
+             len(USED_NOT_DEFINED)))
     return 0
 
 

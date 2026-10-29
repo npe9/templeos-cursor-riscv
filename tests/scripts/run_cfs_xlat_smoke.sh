@@ -351,7 +351,20 @@ python3 "$ROOT/tools/cfs/check_constants.py" || exit 1
 # validators' pairs, each with a lowercase "Val") and the file shipped with a comment asserting
 # they were gaps where features had been removed. check_constants reported everything matching and
 # was right about the ones that were there.
-python3 "$ROOT/tools/cfs/check_defines.py" || exit 1
+# **$INC AND $SRC_C, WHICH IT DID NOT USED TO TAKE.** check_defines pairs a translated file with
+# the NASA header of the same BASENAME, and the translation consolidates -- sc_cfg.HC alone
+# carries five headers -- so 137 app headers paired with nothing and their #defines were demanded
+# of nobody. The second pass asks the question that matters instead: every NASA #define that
+# appears on a LIVE line of a gated source must exist in the translation, whatever header it came
+# from. That is 1,486 constants against the 875 the pairing reaches, and it needs no per-header
+# bookkeeping to keep current.
+#
+# The include flags are the compiler's own. Rebuilding them inside the gate made the preprocessor
+# refuse 133 of 134 sources, because the real path has 65 entries including the generated config
+# directories; passing $INC means the two cannot drift. Liveness is why $INC is needed at all --
+# a raw scan read CFE_TIME_OUT_OF_RANGE as used, and its three uses are all inside
+# `#if CFE_PLATFORM_TIME_CFG_SRC_*` arms this configuration excludes.
+python3 "$ROOT/tools/cfs/check_defines.py" $INC $SRC_C || exit 1
 
 # --- `<<` IS THE TIGHTEST BINARY OPERATOR IN HolyC AND NEARLY THE LOOSEST IN C ------------------
 # host/parser.c:2729 states it in ParseExp's own comment, after TempleOS's Compiler/CInit.HC. So

@@ -4390,3 +4390,41 @@ only names in any SC header that do not begin `SC_`, and they are used bare by `
 than through the `DEFAULT_SC_INTERNAL_*` indirection every other value uses. Nothing else in
 `Kernel/Cfs` defines either — checked, not assumed — but in a tree with seven apps' configuration
 headers that is luck.
+
+### THE `check_defines` BLIND SPOT, CLOSED — and the design that was measured away first
+
+`check_defines` paired a translated file with the NASA header of the **same basename**. The
+translation consolidates — `sc_cfg.HC` alone carries five NASA headers — so **137 app headers
+paired with nothing and demanded nothing**, while the gate reported "860 constants in 123 NASA
+headers are all defined somewhere" and read comprehensive over roughly half the headers.
+
+**THE FIRST REPAIR WAS BUILT FAR ENOUGH TO MEASURE AND THEN REMOVED.** The obvious design is a
+declared mapping: each translated file carries a `// NASA-HEADERS:` line naming what it
+consolidates, and the gate refuses any NASA header no file claims. Measuring it killed it —
+claiming every header demands **1,529 constants**, and most are configuration the port
+legitimately does not use (`cfe_es_internal_cfg.h` alone is 80 defines nothing references), so it
+would have needed an exemption list bigger than the rule it enforced.
+
+**Use beats membership.** A `#define` the compiled code never mentions does not need translating;
+one it *does* mention must exist. The second pass derives its demand from the gated sources —
+every NASA `#define` on a **live** line of a source in `SRC_C`, whatever header it came from.
+That is **1,486 constants** against the pairing's 875, needs no per-header bookkeeping, and
+cannot go stale.
+
+Three things it took to make that sound:
+
+- **Liveness is load-bearing.** A raw token scan reported `CFE_TIME_OUT_OF_RANGE` missing; its
+  three uses are all inside `#if CFE_PLATFORM_TIME_CFG_SRC_*` arms this configuration excludes.
+  `live_raw` moved out of `check_members.py` into `tools/cfs/cfs_live.py` and is now shared —
+  verified by diffing `check_members`' output across the move, which is byte-identical.
+- **The include path comes from the caller.** Rebuilding it inside the gate made the preprocessor
+  refuse 133 of 134 sources: the real path is 65 entries including the generated config
+  directories. The smoke passes its own `$INC`, so the two cannot drift, and the gate **refuses**
+  if given sources without `-I` flags rather than reading dead code as live.
+- **Eight constants are used and are not `#define`s in the translation** — a compound literal
+  became a function, a struct constant became a global, a DEFINED-or-not switch was resolved by
+  hand. Each is in `USED_NOT_DEFINED` with the form it takes, and **an entry that stops being
+  true fails**: the gate refuses an exemption for a name the translation now defines.
+
+All three failure modes were poisoned: a deleted constant that only the use-scoped pass can see,
+a stale exemption, and sources passed without `-I`.
