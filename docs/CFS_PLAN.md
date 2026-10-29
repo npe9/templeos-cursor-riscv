@@ -4421,10 +4421,24 @@ Three things it took to make that sound:
   refuse 133 of 134 sources: the real path is 65 entries including the generated config
   directories. The smoke passes its own `$INC`, so the two cannot drift, and the gate **refuses**
   if given sources without `-I` flags rather than reading dead code as live.
-- **Eight constants are used and are not `#define`s in the translation** — a compound literal
-  became a function, a struct constant became a global, a DEFINED-or-not switch was resolved by
-  hand. Each is in `USED_NOT_DEFINED` with the form it takes, and **an entry that stops being
-  true fails**: the gate refuses an exemption for a name the translation now defines.
+- **Eight constants are used and are not `#define`s in the translation.** The first version of
+  that list was eight SENTENCES — "provided as a global", "made a function" — and the gate only
+  checked they were not `#define`s, so a genuinely missing constant could have sat there wearing
+  a plausible explanation. **Two of the eight named a form a grep then disagreed with.** They are
+  now split: `USED_RENAMED` names the replacement symbol and the gate FAILS if it is not in the
+  translation (`CFE_SB_DEFAULT_QOS` is a global in `cfe_sb_decl.HC`; `CFE_SBR_INVALID_ROUTE_ID`
+  is the function `CFE_SBR_InvalidRouteId`), and `USED_ABSENT` holds the six where no name
+  survives at all — a compound literal zeroed at the site, a NULL passed directly, a reset
+  subtype nothing raises, and MM's three DEFINED-or-not switches resolved by hand for limit #19.
+  A grep confirmed none of those six appears in the translation's code, only in the comments
+  explaining them.
 
-All three failure modes were poisoned: a deleted constant that only the use-scoped pass can see,
-a stale exemption, and sources passed without `-I`.
+**AND THE SUMMARY SAYS HOW THE TWO PASSES RELATE.** It used to print both totals side by side,
+which reads as independent coverage and invites adding them. They overlap by 725, so the honest
+figure is **1,547 distinct constants**: 1,486 because the gated code uses them, plus 61 that a
+paired header defines and the code never references — the latter being deliberate extra
+strictness for headers a file explicitly owns.
+
+Four failure modes were poisoned: a deleted constant only the use-scoped pass can see, a stale
+exemption for a name now defined, a `USED_RENAMED` entry pointing at a symbol that is not there,
+and sources passed without `-I`.

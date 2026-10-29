@@ -50,6 +50,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cfs_dirs import HCDIRS, app_dirs  # noqa: E402  -- one copy of these lists
 from cfs_live import live_raw         # noqa: E402  -- shared with check_members
+from cfs_text import strip_comments   # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -118,31 +119,45 @@ PARTIAL_OK = {}
 # **AN ENTRY IS A CLAIM AND A STALE ONE SHOULD FAIL**, so each names the header exactly; a header
 # that later grows a #define still has to be dealt with, because the reverse check reads the file.
 # NASA #defines that a gated source USES and the translation deliberately does not spell as a
-# #define, each with the form it takes instead. An entry is a CLAIM: the name must still be
-# reachable in the translation, just not as a `#define`.
-USED_NOT_DEFINED = {
-    "CFE_SB_DEFAULT_QOS":
-        "a CFE_SB_Qos_t STRUCT constant in C; the translation provides it as a global, and"
-        " hs_app.HC passes it to CFE_SB_SubscribeEx",
-    "CFE_SBR_INVALID_ROUTE_ID":
-        "a C compound literal; cfe_sbr_route_unsorted.HC makes it a FUNCTION, which is what"
-        " HolyC can spell",
-    "CFE_TIME_ZERO_VALUE":
-        "a C compound literal `(CFE_TIME_SysTime_t){0, 0}`; cfe_tbl_internal.HC and"
-        " cfe_tbl_load.HC each zero the two fields at the site",
-    "CFE_ES_TASK_STACK_ALLOCATE":
-        "NULL -- 'let ES allocate the stack'; the translation passes NULL directly, noted at"
-        " cfe_es_backgroundtask.HC and cfe_time_task.HC",
-    "CFE_PSP_RST_SUBTYPE_PUSH_BUTTON":
-        "one of the PSP reset subtypes; this port never raises it and cfe_es_start.HC lists it"
-        " in the comment enumerating the set",
-    "MM_INTERNAL_OPT_CODE_MEM8_MEMTYPE":
-        "a DEFINED-or-not configuration switch rather than a value; mm_mem8.HC and mm_msg.HC"
-        " resolve it by hand because HolyC limit #19 makes `#if` unconditionally true",
-    "MM_INTERNAL_OPT_CODE_MEM16_MEMTYPE": "as MEM8 above",
-    "MM_INTERNAL_OPT_CODE_MEM32_MEMTYPE": "as MEM8 above",
+# #define. Two kinds, and the difference is whether there is anything to check.
+#
+# **AN ENTRY USED TO BE A SENTENCE AND IS NOW A CHECK, WHERE ONE IS POSSIBLE.** The first version
+# said things like "the translation provides it as a global" and verified only that it was NOT a
+# #define -- so a genuinely missing constant could sit here wearing a plausible explanation. Two
+# of the eight named a form that a grep then disagreed with.
+#
+# RENAMED: the constant exists in the translation under a different spelling, which is named here
+# and MUST be present. The gate fails if it is not, so the sentence is now enforced.
+USED_RENAMED = {
+    "CFE_SB_DEFAULT_QOS": "CFE_SB_DEFAULT_QOS",
+    # a C compound literal; HolyC has none, so cfe_sbr_route_unsorted.HC makes it a FUNCTION
+    "CFE_SBR_INVALID_ROUTE_ID": "CFE_SBR_InvalidRouteId",
 }
 
+# ABSENT: the construct does not survive translation at all, and correctly so. There is no symbol
+# to check, so each entry says what happened to it instead -- and a grep confirmed that none of
+# these four appears anywhere in the translation's CODE, only in the comments that explain them.
+USED_ABSENT = {
+    "CFE_TIME_ZERO_VALUE":
+        "a C compound literal `(CFE_TIME_SysTime_t){0, 0}`; cfe_tbl_internal.HC and"
+        " cfe_tbl_load.HC each zero the two fields at the site, so no name survives",
+    "CFE_ES_TASK_STACK_ALLOCATE":
+        "NULL -- 'let ES allocate the stack'. The translation passes NULL directly, noted at"
+        " cfe_es_backgroundtask.HC and cfe_time_task.HC",
+    "CFE_PSP_RST_SUBTYPE_PUSH_BUTTON":
+        "one of the PSP reset subtypes. This port never raises it; cfe_es_start.HC lists it in"
+        " the comment enumerating the set, and no code mentions it",
+    "MM_INTERNAL_OPT_CODE_MEM8_MEMTYPE":
+        "a DEFINED-or-not configuration SWITCH, not a value. It is defined in NASA's default"
+        " configuration, so mm_mem8.HC is live code with the guard resolved by hand -- HolyC"
+        " limit #19 makes `#if <expr>` unconditionally true, which would make the guard agree"
+        " by accident",
+    "MM_INTERNAL_OPT_CODE_MEM16_MEMTYPE": "as MEM8 above, for mm_mem16.HC",
+    "MM_INTERNAL_OPT_CODE_MEM32_MEMTYPE": "as MEM8 above, for mm_mem32.HC",
+}
+
+USED_NOT_DEFINED = dict(USED_ABSENT)
+USED_NOT_DEFINED.update({k: v for k, v in USED_RENAMED.items()})
 
 TOKEN = re.compile(r"\b[A-Za-z_]\w*\b")
 
@@ -222,6 +237,7 @@ def main(argv):
     skipped_paste = 0
     missing = []
     unpaired = 0
+    pairset = set()
 
     for d in HCDIRS:
         if not os.path.isdir(d):
@@ -243,6 +259,7 @@ def main(argv):
             skipped_fun += funs
             skipped_paste += pastes
             compared += len(want)
+            pairset |= want
             key = os.path.relpath(hc, ROOT)
             allowed = PARTIAL_OK.get(key, set())
             # ALL_HC, not this file's own defines -- see the module docstring.
@@ -309,6 +326,19 @@ def main(argv):
                 print("    %s" % os.path.relpath(sp, ROOT), file=sys.stderr)
             return 1
 
+        # A replacement symbol is a GLOBAL or a FUNCTION, not a #define, so ALL_HC (which is
+        # #defines only) cannot see it. This is every identifier the translation's own text
+        # contains -- deliberately generous, because the question here is "is the name present
+        # at all", and a name that appears nowhere is the failure worth catching.
+        ALL_HC_SYMS = set()
+        for d in HCDIRS:
+            if not os.path.isdir(d):
+                continue
+            for f in sorted(os.listdir(d)):
+                if f.endswith(".HC"):
+                    ALL_HC_SYMS |= set(TOKEN.findall(
+                        strip_comments(open(os.path.join(d, f), errors="replace").read())))
+
         every = {}
         for d in NASA_DIRS:
             if not os.path.isdir(d):
@@ -332,6 +362,14 @@ def main(argv):
             for n in absent:
                 print("    %-46s (%s)" % (n, demanded[n]), file=sys.stderr)
             return 1
+        unfulfilled = sorted(k for k, sym in USED_RENAMED.items() if sym not in ALL_HC_SYMS)
+        if unfulfilled:
+            print("FAIL cfs-defines — USED_RENAMED promises a replacement symbol that the"
+                  " translation does not contain. An exemption naming a form that is not there"
+                  " is the explanation a missing constant would wear.", file=sys.stderr)
+            for k in unfulfilled:
+                print("    %s -> %s (not found)" % (k, USED_RENAMED[k]), file=sys.stderr)
+            return 1
         if stale:
             print("FAIL cfs-defines — USED_NOT_DEFINED names %d constant(s) the translation DOES"
                   " define. An exemption that is no longer true is a false claim." % len(stale),
@@ -340,6 +378,7 @@ def main(argv):
                 print("    %s" % n, file=sys.stderr)
             return 1
         used_scoped = len(demanded)
+        usedset = set(demanded)
     else:
         print("FAIL cfs-defines — no gated sources were given, so the use-scoped check compared"
               " nothing. Pass SRC_C the way the smoke does.", file=sys.stderr)
@@ -350,13 +389,25 @@ def main(argv):
         print("  compared NOTHING. The pairing is by basename; check the search path.", file=sys.stderr)
         return 1
 
-    print("cfs-defines: %d constants in %d NASA headers paired by name, and %d NASA #defines "
-          "USED on a live line of a gated source, are all defined somewhere in the translation "
-          "(%d function-like and %d token-paste macros not compared, %d translated files have no "
-          "NASA header of that name but the use-scoped pass covers what they carry, %d used "
-          "constants the translation spells as something other than a #define)"
-          % (compared, pairs, used_scoped, skipped_fun, skipped_paste, unpaired,
-             len(USED_NOT_DEFINED)))
+    # **THE TWO PASSES OVERLAP AND THE SUMMARY SAYS SO.** An earlier version printed both totals
+    # side by side, which reads as independent coverage and invites adding them: 725 of pass
+    # one's constants are also used by the code, so "875 and 1,486" is not 2,361. What pass one
+    # uniquely adds is the 61 a paired header defines and the gated code never references -- the
+    # translation does not strictly need them by this gate's own argument, and demanding them
+    # anyway is deliberate extra strictness for the headers a file explicitly owns.
+    both = pairset | usedset
+    print("cfs-defines: %d distinct NASA constants are all defined somewhere in the translation"
+          " -- %d because a gated source USES them on a live line, plus %d a paired header"
+          " defines that the code never references (%d of the two sets overlap)"
+          % (len(both), len(usedset), len(both - usedset), len(pairset & usedset)))
+    print("  pairing: %d NASA headers matched a translated file by basename; %d translated files"
+          " have no NASA header of that name, and the use-scoped pass is what covers what they"
+          " carry" % (pairs, unpaired))
+    print("  not compared: %d function-like and %d token-paste macros; %d used constants the"
+          " translation spells as something other than a #define (%d renamed and checked, %d"
+          " absent by construction)"
+          % (skipped_fun, skipped_paste, len(USED_NOT_DEFINED), len(USED_RENAMED),
+             len(USED_ABSENT)))
     return 0
 
 
