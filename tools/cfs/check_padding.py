@@ -169,6 +169,29 @@ HDRS = [
     #                        include everything it embeds
     "sc_platform_cfg.h", "sc_extern_typedefs.h", "sc_tbldefs.h", "sc_tblstruct.h",
     "sc_msgdefs.h", "sc_msgstruct.h", "sc_app.h",
+    # DATA STORAGE -- the eighth, and it follows the pattern the SC note above describes, so this
+    # is the reader that comment was written for. Eight headers, in the order the probe needs:
+    #
+    #   ds_platform_cfg.h  DS_DEST_FILE_CNT, DS_PACKETS_IN_FILTER_TABLE and the buffer sizes,
+    #                      all used as array bounds
+    #   ds_appdefs.h       no types, but DS_FILE_HEADER_* and the state constants
+    #   ds_tbldefs.h       DS_FilterParms_t, DS_PacketEntry_t, DS_DestFileEntry_t
+    #   ds_tblstruct.h     the two tables built from them
+    #   ds_msgdefs.h       the sixteen payloads and DS_FileInfo_t
+    #   ds_msgstruct.h     the twenty-three messages
+    #   ds_file.h          DS_FileHeader_t, DS's own header inside a data file
+    #   ds_table.h         DS_HashLink_t -- the ONLY self-referential struct in DS, and the only
+    #                      one NASA gives a tag (`struct DS_HashTag`)
+    #   ds_app.h           DS_AppFileStatus_t and DS_AppData_t -- LAST, because like hs_app.h and
+    #                      sc_app.h it does not include everything it embeds
+    #
+    # **ds_perfids.h IS ABSENT FOR THE SAME REASON sc_perfids.h IS, AND THE TWO ARE CONNECTED.**
+    # It declares no types, so it buys nothing here -- but it is also where DS_APPMAIN_PERF_ID is
+    # 38, which is the value SC's fsw/inc copy resolves to as well. Keeping both off this list
+    # keeps this gate out of a conflict it has no business deciding. Kernel/Cfs/ds/ds_cfg.HC and
+    # docs/CFS_PLAN.md record the collision.
+    "ds_platform_cfg.h", "ds_appdefs.h", "ds_tbldefs.h", "ds_tblstruct.h", "ds_msgdefs.h",
+    "ds_msgstruct.h", "ds_file.h", "ds_table.h", "ds_app.h",
     # THE PSP'S I/O DRIVER MODULE HEADERS, which HS's system monitor is the first thing in this
     # port to reach. CFE_PSP_IODriver_Location_t, _Arg_t and _AnalogRdWr_t live in a PSP MODULE
     # (PSP/fsw/modules/iodriver/inc) rather than in fsw/inc, so neither this list nor

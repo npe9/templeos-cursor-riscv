@@ -194,6 +194,21 @@ bool CFE_EVS_VerifyCmdLength(const CFE_MSG_Message_t *MsgPtr, size_t ExpectedLen
 #include "sc_atsrq.h"
 #include "sc_cmds.h"
 #include "sc_dispatch.h"
+/* DS -- the EIGHTH cFS APP. ds_app.h reaches DS_AppData_t, the two table pointers and the hash
+ * link; ds_table.h holds DS_HashLink_t and the two hash constants, and is not reachable from
+ * ds_app.h in the other direction. ds_tbldefs.h/ds_tblstruct.h carry the filter and destination
+ * table types, and ds_file.h DS_FileHeader_t, which ds_table.c does not use but the later
+ * sources will. */
+#include "ds_platform_cfg.h"
+#include "ds_appdefs.h"
+#include "ds_app.h"
+#include "ds_table.h"
+#include "ds_file.h"
+#include "ds_msg.h"
+#include "ds_msgids.h"
+#include "ds_eventids.h"
+#include "ds_tbldefs.h"
+#include "ds_tblstruct.h"
 #include "iodriver_base.h"
 #include "iodriver_analog_io.h"
 #include "lc_msgids.h"
@@ -11137,6 +11152,23 @@ static void lc_block_app(void)
  * SILENTLY: two definitions of the same global in one link are one object, and the stand-in would
  * have quietly shadowed nothing while looking like it did. */
 
+/* **DS_AppData IS A STAND-IN, AND ds_app.c IS THE DEADLINE.**
+ *
+ * NASA declares `extern DS_AppData_t DS_AppData;` in ds_app.h and defines it in ds_app.c, which
+ * is the LAST of DS's five live sources to be gated -- module_deps puts it in a call cycle with
+ * ds_dispatch.c at the top of the order. Until then the C half has to define the object itself,
+ * exactly as MD, MM, CS, LC, HK, HS and SC each did in turn.
+ *
+ * `check_oracle_globals.py` is the deadline, not this comment. The moment $DS/fsw/src/ds_app.c
+ * joins SRC_C, NASA's definition and this one become two tentative definitions of the same
+ * global -- which C MERGES SILENTLY -- and that gate is what refuses the file rather than
+ * letting the exercise read an object nothing checks against NASA. Seven apps in a row it has
+ * been the thing that retired the temporary; this is the eighth.
+ *
+ * ONE object, not two: DS keeps all of its state here, unlike SC, which splits cFE-owned from
+ * app-owned and therefore needed a pair. */
+DS_AppData_t DS_AppData;
+
 /* **THE sc_atsrq/sc_loads CYCLE IS CLOSED AS OF THIS COMMIT.**
  *
  * The SC_ProcessAppend stand-in that stood here for one commit is gone from both halves;
@@ -17132,6 +17164,518 @@ static void sc_block_app(void)
     CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = save_req;
 
     fs_noexist = fs_noexist_save;
+}
+
+
+/* ======================= DS -- THE EIGHTH cFS APP, ds_table.c ===============================
+ *
+ * Twenty-five functions, and the three jobs they split into are the three blocks below plus two
+ * more: the LEAF verifiers (one question each, driven at their boundaries), the two TABLE
+ * validation callbacks and their per-entry workers, the HASH index, the cFE table plumbing, and
+ * the Critical Data Store.
+ *
+ * ### THE TABLES ARE FILE-SCOPE, NOT LOCALS, AND THAT IS NOT A STYLE CHOICE
+ *
+ * DS_FilterTable_t is 9,248 bytes and DS_DestFileTable_t is 2,784. Two of those on the stack is
+ * 12 KiB in one frame, and the HolyC half runs on RISC-V where that frame is also what the
+ * codegen defect recorded in docs/HOLYC_STRUCT_LIMITS.md reacts to -- growing a function's TOTAL
+ * frame made a file-scope initialiser read zero hundreds of lines away. `static` here, a
+ * file-scope array there, and each block is its own function for the same reason.
+ *
+ * ### ZERO IS A VALID cFE TABLE HANDLE
+ *
+ * ds_setup leaves both handles at CFE_TBL_BAD_TABLE_HANDLE rather than zero, for the reason CS's,
+ * LC's, HK's and HS's setups all write down: by the time DS runs, other apps have registered
+ * tables, and a zeroed handle aims DS's Release/Manage/GetAddress at somebody else's. */
+static DS_DestFileTable_t ds_dest_tbl;
+static DS_FilterTable_t   ds_filt_tbl;
+
+/* ds_table.c declares these two at the top of the file rather than in a header: local in intent,
+ * but not `static`, so they have external linkage and the exercise can reach them. Repeated here
+ * verbatim, the same way the oracle already reaches cfe_evs_dispatch.c's two. */
+void TableDestFileUpdate(void);
+void TableFilterUpdate(void);
+
+static void ds_setup(void)
+{
+    memset(&DS_AppData, 0, sizeof(DS_AppData));
+    memset(&ds_dest_tbl, 0, sizeof(ds_dest_tbl));
+    memset(&ds_filt_tbl, 0, sizeof(ds_filt_tbl));
+
+    DS_AppData.DestFileTblHandle = CFE_TBL_BAD_TABLE_HANDLE;
+    DS_AppData.FilterTblHandle   = CFE_TBL_BAD_TABLE_HANDLE;
+}
+
+/* One GOOD destination entry. No strings: DS_TableVerifyDestFileEntry asks five questions and
+ * none of them is about a name -- the filename fields are ds_file.c's and ds_cmds.c's business.
+ * Setting any non-zero field is what makes the entry "used". */
+static void ds_dest_entry(int i, uint16 type, uint16 ena, uint32 size, uint32 age, uint32 seq)
+{
+    ds_dest_tbl.File[i].FileNameType  = type;
+    ds_dest_tbl.File[i].EnableState   = ena;
+    ds_dest_tbl.File[i].MaxFileSize   = size;
+    ds_dest_tbl.File[i].MaxFileAge    = age;
+    ds_dest_tbl.File[i].SequenceCount = seq;
+}
+
+/* One filter entry: a message id and filter 0's five fields. */
+static void ds_filt_entry(int i, uint32 mid, uint8 fileidx, uint8 ftype, uint16 n, uint16 x, uint16 o)
+{
+    ds_filt_tbl.Packet[i].MessageID              = CFE_SB_ValueToMsgId(mid);
+    ds_filt_tbl.Packet[i].Filter[0].FileTableIndex = fileidx;
+    ds_filt_tbl.Packet[i].Filter[0].FilterType     = ftype;
+    ds_filt_tbl.Packet[i].Filter[0].Algorithm_N    = n;
+    ds_filt_tbl.Packet[i].Filter[0].Algorithm_X    = x;
+    ds_filt_tbl.Packet[i].Filter[0].Algorithm_O    = o;
+}
+
+/* ---- THE LEAF VERIFIERS, each at the boundary that separates its two answers ---------------
+ *
+ * Every one of these is a single comparison, so the only interesting inputs are the value on
+ * each side of the limit and the limit itself. A test at 0 and 1000 would pass against a
+ * comparison written with the wrong relational operator; 1023/1024/1025 does not. */
+static void ds_block_leaf(void)
+{
+    unsigned char zero[sizeof(DS_FilterParms_t)];
+    unsigned char dirty[sizeof(DS_FilterParms_t)];
+
+    ds_setup();
+
+    printf("ds_vfileidx %d %d %d %d\n", (int)DS_TableVerifyFileIndex(0), (int)DS_TableVerifyFileIndex(15),
+           (int)DS_TableVerifyFileIndex(16), (int)DS_TableVerifyFileIndex(65535));
+
+    /* all-zero is VALID (an unused filter), then N>X, then O>=X at the boundary and below it */
+    printf("ds_vparms %d %d %d %d %d %d\n", (int)DS_TableVerifyParms(0, 0, 0), (int)DS_TableVerifyParms(1, 2, 0),
+           (int)DS_TableVerifyParms(3, 2, 0), (int)DS_TableVerifyParms(2, 2, 0), (int)DS_TableVerifyParms(1, 2, 2),
+           (int)DS_TableVerifyParms(1, 2, 1));
+
+    /* DS_BY_COUNT is 1 and DS_BY_TIME is 2, so 0 is NEITHER -- that is what makes an unset field
+     * rejectable, and it is why 0 is tested first here. */
+    printf("ds_vtype %d %d %d %d\n", (int)DS_TableVerifyType(0), (int)DS_TableVerifyType(DS_BY_COUNT),
+           (int)DS_TableVerifyType(DS_BY_TIME), (int)DS_TableVerifyType(3));
+
+    printf("ds_vstate %d %d %d\n", (int)DS_TableVerifyState(DS_DISABLED), (int)DS_TableVerifyState(DS_ENABLED),
+           (int)DS_TableVerifyState(2));
+
+    printf("ds_vsize %d %d %d %d\n", (int)DS_TableVerifySize(0), (int)DS_TableVerifySize(DS_FILE_MIN_SIZE_LIMIT - 1),
+           (int)DS_TableVerifySize(DS_FILE_MIN_SIZE_LIMIT), (int)DS_TableVerifySize(DS_FILE_MIN_SIZE_LIMIT + 1));
+
+    printf("ds_vage %d %d %d %d\n", (int)DS_TableVerifyAge(0), (int)DS_TableVerifyAge(DS_FILE_MIN_AGE_LIMIT - 1),
+           (int)DS_TableVerifyAge(DS_FILE_MIN_AGE_LIMIT), (int)DS_TableVerifyAge(DS_FILE_MIN_AGE_LIMIT + 1));
+
+    printf("ds_vcount %d %d %d\n", (int)DS_TableVerifyCount(0), (int)DS_TableVerifyCount(DS_MAX_SEQUENCE_COUNT),
+           (int)DS_TableVerifyCount(DS_MAX_SEQUENCE_COUNT + 1));
+
+    /* DS_TableEntryUnused is a BYTE scan, so the interesting case is a byte that is not the
+     * first: a field-by-field test would pass a struct dirty only in its padding. Byte 7 is
+     * Algorithm_O's high half. */
+    memset(zero, 0, sizeof(zero));
+    memset(dirty, 0, sizeof(dirty));
+    dirty[7] = 1;
+    printf("ds_unused zero=%d dirty7=%d len0=%d\n", (int)DS_TableEntryUnused(zero, (int32)sizeof(zero)),
+           (int)DS_TableEntryUnused(dirty, (int32)sizeof(dirty)), (int)DS_TableEntryUnused(dirty, 0));
+}
+
+/* ---- THE PER-ENTRY WORKERS, one failure arm each -------------------------------------------
+ *
+ * ErrorCount IS THE EVENT SUPPRESSOR, not an output: every arm sends its event only when the
+ * caller's running bad-entry count is still zero. So each call below is made twice, once with 0
+ * and once with 1, and the pair is what proves the suppression is real rather than assumed --
+ * the return value is identical both times and only the event text differs. */
+static void ds_block_entry(void)
+{
+    bool a;
+    bool b;
+
+    ds_setup();
+
+    /* a good entry, then one bad in each of the five fields in turn */
+    ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
+    a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[0], 0, 0);
+    printf("ds_dentry_good %d\n", (int)a);
+
+    ds_dest_entry(1, 9, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
+    a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[1], 1, 0);
+    b = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[1], 1, 1);
+    printf("ds_dentry_type %d %d\n", (int)a, (int)b);
+
+    ds_dest_entry(2, DS_BY_TIME, 7, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
+    a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[2], 2, 0);
+    b = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[2], 2, 1);
+    printf("ds_dentry_state %d %d\n", (int)a, (int)b);
+
+    ds_dest_entry(3, DS_BY_TIME, DS_ENABLED, 1, DS_FILE_MIN_AGE_LIMIT, 0);
+    a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[3], 3, 0);
+    printf("ds_dentry_size %d\n", (int)a);
+
+    ds_dest_entry(4, DS_BY_TIME, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, 1, 0);
+    a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[4], 4, 0);
+    printf("ds_dentry_age %d\n", (int)a);
+
+    ds_dest_entry(5, DS_BY_TIME, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT,
+                  DS_MAX_SEQUENCE_COUNT + 1);
+    a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[5], 5, 0);
+    printf("ds_dentry_seq %d\n", (int)a);
+
+    /* THE FILTER ENTRY, and this is where the two limit #28 sites live. FileTableIndex and
+     * FilterType are uint8 and NASA widens both with a cast; the translation masks. A bad
+     * FileTableIndex is checked with a NON-ZERO FilterType beside it on purpose -- that
+     * neighbour is exactly what a widening relabel would drag into the comparison, so a wrong
+     * translation gives a different answer here rather than agreeing by luck. */
+    ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
+    a = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[0], 0, 0);
+    printf("ds_fentry_good %d\n", (int)a);
+
+    ds_filt_entry(1, 0x18F1, 16, DS_BY_TIME, 1, 2, 0);
+    a = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[1], 1, 0);
+    b = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[1], 1, 1);
+    printf("ds_fentry_fileidx %d %d\n", (int)a, (int)b);
+
+    ds_filt_entry(2, 0x18F2, 1, 9, 1, 2, 0);
+    a = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[2], 2, 0);
+    b = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[2], 2, 1);
+    printf("ds_fentry_ftype %d %d\n", (int)a, (int)b);
+
+    ds_filt_entry(3, 0x18F3, 1, DS_BY_COUNT, 3, 2, 0);
+    a = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[3], 3, 0);
+    printf("ds_fentry_parms %d\n", (int)a);
+
+    /* an all-zero filter is VALID, and the entry's other three filters are all-zero in every
+     * case above -- so this also proves the loop does not reject them */
+    ds_filt_entry(4, 0x18F4, 0, 0, 0, 0, 0);
+    a = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[4], 4, 0);
+    printf("ds_fentry_unusedfilt %d\n", (int)a);
+}
+
+/* ---- THE TWO VALIDATION CALLBACKS, whole-table ---------------------------------------------
+ *
+ * "UNUSED" MEANS A DIFFERENT THING IN EACH, which is the point of running both here: a
+ * destination entry is unused when every BYTE is zero, a filter entry when its MessageID is not
+ * valid. The good/bad/unused triple in each event is what shows the difference.
+ *
+ * EVERY CALL THAT SENDS AN EVENT IS HOISTED OUT OF ITS printf, here and in ds_block_entry. C
+ * evaluates all of printf's arguments before emitting any of the format, so an event raised by
+ * an argument lands BEFORE the label; the HolyC half prints with S()/D() in sequence, so the
+ * same event would land AFTER it. Hoisting makes the order the same on both sides, and it is
+ * the rule this port has already broken once in the commit after documenting it. */
+static void ds_block_tbl(void)
+{
+    int32 rc;
+
+    ds_setup();
+
+    /* an entirely empty table: 16 unused, 0 good, 0 bad, and SUCCESS */
+    rc = DS_TableVerifyDestFile(&ds_dest_tbl);
+    printf("ds_dtbl_empty rc=%ld\n", (long)rc);
+
+    ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
+    ds_dest_entry(1, DS_BY_TIME, DS_DISABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 7);
+    rc = DS_TableVerifyDestFile(&ds_dest_tbl);
+    printf("ds_dtbl_good rc=%ld\n", (long)rc);
+
+    /* TWO bad entries, so the second one's event is suppressed by the first's count */
+    ds_dest_entry(2, 9, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
+    ds_dest_entry(3, 9, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
+    rc = DS_TableVerifyDestFile(&ds_dest_tbl);
+    printf("ds_dtbl_bad rc=%ld\n", (long)rc);
+
+    rc = DS_TableVerifyFilter(&ds_filt_tbl);
+    printf("ds_ftbl_empty rc=%ld\n", (long)rc);
+
+    ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
+    ds_filt_entry(1, 0x18F1, 1, DS_BY_TIME, 0, 0, 0);
+    rc = DS_TableVerifyFilter(&ds_filt_tbl);
+    printf("ds_ftbl_good rc=%ld\n", (long)rc);
+
+    ds_filt_entry(2, 0x18F2, 99, DS_BY_COUNT, 1, 2, 0);
+    ds_filt_entry(3, 0x18F3, 99, DS_BY_COUNT, 1, 2, 0);
+    rc = DS_TableVerifyFilter(&ds_filt_tbl);
+    printf("ds_ftbl_bad rc=%ld\n", (long)rc);
+}
+
+/* ---- THE HASH INDEX ------------------------------------------------------------------------
+ *
+ * DS's only real data structure, and the one shape in DS that the HolyC compiler had to be
+ * fixed for: DS_AppData.HashTable is an array of POINTERS inside a class, subscripted and then
+ * followed through `->Next`.
+ *
+ * THE COLLISION IS THE TEST. Any MessageID whose low 8 bits match hashes to the same bucket, so
+ * 0x18F0 / 0x19F0 / 0x1AF0 are three distinct ids in ONE chain -- and DS_TableFindMsgID has to
+ * return each one's own filter index, which it can only do by walking past the others and
+ * re-reading each candidate's id OUT OF THE FILTER TABLE. A single-entry chain would pass with
+ * the walk deleted entirely. */
+static void ds_block_hash(void)
+{
+    int i;
+    int chain;
+    DS_HashLink_t *hl;
+
+    ds_setup();
+    DS_AppData.FilterTblPtr = &ds_filt_tbl;
+
+    /* the function itself: the mask keeps the low 8 bits and nothing else */
+    printf("ds_hashfn %u %u %u %u\n", (unsigned)DS_TableHashFunction(CFE_SB_ValueToMsgId(0x0000)),
+           (unsigned)DS_TableHashFunction(CFE_SB_ValueToMsgId(0x18BB)),
+           (unsigned)DS_TableHashFunction(CFE_SB_ValueToMsgId(0x18F0)),
+           (unsigned)DS_TableHashFunction(CFE_SB_ValueToMsgId(0x1AF0)));
+
+    /* three ids that COLLIDE, planted at three different filter indices */
+    ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
+    ds_filt_entry(1, 0x19F0, 1, DS_BY_COUNT, 1, 2, 0);
+    ds_filt_entry(2, 0x1AF0, 2, DS_BY_COUNT, 1, 2, 0);
+    /* and one that does not collide with them */
+    ds_filt_entry(3, 0x1801, 3, DS_BY_COUNT, 1, 2, 0);
+
+    DS_TableCreateHash();
+
+    /* how long is the colliding bucket? 0xF0 = 240. Walking it is the only way to find out, and
+     * the walk is the thing under test. */
+    chain = 0;
+    hl    = DS_AppData.HashTable[0xF0];
+    while (hl != NULL)
+    {
+        chain++;
+        hl = hl->Next;
+    }
+    printf("ds_hash_chain len=%d head_idx=%u\n", chain, (unsigned)DS_AppData.HashTable[0xF0]->Index);
+
+    /* every planted id must come back with ITS OWN index, not the head's */
+    printf("ds_hash_find %ld %ld %ld %ld\n", (long)DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x18F0)),
+           (long)DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x19F0)), (long)DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x1AF0)),
+           (long)DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x1801)));
+
+    /* an id that hashes into the POPULATED bucket but is in no entry -- the walk must run off
+     * the end and report DS_INDEX_NONE, which is the failure a "return the head" bug survives */
+    printf("ds_hash_miss %ld %ld\n", (long)DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x1BF0)),
+           (long)DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x1877)));
+
+    /* **DS_TableAddMsgID CALLED ON ITS OWN SPLICES TWO CHAINS TOGETHER, AND THE PINNED COMMIT IS
+     * THE FIX FOR IT.** This is worth pinning precisely because it is the behaviour NASA had
+     * just repaired when this pin was taken.
+     *
+     * DS_TableCreateHash adds ALL 256 filter entries, used or not -- and an unused entry's
+     * MessageID is 0, which hashes to bucket 0. So after the rebuild above, bucket 0 holds a
+     * 252-link chain of every unused entry, headed by HashLinks[4].
+     *
+     * Re-adding index 4 under a new id takes THAT SAME LINK -- there is one link per filter
+     * entry and no allocator -- points its MessageID at 0x18F0 and appends it to bucket 240.
+     * Nothing detaches it from bucket 0 first, and its own ->Next still points at HashLinks[5].
+     * So bucket 240 does not gain one link, it gains 252: 3 + 252 = 255, and bucket 0's tail is
+     * now reachable from two heads.
+     *
+     * ds_cmds.c's DS_AddMidCmd used to do exactly this when the ground added a message id to an
+     * unused filter row. DS commit 9e5fb92 -- "Fix #169, refresh hash nodes on add msgid", the
+     * commit this port pins -- replaced the call with a full DS_TableCreateHash() rebuild plus a
+     * separate DS_TableHashFunction() for the index it needed. So at this pin DS_TableAddMsgID
+     * has exactly ONE caller, DS_TableCreateHash, which only ever runs against a freshly zeroed
+     * link array where the splice cannot happen.
+     *
+     * The function is still reachable and still has this behaviour, so the differential pins it:
+     * 255 is a long chain to walk and a wrong `->Next` through DS's only array-of-pointers
+     * member would not survive it. */
+    printf("ds_hash_add bucket=%ld\n", (long)DS_TableAddMsgID(CFE_SB_ValueToMsgId(0x18F0), 4));
+    chain = 0;
+    hl    = DS_AppData.HashTable[0xF0];
+    while (hl != NULL)
+    {
+        chain++;
+        hl = hl->Next;
+    }
+    /* 255, not 4 -- see above. The head is still HashLinks[0], which is the half of the old
+     * claim that was right. */
+    printf("ds_hash_regrow len=%d head_idx=%u\n", chain, (unsigned)DS_AppData.HashTable[0xF0]->Index);
+
+    /* every link not in a chain is still zero, and rebuilding clears the lot */
+    DS_TableCreateHash();
+    chain = 0;
+    for (i = 0; i < DS_HASH_TABLE_ENTRIES; i++)
+    {
+        if (DS_AppData.HashTable[i] != NULL)
+        {
+            chain++;
+        }
+    }
+    printf("ds_hash_rebuilt buckets=%d link0_idx=%u link0_mid=%08lX\n", chain, (unsigned)DS_AppData.HashLinks[0].Index,
+           (unsigned long)CFE_SB_MsgIdToValue(DS_AppData.HashLinks[0].MessageID));
+}
+
+/* ---- SUBSCRIBE AND UNSUBSCRIBE -------------------------------------------------------------
+ *
+ * Both are void, so the return value cannot be the witness. SubscriptionsInUse is -- it is the
+ * same counter the SB API block uses, and it moves by the number of packets DS actually acted
+ * on.
+ *
+ * THE INTERESTING PART IS WHAT IS *NOT* SUBSCRIBED. DS's own two message ids are skipped,
+ * because ds_app.c has already subscribed to them on this same pipe and a second subscription
+ * would double-deliver every command. So the table below plants FIVE valid ids of which two are
+ * DS_CMD_MID and DS_SEND_HK_MID, and the delta must be THREE. A translation that dropped the
+ * two exclusions would give five and still look like it worked. */
+static void ds_block_sub(void)
+{
+    CFE_SB_PipeId_t pipe = CFE_SB_INVALID_PIPE;
+    unsigned        before;
+    unsigned        after_sub;
+    unsigned        after_unsub;
+
+    ds_setup();
+    CFE_SB_CreatePipe(&pipe, 8, "DS_TBL_PIPE");
+    DS_AppData.CmdPipe      = pipe;
+    DS_AppData.FilterTblPtr = &ds_filt_tbl;
+
+    ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
+    ds_filt_entry(1, 0x18F1, 0, DS_BY_COUNT, 1, 2, 0);
+    ds_filt_entry(2, DS_CMD_MID, 0, DS_BY_COUNT, 1, 2, 0);     /* must be SKIPPED */
+    ds_filt_entry(3, DS_SEND_HK_MID, 0, DS_BY_COUNT, 1, 2, 0); /* must be SKIPPED */
+    ds_filt_entry(4, 0x18F4, 0, DS_BY_COUNT, 1, 2, 0);
+    /* entry 5 onwards stays zero -- an invalid MessageID, also skipped */
+
+    before = CFE_SB_Global.StatTlmMsg.Payload.SubscriptionsInUse;
+    DS_TableSubscribe();
+    after_sub = CFE_SB_Global.StatTlmMsg.Payload.SubscriptionsInUse;
+    DS_TableUnsubscribe();
+    after_unsub = CFE_SB_Global.StatTlmMsg.Payload.SubscriptionsInUse;
+
+    printf("ds_sub added=%d removed=%d net=%d\n", (int)(after_sub - before), (int)(after_sub - after_unsub),
+           (int)(after_unsub - before));
+
+    CFE_SB_DeletePipe(pipe);
+}
+
+/* ---- THE cFE TABLE PLUMBING ----------------------------------------------------------------
+ *
+ * DS_TableInit registers both tables and then tries to LOAD each from a file that is not there,
+ * so the two load-failure events fire and the two Manage calls at the end find nothing. That is
+ * the real startup path on a board whose /cf is empty, and it is the one that leaves both table
+ * pointers NULL and both error counters at one.
+ *
+ * WHAT IS PRINTED IS EVERY FIELD DS_TableInit WRITES: both handles (did registration happen),
+ * both pointers as a did-it-stay-NULL flag, both load counters and both error counters. "It
+ * returned CFE_SUCCESS" is the weakest claim available about an init function. */
+static void ds_block_manage(void)
+{
+    CFE_SB_PipeId_t pipe = CFE_SB_INVALID_PIPE;
+    int32           rc;
+
+    ds_setup();
+
+    /* THE PIPE COMES FIRST, because that is the order ds_app.c uses: DS_AppInit creates the
+     * command pipe and only then calls DS_TableInit. Without it the filter table's arrival
+     * drives DS_TableSubscribe against pipe id zero and every subscription fails -- a real
+     * error path, but one reached here by accident rather than on purpose, and ds_block_sub
+     * already covers subscription properly. */
+    CFE_SB_CreatePipe(&pipe, 8, "DS_MGR_PIPE");
+    DS_AppData.CmdPipe = pipe;
+
+    rc = DS_TableInit();
+    printf("ds_init rc=%ld dh=%d fh=%d dptr=%d fptr=%d dload=%u fload=%u derr=%u ferr=%u\n", (long)rc,
+           (int)(DS_AppData.DestFileTblHandle != CFE_TBL_BAD_TABLE_HANDLE),
+           (int)(DS_AppData.FilterTblHandle != CFE_TBL_BAD_TABLE_HANDLE), (int)(DS_AppData.DestFileTblPtr == NULL),
+           (int)(DS_AppData.FilterTblPtr == NULL), (unsigned)DS_AppData.DestTblLoadCounter,
+           (unsigned)DS_AppData.FilterTblLoadCounter, (unsigned)DS_AppData.DestTblErrCounter,
+           (unsigned)DS_AppData.FilterTblErrCounter);
+
+    /* Manage again with the tables still unloaded: the error counters advance once more, which
+     * is what says the NEVER_LOADED arm is the one being taken rather than nothing happening. */
+    DS_TableManageDestFile();
+    DS_TableManageFilter();
+    printf("ds_manage_neverloaded derr=%u ferr=%u dptr=%d fptr=%d\n", (unsigned)DS_AppData.DestTblErrCounter,
+           (unsigned)DS_AppData.FilterTblErrCounter, (int)(DS_AppData.DestFileTblPtr == NULL),
+           (int)(DS_AppData.FilterTblPtr == NULL));
+
+    /* NOW GIVE THE TABLES REAL DATA, the way HS's block does: load from an ADDRESS rather than
+     * a file, which is the only route to a loaded table in this fixture. The destination table
+     * has to pass its own validation callback to load, so it is filled in first. */
+    ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 11);
+    ds_dest_entry(1, DS_BY_TIME, DS_DISABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 22);
+    ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
+
+    rc = CFE_TBL_Load(DS_AppData.DestFileTblHandle, CFE_TBL_SRC_ADDRESS, &ds_dest_tbl);
+    printf("ds_load_dest rc=%ld\n", (long)rc);
+    rc = CFE_TBL_Load(DS_AppData.FilterTblHandle, CFE_TBL_SRC_ADDRESS, &ds_filt_tbl);
+    printf("ds_load_filt rc=%ld\n", (long)rc);
+
+    /* THE LOCAL COPIES ARE THE POINT. On a successful first acquire, DS copies EnableState and
+     * SequenceCount out of every destination entry into FileStatus[] -- that copy is what the
+     * rest of DS reads, and it is why the two tables' values appear below rather than a status
+     * code. 11 and 22 are the sequence counts planted above. */
+    DS_TableManageDestFile();
+    DS_TableManageFilter();
+    printf("ds_manage_loaded dptr=%d fptr=%d dload=%u fload=%u st0=%u/%u st1=%u/%u\n",
+           (int)(DS_AppData.DestFileTblPtr != NULL), (int)(DS_AppData.FilterTblPtr != NULL),
+           (unsigned)DS_AppData.DestTblLoadCounter, (unsigned)DS_AppData.FilterTblLoadCounter,
+           (unsigned)DS_AppData.FileStatus[0].FileState, (unsigned)DS_AppData.FileStatus[0].FileCount,
+           (unsigned)DS_AppData.FileStatus[1].FileState, (unsigned)DS_AppData.FileStatus[1].FileCount);
+
+    /* and the hash index was built as a side effect of the filter table arriving */
+    printf("ds_manage_hash find=%ld\n", (long)DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x18F0)));
+
+    /* THE TWO LOCAL UPDATE FUNCTIONS, reached directly. Their success arm tests `>= CFE_SUCCESS`
+     * rather than `==`, because after an update GetAddress returns the positive INFO_UPDATED --
+     * an equality test here would take the ERROR arm on the normal path. Driving them with a
+     * GOOD handle and then a BAD one is what separates the two arms. */
+    DS_AppData.FileStatus[0].FileCount = 0;
+    TableDestFileUpdate();
+    TableFilterUpdate();
+    printf("ds_update_ok st0=%u fptr=%d\n", (unsigned)DS_AppData.FileStatus[0].FileCount,
+           (int)(DS_AppData.FilterTblPtr != NULL));
+
+    DS_AppData.DestFileTblHandle = CFE_TBL_BAD_TABLE_HANDLE;
+    DS_AppData.FilterTblHandle   = CFE_TBL_BAD_TABLE_HANDLE;
+    TableDestFileUpdate();
+    TableFilterUpdate();
+    printf("ds_update_badhandle done\n");
+
+    CFE_SB_DeletePipe(pipe);
+}
+
+/* ---- THE CRITICAL DATA STORE ---------------------------------------------------------------
+ *
+ * DS_TableCreateCDS ALWAYS RETURNS CFE_SUCCESS -- every failure path sends an event, poisons the
+ * handle and then clears the status, because NASA's comment says CDS errors are not fatal. So
+ * the return value is worth almost nothing and the HANDLE is the real output; both are printed,
+ * and the handle is what the second call below depends on.
+ *
+ * THE ROUND TRIP IS THE ASSERTION. Create writes sixteen sequence counts and the enable state;
+ * the counts are then CHANGED in memory and a second create -- which finds the area already
+ * there -- has to bring the ORIGINAL values back. Printing only "it returned success" would
+ * pass with the copy deleted. */
+static void ds_block_cds(void)
+{
+    int32 rc;
+
+    ds_setup();
+
+    DS_AppData.FileStatus[0].FileCount = 101;
+    DS_AppData.FileStatus[1].FileCount = 202;
+    DS_AppData.AppEnableState          = 1;
+
+    rc = DS_TableCreateCDS();
+    printf("ds_cds_create rc=%ld bad=%d\n", (long)rc,
+           (int)CFE_RESOURCEID_TEST_EQUAL(DS_AppData.DataStoreHandle, CFE_ES_CDS_BAD_HANDLE));
+
+    /* scribble over the live values, then re-create: the area already exists, so DS restores */
+    DS_AppData.FileStatus[0].FileCount = 999;
+    DS_AppData.FileStatus[1].FileCount = 888;
+    DS_AppData.AppEnableState          = 0;
+
+    rc = DS_TableCreateCDS();
+    printf("ds_cds_restore rc=%ld c0=%u c1=%u ena=%u\n", (long)rc, (unsigned)DS_AppData.FileStatus[0].FileCount,
+           (unsigned)DS_AppData.FileStatus[1].FileCount, (unsigned)DS_AppData.AppEnableState);
+
+    /* update writes the CURRENT values back */
+    DS_AppData.FileStatus[0].FileCount = 55;
+    DS_TableUpdateCDS();
+    DS_AppData.FileStatus[0].FileCount = 0;
+    rc = DS_TableCreateCDS();
+    printf("ds_cds_update rc=%ld c0=%u\n", (long)rc, (unsigned)DS_AppData.FileStatus[0].FileCount);
+
+    /* WITH A POISONED HANDLE, DS_TableUpdateCDS MUST DO NOTHING AT ALL -- that guard is the only
+     * thing standing between a broken CDS and an error event on every table manage cycle. The
+     * witness is that the handle is still poisoned afterwards and no event fired. */
+    DS_AppData.DataStoreHandle = CFE_ES_CDS_BAD_HANDLE;
+    DS_TableUpdateCDS();
+    printf("ds_cds_poisoned bad=%d\n",
+           (int)CFE_RESOURCEID_TEST_EQUAL(DS_AppData.DataStoreHandle, CFE_ES_CDS_BAD_HANDLE));
 }
 
 int main(void)
@@ -25747,6 +26291,14 @@ int main(void)
         sc_block_engine();
         sc_block_dispatch();
         sc_block_app();
+
+        ds_block_leaf();
+        ds_block_entry();
+        ds_block_tbl();
+        ds_block_hash();
+        ds_block_sub();
+        ds_block_manage();
+        ds_block_cds();
 
             /* PUT THE APP TYPE BACK, which MD's block does and this one did not. Nothing after
              * it today but tim_objtab, so both halves agreed and the transcript was green --

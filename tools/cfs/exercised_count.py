@@ -38,7 +38,25 @@ def gcov_counts(path):
     return out
 
 
-DEF = re.compile(r"^[A-Za-z_][\w \t\*]*?\b((?:%s|%s)_\w+)\s*\(" % (app, app.upper()))
+# **THE NAME IS NOT REQUIRED TO CARRY THE APP'S PREFIX, AND IT USED TO BE.**
+#
+# This was `((?:%s|%s)_\w+)` % (app, app.upper()) -- a function had to be called DS_Something to
+# be counted. Seven apps went by without that mattering, because MD, MM, CS, LC, HK, HS and SC
+# name every one of their functions after themselves. DS does not: ds_table.c defines
+# TableDestFileUpdate and TableFilterUpdate, which NASA declares at the top of the .c rather than
+# in a header -- local in intent, external in linkage.
+#
+# THE FAILURE WAS SILENT AND IT WAS THE WORST KIND. The two functions vanished from the
+# NUMERATOR *and* the DENOMINATOR together, so the gate printed a confident "23 of 23" for a file
+# with 25 functions -- and would have gone on printing it had neither function ever run. A gate
+# that cannot see a thing reports success about it; see docs/ on not-found passes.
+#
+# WIDENING IT COSTS NOTHING, WHICH WAS MEASURED RATHER THAN ASSUMED. Running both patterns over
+# all eight apps' sources adds exactly these two names and no others -- MD 36, MM 46, CS 120,
+# LC 56, HK 26, HS 52 and SC 69 are unchanged to the function. The guards that keep a CALL from
+# matching are unchanged too: the match is anchored at column 0, and the loop below skips any
+# line ending in `;`.
+DEF = re.compile(r"^[A-Za-z_][\w \t\*]*?\b(\w+)\s*\(")
 
 # **WHICH SOURCES ARE GATED, READ FROM THE SMOKE'S OWN SRC_C.**
 #

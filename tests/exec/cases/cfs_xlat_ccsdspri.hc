@@ -1892,6 +1892,14 @@ I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
 #include "/Kernel/Cfs/sc/sc_cmds.HC"
 #include "/Kernel/Cfs/sc/sc_dispatch.HC"
 #include "/Kernel/Cfs/sc/sc_app.HC"
+// DS -- the EIGHTH cFS APP. Config first, then the two table types, then the global state that
+// is built from them, then the events, then ds_table.c's translation. ds_global.HC is what
+// DEFINES DS_AppData on this side; the C half carries a stand-in until ds_app.c is gated.
+#include "/Kernel/Cfs/ds/ds_cfg.HC"
+#include "/Kernel/Cfs/ds/ds_tbl.HC"
+#include "/Kernel/Cfs/ds/ds_global.HC"
+#include "/Kernel/Cfs/ds/ds_events.HC"
+#include "/Kernel/Cfs/ds/ds_table.HC"
 
 // ===================== CS, THE THIRD cFS APP -- STEP 1'S STATE =====================
 //
@@ -20773,6 +20781,664 @@ U0 sc_block_app()
   fs_noexist = fs_noexist_save;
 }
 
+
+// ======================= DS -- THE EIGHTH cFS APP, ds_table.c ===============================
+//
+// The HolyC half of the ds_block_* exercises in tests/cfs/oracle_ccsdspri.c, line for line.
+// Twenty-five functions across five blocks: the LEAF verifiers at their boundaries, the two
+// TABLE validation callbacks and their per-entry workers, the HASH index, the cFE table
+// plumbing and the Critical Data Store.
+//
+// ### WHY EVERY EVENT-SENDING CALL IS HOISTED INTO A LOCAL
+//
+// The C half writes `printf("label %d\n", f())` and C evaluates f() -- including any event it
+// sends -- BEFORE any of the format is emitted. This half prints with S() and D() in sequence,
+// so the same event would land AFTER the label and the two transcripts would differ by line
+// ORDER while every value agreed. Both halves hoist, which is the only way the two orders can
+// be the same thing.
+//
+// ### THE TWO TABLES ARE FILE-SCOPE
+//
+// DS_FilterTable_t is 9,248 bytes and DS_DestFileTable_t is 2,784. Twelve KiB of frame is worth
+// avoiding anywhere, and on this side it is also what the open codegen defect reacts to -- a
+// large enough TOTAL frame made a file-scope initialiser read zero hundreds of lines away, and
+// the measured mitigation is a separate function per block, which is how these are written.
+DS_DestFileTable_t ds_dest_tbl;
+DS_FilterTable_t ds_filt_tbl;
+
+U0 ds_setup()
+{
+  MemSet(&DS_AppData, 0, sizeof(DS_AppData));
+  MemSet(&ds_dest_tbl, 0, sizeof(ds_dest_tbl));
+  MemSet(&ds_filt_tbl, 0, sizeof(ds_filt_tbl));
+
+  // ZERO IS A VALID cFE TABLE HANDLE -- by now other apps have registered tables, and a zeroed
+  // handle aims DS's Release/Manage/GetAddress at one of theirs.
+  DS_AppData.DestFileTblHandle = CFE_TBL_BAD_TABLE_HANDLE;
+  DS_AppData.FilterTblHandle = CFE_TBL_BAD_TABLE_HANDLE;
+}
+
+// One GOOD destination entry. No strings: DS_TableVerifyDestFileEntry asks five questions and
+// none is about a name. Any non-zero field is what makes the entry "used".
+U0 ds_dest_entry(I64 i, U16 type, U16 ena, U32 size, U32 age, U32 seq)
+{
+  ds_dest_tbl.File[i].FileNameType = type;
+  ds_dest_tbl.File[i].EnableState = ena;
+  ds_dest_tbl.File[i].MaxFileSize = size;
+  ds_dest_tbl.File[i].MaxFileAge = age;
+  ds_dest_tbl.File[i].SequenceCount = seq;
+}
+
+U0 ds_filt_entry(I64 i, U32 mid, U8 fileidx, U8 ftype, U16 n, U16 x, U16 o)
+{
+  ds_filt_tbl.Packet[i].MessageID = CFE_SB_ValueToMsgId(mid);
+  ds_filt_tbl.Packet[i].Filter[0].FileTableIndex = fileidx;
+  ds_filt_tbl.Packet[i].Filter[0].FilterType = ftype;
+  ds_filt_tbl.Packet[i].Filter[0].Algorithm_N = n;
+  ds_filt_tbl.Packet[i].Filter[0].Algorithm_X = x;
+  ds_filt_tbl.Packet[i].Filter[0].Algorithm_O = o;
+}
+
+// ---- THE LEAF VERIFIERS, each at the boundary that separates its two answers ----------------
+//
+// Every one is a single comparison, so the only interesting inputs are the values either side
+// of the limit and the limit itself. 0 and 1000 would pass against a wrong relational operator;
+// 1023/1024/1025 does not. None of these sends an event, so none needs hoisting.
+U0 ds_block_leaf()
+{
+  U8 zero[8];
+  U8 dirty[8];
+
+  ds_setup();
+
+  S("ds_vfileidx ");
+  D(DS_TableVerifyFileIndex(0));
+  S(" ");
+  D(DS_TableVerifyFileIndex(15));
+  S(" ");
+  D(DS_TableVerifyFileIndex(16));
+  S(" ");
+  D(DS_TableVerifyFileIndex(65535));
+  S("\n");
+
+  // all-zero is VALID (an unused filter), then N>X, then O>=X at the boundary and below it
+  S("ds_vparms ");
+  D(DS_TableVerifyParms(0, 0, 0));
+  S(" ");
+  D(DS_TableVerifyParms(1, 2, 0));
+  S(" ");
+  D(DS_TableVerifyParms(3, 2, 0));
+  S(" ");
+  D(DS_TableVerifyParms(2, 2, 0));
+  S(" ");
+  D(DS_TableVerifyParms(1, 2, 2));
+  S(" ");
+  D(DS_TableVerifyParms(1, 2, 1));
+  S("\n");
+
+  // DS_BY_COUNT is 1 and DS_BY_TIME is 2, so 0 is NEITHER -- which is what makes an unset field
+  // rejectable, and why 0 is tested first.
+  S("ds_vtype ");
+  D(DS_TableVerifyType(0));
+  S(" ");
+  D(DS_TableVerifyType(DS_BY_COUNT));
+  S(" ");
+  D(DS_TableVerifyType(DS_BY_TIME));
+  S(" ");
+  D(DS_TableVerifyType(3));
+  S("\n");
+
+  S("ds_vstate ");
+  D(DS_TableVerifyState(DS_DISABLED));
+  S(" ");
+  D(DS_TableVerifyState(DS_ENABLED));
+  S(" ");
+  D(DS_TableVerifyState(2));
+  S("\n");
+
+  S("ds_vsize ");
+  D(DS_TableVerifySize(0));
+  S(" ");
+  D(DS_TableVerifySize(DS_FILE_MIN_SIZE_LIMIT - 1));
+  S(" ");
+  D(DS_TableVerifySize(DS_FILE_MIN_SIZE_LIMIT));
+  S(" ");
+  D(DS_TableVerifySize(DS_FILE_MIN_SIZE_LIMIT + 1));
+  S("\n");
+
+  S("ds_vage ");
+  D(DS_TableVerifyAge(0));
+  S(" ");
+  D(DS_TableVerifyAge(DS_FILE_MIN_AGE_LIMIT - 1));
+  S(" ");
+  D(DS_TableVerifyAge(DS_FILE_MIN_AGE_LIMIT));
+  S(" ");
+  D(DS_TableVerifyAge(DS_FILE_MIN_AGE_LIMIT + 1));
+  S("\n");
+
+  S("ds_vcount ");
+  D(DS_TableVerifyCount(0));
+  S(" ");
+  D(DS_TableVerifyCount(DS_MAX_SEQUENCE_COUNT));
+  S(" ");
+  D(DS_TableVerifyCount(DS_MAX_SEQUENCE_COUNT + 1));
+  S("\n");
+
+  // DS_TableEntryUnused is a BYTE scan, so the interesting case is a byte that is not the first:
+  // a field-by-field test would pass a struct dirty only in its padding. Byte 7 is Algorithm_O's
+  // high half.
+  MemSet(zero, 0, sizeof(zero));
+  MemSet(dirty, 0, sizeof(dirty));
+  dirty[7] = 1;
+  S("ds_unused zero=");
+  D(DS_TableEntryUnused(zero, sizeof(zero)));
+  S(" dirty7=");
+  D(DS_TableEntryUnused(dirty, sizeof(dirty)));
+  S(" len0=");
+  D(DS_TableEntryUnused(dirty, 0));
+  S("\n");
+}
+
+// ---- THE PER-ENTRY WORKERS, one failure arm each --------------------------------------------
+//
+// ErrorCount IS THE EVENT SUPPRESSOR, not an output: every arm sends its event only while the
+// caller's running bad-entry count is zero. Each is called twice, with 0 and with 1, and the
+// pair is what proves the suppression is real -- the return is identical both times and only
+// the event differs.
+U0 ds_block_entry()
+{
+  Bool a;
+  Bool b;
+
+  ds_setup();
+
+  ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
+  a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[0], 0, 0);
+  S("ds_dentry_good ");
+  D(a);
+  S("\n");
+
+  ds_dest_entry(1, 9, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
+  a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[1], 1, 0);
+  b = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[1], 1, 1);
+  S("ds_dentry_type ");
+  D(a);
+  S(" ");
+  D(b);
+  S("\n");
+
+  ds_dest_entry(2, DS_BY_TIME, 7, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
+  a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[2], 2, 0);
+  b = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[2], 2, 1);
+  S("ds_dentry_state ");
+  D(a);
+  S(" ");
+  D(b);
+  S("\n");
+
+  ds_dest_entry(3, DS_BY_TIME, DS_ENABLED, 1, DS_FILE_MIN_AGE_LIMIT, 0);
+  a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[3], 3, 0);
+  S("ds_dentry_size ");
+  D(a);
+  S("\n");
+
+  ds_dest_entry(4, DS_BY_TIME, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, 1, 0);
+  a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[4], 4, 0);
+  S("ds_dentry_age ");
+  D(a);
+  S("\n");
+
+  ds_dest_entry(5, DS_BY_TIME, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, DS_MAX_SEQUENCE_COUNT + 1);
+  a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[5], 5, 0);
+  S("ds_dentry_seq ");
+  D(a);
+  S("\n");
+
+  // THE FILTER ENTRY, and this is where the two limit #28 sites live. FileTableIndex and
+  // FilterType are U8 and NASA widens both with a cast; this translation masks. The bad
+  // FileTableIndex is checked with a NON-ZERO FilterType beside it on purpose -- that neighbour
+  // is exactly what a widening relabel would drag into the comparison, so a wrong translation
+  // differs here rather than agreeing by luck.
+  ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
+  a = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[0], 0, 0);
+  S("ds_fentry_good ");
+  D(a);
+  S("\n");
+
+  ds_filt_entry(1, 0x18F1, 16, DS_BY_TIME, 1, 2, 0);
+  a = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[1], 1, 0);
+  b = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[1], 1, 1);
+  S("ds_fentry_fileidx ");
+  D(a);
+  S(" ");
+  D(b);
+  S("\n");
+
+  ds_filt_entry(2, 0x18F2, 1, 9, 1, 2, 0);
+  a = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[2], 2, 0);
+  b = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[2], 2, 1);
+  S("ds_fentry_ftype ");
+  D(a);
+  S(" ");
+  D(b);
+  S("\n");
+
+  ds_filt_entry(3, 0x18F3, 1, DS_BY_COUNT, 3, 2, 0);
+  a = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[3], 3, 0);
+  S("ds_fentry_parms ");
+  D(a);
+  S("\n");
+
+  // an all-zero filter is VALID, and the other three filters of every entry above are all-zero,
+  // so this also proves the loop does not reject them
+  ds_filt_entry(4, 0x18F4, 0, 0, 0, 0, 0);
+  a = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[4], 4, 0);
+  S("ds_fentry_unusedfilt ");
+  D(a);
+  S("\n");
+}
+
+// ---- THE TWO VALIDATION CALLBACKS, whole-table -----------------------------------------------
+//
+// "UNUSED" MEANS A DIFFERENT THING IN EACH: a destination entry is unused when every BYTE is
+// zero, a filter entry when its MessageID is not valid. The good/bad/unused triple in each
+// event is what shows the difference.
+U0 ds_block_tbl()
+{
+  I32 rc;
+
+  ds_setup();
+
+  rc = DS_TableVerifyDestFile(&ds_dest_tbl);
+  S("ds_dtbl_empty rc=");
+  D(rc);
+  S("\n");
+
+  ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
+  ds_dest_entry(1, DS_BY_TIME, DS_DISABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 7);
+  rc = DS_TableVerifyDestFile(&ds_dest_tbl);
+  S("ds_dtbl_good rc=");
+  D(rc);
+  S("\n");
+
+  // TWO bad entries, so the second one's event is suppressed by the first's count
+  ds_dest_entry(2, 9, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
+  ds_dest_entry(3, 9, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
+  rc = DS_TableVerifyDestFile(&ds_dest_tbl);
+  S("ds_dtbl_bad rc=");
+  D(rc);
+  S("\n");
+
+  rc = DS_TableVerifyFilter(&ds_filt_tbl);
+  S("ds_ftbl_empty rc=");
+  D(rc);
+  S("\n");
+
+  ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
+  ds_filt_entry(1, 0x18F1, 1, DS_BY_TIME, 0, 0, 0);
+  rc = DS_TableVerifyFilter(&ds_filt_tbl);
+  S("ds_ftbl_good rc=");
+  D(rc);
+  S("\n");
+
+  ds_filt_entry(2, 0x18F2, 99, DS_BY_COUNT, 1, 2, 0);
+  ds_filt_entry(3, 0x18F3, 99, DS_BY_COUNT, 1, 2, 0);
+  rc = DS_TableVerifyFilter(&ds_filt_tbl);
+  S("ds_ftbl_bad rc=");
+  D(rc);
+  S("\n");
+}
+
+// ---- THE HASH INDEX --------------------------------------------------------------------------
+//
+// DS's only real data structure, and the one shape in DS the HolyC compiler had to be fixed for:
+// DS_AppData.HashTable is an array of POINTERS inside a class, subscripted and then followed
+// through ->Next.
+//
+// THE COLLISION IS THE TEST. Any MessageID whose low 8 bits match hashes to the same bucket, so
+// 0x18F0 / 0x19F0 / 0x1AF0 are three distinct ids in ONE chain -- and DS_TableFindMsgID has to
+// return each one's own filter index, which it can only do by walking past the others and
+// re-reading each candidate's id OUT OF THE FILTER TABLE. A single-entry chain would pass with
+// the walk deleted entirely.
+U0 ds_block_hash()
+{
+  I64 i;
+  I64 chain;
+  DS_HashLink_t *hl;
+
+  ds_setup();
+  DS_AppData.FilterTblPtr = &ds_filt_tbl;
+
+  S("ds_hashfn ");
+  D(DS_TableHashFunction(CFE_SB_ValueToMsgId(0x0000)));
+  S(" ");
+  D(DS_TableHashFunction(CFE_SB_ValueToMsgId(0x18BB)));
+  S(" ");
+  D(DS_TableHashFunction(CFE_SB_ValueToMsgId(0x18F0)));
+  S(" ");
+  D(DS_TableHashFunction(CFE_SB_ValueToMsgId(0x1AF0)));
+  S("\n");
+
+  // three ids that COLLIDE, planted at three different filter indices
+  ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
+  ds_filt_entry(1, 0x19F0, 1, DS_BY_COUNT, 1, 2, 0);
+  ds_filt_entry(2, 0x1AF0, 2, DS_BY_COUNT, 1, 2, 0);
+  // and one that does not collide with them
+  ds_filt_entry(3, 0x1801, 3, DS_BY_COUNT, 1, 2, 0);
+
+  DS_TableCreateHash();
+
+  // how long is the colliding bucket? 0xF0 = 240. Walking it is the only way to find out, and
+  // the walk is the thing under test.
+  chain = 0;
+  hl = DS_AppData.HashTable[0xF0];
+  while (hl != NULL) {
+    chain++;
+    hl = hl->Next;
+  }
+  S("ds_hash_chain len=");
+  D(chain);
+  S(" head_idx=");
+  D(DS_AppData.HashTable[0xF0]->Index);
+  S("\n");
+
+  // every planted id must come back with ITS OWN index, not the head's
+  S("ds_hash_find ");
+  D(DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x18F0)));
+  S(" ");
+  D(DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x19F0)));
+  S(" ");
+  D(DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x1AF0)));
+  S(" ");
+  D(DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x1801)));
+  S("\n");
+
+  // an id that hashes into the POPULATED bucket but is in no entry -- the walk must run off the
+  // end and report DS_INDEX_NONE, which is the failure a "return the head" bug survives
+  S("ds_hash_miss ");
+  D(DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x1BF0)));
+  S(" ");
+  D(DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x1877)));
+  S("\n");
+
+  // **DS_TableAddMsgID CALLED ON ITS OWN SPLICES TWO CHAINS TOGETHER, AND THE PINNED COMMIT IS
+  // THE FIX FOR IT.** DS_TableCreateHash adds ALL 256 filter entries, used or not, and an unused
+  // entry's MessageID is 0 -- which hashes to bucket 0. So bucket 0 holds a 252-link chain of
+  // every unused entry, headed by HashLinks[4].
+  //
+  // Re-adding index 4 under a new id takes THAT SAME LINK -- one link per filter entry, no
+  // allocator -- and appends it to bucket 240 without detaching it from bucket 0, whose tail it
+  // still points at. Bucket 240 therefore gains 252 links, not one: 3 + 252 = 255.
+  //
+  // ds_cmds.c's DS_AddMidCmd used to do exactly this. DS commit 9e5fb92, "Fix #169, refresh hash
+  // nodes on add msgid" -- the commit this port pins -- replaced it with a full
+  // DS_TableCreateHash() rebuild, so at this pin DS_TableAddMsgID has one caller and it only
+  // ever runs against a freshly zeroed link array. The function still behaves this way, so the
+  // differential pins it: 255 is a long chain, and a wrong ->Next through DS's only
+  // array-of-pointers member would not survive the walk.
+  S("ds_hash_add bucket=");
+  D(DS_TableAddMsgID(CFE_SB_ValueToMsgId(0x18F0), 4));
+  S("\n");
+  chain = 0;
+  hl = DS_AppData.HashTable[0xF0];
+  while (hl != NULL) {
+    chain++;
+    hl = hl->Next;
+  }
+  // 255, not 4 -- see above. The head is still HashLinks[0].
+  S("ds_hash_regrow len=");
+  D(chain);
+  S(" head_idx=");
+  D(DS_AppData.HashTable[0xF0]->Index);
+  S("\n");
+
+  // rebuilding clears the lot
+  DS_TableCreateHash();
+  chain = 0;
+  for (i = 0; i < DS_HASH_TABLE_ENTRIES; i++) {
+    if (DS_AppData.HashTable[i] != NULL) {
+      chain++;
+    }
+  }
+  S("ds_hash_rebuilt buckets=");
+  D(chain);
+  S(" link0_idx=");
+  D(DS_AppData.HashLinks[0].Index);
+  S(" link0_mid=");
+  H8(CFE_SB_MsgIdToValue(DS_AppData.HashLinks[0].MessageID));
+  S("\n");
+}
+
+// ---- SUBSCRIBE AND UNSUBSCRIBE ---------------------------------------------------------------
+//
+// Both are void, so the return cannot be the witness; SubscriptionsInUse is, and it moves by the
+// number of packets DS actually acted on.
+//
+// THE INTERESTING PART IS WHAT IS *NOT* SUBSCRIBED. DS's own two message ids are skipped, so the
+// table below plants FIVE valid ids of which two are DS_CMD_MID and DS_SEND_HK_MID, and the
+// delta must be THREE. A translation that dropped the exclusions would give five and still look
+// like it worked.
+U0 ds_block_sub()
+{
+  U32 pipe = CFE_SB_INVALID_PIPE;
+  I64 before;
+  I64 after_sub;
+  I64 after_unsub;
+
+  ds_setup();
+  CFE_SB_CreatePipe(&pipe, 8, "DS_TBL_PIPE");
+  DS_AppData.CmdPipe = pipe;
+  DS_AppData.FilterTblPtr = &ds_filt_tbl;
+
+  ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
+  ds_filt_entry(1, 0x18F1, 0, DS_BY_COUNT, 1, 2, 0);
+  ds_filt_entry(2, DS_CMD_MID, 0, DS_BY_COUNT, 1, 2, 0);     // must be SKIPPED
+  ds_filt_entry(3, DS_SEND_HK_MID, 0, DS_BY_COUNT, 1, 2, 0); // must be SKIPPED
+  ds_filt_entry(4, 0x18F4, 0, DS_BY_COUNT, 1, 2, 0);
+  // entry 5 onwards stays zero -- an invalid MessageID, also skipped
+
+  before = CFE_SB_Global.StatTlmMsg.Payload.SubscriptionsInUse;
+  DS_TableSubscribe();
+  after_sub = CFE_SB_Global.StatTlmMsg.Payload.SubscriptionsInUse;
+  DS_TableUnsubscribe();
+  after_unsub = CFE_SB_Global.StatTlmMsg.Payload.SubscriptionsInUse;
+
+  S("ds_sub added=");
+  D(after_sub - before);
+  S(" removed=");
+  D(after_sub - after_unsub);
+  S(" net=");
+  D(after_unsub - before);
+  S("\n");
+
+  CFE_SB_DeletePipe(pipe);
+}
+
+// ---- THE cFE TABLE PLUMBING ------------------------------------------------------------------
+//
+// DS_TableInit registers both tables and then tries to LOAD each from a file that is not there,
+// so the two load-failure events fire and the two Manage calls at the end find nothing. That is
+// the real startup path on a board whose /cf is empty.
+//
+// WHAT IS PRINTED IS EVERY FIELD DS_TableInit WRITES: both handles, both pointers as a
+// did-it-stay-NULL flag, both load counters and both error counters. "It returned CFE_SUCCESS"
+// is the weakest claim available about an init function.
+U0 ds_block_manage()
+{
+  U32 pipe = CFE_SB_INVALID_PIPE;
+  I32 rc;
+
+  ds_setup();
+
+  // THE PIPE COMES FIRST, because that is ds_app.c's order: DS_AppInit creates the command pipe
+  // and only then calls DS_TableInit.
+  CFE_SB_CreatePipe(&pipe, 8, "DS_MGR_PIPE");
+  DS_AppData.CmdPipe = pipe;
+
+  rc = DS_TableInit();
+  S("ds_init rc=");
+  D(rc);
+  S(" dh=");
+  D(DS_AppData.DestFileTblHandle != CFE_TBL_BAD_TABLE_HANDLE);
+  S(" fh=");
+  D(DS_AppData.FilterTblHandle != CFE_TBL_BAD_TABLE_HANDLE);
+  S(" dptr=");
+  D(DS_AppData.DestFileTblPtr == NULL);
+  S(" fptr=");
+  D(DS_AppData.FilterTblPtr == NULL);
+  S(" dload=");
+  D(DS_AppData.DestTblLoadCounter);
+  S(" fload=");
+  D(DS_AppData.FilterTblLoadCounter);
+  S(" derr=");
+  D(DS_AppData.DestTblErrCounter);
+  S(" ferr=");
+  D(DS_AppData.FilterTblErrCounter);
+  S("\n");
+
+  // Manage again with the tables still unloaded: the error counters advance once more, which is
+  // what says the NEVER_LOADED arm is being taken rather than nothing happening.
+  DS_TableManageDestFile();
+  DS_TableManageFilter();
+  S("ds_manage_neverloaded derr=");
+  D(DS_AppData.DestTblErrCounter);
+  S(" ferr=");
+  D(DS_AppData.FilterTblErrCounter);
+  S(" dptr=");
+  D(DS_AppData.DestFileTblPtr == NULL);
+  S(" fptr=");
+  D(DS_AppData.FilterTblPtr == NULL);
+  S("\n");
+
+  // NOW GIVE THE TABLES REAL DATA, loaded from an ADDRESS rather than a file -- the only route
+  // to a loaded table in this fixture. The destination table must pass its own validation
+  // callback to load, so it is filled in first.
+  ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 11);
+  ds_dest_entry(1, DS_BY_TIME, DS_DISABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 22);
+  ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
+
+  rc = CFE_TBL_Load(DS_AppData.DestFileTblHandle, CFE_TBL_SRC_ADDRESS, &ds_dest_tbl);
+  S("ds_load_dest rc=");
+  D(rc);
+  S("\n");
+  rc = CFE_TBL_Load(DS_AppData.FilterTblHandle, CFE_TBL_SRC_ADDRESS, &ds_filt_tbl);
+  S("ds_load_filt rc=");
+  D(rc);
+  S("\n");
+
+  // THE LOCAL COPIES ARE THE POINT. On a successful first acquire DS copies EnableState and
+  // SequenceCount out of every destination entry into FileStatus[] -- that copy is what the rest
+  // of DS reads. 11 and 22 are the sequence counts planted above.
+  DS_TableManageDestFile();
+  DS_TableManageFilter();
+  S("ds_manage_loaded dptr=");
+  D(DS_AppData.DestFileTblPtr != NULL);
+  S(" fptr=");
+  D(DS_AppData.FilterTblPtr != NULL);
+  S(" dload=");
+  D(DS_AppData.DestTblLoadCounter);
+  S(" fload=");
+  D(DS_AppData.FilterTblLoadCounter);
+  S(" st0=");
+  D(DS_AppData.FileStatus[0].FileState);
+  S("/");
+  D(DS_AppData.FileStatus[0].FileCount);
+  S(" st1=");
+  D(DS_AppData.FileStatus[1].FileState);
+  S("/");
+  D(DS_AppData.FileStatus[1].FileCount);
+  S("\n");
+
+  // and the hash index was built as a side effect of the filter table arriving
+  S("ds_manage_hash find=");
+  D(DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x18F0)));
+  S("\n");
+
+  // THE TWO LOCAL UPDATE FUNCTIONS, reached directly. Their success arm tests `>= CFE_SUCCESS`
+  // rather than `==`, because after an update GetAddress returns the positive INFO_UPDATED -- an
+  // equality test would take the ERROR arm on the normal path. A GOOD handle then a BAD one is
+  // what separates the two arms.
+  DS_AppData.FileStatus[0].FileCount = 0;
+  TableDestFileUpdate();
+  TableFilterUpdate();
+  S("ds_update_ok st0=");
+  D(DS_AppData.FileStatus[0].FileCount);
+  S(" fptr=");
+  D(DS_AppData.FilterTblPtr != NULL);
+  S("\n");
+
+  DS_AppData.DestFileTblHandle = CFE_TBL_BAD_TABLE_HANDLE;
+  DS_AppData.FilterTblHandle = CFE_TBL_BAD_TABLE_HANDLE;
+  TableDestFileUpdate();
+  TableFilterUpdate();
+  S("ds_update_badhandle done\n");
+
+  CFE_SB_DeletePipe(pipe);
+}
+
+// ---- THE CRITICAL DATA STORE -----------------------------------------------------------------
+//
+// DS_TableCreateCDS ALWAYS RETURNS CFE_SUCCESS -- every failure path sends an event, poisons the
+// handle and then clears the status, because NASA's comment says CDS errors are not fatal. So
+// the return is worth almost nothing and the HANDLE is the real output.
+//
+// THE ROUND TRIP IS THE ASSERTION. Create writes sixteen sequence counts and the enable state;
+// the counts are then CHANGED in memory and a second create -- which finds the area already
+// there -- has to bring the ORIGINAL values back. "It returned success" would pass with the copy
+// deleted.
+U0 ds_block_cds()
+{
+  I32 rc;
+
+  ds_setup();
+
+  DS_AppData.FileStatus[0].FileCount = 101;
+  DS_AppData.FileStatus[1].FileCount = 202;
+  DS_AppData.AppEnableState = 1;
+
+  rc = DS_TableCreateCDS();
+  S("ds_cds_create rc=");
+  D(rc);
+  S(" bad=");
+  D(CFE_ResourceId_Equal(DS_AppData.DataStoreHandle, CFE_ES_CDS_BAD_HANDLE));
+  S("\n");
+
+  // scribble over the live values, then re-create: the area already exists, so DS restores
+  DS_AppData.FileStatus[0].FileCount = 999;
+  DS_AppData.FileStatus[1].FileCount = 888;
+  DS_AppData.AppEnableState = 0;
+
+  rc = DS_TableCreateCDS();
+  S("ds_cds_restore rc=");
+  D(rc);
+  S(" c0=");
+  D(DS_AppData.FileStatus[0].FileCount);
+  S(" c1=");
+  D(DS_AppData.FileStatus[1].FileCount);
+  S(" ena=");
+  D(DS_AppData.AppEnableState);
+  S("\n");
+
+  // update writes the CURRENT values back
+  DS_AppData.FileStatus[0].FileCount = 55;
+  DS_TableUpdateCDS();
+  DS_AppData.FileStatus[0].FileCount = 0;
+  rc = DS_TableCreateCDS();
+  S("ds_cds_update rc=");
+  D(rc);
+  S(" c0=");
+  D(DS_AppData.FileStatus[0].FileCount);
+  S("\n");
+
+  // WITH A POISONED HANDLE, DS_TableUpdateCDS MUST DO NOTHING AT ALL -- that guard is the only
+  // thing between a broken CDS and an error event on every table manage cycle.
+  DS_AppData.DataStoreHandle = CFE_ES_CDS_BAD_HANDLE;
+  DS_TableUpdateCDS();
+  S("ds_cds_poisoned bad=");
+  D(CFE_ResourceId_Equal(DS_AppData.DataStoreHandle, CFE_ES_CDS_BAD_HANDLE));
+  S("\n");
+}
+
 I64 main()
 {
   CFE_MSG_Message msg;
@@ -32337,6 +33003,14 @@ I64 main()
     sc_block_engine();
     sc_block_dispatch();
     sc_block_app();
+
+    ds_block_leaf();
+    ds_block_entry();
+    ds_block_tbl();
+    ds_block_hash();
+    ds_block_sub();
+    ds_block_manage();
+    ds_block_cds();
 
     // PUT THE APP TYPE BACK, which MD's block does and this one did not. Nothing after it today
     // but tim_objtab, so both halves agreed and the transcript was green -- but the NEXT app's

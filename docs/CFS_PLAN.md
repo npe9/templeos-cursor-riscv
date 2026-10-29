@@ -4442,3 +4442,155 @@ strictness for headers a file explicitly owns.
 Four failure modes were poisoned: a deleted constant only the use-scoped pass can see, a stale
 exemption for a name now defined, a `USED_RENAMED` entry pointing at a symbol that is not there,
 and sources passed without `-I`.
+
+## DS, the eighth app — `ds_table.c`
+
+DS (Data Storage) writes software-bus packets into files on board: a packet arrives, DS looks its
+MessageID up in a filter table, and appends it to whichever of sixteen destination files that
+filter names. It is the first app in this port that needs a **filesystem** — and the first whose
+recon overturned two things the plan already said.
+
+### The app-selection table was wrong about DS, and the branch test it used no longer exists
+
+`tools/cfs/fetch.sh` carried a comparison of the five remaining translatable apps. Two of its
+claims had rotted:
+
+- **"all five have `draco-integration` branches"** — none of them does. `git ls-remote` shows DS,
+  FM and SC with only `dev`/`gh-pages`/`main`. The branches were merged and deleted; SC's pinned
+  `8d69410` is reachable from both `origin/dev` and `origin/main` today. **A local clone lies
+  about this**: `vendor/SC` still carries a remote-tracking `remotes/origin/draco-integration`
+  from when it was cloned, so `git branch -a` shows a branch `git ls-remote` cannot find. The
+  test to apply to a new app is "does it call the cFE-6.x API", not "does it have that branch".
+- **DS's own counts.** Measured at the pin: **6 sources (5 live) and 4,894 lines**, against the
+  table's 14 and ~4,626. `ds_eds_dispatch.c` is excluded by `CFE_EDS_ENABLED`. Only the third
+  number, 53 distinct `CFE_*`/`OS_*` calls, was right. DS is *smaller* than SC's eight sources.
+
+### The filesystem is six calls, and `ds_table.c` needs none of them
+
+DS reaches the OS through exactly `OS_OpenCreate`, `OS_write`, `OS_lseek`, `OS_close`, `OS_mv`
+and `OS_ObjectIdDefined`, and every one of the 53 cFE/OS symbols it calls already exists in the
+translation or the fixture. All seven file-I/O calls are in `ds_file.c`; `ds_table.c`,
+`ds_cmds.c`, `ds_app.c` and `ds_dispatch.c` have **zero** between them. So the store grows
+between the first source and the second, not before the app.
+
+`module_deps --fresh DS` gives `ds_table → ds_file → ds_cmds → {ds_app, ds_dispatch}`, the last
+two a call cycle. Calibrated first: `--fresh SC` reproduces exactly the order SC was gated in.
+
+### The store redesign was measured before it was designed, and two guesses were wrong
+
+An instrumented scratch copy of the oracle counted what the **existing** suite does to the file
+stubs:
+
+| measurement | value | what it kills |
+|---|---|---|
+| opens / max concurrent / never closed | 114 / 30 / 29 | "one file at a time" is false; a free-list or "is slot 0 free" rule decays permanently after the first leaked descriptor |
+| writes, reads or seeks to a non-latest live fd | **0** | the 29 are dead — so keying slots by PATH and aiming the legacy names at the most recently opened slot preserves every existing line |
+| distinct paths | 38 | sizes the table from data |
+
+**And the fd value turned out not to be observable.** Handing out 7, 8, 9, … instead of a constant
+7 left the transcript byte-identical at 5,777 lines. That was not obvious — `OS_close` feeds its
+descriptor to `es_obj_mark`, which compares it against recorded ids — and had it moved, slot 0
+would have had to stay pinned to fd 7.
+
+### `ds_extern_typedefs.h` is empty on purpose, and the generator says so
+
+`ds_app.h` and `ds_table.h` include it and DS's `mission_build.cmake` lists it, but DS ships no
+`config/default_ds_extern_typedefs.h` and no commit in its history ever has. That reads as an
+upstream break until you follow cFE's `generate_configfile_set()`: it searches
+`config/<prefix>_<name>` for each prefix in (eds, default), finds nothing, and hands an empty
+`FALLBACK_FILE` to `generate_config_includefile()`, which writes a guarded header with no
+`#include` lines in it. A non-EDS build of DS compiles against an **empty**
+`ds_extern_typedefs.h`, so that is what `vendor/shim` carries — with the derivation written down,
+because an empty header is indistinguishable from a forgotten one later. SC, by contrast, *does*
+ship one, carrying its `SC_Status` enum and id typedefs; DS declares no comparable app-level
+types outside its table and message headers.
+
+With the fifteen shims in place all five live DS sources pass `cc -fsyntax-only` against the
+pinned cFE on the smoke's own include path — zero missing symbols, which is what validates both
+the 2026-09-24 pin and the shim set before a line is translated.
+
+### DS and SC both resolve to performance ID 38 — and SC's duplicate header caused it
+
+`DS_APPMAIN_PERF_ID` is 38 and it is DS's only definition. SC ships `sc_perfids.h` in **both**
+`fsw/inc` (38) and `config` (35) behind the same include guard — the duplicate this port already
+recorded — and because `vendor/shim` has no `sc_perfids.h` forwarder, SC's `fsw/inc` copy wins.
+**So the value that would have been unique is the dead one.** NASA's newer `config/` layout
+clearly intends SC=35 and DS=38. Measured across every vendored app: HK 25, MD 26, LC 28, CS 29,
+MM 30, SC 38 (config says 35), DS 38, HS 40.
+
+Nothing is changed to paper over it: both apps get the value their build resolves, because
+inventing 35 for SC would be this port editing NASA's configuration. A perf id is an argument to
+`CFE_ES_PerfLogEntry`/`Exit` — it records a number, it never selects behaviour — so the
+collision is harmless here and is recorded because it would conflate two apps in a real
+mission's performance log. `check_padding.py` keeps **both** perfids headers off its list for the
+same reason: they declare no types, so including them would buy nothing and decide a conflict the
+gate has no business deciding.
+
+### The translation: 25 functions, and three things the language forced
+
+`ds_table.c` is three jobs — registering and servicing DS's two cFE tables, validating a table
+image the ground uploaded, and maintaining the hash index that turns a MessageID into a filter
+row. The third is what makes DS different from the seven apps before it: MD, MM, CS, LC, HK, HS
+and SC all search their tables by walking them, and DS cannot, because a packet has to be
+classified before the next one arrives.
+
+- **Two real limit-#28 sites.** `DS_FilterParms_t.FileTableIndex` and `.FilterType` are `uint8`,
+  and NASA widens both at the call site — `DS_TableVerifyFileIndex((uint32)…->FileTableIndex)`
+  and `DS_TableVerifyType((uint16)…->FilterType)`. In C those are conversions; in HolyC a cast
+  **relabels an lvalue**, so a widening cast of a one-byte field issues a two- or four-byte load
+  and drags in `FilterType` and half of `Algorithm_N`, both live data. The translation masks
+  (`& 0xFF`), and `check_narrow_cast.py` refuses the cast form outright. The exercise checks a
+  bad `FileTableIndex` with a **non-zero `FilterType` beside it on purpose**, so a wrong
+  translation differs rather than agreeing by luck.
+- **The forward-declaration block is load-bearing.** HolyC is single pass, and `DS_TableInit`
+  takes the ADDRESS of `DS_TableVerifyDestFile` two hundred lines before it is defined. The whole
+  of `ds_table.h`'s prototype list is reproduced in NASA's order; the alternative is reordering
+  NASA's definitions until the file happens to be topologically sorted, which makes the
+  translation harder to diff against its original for no gain.
+- **`CFE_MISSION_MAX_FILE_LEN` did not exist in the port.** DS is the first thing to need it (20,
+  via the same CFGVAL token paste as `MAX_PATH_LEN`'s 64). `check_padding` is how it surfaced: it
+  reported `DS_DestFileEntry_t`'s `Basename` bound as **unresolvable** and the class as
+  unmeasured, rather than passing over it.
+
+`DS_TableVerifyDestFile`/`VerifyFilter` lose their `(CFE_TBL_CallbackFuncPtr_t)` casts — the
+HolyC signature already *is* `I32 (U8 *)`. The two 68-byte `DataStoreBuffer[] = {0}` locals become
+declarations plus an explicit `MemSet` (limit #27), and the zero matters in both.
+
+### `DS_TableAddMsgID` on its own splices two chains — and the pinned commit is the fix
+
+The exercise re-adds a MessageID at a filter index that is already in the hash, and the chain it
+lands in grows from 3 links to **255**, not to 4.
+
+`DS_TableCreateHash` adds all 256 filter entries, used or not, and an unused entry's MessageID is
+0 — which hashes to bucket 0. So bucket 0 holds a 252-link chain of every unused entry.
+Re-adding index 4 under a new id takes **that same link** (one link per filter entry, no
+allocator), points its MessageID at the new value and appends it to the new bucket without
+detaching it from bucket 0, whose tail it still points at.
+
+`ds_cmds.c`'s `DS_AddMidCmd` used to do exactly this when the ground added a message id to an
+unused filter row. DS commit `9e5fb92` — *"Fix #169, refresh hash nodes on add msgid"*, the commit
+this port pins — replaced the call with a full `DS_TableCreateHash()` rebuild plus a separate
+`DS_TableHashFunction()` for the index it needed. So at this pin `DS_TableAddMsgID` has exactly
+one caller and only ever runs against a freshly zeroed link array.
+
+**The first version of that note claimed the chain "grows by one".** The run disproved it. The
+behaviour is pinned deliberately: 255 is a long chain, and a wrong `->Next` through
+`DS_AppData.HashTable` — DS's only array-of-pointers member, and the shape limit #29 got wrong —
+would not survive the walk.
+
+### The exercised gate could not see a function whose name lacks the app's prefix
+
+`exercised_count.py` built its denominator from `((?:ds|DS)_\w+)`, so `TableDestFileUpdate` and
+`TableFilterUpdate` — which NASA declares at the top of the `.c` rather than in a header, local
+in intent but external in linkage — vanished from the **numerator and the denominator together**.
+The gate printed a confident **"23 of 23"** for a file with 25 functions, and would have gone on
+printing it had neither function ever run.
+
+Seven apps went by without it mattering: MD, MM, CS, LC, HK, HS and SC name every function after
+themselves. Widening the pattern was measured before it was applied — run over all eight apps it
+adds exactly those two names and no others, leaving MD 36, MM 46, CS 120, LC 56, HK 26, HS 52 and
+SC 69 unchanged to the function. Poisoned by zeroing the function's gcov counts: `MISS
+ds_table.c 24/25 TableDestFileUpdate`, naming a function the old pattern could not see at all.
+
+**Result: `ds_table.c` 1250/1250 gated, 25/25 exercised, transcript 5,777 → 5,874 byte-identical
+lines.**
