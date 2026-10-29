@@ -462,15 +462,21 @@ I64 fs_slot_for(U8 *path, I64 *created)
 
 // Route an accessor by handle. AN UNKNOWN HANDLE FALLS THROUGH TO fs_cur deliberately -- that is
 // the legacy behaviour and it is what keeps the literal-handle exercises working.
+//
+// **HANDLE ZERO IS DIFFERENT AND RETURNS -1: IT IS OS_OBJECT_ID_UNDEFINED.** While zero fell
+// through to fs_cur, a seek or write through a CLOSED handle silently SUCCEEDED, and DS's
+// exercise is what found it -- DS_FileUpdateHeader on a closed destination reported no error
+// because the fixture seeked somebody else's file and returned the offset DS was checking for.
+// Its whole error arm was unreachable. Fixing it moved exactly ONE transcript line.
 I64 fs_by_fd(U32 filedes)
 {
   I64 i;
 
-  if (filedes != 0) {
-    for (i = 0; i < FS_SLOTS; i++) {
-      if (fs_slot[i].inuse && fs_slot[i].fd == filedes)
-        return i;
-    }
+  if (filedes == 0)
+    return -1; // OS_OBJECT_ID_UNDEFINED -- not a file
+  for (i = 0; i < FS_SLOTS; i++) {
+    if (fs_slot[i].inuse && fs_slot[i].fd == filedes)
+      return i;
   }
   return fs_cur;
 }
@@ -571,7 +577,8 @@ I32 OS_close(U32 filedes)
 {
   I64 s = fs_by_fd(filedes);
 
-  fs_slot[s].fd = 0;
+  if (s >= 0)
+    fs_slot[s].fd = 0;
   fs_fd = 0;
   es_obj_mark(filedes);
   // also an OSAL object a dying task may own -- see es_obj_mark
@@ -616,6 +623,8 @@ I32 OS_read(U32 filedes, U8 *buffer, I64 nbytes)
   I64 f = fs_by_fd(filedes);
   I64 n = nbytes;
 
+  if (f < 0)
+    return -1;
   if (fs_read_rc != 0)
     return fs_read_rc;
   if (n > fs_slot[f].len - fs_slot[f].pos)
@@ -634,6 +643,8 @@ I32 OS_write(U32 filedes, U8 *buffer, I64 nbytes)
   I64 f = fs_by_fd(filedes);
   I64 n = nbytes;
 
+  if (f < 0)
+    return -1;
   if (fs_wr_left >= 0) {
     if (n > fs_wr_left)
       n = fs_wr_left;
@@ -655,6 +666,8 @@ I32 OS_lseek(U32 filedes, I64 offset, U32 whence)
 {
   I64 f = fs_by_fd(filedes);
 
+  if (f < 0)
+    return -1;
   fs_slot[f].pos = offset;
   return offset;
 }
@@ -2079,9 +2092,11 @@ I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
 // DEFINES DS_AppData on this side; the C half carries a stand-in until ds_app.c is gated.
 #include "/Kernel/Cfs/ds/ds_cfg.HC"
 #include "/Kernel/Cfs/ds/ds_tbl.HC"
+#include "/Kernel/Cfs/ds/ds_msg.HC"
 #include "/Kernel/Cfs/ds/ds_global.HC"
 #include "/Kernel/Cfs/ds/ds_events.HC"
 #include "/Kernel/Cfs/ds/ds_table.HC"
+#include "/Kernel/Cfs/ds/ds_file.HC"
 
 // ===================== CS, THE THIRD cFS APP -- STEP 1'S STATE =====================
 //
@@ -21844,6 +21859,445 @@ U0 str_block()
   S("\n");
 }
 
+
+// ======================= DS, ds_file.c -- THE APP'S ACTUAL JOB ==============================
+//
+// Thirteen functions: the filter algorithm, filename assembly, the write path with its size and
+// age roll-overs, and the close path with its move-to-downlink. Line for line with the
+// ds_block_f* blocks in tests/cfs/oracle_ccsdspri.c.
+//
+// THE MULTI-DESTINATION CASE IS THE ONE THAT MATTERS. DS's premise is that one packet can land
+// in up to DS_FILTERS_PER_PACKET destination files, each on its own schedule. ds_block_fstore
+// drives that and reads BOTH files back to show they hold different lengths -- which against the
+// old single-buffer store they did not, with every DS counter still agreeing.
+//
+// DS_BY_COUNT and DS_BY_TIME stand where ds_file.c writes DS_PKT_SEQUENCE_BASED_FILTER_TYPE and
+// DS_PKT_TIME_BASED_FILTER_TYPE: those two are #defined inside ds_file.c and in no header, and
+// they are a second spelling of the table's pair with the same values.
+U64 ds_pktbuf[32];
+CFE_SB_Buffer *ds_make_pkt_last;
+
+U0 ds_dest_name(I64 i, U8 *path, U8 *base, U8 *ext, U8 *move)
+{
+  MemSet(ds_dest_tbl.File[i].Pathname, 0, DS_PATHNAME_BUFSIZE);
+  MemSet(ds_dest_tbl.File[i].Basename, 0, DS_BASENAME_BUFSIZE);
+  MemSet(ds_dest_tbl.File[i].Extension, 0, DS_EXTENSION_BUFSIZE);
+  MemSet(ds_dest_tbl.File[i].Movename, 0, DS_PATHNAME_BUFSIZE);
+  StrPrintN(ds_dest_tbl.File[i].Pathname, DS_PATHNAME_BUFSIZE, "%s", path);
+  StrPrintN(ds_dest_tbl.File[i].Basename, DS_BASENAME_BUFSIZE, "%s", base);
+  StrPrintN(ds_dest_tbl.File[i].Extension, DS_EXTENSION_BUFSIZE, "%s", ext);
+  StrPrintN(ds_dest_tbl.File[i].Movename, DS_PATHNAME_BUFSIZE, "%s", move);
+}
+
+U0 ds_make_pkt(U32 mid, I64 len, U16 seq)
+{
+  ds_make_pkt_last = ds_pktbuf(CFE_SB_Buffer *);
+  MemSet(ds_pktbuf, 0, 32 * 8);
+  CFE_MSG_Init(&ds_make_pkt_last->Msg, CFE_SB_ValueToMsgId(mid), len);
+  CFE_MSG_SetSequenceCount(&ds_make_pkt_last->Msg, seq);
+}
+
+// The fixture's own lookup, used only to read a file back BY NAME after DS has closed it -- DS
+// keeps no handle once a file is closed, so there is no other way to see what it wrote.
+I64 fs_len_of(U8 *path)
+{
+  I64 i;
+
+  for (i = 0; i < FS_SLOTS; i++) {
+    if (fs_slot[i].inuse && StrCmp(fs_slot[i].path, path) == 0)
+      return fs_slot[i].len;
+  }
+  return -1;
+}
+
+// ---- THE FILTER ALGORITHM, at every boundary that separates its two answers -----------------
+//
+// Five input errors all mean FILTERED, which is the safe direction. Then the arithmetic -- N of
+// every X starting at O -- is swept across two whole groups, because the PATTERN is the
+// assertion: a wrong modulo gives the right NUMBER of passes at the wrong offsets.
+U0 ds_block_ffilter()
+{
+  I64 i;
+  I64 passed;
+
+  ds_setup();
+
+  ds_make_pkt(0x18F0, 16, 0);
+  S("dsf_badparms x0=");
+  D(DS_IsPacketFiltered(&ds_make_pkt_last->Msg, 1, 1, 0, 0));
+  S(" n0=");
+  D(DS_IsPacketFiltered(&ds_make_pkt_last->Msg, 1, 0, 5, 0));
+  S(" ngtx=");
+  D(DS_IsPacketFiltered(&ds_make_pkt_last->Msg, 1, 6, 5, 0));
+  S(" ogex=");
+  D(DS_IsPacketFiltered(&ds_make_pkt_last->Msg, 1, 1, 5, 5));
+  S(" badtype=");
+  D(DS_IsPacketFiltered(&ds_make_pkt_last->Msg, 9, 1, 5, 0));
+  S("\n");
+
+  S("dsf_seqsweep ");
+  for (i = 0; i < 10; i++) {
+    ds_make_pkt(0x18F0, 16, i);
+    D(DS_IsPacketFiltered(&ds_make_pkt_last->Msg, DS_BY_COUNT, 2, 5, 1));
+  }
+  S("\n");
+
+  passed = 0;
+  for (i = 0; i < 8; i++) {
+    ds_make_pkt(0x18F0, 16, i);
+    if (!DS_IsPacketFiltered(&ds_make_pkt_last->Msg, DS_BY_COUNT, 5, 5, 0))
+      passed++;
+  }
+  S("dsf_seq_all passed=");
+  D(passed);
+  S("\n");
+
+  ds_make_pkt(0x18F0, 16, 2);
+  S("dsf_seq_below ");
+  D(DS_IsPacketFiltered(&ds_make_pkt_last->Msg, DS_BY_COUNT, 1, 9, 5));
+  S("\n");
+
+  // TIME-BASED: the filter value is an 11+4 bit merge of the packet timestamp, which is the one
+  // place in DS where HolyC's shift precedence could have changed the answer.
+  ds_make_pkt(0x18F0, 16, 0);
+  S("dsf_time t1=");
+  D(DS_IsPacketFiltered(&ds_make_pkt_last->Msg, DS_BY_TIME, 1, 1, 0));
+  S(" t2=");
+  D(DS_IsPacketFiltered(&ds_make_pkt_last->Msg, DS_BY_TIME, 1, 4096, 0));
+  S(" t3=");
+  D(DS_IsPacketFiltered(&ds_make_pkt_last->Msg, DS_BY_TIME, 4095, 4096, 1));
+  S("\n");
+}
+
+// ---- FILENAME ASSEMBLY, and the three shapes of its string work -----------------------------
+U0 ds_block_fname()
+{
+  U8 seq[DS_TOTAL_FNAME_BUFSIZE];
+
+  ds_setup();
+  DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+
+  MemSet(seq, 0x7E, DS_TOTAL_FNAME_BUFSIZE);
+  DS_FileCreateSequence(seq, DS_BY_COUNT, 7);
+  S("dsf_seq_count '");
+  S(seq);
+  S("'\n");
+  MemSet(seq, 0x7E, DS_TOTAL_FNAME_BUFSIZE);
+  DS_FileCreateSequence(seq, DS_BY_COUNT, 99999999);
+  S("dsf_seq_max '");
+  S(seq);
+  S("'\n");
+  MemSet(seq, 0x7E, DS_TOTAL_FNAME_BUFSIZE);
+  DS_FileCreateSequence(seq, DS_BY_TIME, 0);
+  S("dsf_seq_time '");
+  S(seq);
+  S("'\n");
+  MemSet(seq, 0x7E, DS_TOTAL_FNAME_BUFSIZE);
+  DS_FileCreateSequence(seq, 99, 0);
+  S("dsf_seq_bad len=");
+  D(StrLen(seq));
+  S("\n");
+
+  // a full name: path without a trailing slash (so the separator is inserted) and an extension
+  // without a dot (so the dot is inserted)
+  ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 3);
+  ds_dest_name(0, "/ds", "pkt", "dat", "");
+  DS_AppData.FileStatus[0].FileCount = 3;
+  DS_FileCreateName(0);
+  S("dsf_name_noslash '");
+  S(DS_AppData.FileStatus[0].FileName);
+  S("'\n");
+
+  // path WITH a trailing slash and an extension WITH a dot: neither is inserted twice
+  ds_dest_entry(1, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
+  ds_dest_name(1, "/ds/", "pkt", ".bin", "");
+  DS_AppData.FileStatus[1].FileCount = 12;
+  DS_FileCreateName(1);
+  S("dsf_name_slash '");
+  S(DS_AppData.FileStatus[1].FileName);
+  S("'\n");
+
+  // an EMPTY path disables the destination and sends its own event
+  ds_dest_entry(2, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
+  ds_dest_name(2, "", "pkt", "dat", "");
+  DS_AppData.FileStatus[2].FileState = DS_ENABLED;
+  DS_FileCreateName(2);
+  S("dsf_name_nopath state=");
+  D(DS_AppData.FileStatus[2].FileState);
+  S(" len=");
+  D(StrLen(DS_AppData.FileStatus[2].FileName));
+  S("\n");
+
+  // a name that does not FIT: the four fields sum past DS_TOTAL_FNAME_BUFSIZE, which is the case
+  // NASA's double-width Workname exists to survive
+  ds_dest_entry(3, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
+  ds_dest_name(3, "/averyveryverylongdirectorynamethatusesmostofthebuffer", "basename", "ext", "");
+  DS_AppData.FileStatus[3].FileState = DS_ENABLED;
+  DS_FileCreateName(3);
+  S("dsf_name_toolong state=");
+  D(DS_AppData.FileStatus[3].FileState);
+  S(" len=");
+  D(StrLen(DS_AppData.FileStatus[3].FileName));
+  S("\n");
+}
+
+// ---- THE WRITE PATH, AND THE MULTI-DESTINATION CASE THE STORE WAS REBUILT FOR ---------------
+U0 ds_block_fstore()
+{
+  ds_setup();
+  DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+  DS_AppData.FilterTblPtr = &ds_filt_tbl;
+
+  ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
+  ds_dest_name(0, "/ds", "one", "dat", "");
+  ds_dest_entry(1, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
+  ds_dest_name(1, "/ds", "two", "dat", "");
+  DS_AppData.FileStatus[0].FileState = DS_ENABLED;
+  DS_AppData.FileStatus[1].FileState = DS_ENABLED;
+
+  // one filter table entry whose FIRST filter aims at destination 0 and SECOND at destination 1,
+  // both passing everything -- so a single packet is written to both files
+  ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 1, 0);
+  ds_filt_tbl.Packet[0].Filter[1].FileTableIndex = 1;
+  ds_filt_tbl.Packet[0].Filter[1].FilterType = DS_BY_COUNT;
+  ds_filt_tbl.Packet[0].Filter[1].Algorithm_N = 1;
+  ds_filt_tbl.Packet[0].Filter[1].Algorithm_X = 1;
+  ds_filt_tbl.Packet[0].Filter[1].Algorithm_O = 0;
+  DS_TableCreateHash();
+
+  // an unlisted MessageID is IGNORED, which is a different counter from FILTERED
+  ds_make_pkt(0x18EE, 24, 0);
+  DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18EE), ds_make_pkt_last);
+  S("dsf_ignored ign=");
+  D(DS_AppData.IgnoredPktCounter);
+  S(" filt=");
+  D(DS_AppData.FilteredPktCounter);
+  S(" pass=");
+  D(DS_AppData.PassedPktCounter);
+  S("\n");
+
+  // THE PACKET THAT GOES TO BOTH
+  ds_make_pkt(0x18F0, 40, 0);
+  DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
+  S("dsf_both pass=");
+  D(DS_AppData.PassedPktCounter);
+  S(" wr=");
+  D(DS_AppData.FileWriteCounter);
+  S(" n0='");
+  S(DS_AppData.FileStatus[0].FileName);
+  S("' n1='");
+  S(DS_AppData.FileStatus[1].FileName);
+  S("'\n");
+  S("dsf_both_sizes s0=");
+  D(DS_AppData.FileStatus[0].FileSize);
+  S(" s1=");
+  D(DS_AppData.FileStatus[1].FileSize);
+  S("\n");
+
+  // NOW MAKE THE TWO FILES DIFFER: a larger packet to destination 1 only
+  DS_AppData.FileStatus[0].FileState = DS_DISABLED;
+  ds_make_pkt(0x18F0, 72, 1);
+  DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
+  S("dsf_diverge s0=");
+  D(DS_AppData.FileStatus[0].FileSize);
+  S(" s1=");
+  D(DS_AppData.FileStatus[1].FileSize);
+  S(" differ=");
+  D(DS_AppData.FileStatus[0].FileSize != DS_AppData.FileStatus[1].FileSize);
+  S("\n");
+
+  // and the files themselves, read back BY NAME. THIS is the assertion the shared buffer could
+  // not satisfy: two paths, two different lengths.
+  S("dsf_files l0=");
+  D(fs_len_of("/ds/one00000000.dat"));
+  S(" l1=");
+  D(fs_len_of("/ds/two00000000.dat"));
+  S(" distinct=");
+  D(fs_len_of("/ds/one00000000.dat") != fs_len_of("/ds/two00000000.dat"));
+  S("\n");
+
+  // a FILTERED packet: destination 1's filter passes nothing the sequence reaches
+  DS_AppData.FileStatus[0].FileState = DS_DISABLED;
+  ds_filt_tbl.Packet[0].Filter[1].Algorithm_N = 1;
+  ds_filt_tbl.Packet[0].Filter[1].Algorithm_X = 9;
+  ds_filt_tbl.Packet[0].Filter[1].Algorithm_O = 8;
+  ds_make_pkt(0x18F0, 16, 0);
+  DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
+  S("dsf_filtered filt=");
+  D(DS_AppData.FilteredPktCounter);
+  S(" pass=");
+  D(DS_AppData.PassedPktCounter);
+  S("\n");
+}
+
+// ---- ROLL-OVER ON SIZE AND AGE, THE HEADER UPDATE, AND THE FAILURE PATHS --------------------
+U0 ds_block_froll()
+{
+  ds_setup();
+  DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+  DS_AppData.FilterTblPtr = &ds_filt_tbl;
+
+  // A SIZE LIMIT SMALLER THAN TWO PACKETS. The first packet is written without a size test --
+  // NASA's comment says that is deliberate, so a MaxFileSize below one packet cannot deadlock --
+  // and the second rolls the file over: update header, close, create, write.
+  ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, 3600, 0);
+  ds_dest_name(0, "/ds", "roll", "dat", "");
+  DS_AppData.FileStatus[0].FileState = DS_ENABLED;
+  ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 1, 0);
+  DS_TableCreateHash();
+
+  ds_make_pkt(0x18F0, 200, 0);
+  DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
+  S("dsf_roll_first size=");
+  D(DS_AppData.FileStatus[0].FileSize);
+  S(" count=");
+  D(DS_AppData.FileStatus[0].FileCount);
+  S(" name='");
+  S(DS_AppData.FileStatus[0].FileName);
+  S("'\n");
+
+  ds_dest_tbl.File[0].MaxFileSize = 128;
+  ds_make_pkt(0x18F0, 200, 1);
+  DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
+  S("dsf_roll_second size=");
+  D(DS_AppData.FileStatus[0].FileSize);
+  S(" count=");
+  D(DS_AppData.FileStatus[0].FileCount);
+  S(" upd=");
+  D(DS_AppData.FileUpdateCounter);
+  S(" uerr=");
+  D(DS_AppData.FileUpdateErrCounter);
+  S(" name='");
+  S(DS_AppData.FileStatus[0].FileName);
+  S("'\n");
+
+  // AGE ROLL-OVER
+  ds_dest_tbl.File[0].MaxFileSize = 2048;
+  DS_FileTestAge(10);
+  S("dsf_age_young age=");
+  D(DS_AppData.FileStatus[0].FileAge);
+  S(" open=");
+  D(OS_ObjectIdDefined(DS_AppData.FileStatus[0].FileHandle));
+  S("\n");
+  DS_FileTestAge(4000);
+  S("dsf_age_old age=");
+  D(DS_AppData.FileStatus[0].FileAge);
+  S(" open=");
+  D(OS_ObjectIdDefined(DS_AppData.FileStatus[0].FileHandle));
+  S(" size=");
+  D(DS_AppData.FileStatus[0].FileSize);
+  S("\n");
+
+  DS_AppData.DestFileTblPtr = NULL;
+  DS_FileTestAge(4000);
+  S("dsf_age_notable done\n");
+  DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+
+  // A SHORT WRITE closes the file and DISABLES the destination
+  ds_dest_entry(1, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
+  ds_dest_name(1, "/ds", "short", "dat", "");
+  DS_AppData.FileStatus[1].FileState = DS_ENABLED;
+  ds_filt_entry(0, 0x18F0, 1, DS_BY_COUNT, 1, 1, 0);
+  DS_TableCreateHash();
+  fs_wr_left = 70; // the cFE header is 64, so the DS header is cut short
+  ds_make_pkt(0x18F0, 40, 0);
+  DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
+  fs_wr_left = -1;
+  S("dsf_shortwrite state=");
+  D(DS_AppData.FileStatus[1].FileState);
+  S(" werr=");
+  D(DS_AppData.FileWriteErrCounter);
+  S(" open=");
+  D(OS_ObjectIdDefined(DS_AppData.FileStatus[1].FileHandle));
+  S("\n");
+
+  // A CREATE THAT FAILS: event, destination disabled, filename cleared
+  ds_dest_entry(2, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
+  ds_dest_name(2, "/ds", "nope", "dat", "");
+  DS_AppData.FileStatus[2].FileState = DS_ENABLED;
+  fs_open_fail = 1;
+  DS_FileCreateDest(2);
+  fs_open_fail = 0;
+  S("dsf_createfail state=");
+  D(DS_AppData.FileStatus[2].FileState);
+  S(" namelen=");
+  D(StrLen(DS_AppData.FileStatus[2].FileName));
+  S("\n");
+}
+
+// ---- THE CLOSE PATH AND ITS MOVE ------------------------------------------------------------
+U0 ds_block_fclose()
+{
+  U16 before;
+
+  ds_setup();
+  DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+  DS_AppData.FilterTblPtr = &ds_filt_tbl;
+
+  // MOVING IS OFF BY DEFAULT: EnableMoveFiles is zero, so a close leaves the file where it is
+  // even when Movename is set.
+  ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
+  ds_dest_name(0, "/ds", "mv", "dat", "/dn");
+  DS_AppData.FileStatus[0].FileState = DS_ENABLED;
+  ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 1, 0);
+  DS_TableCreateHash();
+
+  ds_make_pkt(0x18F0, 32, 0);
+  DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
+  DS_AppData.EnableMoveFiles = DS_DISABLED;
+  DS_FileCloseDest(0);
+  S("dsf_close_nomove stayed=");
+  D(fs_len_of("/ds/mv00000000.dat"));
+  S(" moved=");
+  D(fs_len_of("/dn/mv00000000.dat"));
+  S(" namelen=");
+  D(StrLen(DS_AppData.FileStatus[0].FileName));
+  S("\n");
+
+  // NOW WITH MOVING ON. The bytes follow the new name and the old name is gone.
+  DS_AppData.FileStatus[0].FileState = DS_ENABLED;
+  ds_make_pkt(0x18F0, 32, 1);
+  DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
+  DS_AppData.EnableMoveFiles = DS_ENABLED;
+  DS_FileCloseDest(0);
+  S("dsf_close_moved old=");
+  D(fs_len_of("/ds/mv00000001.dat"));
+  S(" new=");
+  D(fs_len_of("/dn/mv00000001.dat"));
+  S("\n");
+
+  // A MOVE DIRECTORY WITH A TRAILING SLASH has it stripped
+  DS_AppData.FileStatus[0].FileState = DS_ENABLED;
+  ds_dest_name(0, "/ds", "mv", "dat", "/dn2/");
+  ds_make_pkt(0x18F0, 32, 2);
+  DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
+  DS_FileCloseDest(0);
+  S("dsf_close_slash new=");
+  D(fs_len_of("/dn2/mv00000002.dat"));
+  S(" reported='");
+  S(DS_AppData.FileStatus[0].FileName);
+  S("'\n");
+
+  // A FILENAME WITH NO SLASH: StrRChr finds nothing, the move is refused with its own event and
+  // the destination stays ENABLED
+  DS_AppData.FileStatus[0].FileState = DS_ENABLED;
+  StrPrintN(DS_AppData.FileStatus[0].FileName, DS_TOTAL_FNAME_BUFSIZE, "%s", "noslash.dat");
+  DS_FileCloseDest(0);
+  S("dsf_close_noslash state=");
+  D(DS_AppData.FileStatus[0].FileState);
+  S("\n");
+
+  // THE HEADER UPDATE ON ITS OWN, with a closed handle: the seek fails and the ERROR counter
+  // moves, which is the arm the roll-over path never takes.
+  DS_AppData.FileStatus[0].FileHandle = OS_OBJECT_ID_UNDEFINED;
+  before = DS_AppData.FileUpdateErrCounter;
+  DS_FileUpdateHeader(0);
+  S("dsf_updhdr_closed err_moved=");
+  D(DS_AppData.FileUpdateErrCounter != before);
+  S("\n");
+  DS_AppData.EnableMoveFiles = DS_DISABLED;
+}
+
 I64 main()
 {
   CFE_MSG_Message msg;
@@ -33434,6 +33888,12 @@ I64 main()
     ds_block_sub();
     ds_block_manage();
     ds_block_cds();
+
+    ds_block_ffilter();
+    ds_block_fname();
+    ds_block_fstore();
+    ds_block_froll();
+    ds_block_fclose();
 
     // PUT THE APP TYPE BACK, which MD's block does and this one did not. Nothing after it today
     // but tim_objtab, so both halves agreed and the transcript was green -- but the NEXT app's

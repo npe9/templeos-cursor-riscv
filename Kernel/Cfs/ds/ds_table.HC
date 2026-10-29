@@ -68,10 +68,19 @@
 #ifndef DS_TABLE_HC
 #define DS_TABLE_HC
 
-#include "ds_cfg.HC"
-#include "ds_events.HC"
-#include "ds_global.HC"
-#include "ds_tbl.HC"
+// --- NO #includes, AND THAT IS THE DISCIPLINE RATHER THAN AN OMISSION --------------------
+//
+// An app SOURCE in this port includes NOTHING; the driver includes the app's headers and then
+// its sources in dependency order. Every one of SC's eight sources is written this way and so
+// is MD's, MM's, CS's, LC's, HK's and HS's -- only a HEADER names its dependencies.
+//
+// **THE REASON IS LIMIT #13, AND IT COST A FULL SMOKE RUN TO SEE.** A unit that re-includes a
+// sibling the driver has already read loses EVERYTHING AFTER THAT LINE, silently -- the include
+// guard does not save it, because the truncation is about text volume and not about the guard.
+// This file originally re-included the five headers it uses, which the driver had already read,
+// and `cfs-inblob` reported all thirteen of its functions MISSING FROM THE BLOB: the source
+// compiled, every static gate passed, and the code was simply not there. That gate names limit
+// #13 as the usual cause in its own failure text, which is how it was found in one step.
 
 #define DS_CDS_NAME "DS_CDS"
 
