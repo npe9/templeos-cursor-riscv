@@ -175,16 +175,20 @@
 #define DS_FILE_HEADER_NONE 0
 #define DS_FILE_HEADER_CFE  1
 
-// --- fsw/src/ds_app.h's two timing constants --------------------------------------------------
-//
-// DS blocks on the software bus for one second rather than forever, so that file AGE advances
-// even when no packet arrives. DS_SECS_PER_TIMEOUT is the millisecond value divided down, and it
-// is kept as NASA's expression rather than folded to 1: the relationship is the point, and it is
-// the number DS adds to every open file's age on a timeout.
-#define DS_SB_TIMEOUT       1000
-#define DS_SECS_PER_TIMEOUT (DS_SB_TIMEOUT / 1000)
-
 // --- fsw/src/ds_table.h's hash constants ------------------------------------------------------
+//
+// **THESE TWO STAY HERE RATHER THAN IN ds_table.HC, AND THAT IS A DELIBERATE EXCEPTION.**
+// check_defines.py's first pass pairs a translated file with the NASA header of the same
+// BASENAME, so ds_table.h pairs with ds_table.HC and would like its constants there. It cannot
+// have them: DS_HASH_TABLE_ENTRIES is the array bound of DS_AppData.HashTable, which lives in
+// ds_global.HC -- a file included BEFORE ds_table.HC. ds_table.h's types are split the same way
+// (DS_HashLink_t is in ds_global.HC for the same reason), so no basename pairing can be exact
+// for that header whatever this file does.
+//
+// Pass TWO is what actually covers them: both appear on live lines of ds_table.c, so the gate
+// demands them from the translation as a whole. That is the case the "use beats membership"
+// redesign exists for. ds_app.h's own two constants are NOT an exception and are in
+// ds_global.HC, where every app before DS puts them.
 //
 // 256 entries and a mask of 0x00FF, and the two are NOT independent: the mask must be the entry
 // count minus one or DS_TableHashFunction indexes outside the table. NASA's comment explains the

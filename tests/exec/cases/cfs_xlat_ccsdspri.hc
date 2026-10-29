@@ -20846,8 +20846,11 @@ U0 ds_filt_entry(I64 i, U32 mid, U8 fileidx, U8 ftype, U16 n, U16 x, U16 o)
 // 1023/1024/1025 does not. None of these sends an event, so none needs hoisting.
 U0 ds_block_leaf()
 {
-  U8 zero[8];
-  U8 dirty[8];
+  // SPELLED sizeof, NOT 8, because the C half is `unsigned char zero[sizeof(DS_FilterParms_t)]`
+  // and the two must move together if that struct ever does. Same number today; a silent
+  // divergence the day it is not.
+  U8 zero[sizeof(DS_FilterParms_t)];
+  U8 dirty[sizeof(DS_FilterParms_t)];
 
   ds_setup();
 

@@ -4594,3 +4594,28 @@ ds_table.c 24/25 TableDestFileUpdate`, naming a function the old pattern could n
 
 **Result: `ds_table.c` 1250/1250 gated, 25/25 exercised, transcript 5,777 → 5,874 byte-identical
 lines.**
+
+### Two follow-ups, and one probe deliberately not written
+
+**`ds_app.h`'s constants belong in `ds_global.HC`, as they do in all seven apps before DS.**
+`DS_SB_TIMEOUT` and `DS_SECS_PER_TIMEOUT` were put in `ds_cfg.HC` with the rest of the
+configuration, which left `ds_global.HC` paired with nothing and demanding nothing — exactly the
+basename-pairing gap `check_defines`' second pass exists to cover but which pass one should not
+have to. They moved, and `ALIASES` gained `ds_global -> ds_app`: 126 paired headers became 127,
+and 1,565 distinct constants became 1,567.
+
+**`ds_table.h`'s two hash constants stay in `ds_cfg.HC`, and that is a stated exception.**
+`DS_HASH_TABLE_ENTRIES` is the array bound of `DS_AppData.HashTable`, which lives in
+`ds_global.HC` — a file included *before* `ds_table.HC`. `ds_table.h`'s types are split the same
+way (`DS_HashLink_t` is in `ds_global.HC` for the same reason), so no basename pairing can be
+exact for that header wherever the constants sit. Both appear on live lines of `ds_table.c`, so
+the use-scoped pass demands them regardless.
+
+**The synthetic hash-chain exec case was built and then dropped.** A C twin of DS's structure —
+a 16-byte self-referential link, a member array of pointers, chains walked through `->Next` —
+was written and produced `fold=0000c30c94940780`, to pin subscript-then-arrow on a member
+pointer array the way `e_ptrarray_chained_subscript.hc` pins subscript-then-subscript. It is not
+being added. `ds_hash_chain len=3`, `ds_hash_regrow len=255` and `ds_hash_find 0 1 2 3` compare
+byte-identically through DS's *real* structure across a 255-link walk, which exercises the same
+code path with the same stride and the same arrow, and a synthetic case that duplicates it would
+be a second copy of an assertion the differential already makes.

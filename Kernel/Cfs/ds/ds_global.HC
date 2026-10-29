@@ -50,6 +50,21 @@
 #include "ds_cfg.HC"
 #include "ds_tbl.HC"
 
+// --- ds_app.h's own constants ----------------------------------------------------------------
+//
+// BOTH of them, which is the rule every app in this port follows: a translation that carries
+// only the constants it currently uses stops compiling the moment the next source is gated, and
+// check_defines.py pairs this file with ds_app.h by basename (through its ALIASES map) and
+// demands what that header declares.
+//
+// DS BLOCKS ON THE SOFTWARE BUS FOR ONE SECOND RATHER THAN FOREVER, so that file AGE advances
+// even when no packet arrives -- a destination file has a MaxFileAge and nothing would ever
+// close it on a quiet bus otherwise. DS_SECS_PER_TIMEOUT is that millisecond value divided down,
+// and it is kept as NASA's expression rather than folded to 1: the relationship between the two
+// is the point, and the quotient is what DS adds to every open file's age on a timeout.
+#define DS_SB_TIMEOUT       1000
+#define DS_SECS_PER_TIMEOUT (DS_SB_TIMEOUT / 1000)
+
 /*******************************************************************************/
 // ONE HASH CHAIN LINK. 16 bytes, and the ONLY self-referential type in DS -- it is also the only
 // one NASA gives a struct TAG (`struct DS_HashTag`), because C needs one to point at itself.
