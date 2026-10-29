@@ -241,15 +241,46 @@ bool DS_VerifyLength(const CFE_SB_Buffer_t *BufPtr, size_t ExpectedLength, uint1
  * gated so far, and ci_lab_decode.h is where its two functions are declared; ci_lab_app.h pulls
  * in cfe.h, the config headers, the event ids and the message types itself.
  *
- * CI_LAB_Global is NOT defined here. Nothing gated references it yet -- passthru_decode.c touches
- * only CI_LAB_PLATFORM_MAX_INGEST and two event ids -- and a stand-in that outlives the
- * translation is what check_oracle_globals.py exists to name. ci_lab_app.c will define it, as
- * NASA wrote it, when it is gated. */
+ * CI_LAB_Global's STAND-IN NEVER EXISTED and must not start now: ci_lab_app.c is gated and
+ * defines the instance, as NASA wrote it. A tentative definition here would MERGE with NASA's
+ * silently and nothing would say which object was read -- the shape check_oracle_globals.py
+ * exists to name, and two earlier promises of this kind had already rotted. */
 #include "ci_lab_app.h"
 #include "ci_lab_decode.h"
 #include "ci_lab_perfids.h"
 #include "ci_lab_msgids.h"
 #include "ci_lab_version.h"
+
+/* ---- THE ONE STAND-IN CI_lab NEEDS ---------------------------------------------------------
+ *
+ * CI_lab's last three sources are a call cycle -- app -> dispatch -> cmds -> app -- and cutting
+ * it at app -> dispatch costs exactly one stand-in. Gating ci_lab_dispatch.c or ci_lab_cmds.c
+ * first would cost four or more, and five of the eight recorded ways a stub replacement breaks
+ * are in the driver rather than in the translation, so one is worth arranging for.
+ *
+ * **IT IS NOT `static`.** A static forward declaration makes a later non-static definition
+ * internal, silently, and that is one of those eight. The signature is copied from
+ * ci_lab_dispatch.h verbatim, so the real definition replaces this one without a cast.
+ *
+ * It RECORDS rather than ignores: CI_LAB_AppMain's loop body is unreachable unless a message
+ * actually arrives on the pipe it created, and "CI_LAB_AppMain ran" and "CI_LAB_AppMain's loop
+ * ran" are different claims that coverage cannot separate -- the FM_AppMain lesson, two commits
+ * ago. The call count is the witness that the body executed, and the message id is the witness
+ * that it routed the right buffer.
+ *
+ * REMOVE THIS WHEN ci_lab_dispatch.c IS GATED. */
+static int            ci_taskpipe_calls;
+static CFE_SB_MsgId_t ci_taskpipe_mid;
+
+void CI_LAB_TaskPipe(const CFE_SB_Buffer_t *SBBufPtr)
+{
+    ++ci_taskpipe_calls;
+    ci_taskpipe_mid = CFE_SB_INVALID_MSG_ID;
+    if (SBBufPtr != NULL)
+    {
+        CFE_MSG_GetMsgId(&SBBufPtr->Msg, &ci_taskpipe_mid);
+    }
+}
 
 /* FM_AppData's STAND-IN IS GONE: fm_app.c is gated and defines the instance, as NASA wrote it.
  * The comment that used to sit here promised exactly that, and check_oracle_globals.py is what
@@ -735,9 +766,24 @@ int32 OS_OpenCreate(osal_id_t *filedes, const char *path, int32 flags, int32 acc
 /* THE HANDLE GOES, THE SLOT AND ITS BYTES STAY. That is what the single-buffer store did too
  * -- a close never cleared the buffer -- and several exercises rely on it: they close a file and
  * then read fs_data to see what was written. */
+/* THE UPLINK SOCKET'S ID LIVES UP HERE, with the file descriptors, and not beside the rest of
+ * the socket knobs further down -- because OS_close is what needs it and OS_close is here.
+ *
+ * CI_LAB_delete_callback is two statements: an OS_printf and `OS_close(CI_LAB_Global.SocketID)`.
+ * The printf line proves the first ran. Nothing proved the second passed the right member: the
+ * simulated OS_close answers OS_SUCCESS for anything and the callback discards the return, so a
+ * callback closing CommandPipe, or zero, would read exactly the same. `ci_sock_closes` is the
+ * witness, the same way `ci_recv_wrongsock` is for the bind and the receive. */
+static osal_id_t ci_sock_id = OS_OBJECT_ID_UNDEFINED;
+static int       ci_sock_closes;
+
 int32 OS_close(osal_id_t filedes)
 {
     int s = fs_by_fd(filedes);
+    if (OS_ObjectIdDefined(ci_sock_id) && OS_ObjectIdEqual(filedes, ci_sock_id))
+    {
+        ++ci_sock_closes;
+    }
     if (s >= 0)
     {
         fs_slot[s].fd = 0;
@@ -1255,6 +1301,162 @@ int32 OS_CountSemGive(osal_id_t sem_id)
     (void)sem_id;
     ++fs_csem_give;
     return fs_csem_give_rc;
+}
+
+/* --- THE SIMULATED UPLINK SOCKET -- NEW WITH CI_lab -------------------------------------------
+ *
+ * CI_lab is the first app in this port to open a socket. OSAL's socket API IS translated
+ * (Kernel/Cfs/osal/osapi_sockets.HC) but nothing gates it, the same as the rest of OSAL under
+ * this driver: the differential simulates the OS_* layer and compares what the APP does with it.
+ *
+ * ### OS_SocketRecvFrom MUST RETURN A BYTE COUNT, NOT A STATUS
+ *
+ * CI_LAB_ReadUpLink tests `OsStatus > 0`. A sim that answered OS_SUCCESS (0) would take the
+ * `else break` on the first iteration, and the whole ingest path -- decode, transmit, both
+ * counters, both error arms -- would be unreachable while every static gate stayed green. The
+ * eleven-iteration loop bound would be invisible too.
+ *
+ * ### THE PARAMETERS ARE RECORDED, NOT VOIDED, AND THAT IS THE POINT
+ *
+ * `buflen` is CI_LAB_PLATFORM_MAX_INGEST and `timeout` is CI_LAB_PLATFORM_UPLINK_RECEIVE_TIMEOUT
+ * -- which is the TOKEN `OS_CHECK`, not a number, and this call is its only use anywhere in cFS.
+ * Neither constant can be compared by check_constants (both are token pastes), so this sim
+ * recording what it was handed is the ONLY thing that pins either value. `sock_id` is compared
+ * against what OS_SocketOpen handed out, so an app passing the wrong member would show.
+ */
+static int32    ci_sock_open_rc;  /* OS_SUCCESS by default; set to reach the create-error arm */
+static int32    ci_sock_bind_rc;  /* ditto, for the bind-error arm */
+static int      ci_sock_opens;
+static int      ci_sock_binds;
+static int      ci_addr_inits;
+static int      ci_sock_recvs;    /* CALL count -- the eleven-iteration loop-bound witness */
+static int      ci_recv_left;     /* datagrams still to deliver; <= 0 is "no (more) messages" */
+static int      ci_recv_len;      /* bytes each delivered datagram carries */
+static int      ci_recv_hdrlen;   /* CCSDS length field to write; <= 0 means "match the bytes" */
+static uint16   ci_recv_mid = 0x1899; /* the datagram's MessageId -- subscribed or not, on purpose */
+static size_t   ci_recv_buflen;   /* the buflen the app asked for */
+static int32    ci_recv_timeout;  /* the timeout the app asked for */
+static int      ci_recv_wrongsock; /* times the app passed an id that is not the open socket */
+static uint16   ci_sock_port;      /* what OS_SocketAddrSetPort was told */
+static void (*ci_delete_handler)(void); /* what OS_TaskInstallDeleteHandler stored */
+
+int32 OS_SocketOpen(osal_id_t *sock_id, OS_SocketDomain_t Domain, OS_SocketType_t Type)
+{
+    ++ci_sock_opens;
+    if (ci_sock_open_rc != OS_SUCCESS)
+    {
+        return ci_sock_open_rc;
+    }
+    /* the domain and type are the app's, and a wrong pair is a translation defect worth seeing */
+    if (Domain != OS_SocketDomain_INET || Type != OS_SocketType_DATAGRAM)
+    {
+        return OS_ERR_NOT_IMPLEMENTED;
+    }
+    ci_sock_id = OS_ObjectIdFromInteger(0x5000 + ci_sock_opens);
+    if (sock_id != NULL)
+    {
+        *sock_id = ci_sock_id;
+    }
+    return OS_SUCCESS;
+}
+
+int32 OS_SocketAddrInit(OS_SockAddr_t *Addr, OS_SocketDomain_t Domain)
+{
+    ++ci_addr_inits;
+    if (Addr == NULL || Domain != OS_SocketDomain_INET)
+    {
+        return OS_ERR_NOT_IMPLEMENTED;
+    }
+    memset(Addr, 0, sizeof(*Addr));
+    Addr->ActualLength = sizeof(Addr->AddrData);
+    return OS_SUCCESS;
+}
+
+int32 OS_SocketAddrSetPort(OS_SockAddr_t *Addr, uint16 PortNum)
+{
+    if (Addr == NULL)
+    {
+        return OS_INVALID_POINTER;
+    }
+    ci_sock_port = PortNum;
+    /* the port goes in the first two bytes of the opaque address, so a reader can see it moved */
+    Addr->AddrData.Buffer[0] = (char)(PortNum >> 8);
+    Addr->AddrData.Buffer[1] = (char)(PortNum & 0xFF);
+    return OS_SUCCESS;
+}
+
+int32 OS_SocketBind(osal_id_t sock_id, const OS_SockAddr_t *Addr)
+{
+    ++ci_sock_binds;
+    if (!OS_ObjectIdEqual(sock_id, ci_sock_id))
+    {
+        ++ci_recv_wrongsock;
+    }
+    if (ci_sock_bind_rc != OS_SUCCESS)
+    {
+        return ci_sock_bind_rc;
+    }
+    if (Addr == NULL)
+    {
+        return OS_INVALID_POINTER;
+    }
+    return OS_SUCCESS;
+}
+
+int32 OS_SocketRecvFrom(osal_id_t sock_id, void *buffer, size_t buflen, OS_SockAddr_t *RemoteAddr,
+                        int32 timeout)
+{
+    CFE_MSG_Message_t *mp = (CFE_MSG_Message_t *)buffer;
+    size_t             n;
+    size_t             hdr;
+
+    ++ci_sock_recvs;
+    ci_recv_buflen  = buflen;
+    ci_recv_timeout = timeout;
+    if (!OS_ObjectIdEqual(sock_id, ci_sock_id))
+    {
+        ++ci_recv_wrongsock;
+    }
+    if (ci_recv_left <= 0 || buffer == NULL)
+    {
+        return OS_ERROR_TIMEOUT; /* negative, so CI_LAB_ReadUpLink takes its `else break` */
+    }
+    --ci_recv_left;
+    n = (size_t)ci_recv_len;
+    if (n > buflen)
+    {
+        n = buflen;
+    }
+    memset(buffer, 0, n);
+    if (n >= sizeof(CFE_MSG_CommandHeader_t))
+    {
+        hdr = n;
+        if (ci_recv_hdrlen > 0)
+        {
+            hdr = (size_t)ci_recv_hdrlen;
+        }
+        CFE_MSG_Init(mp, CFE_SB_ValueToMsgId(ci_recv_mid), hdr);
+        CFE_MSG_SetFcnCode(mp, CI_LAB_NOOP_CC);
+    }
+    if (RemoteAddr != NULL)
+    {
+        RemoteAddr->ActualLength = sizeof(RemoteAddr->AddrData);
+    }
+    return (int32)n;
+}
+
+/* OS_TaskInstallDeleteHandler STORES THE POINTER AND THE EXERCISE CALLS IT.
+ *
+ * CI_LAB_delete_callback has NO caller inside CI_lab -- OSAL is what invokes it, when the task
+ * is deleted -- so a sim that only returned OS_SUCCESS would leave the function translated,
+ * gated, and never run: 13 of 14 and no gate able to say so. Calling it through the stored
+ * pointer also proves `&CI_LAB_delete_callback` is a real address, which the
+ * "stack frame zeroes a global" family says cannot be assumed, and its OS_printf line is the
+ * witness: a return code could not tell a reached callback from a skipped one. */
+int32 OS_TaskInstallDeleteHandler(osal_task_entry function_pointer)
+{
+    ci_delete_handler = function_pointer;
+    return OS_SUCCESS;
 }
 
 /* MAKE OS_read FAIL. mm_utils.c's MM_ComputeCRCFromFile has a branch that runs only on a
@@ -2816,11 +3018,41 @@ static void sb_forget_queue_name(const char *name)
     }
 }
 
+/* WHAT THESE TWO RECORD, AND WHY A `(void)` WAS THE WRONG ANSWER.
+ *
+ * CI_LAB_PLATFORM_PIPE_DEPTH and CI_LAB_PLATFORM_SB_RECEIVE_TIMEOUT reach a literal through a
+ * token paste, so check_constants cannot compare either of them -- measured, not assumed: see
+ * Kernel/Cfs/ci_lab/ci_lab_cfg.HC. The only place either value is ever OBSERVABLE is where the
+ * app hands it to a layer this driver simulates, and `(void)queue_depth` threw it away. Every
+ * app in the port passes its own depth and timeout through here, so these are nine apps' config
+ * values that nothing was checking. Recording them costs nothing and changes no behaviour. */
+static size_t sb_last_qdepth;
+static int32  sb_last_qget_timeout;
+
+/* --- THE LEVER THAT ENDS AN APP MAIN LOOP THAT HAS NO ERROR EXIT -- NEW WITH CI_lab ----------
+ *
+ * FM_AppMain ends itself: a hard receive error sets APP_ERROR and CFE_ES_RunLoop's first test
+ * stops the loop. **CI_LAB_AppMain does not.** It ignores the receive status entirely -- there is
+ * no `else` on `if (status == CFE_SUCCESS)` and nothing in the body writes RunStatus -- so under
+ * this fixture its loop is infinite and no knob already here can stop it.
+ *
+ * On flight hardware ES is what stops an app, by writing a control request into its app record,
+ * and that is exactly what this does: after `es_run_passes` calls into the simulated queue, the
+ * app's control request becomes APP_EXIT, and CFE_ES_RunLoop's SECOND test ends the loop on the
+ * next turn -- NASA's code deciding, not a stub returning false. Off (-1) by default, so no
+ * existing transcript line moves.
+ *
+ * It is keyed on the queue rather than on the socket on purpose: every app main loop in cFS
+ * blocks on a software-bus receive, so this works for the next app that has the same shape. */
+static int    es_run_passes = -1;
+static uint32 es_run_app_slot = 1;
+
 int32 OS_QueueCreate(osal_id_t *queue_id, const char *queue_name, size_t queue_depth,
                      size_t data_size, uint32 flags)
 {
     int i;
-    (void)queue_depth; (void)data_size; (void)flags;
+    (void)data_size; (void)flags;
+    sb_last_qdepth = queue_depth;
     ++sb_qcreates;
     if (sb_queuecreate_rc != OS_SUCCESS)
     {
@@ -2922,8 +3154,20 @@ static long sb_queueget_ok_left = -1;
 int32 OS_QueueGet(osal_id_t queue_id, void *data, size_t size, size_t *size_copied, int32 timeout)
 {
     unsigned long i = (unsigned long)queue_id;
-    (void)timeout;
+    sb_last_qget_timeout = timeout;
     ++sb_qgets;
+    if (es_run_passes >= 0)
+    {
+        if (es_run_passes == 0)
+        {
+            CFE_ES_Global.AppTable[es_run_app_slot].ControlReq.AppControlRequest =
+                CFE_ES_RunStatus_APP_EXIT;
+        }
+        else
+        {
+            --es_run_passes;
+        }
+    }
     if (sb_queueget_ok_left >= 0)
     {
         if (sb_queueget_ok_left == 0)
@@ -20463,12 +20707,13 @@ static void fm_block(void)
  * session once already. The seven differences below are real addresses the code computed, so
  * `ci_glob` moves if a field is placed correctly and addressed wrongly.
  *
- * They are taken through a PROBE INSTANCE and not through CI_LAB_Global, which exists in the
- * HolyC half (ci_lab_global.HC defines it, because HolyC is single pass) and does NOT exist in
- * the C half yet -- ci_lab_app.c defines it there and is not gated. Defining a stand-in here
- * instead is the shape check_oracle_globals.py exists to name: a tentative definition MERGES
- * with NASA's silently, and two earlier promises to remove one had already rotted. A probe
- * instance proves the same layout facts and cannot merge with anything.
+ * They are taken through CI_LAB_Global itself, which ci_lab_app.c defines here and
+ * ci_lab_global.HC defines in the HolyC half. Until ci_lab_app.c was gated this had to be a
+ * separate probe instance -- a stand-in for the global in the oracle would have been a tentative
+ * definition MERGING with NASA's silently, which is the shape check_oracle_globals.py exists to
+ * name. Switching to the real global changed no transcript line, which makes it a no-op control
+ * on the switch itself; and "an unexercised global is an unverified one" is why it is worth
+ * taking the real one now that there is one.
  *
  * ### THE ALLOCATION-FAILURE ARM IS DRIVEN, NOT ASSUMED
  *
@@ -20486,8 +20731,378 @@ static void fm_block(void)
  */
 #define CI_HELD_MAX 1024
 static uint64             ci_pkt_buf[8];
-static CI_LAB_GlobalData_t ci_glob_probe;
 static void  *ci_held[CI_HELD_MAX];
+static CFE_SB_DestinationD_t *ci_dest[CI_HELD_MAX];
+
+/* ---- ci_app_block: ci_lab_app.c, CI_lab's five functions -----------------------------------
+ *
+ * ### THE PIPE BUDGET IS THE CONSTRAINT THAT SHAPED THIS BLOCK
+ *
+ * CI_LAB_TaskInit's FIRST act is `memset(&CI_LAB_Global, 0, sizeof(CI_LAB_Global))`, which
+ * destroys CommandPipe before anything could delete it -- and the oracle already records that
+ * CFE_SB_DeletePipe on an app's own TaskInit pipe segfaults the C reference. So every successful
+ * CreatePipe here is a pipe spent for good, out of CFE_PLATFORM_SB_MAX_PIPES, nine apps in.
+ * `cil_pipes` prints the count before and after so the cost is a number and not a guess.
+ *
+ * What makes four arms fit in one pipe is that TaskInit's arms are independent `if`s, not
+ * `else if`: ONE run with the SB pool exhausted (so all three subscribes fail) and
+ * ci_sock_open_rc set (so the socket create fails) reaches four of them. The run with the task's
+ * AppId undefined costs ZERO pipes, because CFE_SB_CreatePipe needs the caller's app id too and
+ * fails -- which is also the only way to reach the CR_PIPE arm and the EVS-register syslog in
+ * the same pass.
+ *
+ * ### THE EVS-REGISTER ARM IS THE ONE STEP CI_lab CANNOT REPORT BY EVENT
+ *
+ * A failed CFE_EVS_Register leaves nothing able to send one, so CI_LAB_TaskInit writes to the
+ * system log and that syslog line is the only witness.
+ *
+ * ### CI_LAB_AppMain'S LOOP HAS NO EXIT OF ITS OWN
+ *
+ * It ignores the receive status -- no `else`, and nothing in the body writes RunStatus -- so the
+ * loop is infinite here and `es_run_passes` is what ends it, by writing the app control request
+ * the way ES does on flight hardware. "CI_LAB_AppMain ran" and "CI_LAB_AppMain's loop ran" are
+ * different claims that coverage cannot separate, so the witnesses are the TaskPipe call count
+ * and the receive count, not the return.
+ *
+ * And the loop closes on itself: the simulated datagram carries CI_LAB_CMD_MID, which
+ * CI_LAB_TaskInit has just subscribed to CI_lab's own pipe, so pass 1's CI_LAB_ReadUpLink
+ * transmits it and pass 2's CFE_SB_ReceiveBuffer hands it to CI_LAB_TaskPipe. That is the real
+ * uplink path end to end, not a direct call.
+ */
+static void ci_app_block(void)
+{
+    CFE_ES_AppId_t save_appid;
+    uint32 save_apptype;
+    long   exits0;
+    long   qgets0;
+    int    pipes0;
+    int    calls0;
+    int    recvs0;
+    int    errs0;
+    int    pkts0;
+    int    evs0;
+    int    closes0;
+    void  *nb0;
+    int    held = 0;
+    int    i;
+    CFE_SB_MsgId_t hkmid = CFE_SB_INVALID_MSG_ID;
+    size_t         hklen = 0;
+
+    pipes0 = (int)CFE_SB_Global.StatTlmMsg.Payload.PipesInUse;
+
+    /* ---- CI_LAB_ResetCounters_Internal, with all four counters POISONED first ----
+     * Zero is what they hold already after any TaskInit, so a function that wrote nothing would
+     * read exactly the same. The poison is what makes the four stores observable. */
+    CI_LAB_Global.HkTlm.Payload.CommandCounter      = 0x11;
+    CI_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0x22;
+    CI_LAB_Global.HkTlm.Payload.IngestPackets       = 0x33333333;
+    CI_LAB_Global.HkTlm.Payload.IngestErrors        = 0x44444444;
+    CI_LAB_ResetCounters_Internal();
+    printf("cil_reset cc=%u ce=%u ip=%lu ie=%lu\n", (unsigned)CI_LAB_Global.HkTlm.Payload.CommandCounter,
+           (unsigned)CI_LAB_Global.HkTlm.Payload.CommandErrorCounter,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestPackets,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestErrors);
+
+    save_apptype                   = CFE_ES_Global.AppTable[1].Type;
+    CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
+    es_set_ctx(1);
+
+    /* ---- RUN A: no app identity, so CFE_EVS_Register refuses and CI_LAB_TaskInit's ONLY
+     * un-eventable arm is taken -- a failed register leaves nothing able to send an event, so the
+     * system log line is the whole witness. The queue create is refused in the same pass to keep
+     * the arm from spending a pipe; the CR_PIPE event it raises is invisible here for the same
+     * reason the register failure is, which is why RUN A2 exists. `pipe=0` is what says the
+     * create really failed rather than quietly succeeding. ---- */
+    save_appid                                      = CFE_ES_Global.TaskTable[ES_CTX_TASK_SLOT].AppId;
+    CFE_ES_Global.TaskTable[ES_CTX_TASK_SLOT].AppId = CFE_ES_APPID_UNDEFINED;
+    sb_forget_queue_name("CI_LAB_CMD_PIPE");
+    sb_queuecreate_rc = OS_ERROR;
+    CI_LAB_TaskInit();
+    sb_queuecreate_rc                               = OS_SUCCESS;
+    CFE_ES_Global.TaskTable[ES_CTX_TASK_SLOT].AppId = save_appid;
+    printf("cil_init_noapp conn=%u pass=%u pipe=%d opens=%d binds=%d\n",
+           (unsigned)CI_LAB_Global.SocketConnected, (unsigned)CI_LAB_Global.AllowPassthrough,
+           (int)CFE_ResourceId_IsDefined(CFE_RESOURCEID_UNWRAP(CI_LAB_Global.CommandPipe)),
+           ci_sock_opens, ci_sock_binds);
+
+    /* ---- RUN A2: the same create failure WITH an app identity, so CI_LAB_CR_PIPE_ERR_EID is
+     * actually emitted and its text is in the transcript. Still costs no pipe. ---- */
+    sb_forget_queue_name("CI_LAB_CMD_PIPE");
+    sb_queuecreate_rc = OS_ERROR;
+    CI_LAB_TaskInit();
+    sb_queuecreate_rc = OS_SUCCESS;
+    printf("cil_init_nopipe conn=%u pipe=%d\n", (unsigned)CI_LAB_Global.SocketConnected,
+           (int)CFE_ResourceId_IsDefined(CFE_RESOURCEID_UNWRAP(CI_LAB_Global.CommandPipe)));
+
+    /* ---- RUN B: the pipe is created but the SB pool cannot hand out a destination block, so
+     * ALL THREE subscribes fail -- and the socket create fails in the same pass. Four arms.
+     *
+     * The pool's tail is pushed to its end AND the destination bucket drained, for the reason
+     * cil_getbuf_fail records: exhausting the tail still recycles a block already on the free
+     * stack. Everything is given back afterwards. ---- */
+    sb_forget_queue_name("CI_LAB_CMD_PIPE");
+    es_pool_exhaust(CFE_SB_Global.Mem.PoolHdl);
+    while (held < CI_HELD_MAX)
+    {
+        ci_dest[held] = CFE_SB_GetDestinationBlk();
+        if (ci_dest[held] == NULL)
+        {
+            break;
+        }
+        ++held;
+    }
+    ci_sock_open_rc = OS_ERROR;
+    CI_LAB_TaskInit();
+    ci_sock_open_rc = OS_SUCCESS;
+    for (i = 0; i < held; i++)
+    {
+        CFE_SB_PutDestinationBlk(ci_dest[i]);
+        ci_dest[i] = NULL;
+    }
+    es_pool_restore(CFE_SB_Global.Mem.PoolHdl);
+    printf("cil_init_nosub conn=%u pipe=%d dests=%d opens=%d\n",
+           (unsigned)CI_LAB_Global.SocketConnected,
+           (int)CFE_ResourceId_IsDefined(CFE_RESOURCEID_UNWRAP(CI_LAB_Global.CommandPipe)), held,
+           ci_sock_opens);
+
+    /* ---- RUN C: the bind fails. The socket OPENS, so the address is initialised and the port
+     * is set -- which is what makes ci_sock_port a witness for BASE_UDP_PORT even on this arm. */
+    sb_forget_queue_name("CI_LAB_CMD_PIPE");
+    ci_sock_bind_rc = OS_ERROR;
+    CI_LAB_TaskInit();
+    ci_sock_bind_rc = OS_SUCCESS;
+    printf("cil_init_nobind conn=%u port=%u addrinits=%d binds=%d wrongsock=%d\n",
+           (unsigned)CI_LAB_Global.SocketConnected, (unsigned)ci_sock_port, ci_addr_inits,
+           ci_sock_binds, ci_recv_wrongsock);
+
+    /* ---- RUN D: everything succeeds. ----
+     *
+     * `depth` is the CI_LAB_PLATFORM_PIPE_DEPTH witness: OS_QueueCreate records what it was
+     * handed, because that constant is a token paste and check_constants cannot compare it.
+     * `hkmid`/`hklen` are read back OUT of the housekeeping header CFE_MSG_Init just wrote, so
+     * they pin CI_LAB_HK_TLM_MID and sizeof(CI_LAB_HkTlm_t) as the app actually used them. */
+    sb_forget_queue_name("CI_LAB_CMD_PIPE");
+    CI_LAB_TaskInit();
+    CFE_MSG_GetMsgId(CFE_MSG_PTR(CI_LAB_Global.HkTlm.TelemetryHeader), &hkmid);
+    CFE_MSG_GetSize(CFE_MSG_PTR(CI_LAB_Global.HkTlm.TelemetryHeader), &hklen);
+    printf("cil_init conn=%u pass=%u sched=%u pipe=%d depth=%lu port=%u nbuf=%d nsz=%lu\n",
+           (unsigned)CI_LAB_Global.SocketConnected, (unsigned)CI_LAB_Global.AllowPassthrough,
+           (unsigned)CI_LAB_Global.Scheduled,
+           (int)CFE_ResourceId_IsDefined(CFE_RESOURCEID_UNWRAP(CI_LAB_Global.CommandPipe)),
+           (unsigned long)sb_last_qdepth, (unsigned)ci_sock_port,
+           (int)(CI_LAB_Global.NetBufPtr == NULL), (unsigned long)CI_LAB_Global.NetBufSize);
+    printf("cil_init_hk mid=0x%04X len=%lu sizeof=%d handler=%d\n",
+           (unsigned)CFE_SB_MsgIdToValue(hkmid), (unsigned long)hklen, (int)sizeof(CI_LAB_HkTlm_t),
+           (int)(ci_delete_handler != NULL));
+
+    /* ---- CI_LAB_delete_callback, THROUGH THE POINTER CI_LAB_TaskInit INSTALLED ----
+     * Nothing in CI_lab calls it; OSAL does, on task deletion. Calling it any other way would
+     * leave `&CI_LAB_delete_callback` unverified, and the "stack frame zeroes a global" family
+     * says an address operand cannot be assumed non-zero. Its OS_printf line is the witness. */
+    closes0 = ci_sock_closes;
+    if (ci_delete_handler != NULL)
+    {
+        ci_delete_handler();
+    }
+    printf("cil_delete called=%d closes=%d\n", (int)(ci_delete_handler != NULL),
+           ci_sock_closes - closes0);
+
+    /* ---- CI_LAB_ReadUpLink: THE ELEVEN-ITERATION LOOP BOUND ----
+     *
+     * NASA writes `i <= CI_LAB_PLATFORM_MAX_INGEST_PKTS`, so the loop runs ELEVEN times for a
+     * configured maximum of TEN. Twelve datagrams are supplied so the supply is never what
+     * stops it -- with a short supply the loop breaks early and ten and eleven look identical.
+     * `recvs=11 left=1` is the assertion: eleven calls made, one datagram still unread.
+     *
+     * The MID is 0x1899, which NOTHING subscribes to, so every transmit succeeds with no
+     * destination and the clean success path runs eleven times over. */
+    ci_recv_mid     = 0x1899;
+    ci_recv_len     = 16;
+    ci_recv_hdrlen  = 0;
+    ci_recv_left    = 12;
+    recvs0          = ci_sock_recvs;
+    CI_LAB_ResetCounters_Internal();
+    CI_LAB_ReadUpLink();
+    printf("cil_ul_bound recvs=%d left=%d max=%d ip=%lu ie=%lu nbuf=%d buflen=%lu to=%d\n",
+           ci_sock_recvs - recvs0, (int)ci_recv_left, CI_LAB_PLATFORM_MAX_INGEST_PKTS,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestPackets,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestErrors,
+           (int)(CI_LAB_Global.NetBufPtr == NULL), (unsigned long)ci_recv_buflen, ci_recv_timeout);
+
+    /* ---- the EMPTY socket: one call, nothing read, no counter moves ---- */
+    ci_recv_left = 0;
+    recvs0       = ci_sock_recvs;
+    CI_LAB_ReadUpLink();
+    printf("cil_ul_empty recvs=%d ip=%lu ie=%lu\n", ci_sock_recvs - recvs0,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestPackets,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestErrors);
+
+    /* ---- the ALLOCATION failure: GetInputBuffer answers NULL, so the loop breaks BEFORE the
+     * socket is read at all. `recvs=0` is what separates this from the empty-socket case.
+     *
+     * **THE BUFFER THE EMPTY-SOCKET PASS LEFT BEHIND HAS TO GO FIRST, AND THAT WAS MEASURED.**
+     * CI_LAB_ReadUpLink only allocates when NetBufPtr is NULL, and the pass above obtained a
+     * buffer and then read nothing into it -- so without this release the loop skipped the
+     * allocation entirely, read five datagrams and reported `recvs=6`. The arm looked driven and
+     * was not; the only tell was a receive count that should have been zero. ---- */
+    if (CI_LAB_Global.NetBufPtr != NULL)
+    {
+        CFE_SB_ReleaseMessageBuffer((CFE_SB_Buffer_t *)CI_LAB_Global.NetBufPtr);
+        CI_LAB_Global.NetBufPtr  = NULL;
+        CI_LAB_Global.NetBufSize = 0;
+    }
+    ci_recv_left = 5;
+    recvs0       = ci_sock_recvs;
+    es_pool_exhaust(CFE_SB_Global.Mem.PoolHdl);
+    held = 0;
+    while (held < CI_HELD_MAX)
+    {
+        ci_held[held] = CFE_SB_AllocateMessageBuffer(CI_LAB_PLATFORM_MAX_INGEST);
+        if (ci_held[held] == NULL)
+        {
+            break;
+        }
+        ++held;
+    }
+    CI_LAB_ReadUpLink();
+    printf("cil_ul_noalloc recvs=%d ip=%lu ie=%lu\n", ci_sock_recvs - recvs0,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestPackets,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestErrors);
+    for (i = 0; i < held; i++)
+    {
+        CFE_SB_ReleaseMessageBuffer((CFE_SB_Buffer_t *)ci_held[i]);
+        ci_held[i] = NULL;
+    }
+    es_pool_restore(CFE_SB_Global.Mem.PoolHdl);
+
+    /* ---- the DECODE failure, and it has THREE effects, not one ----
+     *
+     * A four-byte datagram is shorter than a command header, so CI_LAB_DecodeInputMessage
+     * refuses. IngestErrors moves -- and because the event is keyed off CfeStatus AFTER both the
+     * decode and the transmit rather than nested in the transmit's own else,
+     * CI_LAB_INGEST_SEND_ERR_EID is raised as well. The buffer is KEPT (NetBufPtr unchanged), so
+     * the next iteration reuses it instead of leaking one SB buffer per bad packet.
+     *
+     * A translation that nested the event in an `else` of the decode check would read as correct
+     * and pass every static gate. Supplying ONE datagram keeps the output to one of each. */
+    CI_LAB_ResetCounters_Internal();
+    ci_recv_len  = 4;
+    ci_recv_left = 1;
+    recvs0       = ci_sock_recvs;
+    CI_LAB_ReadUpLink();
+    nb0 = CI_LAB_Global.NetBufPtr;
+    printf("cil_ul_baddec recvs=%d ip=%lu ie=%lu kept=%d nsz=%lu\n", ci_sock_recvs - recvs0,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestPackets,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestErrors, (int)(nb0 != NULL),
+           (unsigned long)CI_LAB_Global.NetBufSize);
+
+    /* ---- the LENGTH-MISMATCH decode failure: long enough to be a header, but the header
+     * declares more than arrived. Same three effects, a different arm of the decoder. ---- */
+    CI_LAB_ResetCounters_Internal();
+    ci_recv_len    = 16;
+    ci_recv_hdrlen = 64;
+    ci_recv_left   = 1;
+    recvs0         = ci_sock_recvs;
+    CI_LAB_ReadUpLink();
+    printf("cil_ul_badlen recvs=%d ip=%lu ie=%lu kept=%d same=%d\n", ci_sock_recvs - recvs0,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestPackets,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestErrors,
+           (int)(CI_LAB_Global.NetBufPtr != NULL), (int)(CI_LAB_Global.NetBufPtr == nb0));
+    ci_recv_hdrlen = 0;
+
+    /* ---- the TRANSMIT failure, which is the arm where IngestPackets and IngestErrors DISAGREE
+     *
+     * The datagram now carries CI_LAB_CMD_MID, which CI_LAB_TaskInit subscribed to CI_lab's own
+     * pipe, so there IS a destination to write to -- with the unsubscribed 0x1899 there is no
+     * pipe write at all and no way for one to fail. The simulated queue then refuses the put,
+     * CFE_SB's transaction records the pipe-write error, and CFE_SB_TransmitBuffer returns it.
+     *
+     * `ip` moving while `ie` stays put is the whole point: `IngestPackets++` happens BEFORE the
+     * transmit upstream, so it counts successful DECODES and not successful sends. The packet
+     * decoded, did not send, and CI_LAB_INGEST_SEND_ERR_EID fired.
+     *
+     * **ONE DATAGRAM, AND NetBufPtr IS CLEARED WITHOUT BEING RELEASED.** CFE_SB_TransmitBuffer
+     * CONSUMES the buffer -- ownership passes to the route and the use count goes with it, which
+     * cfe_sb_api.HC documents at CFE_SB_TransmitMsg -- yet CI_LAB_ReadUpLink keeps NetBufPtr on
+     * failure and reuses it next iteration. That is a use-after-free in NASA's own code, and it
+     * is upstream, not a translation artefact: both halves do it identically. Supplying exactly
+     * one datagram means the loop breaks before touching the buffer again, and releasing it here
+     * would be a double free. */
+    CI_LAB_ResetCounters_Internal();
+    ci_recv_mid    = CI_LAB_CMD_MID;
+    ci_recv_len    = 16;
+    ci_recv_left   = 1;
+    recvs0         = ci_sock_recvs;
+    evs0           = (int)CFE_EVS_Global.EVS_TlmPkt.Payload.MessageSendCounter;
+    sb_queueput_rc = OS_ERROR;
+    CI_LAB_ReadUpLink();
+    sb_queueput_rc = OS_SUCCESS;
+    printf("cil_ul_nosend recvs=%d ip=%lu ie=%lu kept=%d evs=%d\n", ci_sock_recvs - recvs0,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestPackets,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestErrors,
+           (int)(CI_LAB_Global.NetBufPtr != NULL),
+           (int)CFE_EVS_Global.EVS_TlmPkt.Payload.MessageSendCounter - evs0);
+    CI_LAB_Global.NetBufPtr  = NULL; /* SB owns it now; see the note above */
+    CI_LAB_Global.NetBufSize = 0;
+
+    /* ---- CI_LAB_AppMain, AND THE LOOP BODY HAS TO EXECUTE ----
+     *
+     * TaskInit runs again inside AppMain, so the pipe name is released first. es_run_passes
+     * writes the app control request after three turns through the simulated queue, the way ES
+     * does on flight hardware; CFE_ES_RunLoop's second test is what ends the loop.
+     *
+     * THE APP MUST BE A CORE APP FOR CFE_ES_ExitApp TO RETURN, and a zero exit count is not the
+     * witness -- for a CORE app ExitApp REFUSES and logs "Cannot Exit CORE Application", which
+     * is the line that proves it was reached.
+     *
+     * `taskpipe` is the witness that the body ran at all, and it can only move because the
+     * uplink transmitted a CI_LAB_CMD_MID packet onto the pipe CI_LAB_TaskInit subscribed --
+     * pass 1 sends it, pass 2 receives it. `qto` is the CI_LAB_PLATFORM_SB_RECEIVE_TIMEOUT
+     * witness, read out of the simulated queue. */
+    sb_forget_queue_name("CI_LAB_CMD_PIPE");
+    CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_RUN;
+    ci_recv_mid     = CI_LAB_CMD_MID;
+    ci_recv_len     = 16;
+    ci_recv_left    = 1;
+    es_run_passes   = 3;
+    es_run_app_slot = 1;
+    calls0          = ci_taskpipe_calls;
+    recvs0          = ci_sock_recvs;
+    qgets0          = sb_qgets;
+    exits0          = es_taskexits;
+    CI_LAB_AppMain();
+    es_run_passes = -1;
+    printf("cil_main gets=%ld taskpipe=%d mid=0x%04X recvs=%d exits=%ld qto=%d\n",
+           (long)(sb_qgets - qgets0), ci_taskpipe_calls - calls0,
+           (unsigned)CFE_SB_MsgIdToValue(ci_taskpipe_mid), ci_sock_recvs - recvs0,
+           (long)(es_taskexits - exits0), sb_last_qget_timeout);
+
+    /* **THE `Scheduled` ARM OF AppMain IS NOT REACHABLE YET, AND SAYING SO IS THE POINT.**
+     * With Scheduled TRUE, AppMain must not poll the socket at all -- but CI_LAB_TaskInit's own
+     * memset clears the flag on entry, and the only thing that sets it is CI_LAB_ReadUplinkCmd
+     * in ci_lab_cmds.c, which is not gated. Setting it from the CI_LAB_TaskPipe stand-in would
+     * be inventing app behaviour inside a stub, which is how a stub stops standing in for
+     * anything. It is driven for real when ci_lab_cmds.c and ci_lab_dispatch.c are gated. */
+
+    /* es_ctx_init re-runs es_app_slot(1, ...), which puts ControlReq.AppControlRequest back to
+     * CFE_ES_RunStatus_APP_RUN -- es_run_passes left it at APP_EXIT, and APP_RUN is 1 rather than
+     * 0, so a merely-zeroed record would read UNDEFINED and the next exercise's run loop would
+     * end before its body. That is the FM trap one field deeper, and this block sits in exactly
+     * the slot FM's note warns about. */
+    CFE_ES_Global.AppTable[1].Type = save_apptype;
+    es_ctx_init();
+    ci_recv_mid  = 0x1899;
+    ci_recv_left = 0;
+    /* give back whatever the app still owns -- the fixture is shared with nine other apps */
+    if (CI_LAB_Global.NetBufPtr != NULL)
+    {
+        CFE_SB_ReleaseMessageBuffer((CFE_SB_Buffer_t *)CI_LAB_Global.NetBufPtr);
+        CI_LAB_Global.NetBufPtr  = NULL;
+        CI_LAB_Global.NetBufSize = 0;
+    }
+    printf("cil_pipes before=%d after=%d max=%d\n", pipes0,
+           (int)CFE_SB_Global.StatTlmMsg.Payload.PipesInUse, CFE_PLATFORM_SB_MAX_PIPES);
+}
 
 static void ci_block(void)
 {
@@ -20495,7 +21110,7 @@ static void ci_block(void)
     size_t           bufsz;
     CFE_SB_Buffer_t *outp;
     CFE_SB_Buffer_t *bp = (CFE_SB_Buffer_t *)ci_pkt_buf;
-    const uint8     *gb = (const uint8 *)&ci_glob_probe;
+    const uint8     *gb = (const uint8 *)&CI_LAB_Global;
     int32            rc;
     int              held = 0;
     int              i;
@@ -20545,13 +21160,13 @@ static void ci_block(void)
 
     /* THE REACHABILITY WITNESS. Four addresses computed through the real global. */
     printf("cil_glob pipe=%d sock=%d addr=%d hk=%d pay=%d nbuf=%d nsz=%d\n",
-           (int)((const uint8 *)&ci_glob_probe.CommandPipe - gb),
-           (int)((const uint8 *)&ci_glob_probe.SocketID - gb),
-           (int)((const uint8 *)&ci_glob_probe.SocketAddress - gb),
-           (int)((const uint8 *)&ci_glob_probe.HkTlm - gb),
-           (int)((const uint8 *)&ci_glob_probe.HkTlm.Payload - gb),
-           (int)((const uint8 *)&ci_glob_probe.NetBufPtr - gb),
-           (int)((const uint8 *)&ci_glob_probe.NetBufSize - gb));
+           (int)((const uint8 *)&CI_LAB_Global.CommandPipe - gb),
+           (int)((const uint8 *)&CI_LAB_Global.SocketID - gb),
+           (int)((const uint8 *)&CI_LAB_Global.SocketAddress - gb),
+           (int)((const uint8 *)&CI_LAB_Global.HkTlm - gb),
+           (int)((const uint8 *)&CI_LAB_Global.HkTlm.Payload - gb),
+           (int)((const uint8 *)&CI_LAB_Global.NetBufPtr - gb),
+           (int)((const uint8 *)&CI_LAB_Global.NetBufSize - gb));
 
     /* ---- CI_LAB_GetInputBuffer: the ALLOCATION FAILURE arm ---- */
     es_pool_exhaust(CFE_SB_Global.Mem.PoolHdl);
@@ -20624,6 +21239,8 @@ static void ci_block(void)
     {
         printf("cil_release rc=%ld\n", (long)CFE_SB_ReleaseMessageBuffer((CFE_SB_Buffer_t *)bufp));
     }
+
+    ci_app_block();
 }
 
 static void str_block(void)
