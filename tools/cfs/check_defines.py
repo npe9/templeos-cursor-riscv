@@ -110,6 +110,7 @@ ALIASES = {
     "hs_global":  "hs_app",
     "sc_global":  "sc_app",
     "ds_global":  "ds_app",
+    "fm_global":  "fm_app",
 }
 
 # Pairs where a translated file deliberately carries only part of NASA's header, each with the

@@ -2470,6 +2470,18 @@ I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
 #include "/Kernel/Cfs/ds/ds_dispatch.HC"
 #include "/Kernel/Cfs/ds/ds_app.HC"
 
+// FM, the ninth app. Header order is forced by HolyC's single pass: the constants first, then
+// the table and message classes that are sized by them, then fm_global.HC -- which embeds all
+// five telemetry packets and so has to come after fm_msg.HC. fm_global.HC also aliases the two
+// opaque compression typedefs, which fm_compression_none.HC needs.
+#include "/Kernel/Cfs/fm/fm_cfg.HC"
+#include "/Kernel/Cfs/fm/fm_extern_typedefs.HC"
+#include "/Kernel/Cfs/fm/fm_tbl.HC"
+#include "/Kernel/Cfs/fm/fm_msg.HC"
+#include "/Kernel/Cfs/fm/fm_global.HC"
+#include "/Kernel/Cfs/fm/fm_events.HC"
+#include "/Kernel/Cfs/fm/fm_compression_none.HC"
+
 // ===================== CS, THE THIRD cFS APP -- STEP 1'S STATE =====================
 //
 // CS reads memory DIRECTLY -- CFE_ES_CalculateCRC takes a raw pointer -- so every address the
@@ -22491,6 +22503,128 @@ U0 fsd_block()
   fs_cur = keep;
 }
 
+
+// ---- fm_block: FM'S FIRST SOURCE, AND THE PROOF OF ITS HEADER SET -------------------------
+//
+// fm_compression_none.c is 46 lines and three functions that return a constant. What it is good
+// for is CARRYING THE HEADERS: nothing else in FM is gated yet, so this block is where the 326
+// constants and 51 types first have to agree between NASA's C and the translation.
+//
+// WHY THE SIZES ARE PRINTED. check_padding.py already compares every class, but its HolyC side
+// is a MODEL -- it sums member sizes and assumes packing. Printing sizeof here makes the real
+// HolyC compiler answer, so if the model were ever wrong about FM's shapes the transcript would
+// say so rather than the gate approving its own premise.
+//
+// WHY THE CONSTANTS ARE PRINTED. fm_cfg.HC pairs with no NASA header, so check_defines skips its
+// literals and check_constants compares only numeric #defines -- and FM's eighteen command codes
+// are not #defines upstream at all. Printing is what makes the two copies compared.
+U0 fm_block()
+{
+  S("fmc_init rc=0x");
+  H8(FM_CompressionService_Init());
+  S("\n");
+  // The State pointer is an incomplete type and neither function reads it.
+  S("fmc_decom rc=0x");
+  H8(FM_Decompress_Impl(NULL, "/ram/a.gz", "/ram/a.dat"));
+  S("\n");
+  // FM_Compress_Impl HAS NO CALLER anywhere in FM; this direct call is the only way it runs.
+  S("fmc_compress rc=0x");
+  H8(FM_Compress_Impl(NULL, "/ram/a.dat", "/ram/a.gz"));
+  S("\n");
+
+  S("fm_sizes app=");
+  D(sizeof(FM_AppData_t));
+  S(" dirpkt=");
+  D(sizeof(FM_DirListPkt_t));
+  S(" openf=");
+  D(sizeof(FM_OpenFilesPkt_t));
+  S(" mon=");
+  D(sizeof(FM_MonitorReportPkt_t));
+  S(" hk=");
+  D(sizeof(FM_HkTlm_t));
+  S(" childq=");
+  D(sizeof(FM_ChildQueueEntry_t));
+  S(" tbl=");
+  D(sizeof(FM_MonitorTable_t));
+  S(" entry=");
+  D(sizeof(FM_MonitorReportEntry_t));
+  S("\n");
+
+  // The base+offset chains. `gap` is 279, whose family defines no member at 278.
+  S("fm_eids init=");
+  D(FM_INIT_INF_EID);
+  S(" last=");
+  D(FM_DIRECTORY_ESTIMATE_ERR_EID);
+  S(" csrc=");
+  D(FM_COPY_SRC_BASE_EID);
+  S(" cchild=");
+  D(FM_COPY_CHILD_BROKEN_ERR_EID);
+  S(" gap=");
+  D(FM_GET_DIR_FILE_TGT_ISDIR_ERR_EID);
+  S(" dpkt=");
+  D(FM_GET_DIR_PKT_CHILD_BROKEN_ERR_EID);
+  S(" noff=");
+  D(FM_FNAME_NUM_OFFSETS);
+  S("\n");
+
+  // The command codes, which are enum members upstream. 6 and 18 do not exist.
+  S("fm_codes noop=");
+  D(FM_NOOP_CC);
+  S(" del=");
+  D(FM_DELETE_FILE_CC);
+  S(" delall=");
+  D(FM_DELETE_ALL_FILES_CC);
+  S(" settbl=");
+  D(FM_SET_TABLE_STATE_CC);
+  S(" setperm=");
+  D(FM_SET_PERMISSIONS_CC);
+  S(" num=");
+  D(FM_NUM_COMMANDS);
+  S("\n");
+
+  S("fm_mids cmd=0x");
+  H4(FM_CMD_MID);
+  S(" hk=0x");
+  H4(FM_HK_TLM_MID);
+  S(" dirlist=0x");
+  H4(FM_DIR_LIST_TLM_MID);
+  S(" mon=0x");
+  H4(FM_MONITOR_TLM_MID);
+  S("\n");
+
+  // The two directory names are the load-bearing strings: fm_child.c skips exactly these in
+  // every listing loop, and the simulated OS_DirectoryRead emits exactly these.
+  S("fm_strs this=[");
+  S(FM_THIS_DIRECTORY);
+  S("] parent=[");
+  S(FM_PARENT_DIRECTORY);
+  S("] app=[");
+  S(FM_APP_NAME);
+  S("] tbl=[");
+  S(FM_TABLE_CFE_NAME);
+  S("] out=[");
+  S(FM_DIR_LIST_FILE_DEFNAME);
+  S("]\n");
+
+  S("fm_cfgv pktent=");
+  D(FM_DIR_LIST_PKT_ENTRIES);
+  S(" tblent=");
+  D(FM_TABLE_ENTRY_COUNT);
+  S(" qdepth=");
+  D(FM_CHILD_QUEUE_DEPTH);
+  S(" blk=");
+  D(FM_CHILD_FILE_BLOCK_SIZE);
+  S(" perf=");
+  D(FM_APPMAIN_PERF_ID);
+  S(" valerr=");
+  D(FM_TABLE_VALIDATION_ERR);
+  S(" states=");
+  D(FM_FileNameStates_DIRECTORY);
+  S("/");
+  D(FM_FileStates_DIR_NOEXIST);
+  S("\n");
+}
+
 U0 str_block()
 {
   U8 b[32];
@@ -35798,6 +35932,7 @@ I64 main()
     fs_block_multifile();
     fsd_block();
     str_block();
+    fm_block();
     ds_block_leaf();
     ds_block_entry();
     ds_block_tbl();

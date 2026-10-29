@@ -217,6 +217,22 @@ bool DS_VerifyLength(const CFE_SB_Buffer_t *BufPtr, size_t ExpectedLength, uint1
 #include "ds_msg.h"
 #include "ds_msgids.h"
 #include "ds_eventids.h"
+
+/* FM, the ninth app. Only fm_compression_none.c is gated so far, so this is the one header its
+ * three functions are declared in -- fm_compression.h pulls in cfe.h and fm_internal_cfg.h
+ * itself. FM_AppData is NOT defined here: nothing gated references it yet, and a stand-in that
+ * outlives the translation is what check_oracle_globals.py exists to name. */
+#include "fm_compression.h"
+#include "fm_app.h"
+#include "fm_child.h"
+#include "fm_msg.h"
+#include "fm_msgids.h"
+#include "fm_eventids.h"
+#include "fm_fcncodes.h"
+#include "fm_tbl.h"
+#include "fm_tblstruct.h"
+#include "fm_extern_typedefs.h"
+#include "fm_perfids.h"
 #include "ds_tbldefs.h"
 #include "ds_tblstruct.h"
 #include "iodriver_base.h"
@@ -18763,6 +18779,67 @@ static void fsd_block(void)
     fs_cur = keep;
 }
 
+/* ---- fm_block: FM'S FIRST SOURCE, AND THE PROOF OF ITS HEADER SET -------------------------
+ *
+ * fm_compression_none.c is 46 lines and three functions that return a constant, which makes it
+ * a poor test of anything by itself. What it is good for is CARRYING THE HEADERS: nothing else
+ * in FM is gated yet, so this block is where the 326 constants and 51 types first have to agree
+ * between NASA's C and the translation.
+ *
+ * WHY THE SIZES ARE PRINTED. check_padding.py already compares every class, but its HolyC side
+ * is a MODEL -- it sums member sizes and assumes packing. Printing sizeof on both halves makes
+ * the real HolyC compiler answer, so if the model were ever wrong about FM's shapes the
+ * transcript would say so rather than the gate approving its own premise.
+ *
+ * WHY THE CONSTANTS ARE PRINTED. fm_cfg.HC pairs with no NASA header, so check_defines skips
+ * its literals and check_constants compares only numeric #defines -- and FM's eighteen command
+ * codes are not #defines upstream at all, they are enum members, so that gate cannot see them
+ * either. The C half expands NASA's headers and the HolyC half expands the translation, so
+ * printing a constant is what makes the two copies compared. The event ids matter most: they
+ * are chains of up to eleven nested additions, and 279 is the one with a hole beneath it. */
+static void fm_block(void)
+{
+    printf("fmc_init rc=0x%08X\n", (unsigned)FM_CompressionService_Init());
+    /* The State pointer is an incomplete type and neither function reads it; NULL is what FM
+     * itself passes, because FM_CompressionService_Init in this backend never sets it. */
+    printf("fmc_decom rc=0x%08X\n", (unsigned)FM_Decompress_Impl(NULL, "/ram/a.gz", "/ram/a.dat"));
+    /* FM_Compress_Impl HAS NO CALLER anywhere in FM, so this direct call is the only way it is
+     * ever reached -- see the note in fm_compression_none.HC. */
+    printf("fmc_compress rc=0x%08X\n", (unsigned)FM_Compress_Impl(NULL, "/ram/a.dat", "/ram/a.gz"));
+
+    printf("fm_sizes app=%u dirpkt=%u openf=%u mon=%u hk=%u childq=%u tbl=%u entry=%u\n",
+           (unsigned)sizeof(FM_AppData_t), (unsigned)sizeof(FM_DirListPkt_t),
+           (unsigned)sizeof(FM_OpenFilesPkt_t), (unsigned)sizeof(FM_MonitorReportPkt_t),
+           (unsigned)sizeof(FM_HkTlm_t), (unsigned)sizeof(FM_ChildQueueEntry_t),
+           (unsigned)sizeof(FM_MonitorTable_t), (unsigned)sizeof(FM_MonitorReportEntry_t));
+
+    /* The base+offset chains. `gap` is FM_GET_DIR_FILE_TGT_ISDIR_ERR_EID, 279, whose family
+     * defines no member at 278 -- the one place the arithmetic is not contiguous. */
+    printf("fm_eids init=%d last=%d csrc=%d cchild=%d gap=%d dpkt=%d noff=%d\n", FM_INIT_INF_EID,
+           FM_DIRECTORY_ESTIMATE_ERR_EID, FM_COPY_SRC_BASE_EID, FM_COPY_CHILD_BROKEN_ERR_EID,
+           FM_GET_DIR_FILE_TGT_ISDIR_ERR_EID, FM_GET_DIR_PKT_CHILD_BROKEN_ERR_EID,
+           FM_FNAME_NUM_OFFSETS);
+
+    /* The command codes, which are enum members upstream. 6 and 18 do not exist, so NUM is a
+     * limit of 20 over eighteen commands. */
+    printf("fm_codes noop=%d del=%d delall=%d settbl=%d setperm=%d num=%d\n", FM_NOOP_CC,
+           FM_DELETE_FILE_CC, FM_DELETE_ALL_FILES_CC, FM_SET_TABLE_STATE_CC,
+           FM_SET_PERMISSIONS_CC, FM_NUM_COMMANDS);
+
+    printf("fm_mids cmd=0x%04X hk=0x%04X dirlist=0x%04X mon=0x%04X\n", FM_CMD_MID, FM_HK_TLM_MID,
+           FM_DIR_LIST_TLM_MID, FM_MONITOR_TLM_MID);
+
+    /* The two directory names are the load-bearing strings: fm_child.c skips exactly these in
+     * every listing loop, and the simulated OS_DirectoryRead emits exactly these. */
+    printf("fm_strs this=[%s] parent=[%s] app=[%s] tbl=[%s] out=[%s]\n", FM_THIS_DIRECTORY,
+           FM_PARENT_DIRECTORY, FM_APP_NAME, FM_TABLE_CFE_NAME, FM_DIR_LIST_FILE_DEFNAME);
+
+    printf("fm_cfgv pktent=%d tblent=%d qdepth=%d blk=%d perf=%d valerr=%d states=%d/%d\n",
+           FM_DIR_LIST_PKT_ENTRIES, FM_TABLE_ENTRY_COUNT, FM_CHILD_QUEUE_DEPTH,
+           FM_CHILD_FILE_BLOCK_SIZE, FM_APPMAIN_PERF_ID, FM_TABLE_VALIDATION_ERR,
+           FM_FileNameStates_DIRECTORY, FM_FileStates_DIR_NOEXIST);
+}
+
 static void str_block(void)
 {
     char  b[32];
@@ -28825,6 +28902,7 @@ int main(void)
         fs_block_multifile();
         fsd_block();
         str_block();
+        fm_block();
         ds_block_leaf();
         ds_block_entry();
         ds_block_tbl();

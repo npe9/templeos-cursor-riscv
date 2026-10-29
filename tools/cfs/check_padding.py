@@ -192,6 +192,17 @@ HDRS = [
     # docs/CFS_PLAN.md record the collision.
     "ds_platform_cfg.h", "ds_appdefs.h", "ds_tbldefs.h", "ds_tblstruct.h", "ds_msgdefs.h",
     "ds_msgstruct.h", "ds_file.h", "ds_table.h", "ds_app.h",
+    # FM, the ninth app. Order matters the same way: fm_app.h LAST, because FM_AppData_t embeds
+    # all five telemetry packets and the child queue entry, so everything else has to resolve
+    # first. fm_extern_typedefs.h carries the two app-level enums, neither of which is ever a
+    # struct member, and fm_compression.h declares only two PERMANENTLY INCOMPLETE typedefs --
+    # the probe cannot size either and does not need to, since only pointers to them exist.
+    #
+    # **fm_perfids.h IS ABSENT, AND UNLIKE DS'S IT IS NOT A CONFLICT.** It declares no types, so
+    # it buys nothing here. FM_APPMAIN_PERF_ID is 39, defined exactly once, with no fsw/inc copy
+    # to shadow it -- FM does not reproduce the SC bug. Left off purely for the no-types reason.
+    "fm_extern_typedefs.h", "fm_tbldefs.h", "fm_tblstruct.h", "fm_msgdefs.h", "fm_msgstruct.h",
+    "fm_child.h", "fm_app.h",
     # THE PSP'S I/O DRIVER MODULE HEADERS, which HS's system monitor is the first thing in this
     # port to reach. CFE_PSP_IODriver_Location_t, _Arg_t and _AnalogRdWr_t live in a PSP MODULE
     # (PSP/fsw/modules/iodriver/inc) rather than in fsw/inc, so neither this list nor
