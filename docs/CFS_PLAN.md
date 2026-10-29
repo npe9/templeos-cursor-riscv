@@ -4680,3 +4680,51 @@ moved exactly one line of 5,945.
 
 **Result: `ds_file.c` 13/13, DS 38/38 exercised, 2,295 of 4,187 lines gated (55%), transcript
 5,890 → 5,945.**
+
+### `ds_cmds.c`, and the pair that closes DS
+
+`ds_cmds.c` is DS's largest source at 1,577 lines, and its hazard profile — measured before a
+line was written — is the cleanest in the app: **zero** casts on struct members, **zero**
+`fn(...)->member` shapes, **zero** shifts, **zero** `#if`s. Three upstream oddities are
+reproduced rather than tidied: `DS_GET_CMD_PAYLOAD(ptr, type)` never uses `type`; one handler of
+fifteen bypasses the macro entirely; and that same handler's success event prints the values read
+*back out of the table* where every other prints the command's copy.
+
+One thing is deliberately **not** fixed. `DS_RemoveMidCmd` calls `DS_TableFindMsgID` before it
+validates the table pointer, so with `FilterTblPtr` NULL it dereferences it. Unreachable in
+practice — the dispatcher only reaches accepted commands and init refuses to start without both
+tables — but reordering the guards would make the HolyC half *safer than the C*, and then the two
+would stop being the same program.
+
+`ds_dispatch.c` and `ds_app.c` are the two-source cycle `module_deps` named: `DS_AppPipe` calls
+`DS_AppStorePacket`, and `DS_AppMain` calls `DS_AppPipe`. One forward declaration in the file
+included first breaks it. Twenty near-identical length-check wrappers are reproduced longhand: a
+table of `{size, event, name, handler}` would be a better program and a worse translation,
+turning a length mismatch into a table-lookup bug instead of the twenty separate decisions NASA
+wrote. And `DS_AppPipe` **stores DS's own command traffic** when the filter table lists
+`DS_CMD_MID` — the arm a plain router would lose, so the exercise drives it.
+
+### Four exercise defects and one the differential caught
+
+| what | why it was wrong |
+|---|---|
+| `accepted=265` from nineteen commands | `DS_RESET_COUNTERS_CC` *zeroes* both counters, so a delta across it is `0 − mark` in 8-bit arithmetic |
+| nineteen events wedged inside one line | the label was printed before the loop; anything that **emits** must not run between a line's start and its newline |
+| `dsa_init_full pipe=0`, silently | a failed create still leaves the pipe NAME registered — and the EVS port was closed for the `%p` event, so the failure's own events never printed |
+| queue ids exhausted | `SBQ_MAX` is a **whole-run budget**, not a concurrent limit: the stub never returns an id to the pool |
+| **`SBQ_MAX` raised in one half only** | no static gate pairs the two copies, because it is the *fixture's* constant and NASA has no opinion about it |
+
+That last one is the only kind of defect the differential alone can find. One line moved —
+`rc=0x4C000007 pipe=1` against `rc=0xCA000005 pipe=0` — in code that was correctly translated.
+The tell was that the failing line was about the fixture's own bookkeeping and not about anything
+NASA computes.
+
+### What DS did not have
+
+**No translation defects.** Eight apps in, this is the first where every problem was in the
+fixture, a gate or the exercise. The reason is procedural rather than lucky: each source's
+hazards were counted before it was written, so `ds_table.c`'s two live limit-#28 sites were
+masked up front instead of being found by a wrong answer three functions away.
+
+**Result: DS 4,187/4,187 gated, 84/84 exercised, transcript 5,777 → 6,264. All eight cFS apps
+complete.**
