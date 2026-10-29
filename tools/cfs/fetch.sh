@@ -238,6 +238,24 @@ DS_SHA="9e5fb922f63e84d9a4507e36568f51fd90375bdb"
 # duplicate, so none of SC's and DS's collision at 38. Measured across every app: HK 25, MD 26,
 # LC 28, CS 29, MM 30, SC 38, DS 38, FM 39, HS 40, FM_CHILD 44.
 FM_SHA="71386a5929368592f8e55009c5b60a9eb3e97206"
+
+# CI_lab -- the TENTH app, and the first that needs SOCKETS. Command ingest: it binds a UDP port,
+# reads raw CCSDS packets from the ground and publishes them on the software bus.
+#
+# **THERE IS NO draco-integration BRANCH, FOR THIS APP OR FOR to_lab.** docs/ and the project
+# memory both said all four remaining apps had one; `git ls-remote --heads` says ci_lab and to_lab
+# have exactly `main`, `dev` and `2.4.x`. The claim was true of DS and FM and was generalised
+# without being checked.
+#
+# `main` IS THE DRACO-ERA ONE and `dev` is identical in shape: 17 config/default_* headers, 11
+# fsw/src files, CFE_Status_t throughout, and the EDS/non-EDS source pair. `2.4.x` is the
+# pre-Draco layout -- no config/ directory at all, 5 sources, no CFE_Status_t -- so it is the
+# wrong one despite sounding like a release. Shape, not branch name, is what says which.
+#
+# ONLY FOUR OF THE SIX SOURCES ARE BUILT: CFE_EDS_ENABLED picks ci_lab_eds_dispatch.c +
+# ci_lab_eds_decode.c, and the else branch picks ci_lab_dispatch.c + ci_lab_passthru_decode.c.
+# This port builds the else, so the gated set is 656 of the 1,065 lines.
+CI_LAB_SHA="6d8ef339b787544a94e960dda106d0fcc254bc3c"
 mkdir -p "$V"
 fetch() {
   name="$1"; url="$2"; sha="$3"
@@ -263,4 +281,5 @@ fetch HS   https://github.com/nasa/HS.git   "$HS_SHA"
 fetch SC   https://github.com/nasa/SC.git   "$SC_SHA"
 fetch DS   https://github.com/nasa/DS.git   "$DS_SHA"
 fetch FM   https://github.com/nasa/FM.git   "$FM_SHA"
+fetch CI_lab https://github.com/nasa/ci_lab.git "$CI_LAB_SHA"
 echo "vendor/shim is committed in this repo: it stands in for the headers CMake would generate."

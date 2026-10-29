@@ -173,6 +173,57 @@ def cmake_unconditional(src_dir):
     return out
 
 
+# WHICH CONDITIONAL SOURCES **THIS CONFIGURATION** SELECTS, by the guard CMake wrote.
+#
+# check_manifest.py's cfe_module_sources already extracts the guard for every conditional source
+# -- `CFE_EDS_ENABLED` or `else of CFE_EDS_ENABLED` -- and its docstring says judging which branch
+# a configuration takes "is left to a person". This is that person, written down once: **EDS is
+# OFF in this port**, which is the same fact check_padding, check_structs, exercised_count and
+# gen_target_config each state in their own words.
+#
+# WHY THIS IS NOT THE NAME PATTERN THE BLOCK BELOW REJECTS. The rejected version matched `_eds_`
+# in a FILENAME; this reads the `if()` CMake actually wrote and compares it against one named
+# configuration variable. A file called `foo_eds_bar.c` that CMake builds unconditionally is
+# correctly included here and would have been wrongly excluded there.
+#
+# WHAT IT COST TO LEAVE OUT. CI_lab is the first app recon'd with NOTHING gated, so preference (1)
+# -- "a definer the driver compiles" -- had nothing to say, and the tie fell to ALPHABETICAL for
+# both of its conditional pairs. It got `ci_lab_dispatch.c` right by luck (it sorts before
+# `ci_lab_eds_dispatch.c`) and `CI_LAB_DecodeInputMessage` WRONG, crediting it to
+# `ci_lab_eds_decode.c` because that sorts before `ci_lab_passthru_decode.c`. One of two by
+# accident is the worst kind of pass.
+EDS_ENABLED = False
+
+def cmake_configuration_excludes(src_dir):
+    """Conditional sources this configuration does NOT build, by their CMake guard."""
+    cm = os.path.join(os.path.dirname(os.path.dirname(src_dir)), 'CMakeLists.txt')
+    if not os.path.exists(cm):
+        return set()
+    txt = re.sub(r'#[^\n]*', '', open(cm, errors='replace').read())
+    out, depth, guards = set(), 0, []
+    for line in txt.split('\n'):
+        opened = re.match(r'\s*if\s*\(\s*(?:NOT\s+)?([A-Za-z0-9_]+)', line)
+        elsed = re.match(r'\s*(?:else|elseif)\s*\(\s*([A-Za-z0-9_]*)', line)
+        if opened:
+            depth += 1
+            guards.append(opened.group(1))
+        elif elsed and depth:
+            guards[-1] = (elsed.group(1) or ('else of ' + guards[-1]))
+        elif re.match(r'\s*endif\s*\(', line):
+            depth = max(0, depth - 1)
+            if guards:
+                guards.pop()
+        if depth and guards:
+            g = guards[-1]
+            # the only configuration variable this port pins; anything else is left to
+            # CONDITIONAL_DEFAULT below, which is explicit about each case it decides
+            off = (g == 'CFE_EDS_ENABLED' and not EDS_ENABLED) or \
+                  (g == 'else of CFE_EDS_ENABLED' and EDS_ENABLED)
+            if off:
+                out.update(re.findall(r'fsw/src/([A-Za-z0-9_.-]+\.c)', line))
+    return out
+
+
 # A CONDITIONAL SET WITH **NO UNCONDITIONAL MEMBER**, resolved by what CMake DEFAULTS to.
 #
 # Preference (2) above -- "a definer CMake lists unconditionally" -- assumes a conditional set has
@@ -252,11 +303,18 @@ def main(argv):
                 multi.setdefault(n, []).append(b)
         built = gated()                      # what the drivers compile, --fresh or not
         uncond = set(cmake_unconditional(d))
+        excluded = cmake_configuration_excludes(d)
         chosen = set(CONDITIONAL_DEFAULT)
         ambiguous = []
         for n, fs in multi.items():
-            pick = ([f for f in fs if f in built] or [f for f in fs if f in uncond]
-                    or [f for f in fs if f in chosen])
+            # (2b) drop definers this CONFIGURATION does not build before any tie-break runs --
+            # otherwise an excluded EDS variant can win on alphabetical order alone.
+            live = [f for f in fs if f not in excluded] or list(fs)
+            pick = ([f for f in live if f in built] or [f for f in live if f in uncond]
+                    or [f for f in live if f in chosen])
+            if not pick and len(live) == 1:
+                pick = live
+            fs = live
             if not pick:
                 pick = sorted(fs)
                 if len(fs) > 1:
