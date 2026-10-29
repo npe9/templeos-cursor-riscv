@@ -21015,6 +21015,12 @@ U0 sc_block_app()
 DS_DestFileTable_t ds_dest_tbl;
 DS_FilterTable_t ds_filt_tbl;
 
+// The handles DS's tables were registered under, captured by ds_block_manage so ds_block_ainit
+// can unregister them. DS_AppData's own copies are zeroed by DS_AppInitialize's MemSet, and ZERO
+// IS A VALID cFE TABLE HANDLE -- unregistering those would hit a stranger's table.
+I16 ds_mgr_dest_h = CFE_TBL_BAD_TABLE_HANDLE;
+I16 ds_mgr_filt_h = CFE_TBL_BAD_TABLE_HANDLE;
+
 U0 ds_setup()
 {
   MemSet(&DS_AppData, 0, sizeof(DS_AppData));
@@ -21578,6 +21584,11 @@ U0 ds_block_manage()
   S(" fptr=");
   D(DS_AppData.FilterTblPtr != NULL);
   S("\n");
+
+  // KEEP THE REAL HANDLES -- after this point DS_AppData's copies are deliberately poisoned, so
+  // this is the last moment they are true.
+  ds_mgr_dest_h = DS_AppData.DestFileTblHandle;
+  ds_mgr_filt_h = DS_AppData.FilterTblHandle;
 
   DS_AppData.DestFileTblHandle = CFE_TBL_BAD_TABLE_HANDLE;
   DS_AppData.FilterTblHandle = CFE_TBL_BAD_TABLE_HANDLE;
@@ -23417,16 +23428,23 @@ U0 ds_block_ainit()
   // can never match between a native build and a RISC-V one.** The EVS output port is closed
   // around the call and the SEND COUNTER is the witness.
   //
-  // **THE SUCCESS ARM IS NOT REACHABLE IN THIS FIXTURE AND THE STATUS SAYS SO EXACTLY.** rc comes
-  // back CFE_TBL_WARN_DUPLICATE (0x4C000007): DS_TableInit registers "FILE_TBL" and "FILTER_TBL"
-  // and an earlier block already registered both, so the chain stops before DS_TableCreateCDS
-  // and before the %p event. A SHARED-REGISTRY limit, not a translation one -- both halves get
-  // the same status for the same reason, so the line compares.
+  // **THE REGISTRY HAS TO BE CLEARED FIRST.** DS_TableInit registers "FILE_TBL" and
+  // "FILTER_TBL" and ds_block_manage registered both earlier, so without this rc came back
+  // CFE_TBL_WARN_DUPLICATE (0x4C000007) and the chain stopped BEFORE DS_TableCreateCDS and
+  // before the %p event -- while the line still PASSED, with `events_sent=1` reading like the
+  // witness had worked. The event that fired was the duplicate warning; DS_INIT_INF_EID had
+  // never been emitted by either half.
+  //
+  // THE WITNESS IS A COUNT, NOT A FLAG, for the same reason: a flag cannot tell one event from
+  // ten. And the handles come from ds_block_manage, because DS_AppData's copies are zeroed by
+  // the MemSet and zero is a VALID handle.
   //
   // The pipe NAME has to be freed first: the simulated OS_QueueCreate rejects a duplicate the way
   // OSAL does, and the failed attempt above left "DS_CMD_PIPE" registered. Without that the full
   // init failed INVISIBLY, because the EVS port is closed around it.
   sb_forget_queue_name(DS_APP_PIPE_NAME);
+  CFE_TBL_Unregister(ds_mgr_dest_h);
+  CFE_TBL_Unregister(ds_mgr_filt_h);
   port_saved = CFE_EVS_Global.EVS_TlmPkt.Payload.OutputPort;
   sent_before = CFE_EVS_Global.EVS_TlmPkt.Payload.MessageSendCounter;
   CFE_EVS_Global.EVS_TlmPkt.Payload.OutputPort = 0;
@@ -23439,8 +23457,8 @@ U0 ds_block_ainit()
   }
   S("dsa_init_full rc=0x");
   H8(rc);
-  S(" events_sent=");
-  D(CFE_EVS_Global.EVS_TlmPkt.Payload.MessageSendCounter != sent_before);
+  S(" events=");
+  D(CFE_EVS_Global.EVS_TlmPkt.Payload.MessageSendCounter - sent_before);
   S(" pipe=");
   D(OS_ObjectIdDefined(DS_AppData.CmdPipe));
   S(" ena=");
@@ -23450,6 +23468,23 @@ U0 ds_block_ainit()
   S(" handles_undef=");
   D(handles_undef);
   S("\n");
+
+  // THE PIPES THIS BLOCK CREATED ARE DELETED. Every other block that creates one does; queue ids
+  // are never returned to the pool, so a leak is a permanent charge against the whole run's
+  // budget -- the budget that had to be raised from 32 for DS to get a pipe at all.
+  CFE_SB_DeletePipe(DS_AppData.CmdPipe);
+
+  // THE TWO STRING CONSTANTS NO GATE CHECKS, MADE COMPARABLE. ds_cfg.HC pairs with no NASA
+  // header so check_strings does not compare its literals, and check_constants compares only
+  // NUMERIC defines. Four of DS's six strings reach the transcript anyway because an event
+  // prints them; these two do not. **This is not a self-comparison:** the C half expands NASA's
+  // ds_internal_cfg.h and this half expands ds_cfg.HC, so a typo in the translated copy moves
+  // the line.
+  S("dsa_cfg_strings pipe='");
+  S(DS_APP_PIPE_NAME);
+  S("' hdr='");
+  S(DS_FILE_HDR_DESCRIPTION);
+  S("'\n");
 }
 
 // ---- DS_AppMain: the loop, and the exit -----------------------------------------------------

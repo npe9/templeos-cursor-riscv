@@ -17465,6 +17465,12 @@ static void sc_block_app(void)
 static DS_DestFileTable_t ds_dest_tbl;
 static DS_FilterTable_t   ds_filt_tbl;
 
+/* The handles DS's tables were registered under, captured by ds_block_manage so ds_block_ainit
+ * can unregister them. See the note there: DS_AppData's own copies are zeroed by
+ * DS_AppInitialize's MemSet, and zero is a VALID handle. */
+static CFE_TBL_Handle_t ds_mgr_dest_h = CFE_TBL_BAD_TABLE_HANDLE;
+static CFE_TBL_Handle_t ds_mgr_filt_h = CFE_TBL_BAD_TABLE_HANDLE;
+
 /* ds_table.c declares these two at the top of the file rather than in a header: local in intent,
  * but not `static`, so they have external linkage and the exercise can reach them. Repeated here
  * verbatim, the same way the oracle already reaches cfe_evs_dispatch.c's two. */
@@ -17893,6 +17899,12 @@ static void ds_block_manage(void)
     TableFilterUpdate();
     printf("ds_update_ok st0=%u fptr=%d\n", (unsigned)DS_AppData.FileStatus[0].FileCount,
            (int)(DS_AppData.FilterTblPtr != NULL));
+
+    /* KEEP THE REAL HANDLES. ds_block_ainit needs them to unregister DS's two tables so that
+     * DS_AppInitialize can reach its success arm -- and after this point DS_AppData's copies are
+     * deliberately poisoned, so this is the last moment they are true. */
+    ds_mgr_dest_h = DS_AppData.DestFileTblHandle;
+    ds_mgr_filt_h = DS_AppData.FilterTblHandle;
 
     DS_AppData.DestFileTblHandle = CFE_TBL_BAD_TABLE_HANDLE;
     DS_AppData.FilterTblHandle   = CFE_TBL_BAD_TABLE_HANDLE;
@@ -19377,20 +19389,28 @@ static void ds_block_ainit(void)
      * without its text entering the comparison. That is the same handling docs/ records for CS's
      * pointer-formatting events.
      *
-     * **THE SUCCESS ARM IS NOT REACHABLE IN THIS FIXTURE, AND THE STATUS SAYS SO EXACTLY.**
-     * rc comes back CFE_TBL_WARN_DUPLICATE (0x4C000007): DS_TableInit registers "FILE_TBL" and
-     * "FILTER_TBL", and ds_block_manage already registered both in an earlier block, so cFE
-     * warns about the duplicate and DS's chain stops there -- before DS_TableCreateCDS and
-     * before the `data at %p` event.
+     * **THE REGISTRY HAS TO BE CLEARED FIRST, AND THE FIRST VERSION OF THIS CASE DID NOT.**
+     * DS_TableInit registers "FILE_TBL" and "FILTER_TBL", ds_block_manage registered both in an
+     * earlier block, and the duplicate made rc come back CFE_TBL_WARN_DUPLICATE (0x4C000007) --
+     * so DS's chain stopped BEFORE DS_TableCreateCDS and before the `data at %p` event.
      *
-     * That is a SHARED-REGISTRY limit, not a translation one, and it is named rather than
-     * papered over: the EVS port is still closed around the call, so the %p event cannot pollute
-     * the comparison if a future reordering does reach it. Both halves get the same status for
-     * the same reason, so the line compares.
+     * The line still PASSED, and that is what made it worth fixing: `events_sent=1` read like
+     * the witness had worked, when the event it fired was DS_TableInit's duplicate warning and
+     * DS_INIT_INF_EID had never been emitted by either half. A passing line asserting less than
+     * its comment claims is the exact shape docs/ records for a vacuous assertion.
      *
-     * WHAT THIS CASE ASSERTS IS EVERYTHING DS_AppInitialize WROTE BEFORE IT STOPPED: the pipe
-     * exists, both configured defaults are in place, and all sixteen file handles are undefined.
-     * "It returned a status" would be the weakest possible claim about an init function. */
+     * CFE_TBL_Unregister on both handles gives DS_TableInit a clean registry. **THE WITNESS IS A
+     * COUNT, NOT A FLAG**, for the same reason: a flag cannot tell one event from four, so the
+     * number of events the whole init sent is printed and the %p one is in it.
+     *
+     * **AND THE HANDLES COME FROM ds_block_manage, NOT FROM DS_AppData.** The first attempt in
+     * this block ran DS_AppInitialize, whose MemSet zeroes both handle fields -- and ZERO IS A
+     * VALID cFE TABLE HANDLE, so unregistering DS_AppData's copy would have unregistered a
+     * stranger's table. That was the first version of this fix; it changed no transcript line
+     * only because nothing after it reads that table. The handles are captured where they are
+     * still true. */
+    CFE_TBL_Unregister(ds_mgr_dest_h);
+    CFE_TBL_Unregister(ds_mgr_filt_h);
     /* **THE PIPE NAME HAS TO BE FREED FIRST, and the first version of this case did not.** The
      * simulated OS_QueueCreate rejects a duplicate name the way NASA's OSAL does, and the failed
      * attempt above left "DS_CMD_PIPE" registered -- so the full init failed, invisibly, because
@@ -19411,10 +19431,33 @@ static void ds_block_ainit(void)
             handles_undef = 0;
         }
     }
-    printf("dsa_init_full rc=0x%08X events_sent=%d pipe=%d ena=%u move=%u handles_undef=%d\n",
-           (unsigned int)rc, (int)(CFE_EVS_Global.EVS_TlmPkt.Payload.MessageSendCounter != sent_before),
+    printf("dsa_init_full rc=0x%08X events=%d pipe=%d ena=%u move=%u handles_undef=%d\n",
+           (unsigned int)rc,
+           (int)(CFE_EVS_Global.EVS_TlmPkt.Payload.MessageSendCounter - sent_before),
            (int)OS_ObjectIdDefined(DS_AppData.CmdPipe), (unsigned)DS_AppData.AppEnableState,
            (unsigned)DS_AppData.EnableMoveFiles, handles_undef);
+
+    /* ---- #2: THE PIPES THIS BLOCK CREATED ARE DELETED --------------------------------------
+     *
+     * Every other block that creates a pipe deletes it; this one creates TWO through
+     * DS_AppInitialize and used to delete neither, and ds_block_amain creates a third. Queue ids
+     * are never returned to the pool, so three leaked ids are three off the whole run's budget --
+     * which is the budget that had to be raised from 32 for DS to get a pipe at all. The ninth
+     * app inherits whatever this one does not clean up. */
+    CFE_SB_DeletePipe(DS_AppData.CmdPipe);
+
+    /* ---- THE TWO STRING CONSTANTS NO GATE CHECKS, MADE COMPARABLE ---------------------------
+     *
+     * DS's six string constants live in ds_cfg.HC, which pairs with no NASA header -- so
+     * check_strings does not compare them -- and check_constants compares only NUMERIC defines,
+     * which it says so in its own comment. Four of the six reach the transcript anyway, because
+     * an event prints them: the two default table filenames and the two logical table names.
+     *
+     * DS_APP_PIPE_NAME and DS_FILE_HDR_DESCRIPTION do NOT. **Printing them here closes that,
+     * and it is not a self-comparison:** this half expands NASA's ds_internal_cfg.h and the
+     * HolyC half expands ds_cfg.HC, so a typo in the translated copy moves this line. Any string
+     * constant can be made checked the same way. */
+    printf("dsa_cfg_strings pipe='%s' hdr='%s'\n", DS_APP_PIPE_NAME, DS_FILE_HDR_DESCRIPTION);
 }
 
 /* ---- DS_AppMain: the loop, and the exit --------------------------------------------------- */
@@ -19452,6 +19495,8 @@ static void ds_block_amain(void)
      * three lines matter and this number does not. */
     printf("dsa_main_initfail exits=%ld\n", es_taskexits - exits0);
 
+    /* AppMain's init failed before it could create a pipe, so there is nothing to delete here --
+     * but the EVS registration and the MemSet did happen, so DS_AppData is left initialised. */
     CFE_ES_Global.AppTable[1].Type = save_type;
 }
 
