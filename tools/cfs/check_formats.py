@@ -59,7 +59,25 @@ STRING = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 
 
 def supported():
-    """The conversion letters and length modifiers StrPrintNV compares *Fmt against."""
+    """The conversion letters and length modifiers StrPrintNV compares *Fmt against.
+
+    **THIS IS AN OVER-APPROXIMATION, AND THAT IS MEASURED RATHER THAN SUSPECTED.** It answers
+    what the formatter COMPARES against, not what it DISPATCHES on, and a letter mentioned in a
+    sub-test counts. Removing `*Fmt == 'i'` from StrPrintNV's dispatch chain -- while leaving it
+    in the two sign-handling tests inside that branch -- left this gate GREEN and still reporting
+    %i as supported, with the formatter emitting the literal text `%i`.
+
+    A text scrape cannot reliably tell the two apart, so the real check is a PROPERTY TEST:
+    conv_block in tests/cfs/oracle_ccsdspri.c and tests/exec/cases/cfs_xlat_ccsdspri.hc renders
+    one known value through every conversion in this set, the C library on one side and
+    StrPrintNV on the other, and the differential compares the text. It found TWO defects on its
+    first run: %i was not dispatched at all, and `%%` emitted two characters where C emits one.
+
+    What this gate is for is the other direction -- a NASA format string using a conversion the
+    formatter has never heard of, where the failure is an ARGUMENT SHIFT rather than wrong text.
+    It is sound for that and it is the reason %c, %zu and %i were implemented before a transcript
+    could mislead anyone. Read the two together.
+    """
     src = open(FORMATTER).read()
     # Only the body of StrPrintNV: the file's other functions do not parse formats.
     start = src.index("I64 StrPrintNV(")
@@ -150,7 +168,7 @@ def main(argv):
         print("     Implement it in Kernel/Cfs/CfsStr.HC, or record the call site in", file=sys.stderr)
         print("     tools/cfs/check_formats.py's NOT_OURS with the reason it is not a printf.", file=sys.stderr)
         return 1
-    print("cfs-formats: %d conversions in %d NASA sources, %d distinct forms, all implemented "
+    print("cfs-formats: %d conversions in %d NASA sources, %d distinct forms, all compared for "
           "by StrPrintNV (%s)" % (scanned, len(argv), len(seen),
                                   " ".join("%%%s" % c for c in sorted(convs))))
     return 0

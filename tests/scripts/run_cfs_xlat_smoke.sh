@@ -253,7 +253,8 @@ SRC_C="$CFE/modules/msg/fsw/src/cfe_msg_ccsdspri.c
        $CI_LAB/fsw/src/ci_lab_app.c
        $CI_LAB/fsw/src/ci_lab_cmds.c
        $CI_LAB/fsw/src/ci_lab_dispatch.c
-       $TO_LAB/fsw/src/to_lab_passthru_encode.c"
+       $TO_LAB/fsw/src/to_lab_passthru_encode.c
+       $TO_LAB/fsw/src/to_lab_app.c"
 SRC_HC="$ROOT/tests/exec/cases/cfs_xlat_ccsdspri.hc"
 
 GCC="${RISCV_GCC:-riscv64-unknown-elf-gcc}"

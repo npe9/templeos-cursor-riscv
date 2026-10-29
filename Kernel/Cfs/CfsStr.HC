@@ -271,6 +271,27 @@ I64 StrPrintNV(U8 *Buf, I64 Size, U8 *Fmt, I64 nargs, I64 *args)
       continue;
     }
     Fmt++;
+    // "%%" IS ONE PERCENT SIGN, AND THIS BRANCH WAS MISSING.
+    //
+    // The escape fell through every conversion test to the default arm, which re-emits the '%'
+    // AND the character after it -- so `pct=%%` came out as `pct=%%` where C prints `pct=%`. No
+    // gated NASA source uses `%%` (checked: none of cFE, OSAL or the eleven apps), which is why
+    // eleven apps went by without it, and check_formats could not notice either: it scrapes
+    // `*Fmt == '<c>'` out of this function and '%' appeared in the test at the top of the loop,
+    // so the letter was already in its "supported" set.
+    //
+    // What found it was conv_block in the differential driver -- one known value through every
+    // conversion the gate claims, rendered by the C library on one side and by this function on
+    // the other. It failed on its first run. The flags are deliberately parsed AFTER this test:
+    // C's `%%` takes no flags and no width, and `%0%` is undefined behaviour rather than a
+    // zero-padded percent.
+    if (*Fmt == '%') {
+      if (Size > 0 && n < Size - 1)
+        Buf[n] = '%';
+      n++;
+      Fmt++;
+      continue;
+    }
     // C's flags and field width, in the one combination cFS uses: an optional '0' and an
     // optional decimal width, as in "%08x". Parsed before the conversion so that a width on a
     // conversion this does not handle still comes out as the literal text, rather than being
@@ -298,11 +319,19 @@ I64 StrPrintNV(U8 *Buf, I64 Size, U8 *Fmt, I64 nargs, I64 *args)
         n++;
         sp++;
       }
-    } else if (*Fmt == 'd' || *Fmt == 'u' || *Fmt == 'x' || *Fmt == 'X' || *Fmt == 'l' ||
-               *Fmt == 'z') {
-      // %d %u %x %X and the 'l' and 'z' length modifiers. OSAL and cFE print status codes with
+    } else if (*Fmt == 'd' || *Fmt == 'i' || *Fmt == 'u' || *Fmt == 'x' || *Fmt == 'X' ||
+               *Fmt == 'l' || *Fmt == 'z') {
+      // %d %i %u %x %X and the 'l' and 'z' length modifiers. OSAL and cFE print status codes with
       // %d and %ld and they are NEGATIVE -- treating those as unsigned would print
       // 18446744073709551615 where NASA prints -1.
+      //
+      // 'i' IS 'd', AND IT WAITED FOR THE ELEVENTH APP. C has treated %i and %d as the same
+      // conversion since C89 -- the pair is only distinct in *scanf* -- and no cFE module, no
+      // OSAL source and none of the first ten apps used it. TO_lab uses it ten times
+      // ("...status %i"), and an unhandled conversion here does not merely misprint its own
+      // field: it does not CONSUME ITS ARGUMENT, so everything after it shifts. What the
+      // transcript showed was the literal text `%i`, which is the loud version of that failure;
+      // the quiet version is the next argument printed in the wrong place.
       //
       // 'z' IS size_t, AND IT HAD TO BE ADDED FOR A REASON WORTH WRITING DOWN. cfe_sb_api.c's
       // CFE_SB_AllocateMessageBuffer logs an oversize request with "%zu", and an unhandled
@@ -314,7 +343,7 @@ I64 StrPrintNV(U8 *Buf, I64 Size, U8 *Fmt, I64 nargs, I64 *args)
         Fmt++;              // consume the length modifier
         if (*Fmt == 'l')
           Fmt++;            // %lld
-        if (*Fmt != 'd' && *Fmt != 'u' && *Fmt != 'x' && *Fmt != 'X')
+        if (*Fmt != 'd' && *Fmt != 'i' && *Fmt != 'u' && *Fmt != 'x' && *Fmt != 'X')
           Fmt--;            // not a conversion after all: let the default branch see it
         else
           islong = 1;
@@ -346,13 +375,13 @@ I64 StrPrintNV(U8 *Buf, I64 Size, U8 *Fmt, I64 nargs, I64 *args)
       // The narrowing happens BEFORE the sign is taken. The other order would make `%d` of a
       // value whose low 32 bits are negative come out positive.
       if (!islong) {
-        if (*Fmt == 'd')
+        if (*Fmt == 'd' || *Fmt == 'i')
           sv = (sv << 32) >> 32; // sign-extend from 32 bits, as C's `int` does
         else
           sv = sv & 0xFFFFFFFF;
       }
       neg = 0;
-      if (*Fmt == 'd' && sv < 0) {
+      if ((*Fmt == 'd' || *Fmt == 'i') && sv < 0) {
         neg = 1;
         sv = -sv;
       }

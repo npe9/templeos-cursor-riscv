@@ -1463,6 +1463,100 @@ int32 OS_TaskInstallDeleteHandler(osal_task_entry function_pointer)
     return OS_SUCCESS;
 }
 
+/* --- THE DOWNLINK SIDE OF THE SIMULATED SOCKET -- NEW WITH TO_lab ----------------------------
+ *
+ * Two calls, which is all TO_lab needs on top of CI_lab's six. The uplink sim READS datagrams
+ * into a buffer; these two set a destination from a dotted-quad string and WRITE one out.
+ *
+ * ### OS_SocketSendTo MUST RETURN A BYTE COUNT, AND THE SIGN IS LOAD-BEARING
+ *
+ * TO_LAB_forward_telemetry tests `OsStatus < 0` and latches `suppress_sendto` when it is true --
+ * permanently, until an EnableOutput command clears it. So a sim that answered OS_SUCCESS (0)
+ * would never latch and the suppress arm would be unreachable, while a sim that answered a
+ * NEGATIVE status by default would latch on the first packet and every later send would be
+ * skipped. It returns the byte count, and `ci_send_rc` is the knob that makes one fail.
+ *
+ * The datagram is RECORDED rather than discarded: `to_send_last` holds the first bytes and
+ * `to_send_size` the length, so the exercise can assert that what reached the socket is the
+ * message the encoder described -- a length taken from the CFE header and not the SB buffer's
+ * capacity. Without that, "the send happened" is all a transcript could say.
+ */
+static int32    to_send_rc;        /* 0 = succeed and return the byte count; set <0 to fail */
+static int      to_sends;          /* OS_SocketSendTo call count */
+static int      to_addr_strings;   /* OS_SocketAddrFromString call count */
+static size_t   to_send_size;      /* bytes of the LAST datagram */
+static uint16   to_send_port;      /* the port the destination carried when it was sent */
+static char     to_send_ip[20];    /* the string the destination was set from */
+static uint8    to_send_last[16];  /* the first bytes of the last datagram */
+static int      to_send_wrongsock; /* times the app passed an id that is not the open socket */
+
+int32 OS_SocketAddrFromString(OS_SockAddr_t *Addr, const char *string)
+{
+    ++to_addr_strings;
+    if (Addr == NULL || string == NULL)
+    {
+        return OS_INVALID_POINTER;
+    }
+    /* the real one parses a dotted quad into the opaque address; this keeps the STRING, because
+     * what the exercise needs to know is which address the app asked for */
+    strncpy(to_send_ip, string, sizeof(to_send_ip) - 1);
+    to_send_ip[sizeof(to_send_ip) - 1] = '\0';
+    return OS_SUCCESS;
+}
+
+int32 OS_SocketSendTo(osal_id_t sock_id, const void *buffer, size_t buflen,
+                      const OS_SockAddr_t *RemoteAddr)
+{
+    size_t n;
+
+    ++to_sends;
+    if (!OS_ObjectIdEqual(sock_id, ci_sock_id))
+    {
+        ++to_send_wrongsock;
+    }
+    if (buffer == NULL || RemoteAddr == NULL)
+    {
+        return OS_INVALID_POINTER;
+    }
+    to_send_size = buflen;
+    /* the port is back out of the first two bytes OS_SocketAddrSetPort wrote */
+    to_send_port = (uint16)((RemoteAddr->AddrData.Buffer[0] << 8) & 0xFF00) |
+                   (uint16)(RemoteAddr->AddrData.Buffer[1] & 0xFF);
+    n            = buflen;
+    if (n > sizeof(to_send_last))
+    {
+        n = sizeof(to_send_last);
+    }
+    memcpy(to_send_last, buffer, n);
+    if (to_send_rc != 0)
+    {
+        return to_send_rc;
+    }
+    return (int32)buflen;
+}
+
+/* ---- THE ONE STAND-IN TO_lab NEEDS ---------------------------------------------------------
+ *
+ * Same cut as CI_lab's, for the same reason: app -> dispatch is ONE edge (TO_LAB_TaskPipe),
+ * cmds -> app is two and dispatch -> cmds is eight. It is NOT `static` -- a static forward
+ * declaration makes a later non-static definition internal, silently -- and the signature is
+ * copied from to_lab_dispatch.h verbatim.
+ *
+ * It RECORDS, because TO_LAB_process_commands loops until the pipe is empty and "the loop ran"
+ * is a different claim from "the function ran". REMOVE THIS WHEN to_lab_dispatch.c IS GATED. */
+static int            to_taskpipe_calls;
+static CFE_SB_MsgId_t to_taskpipe_mid;
+
+void TO_LAB_TaskPipe(const CFE_SB_Buffer_t *SBBufPtr)
+{
+    ++to_taskpipe_calls;
+    to_taskpipe_mid = CFE_SB_INVALID_MSG_ID;
+    if (SBBufPtr != NULL)
+    {
+        CFE_MSG_GetMsgId(&SBBufPtr->Msg, &to_taskpipe_mid);
+    }
+}
+
 /* MAKE OS_read FAIL. mm_utils.c's MM_ComputeCRCFromFile has a branch that runs only on a
  * NEGATIVE return -- it hands the error back INSTEAD of writing the caller's CRC -- and nothing
  * in the port had ever made a read fail, so that branch was unreachable. Defaults to 0, which
@@ -21402,7 +21496,6 @@ static void ci_disp_block(void)
  * smallest, so it is where the two roundings are most likely to differ.
  */
 static uint64              to_pkt_buf[8];
-static TO_LAB_GlobalData_t to_glob_probe;
 static TO_LAB_Subs_t       to_subs_probe;
 
 /* the C half's reference conversion: let the compiler round, then read the bytes back out */
@@ -21423,10 +21516,488 @@ static uint64 to_f64bits(double v)
     return b;
 }
 
+/* ---- to_app_block: to_lab_app.c, TO_lab's ELEVEN functions ---------------------------------
+ *
+ * ### THE SUBSCRIPTION TABLE IS WHAT TO_lab HAS THAT CI_lab DOES NOT
+ *
+ * TO_LAB_init registers a table, loads it from "/cf/to_lab_sub.tbl" -- a path hard-coded in
+ * NASA's source -- takes its address and then subscribes to every message id in it. So every
+ * init arm past the first needs a real table FILE in the simulated filesystem, built by
+ * to_mktbl the way FM's monitor table is: a cFE file header, a table header naming
+ * "CFE_EVS.Subscriptions" (the registry's full name for a table "Subscriptions" registered by
+ * the app this exercise runs as), and sizeof(TO_LAB_Subs_t) of content.
+ *
+ * ### EACH TO_LAB_init COSTS A REGISTRY RECORD AND TWO PIPES, AND BOTH HAVE TO BE GIVEN BACK
+ *
+ * A second CFE_TBL_Register of the same name answers CFE_TBL_WARN_DUPLICATE -- a POSITIVE status
+ * that is not CFE_SUCCESS -- so every init after the first would take the table-error arm and
+ * stop there. That is one of the arms worth driving, but it cannot be the only thing that
+ * happens. to_init_reset frees the registry record by name and forgets both pipe names, so each
+ * run starts where NASA's would on a fresh boot.
+ *
+ * Pipes are the scarcer resource: TO_LAB_init creates TWO (command and telemetry) and its own
+ * memset destroys both ids before anything could delete them. `to_pipes` prints the cost.
+ */
+static TO_LAB_Subs_t to_tbl_src;
+
+/* n valid entries with the given buffer limit, then a zero message id -- which is what
+ * TO_LAB_ValidateSubTable and TO_LAB_UpdateSubscriptionsFromTable both read as end-of-table. */
+static void to_fill_subs(int n, uint16 buflim, uint16 firstmid)
+{
+    int i;
+
+    memset(&to_tbl_src, 0, sizeof(to_tbl_src));
+    for (i = 0; i < n; i++)
+    {
+        to_tbl_src.Subs[i].Stream             = CFE_SB_ValueToMsgId(firstmid + i);
+        to_tbl_src.Subs[i].Flags.Priority     = 0;
+        to_tbl_src.Subs[i].Flags.Reliability  = 0;
+        to_tbl_src.Subs[i].BufLimit           = buflim;
+    }
+}
+
+static void to_mktbl(const char *tblname)
+{
+    CFE_TBL_CombinedFileHdr_t hdr;
+    CFE_TBL_TxnState_t        txn;
+    osal_id_t                 fd = OS_OBJECT_ID_UNDEFINED;
+
+    memset(&txn, 0, sizeof(txn));
+    memset(&hdr, 0, sizeof(hdr));
+    CFE_FS_InitHeader(&hdr.Std, "TO Lab Subscriptions", CFE_FS_SubType_TBL_IMG);
+    hdr.Std.ContentType    = CFE_FS_FILE_CONTENT_ID;
+    hdr.Std.TimeSeconds    = 0x11223344;
+    hdr.Std.TimeSubSeconds = 0x55667788;
+    hdr.Tbl.Reserved       = 0;
+    hdr.Tbl.Offset         = 0;
+    hdr.Tbl.NumBytes       = sizeof(TO_LAB_Subs_t);
+    strncpy(hdr.Tbl.TableName, tblname, sizeof(hdr.Tbl.TableName) - 1);
+
+    fs_wr_left = -1;
+    OS_OpenCreate(&fd, "/cf/to_lab_sub.tbl", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE,
+                  OS_WRITE_ONLY);
+    CFE_TBL_WriteHeaders(&txn, fd, &hdr);
+    OS_write(fd, &to_tbl_src, sizeof(TO_LAB_Subs_t));
+    OS_close(fd);
+}
+
+/* Free the registry record TO_LAB_init registered and release both pipe names, so the next
+ * TO_LAB_init behaves like a fresh boot rather than hitting WARN_DUPLICATE and a name clash. */
+static void to_init_reset(void)
+{
+    CFE_TBL_RegistryRec_t *rrp;
+    char                   tblnm[CFE_TBL_MAX_FULL_NAME_LEN];
+
+    snprintf(tblnm, sizeof(tblnm), "CFE_EVS.%s", "Subscriptions");
+    rrp = CFE_TBL_LocateRegRecByName(tblnm);
+    if (rrp != NULL)
+    {
+        CFE_TBL_RegRecSetFree(rrp);
+    }
+    sb_forget_queue_name("TO_LAB_CMD_PIPE");
+    sb_forget_queue_name("TO_LAB_TLM_PIPE");
+}
+
+/* Put ONE telemetry packet on TO_lab's telemetry pipe. The simulated SB queue holds one
+ * message, so this is the unit the forwarding loop consumes. */
+static uint64 to_tlm_buf[16];
+
+static void to_tlm_send(uint16 mid, size_t len)
+{
+    CFE_SB_Buffer_t *bp = (CFE_SB_Buffer_t *)to_tlm_buf;
+
+    memset(to_tlm_buf, 0, sizeof(to_tlm_buf));
+    CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(mid), len);
+    CFE_SB_TransmitMsg(&bp->Msg, true);
+}
+
+/* and one COMMAND on the command pipe */
+static void to_cmd_send(uint16 mid, uint16 cc, size_t len)
+{
+    CFE_SB_Buffer_t *bp = (CFE_SB_Buffer_t *)to_tlm_buf;
+
+    memset(to_tlm_buf, 0, sizeof(to_tlm_buf));
+    CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(mid), len);
+    CFE_MSG_SetFcnCode(&bp->Msg, cc);
+    CFE_SB_TransmitMsg(&bp->Msg, true);
+}
+
+static void to_app_block(void)
+{
+    long           exits0;
+    int            addrs0;
+    uint32         save_apptype;
+    CFE_ES_AppId_t save_appid;
+    int            pipes0;
+    int            rc;
+    int            sends0;
+    int            calls0;
+    int            closes0;
+    uint16         n;
+
+    pipes0 = (int)CFE_SB_Global.StatTlmMsg.Payload.PipesInUse;
+
+    save_apptype                   = CFE_ES_Global.AppTable[1].Type;
+    CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
+    es_set_ctx(1);
+
+    fs_stat_bypath = 0;
+    fs_open_fail   = 0;
+    fs_noexist     = 0;
+    fs_wr_left     = -1;
+    fs_read_rc     = 0;
+
+    /* three subscriptions, buffer limit 4, starting at an unused telemetry id */
+    to_fill_subs(3, 4, 0x08A0);
+    to_mktbl("CFE_EVS.Subscriptions");
+
+    /* ---- TO_LAB_init, THE FULL SUCCESS PATH ----
+     *
+     * Register, Load, GetAddress, both pipes, both command subscriptions, the init event. The
+     * returned status is what the chain ended on, and `tblptr=1` is what says GetAddress handed
+     * over a real address rather than the chain skipping to the end. */
+    to_init_reset();
+    rc = (int)TO_LAB_init();
+    printf("toa_init rc=0x%08X hdl=%d cmdpipe=%d tlmpipe=%d tblptr=%d pass=%u dl=%u sock=%u\n",
+           (unsigned)rc, (int)(TO_LAB_Global.SubsTblHandle != CFE_TBL_BAD_TABLE_HANDLE),
+           (int)CFE_ResourceId_IsDefined(CFE_RESOURCEID_UNWRAP(TO_LAB_Global.Cmd_pipe)),
+           (int)CFE_ResourceId_IsDefined(CFE_RESOURCEID_UNWRAP(TO_LAB_Global.Tlm_pipe)),
+           (int)(TO_LAB_Global.SubsTblPtr != NULL), (unsigned)TO_LAB_Global.AllowPassthru,
+           (unsigned)TO_LAB_Global.downlink_on, (unsigned)TO_LAB_Global.suppress_sendto);
+
+    /* ---- TO_LAB_UpdateSubscriptionsFromTable, on the table just loaded ----
+     *
+     * Three valid entries then a terminator, so it subscribes three and then reports the other
+     * forty-seven as unsubscribable at DEBUG level -- which is upstream: the loop does not stop
+     * at the terminator, it walks all fifty and sends an event for every empty slot. The FIRST
+     * empty slot also triggers the "preceded by N invalid entries" syslog on the next VALID
+     * entry, and there is no next valid entry, so that line never appears for this table. */
+    n = TO_LAB_UpdateSubscriptionsFromTable();
+    printf("toa_update n=%u count=%u first=0x%04X last=0x%04X\n", (unsigned)n,
+           (unsigned)TO_LAB_Global.ActiveSubCount,
+           (unsigned)CFE_SB_MsgIdToValue(TO_LAB_Global.ActiveSubs[0]),
+           (unsigned)CFE_SB_MsgIdToValue(TO_LAB_Global.ActiveSubs[2]));
+
+    /* and UNSUBSCRIBING them again: the count is what moved, and ActiveSubCount must go to zero
+     * even though the loop walks all fifty slots. */
+    n = TO_LAB_UnsubscribeFromTlmPipe();
+    printf("toa_unsub n=%u count=%u first=0x%04X\n", (unsigned)n,
+           (unsigned)TO_LAB_Global.ActiveSubCount,
+           (unsigned)CFE_SB_MsgIdToValue(TO_LAB_Global.ActiveSubs[0]));
+
+    /* ---- TO_LAB_ValidateSubTable: the NULL arm, a good table, and a buffer limit over the max */
+    /* EVERY ValidateSubTable CALL IS HOISTED. Two of the four emit an event, and the HolyC half
+     * prints incrementally -- so as an argument the event text lands in the MIDDLE of the label.
+     * Instance eleven of a trap this driver has hit ten times; C's argument evaluation order is
+     * unspecified too, so the hoist is right on both sides. */
+    rc = (int)TO_LAB_ValidateSubTable(NULL);
+    printf("toa_val_null rc=0x%08X\n", (unsigned)rc);
+
+    to_fill_subs(3, 4, 0x08A0);
+    rc = (int)TO_LAB_ValidateSubTable(&to_tbl_src);
+    printf("toa_val_ok rc=0x%08X\n", (unsigned)rc);
+
+    /* 51 is one above TO_LAB_PLATFORM_TLM_PIPE_DEPTH (OS_QUEUE_MAX_DEPTH, 50). Two entries over
+     * the limit, so the event fires twice and the verdict is still one failure -- the loop does
+     * not break on a bad limit, it keeps going. */
+    to_fill_subs(2, 51, 0x08A0);
+    rc = (int)TO_LAB_ValidateSubTable(&to_tbl_src);
+    printf("toa_val_buflim rc=0x%08X\n", (unsigned)rc);
+
+    /* an EMPTY table: the first entry is the terminator, so the loop breaks immediately and the
+     * verdict is SUCCESS. A validator that walked past the terminator would report the
+     * forty-nine zero entries as having a zero buffer limit, which is legal, so this arm is only
+     * distinguishable by the ABSENCE of events -- which is why it is driven next to the two that
+     * produce them. */
+    to_fill_subs(0, 0, 0);
+    rc = (int)TO_LAB_ValidateSubTable(&to_tbl_src);
+    printf("toa_val_empty rc=0x%08X\n", (unsigned)rc);
+
+    /* ---- TO_LAB_openTLM, both arms ---- */
+    printf("toa_opentlm_before dl=%u\n", (unsigned)TO_LAB_Global.downlink_on);
+    TO_LAB_openTLM();
+    printf("toa_opentlm sock=%d\n", (int)OS_ObjectIdDefined(TO_LAB_Global.TLMsockid));
+
+    ci_sock_open_rc = OS_ERROR;
+    TO_LAB_openTLM();
+    ci_sock_open_rc = OS_SUCCESS;
+    printf("toa_opentlm_fail opens=%d\n", ci_sock_opens);
+
+    /* ---- TO_LAB_delete_callback, through the pointer TO_LAB_init installed ----
+     *
+     * TWO ARMS, and the guard is `downlink_on`. With it FALSE the callback prints and closes
+     * NOTHING -- so `closes=0` is the claim, and it is the one a callback that ignored the guard
+     * would fail. Then with it TRUE the socket is closed for real. */
+    closes0 = ci_sock_closes;
+    if (ci_delete_handler != NULL)
+    {
+        ci_delete_handler();
+    }
+    printf("toa_delete_off closes=%d\n", ci_sock_closes - closes0);
+
+    TO_LAB_Global.downlink_on = true;
+    closes0                   = ci_sock_closes;
+    if (ci_delete_handler != NULL)
+    {
+        ci_delete_handler();
+    }
+    printf("toa_delete_on closes=%d\n", ci_sock_closes - closes0);
+
+    /* ---- TO_LAB_process_commands: an EMPTY pipe, then one message ----
+     *
+     * It loops until CFE_SB_ReceiveBuffer refuses, with CFE_SB_POLL -- so on an empty pipe it
+     * makes exactly one call and returns. `calls=0` is what says the loop body did not run. */
+    calls0 = to_taskpipe_calls;
+    TO_LAB_process_commands();
+    printf("toa_cmds_empty calls=%d\n", to_taskpipe_calls - calls0);
+
+    /* ---- A PACKET ON THE TELEMETRY PIPE, so TO_LAB_forward_telemetry has something to send ----
+     *
+     * The subscriptions were just removed, so they go back: UpdateSubscriptionsFromTable
+     * re-subscribes the three table entries on the telemetry pipe, and transmitting 0x08A0
+     * lands one packet in it. The simulated SB queue holds ONE message, so each transmit gives
+     * the do/while exactly one packet -- which is why the MAX_TLM_PKTS bound of fifty is not
+     * reachable here and `pkt` never climbs. Saying so is better than implying a 50-packet run. */
+    TO_LAB_UpdateSubscriptionsFromTable();
+
+    /* (a) NO PACKET. The do/while still runs once -- that is what a do/while does -- so the
+     * receive is attempted, fails, and nothing else happens. `sends=0` with the socket OPEN and
+     * downlink ON is what separates "no packet" from "send refused". */
+    TO_LAB_Global.downlink_on     = true;
+    TO_LAB_Global.suppress_sendto = false;
+    strncpy(TO_LAB_Global.tlm_dest_IP, "127.0.0.1", sizeof(TO_LAB_Global.tlm_dest_IP) - 1);
+    sends0 = to_sends;
+    TO_LAB_forward_telemetry();
+    printf("toa_fwd_empty sends=%d addrstr=%d sup=%u\n", to_sends - sends0, to_addr_strings,
+           (unsigned)TO_LAB_Global.suppress_sendto);
+
+    /* (b) A PACKET WITH THE DOWNLINK OFF. OsStatus is set to OS_SUCCESS by the arm that runs,
+     * the send is skipped, and the suppress latch must NOT fire -- which is the whole reason
+     * NASA sets OsStatus there and not from the send's return. */
+    TO_LAB_Global.downlink_on = false;
+    to_tlm_send(0x08A0, 32);
+    sends0 = to_sends;
+    TO_LAB_forward_telemetry();
+    printf("toa_fwd_dloff sends=%d sup=%u\n", to_sends - sends0,
+           (unsigned)TO_LAB_Global.suppress_sendto);
+
+    /* (c) A PACKET WITH THE DOWNLINK ON: encode, then send. `size=32` is the length out of the
+     * CFE header and not the SB buffer's capacity, `port` is TLM_PORT plus the processor id
+     * minus one, and `ip` is the string the EnableOutput destination was set from -- three
+     * different things the datagram had to carry, none of which a send counter can show. */
+    TO_LAB_Global.downlink_on = true;
+    to_tlm_send(0x08A0, 32);
+    sends0 = to_sends;
+    TO_LAB_forward_telemetry();
+    printf("toa_fwd_sent sends=%d size=%lu port=%u ip=[%s] wrongsock=%d b0=0x%02X\n",
+           to_sends - sends0, (unsigned long)to_send_size, (unsigned)to_send_port, to_send_ip,
+           to_send_wrongsock, (unsigned)to_send_last[0]);
+
+    /* (d) THE SEND FAILS, and the latch closes. TO_LAB_TLMOUTSTOP_ERR_EID carries NASA's line
+     * 376, and `sup=1` afterwards is the latch -- nothing in to_lab_app.c ever clears it. */
+    to_send_rc = -1;
+    to_tlm_send(0x08A0, 32);
+    sends0     = to_sends;
+    TO_LAB_forward_telemetry();
+    to_send_rc = 0;
+    printf("toa_fwd_senderr sends=%d sup=%u\n", to_sends - sends0,
+           (unsigned)TO_LAB_Global.suppress_sendto);
+
+    /* (e) AND WITH THE LATCH SET, a packet arrives and nothing is sent at all -- the outer
+     * `suppress_sendto == false` test fails, so the encode is not even attempted. */
+    to_tlm_send(0x08A0, 32);
+    sends0 = to_sends;
+    TO_LAB_forward_telemetry();
+    printf("toa_fwd_suppressed sends=%d sup=%u\n", to_sends - sends0,
+           (unsigned)TO_LAB_Global.suppress_sendto);
+    TO_LAB_Global.suppress_sendto = false;
+
+    /* **TO_LAB_ENCODE_ERR_EID IS UNREACHABLE THROUGH forward_telemetry, AND THAT IS A FACT ABOUT
+     * NASA'S CODE.** TO_LAB_EncodeOutputMessage fails only when CFE_MSG_GetSize refuses its
+     * pointer, and the only pointer it is ever given here came from CFE_SB_ReceiveBuffer on a
+     * SUCCESS return, so it cannot be NULL. The encoder's error arm is driven directly instead --
+     * see to_enc_null above -- and the event's own text goes unexercised. Driving it would mean
+     * making the encoder lie, which is what a stand-in is for and this is not one. */
+
+    /* ---- TO_LAB_process_commands WITH A MESSAGE, so the loop body runs ----
+     *
+     * One command lands on the pipe, TO_LAB_TaskPipe takes it, the next poll finds the pipe empty
+     * and the loop ends. `calls=1` is the body; the MID is what says it routed the right buffer.
+     * TO_LAB_TaskPipe is a stand-in until to_lab_dispatch.c is gated. */
+    to_cmd_send(TO_LAB_CMD_MID, TO_LAB_NOOP_CC, sizeof(TO_LAB_NoopCmd_t));
+    calls0 = to_taskpipe_calls;
+    TO_LAB_process_commands();
+    printf("toa_cmds calls=%d mid=0x%04X\n", to_taskpipe_calls - calls0,
+           (unsigned)CFE_SB_MsgIdToValue(to_taskpipe_mid));
+
+    /* ---- TO_LAB_ManageTables, both answers ----
+     *
+     * With no load pending, CFE_TBL_Manage has nothing to apply and GetAddress answers
+     * CFE_SUCCESS: no event, no re-subscription. `n` is unchanged, which is the claim.
+     *
+     * Then a NEW table file with FIVE entries is loaded and left pending; Manage applies it,
+     * GetAddress answers CFE_TBL_INFO_UPDATED, and TO_LAB_ManageTables calls
+     * TO_LAB_UpdateSubscriptionsFromTable itself -- so the subscription count moves from three
+     * to five without anything else asking for it. That is the arm the table exists for. */
+    n = TO_LAB_Global.ActiveSubCount;
+    TO_LAB_ManageTables();
+    printf("toa_manage_same count=%u was=%u tblptr=%d\n", (unsigned)TO_LAB_Global.ActiveSubCount,
+           (unsigned)n, (int)(TO_LAB_Global.SubsTblPtr != NULL));
+
+    to_fill_subs(5, 4, 0x08B0);
+    to_mktbl("CFE_EVS.Subscriptions");
+    rc = (int)CFE_TBL_Load(TO_LAB_Global.SubsTblHandle, CFE_TBL_SRC_FILE, "/cf/to_lab_sub.tbl");
+    printf("toa_manage_load rc=0x%08X\n", (unsigned)rc);
+    TO_LAB_ManageTables();
+    printf("toa_manage_upd count=%u first=0x%04X last=0x%04X\n",
+           (unsigned)TO_LAB_Global.ActiveSubCount,
+           (unsigned)CFE_SB_MsgIdToValue(TO_LAB_Global.ActiveSubs[0]),
+           (unsigned)CFE_SB_MsgIdToValue(TO_LAB_Global.ActiveSubs[4]));
+
+    /* ---- TO_LAB_init's ERROR ARMS, each made to HAPPEN ----
+     *
+     * THE EVS-REGISTER ARM IS THE ONE STEP TO_lab CANNOT REPORT BY EVENT -- a failed
+     * CFE_EVS_Register leaves nothing able to send one, so the syslog line is the only witness.
+     * It costs no pipe and no registry record, because everything after it is skipped. */
+    save_appid                                      = CFE_ES_Global.TaskTable[ES_CTX_TASK_SLOT].AppId;
+    CFE_ES_Global.TaskTable[ES_CTX_TASK_SLOT].AppId = CFE_ES_APPID_UNDEFINED;
+    rc                                              = (int)TO_LAB_init();
+    CFE_ES_Global.TaskTable[ES_CTX_TASK_SLOT].AppId = save_appid;
+    /* `tblptr=0` IS THE WITNESS AND THE HANDLE IS NOT. TO_LAB_init's first act is a memset, which
+     * leaves SubsTblHandle at ZERO -- and zero is a VALID cFE table handle, so a `!=
+     * CFE_TBL_BAD_TABLE_HANDLE` test reads TRUE on a run that registered nothing. That trap cost
+     * FM an exercise; SubsTblPtr is NULL after the memset and is only written by the GetAddress
+     * block, so it is the field that actually says how far the chain got. */
+    printf("toa_init_noevs rc=0x%08X tblptr=%d hdl=%d\n", (unsigned)rc,
+           (int)(TO_LAB_Global.SubsTblPtr != NULL), (int)TO_LAB_Global.SubsTblHandle);
+
+    /* A SECOND REGISTRATION OF THE SAME NAME, which is what a re-init really does:
+     * CFE_TBL_Register answers CFE_TBL_WARN_DUPLICATE -- a POSITIVE status that is not
+     * CFE_SUCCESS -- so the table-error arm fires with NASA's line 157 and every later step is
+     * skipped. No pipe is spent. */
+    rc = (int)TO_LAB_init();
+    printf("toa_init_duptbl rc=0x%08X\n", (unsigned)rc);
+
+    /* THE LOAD FAILURE: the registry record is freed so Register succeeds again, and the table
+     * file is gone, so CFE_TBL_Load refuses and line 171 fires. Still no pipe. */
+    to_init_reset();
+    fs_noexist = 1;
+    rc         = (int)TO_LAB_init();
+    fs_noexist = 0;
+    printf("toa_init_noload rc=0x%08X\n", (unsigned)rc);
+
+    /* THE COMMAND-PIPE FAILURE, which is the first arm that gets as far as needing a pipe and
+     * then cannot have one. Line 201. */
+    to_init_reset();
+    to_fill_subs(3, 4, 0x08A0);
+    to_mktbl("CFE_EVS.Subscriptions");
+    sb_queuecreate_rc = OS_ERROR;
+    rc                = (int)TO_LAB_init();
+    sb_queuecreate_rc = OS_SUCCESS;
+    printf("toa_init_nopipe rc=0x%08X\n", (unsigned)rc);
+
+    /* ---- TO_LAB_AppMain, BOTH WAYS ----
+     *
+     * INIT FAILS, so RunStatus becomes APP_ERROR and CFE_ES_RunLoop returns false on its first
+     * test: the loop body never runs. The table name is still registered from the run above, so
+     * the duplicate warning is what fails it -- a real reason rather than an injected one.
+     *
+     * THE APP MUST BE A CORE APP FOR CFE_ES_ExitApp TO RETURN, and the witness is the
+     * "Cannot Exit CORE Application" syslog rather than a changed exit count. */
+    exits0 = es_taskexits;
+    calls0 = to_taskpipe_calls;
+    sends0 = to_sends;
+    TO_LAB_AppMain();
+    printf("toa_main_initfail exits=%ld calls=%d sends=%d\n", (long)(es_taskexits - exits0),
+           to_taskpipe_calls - calls0, to_sends - sends0);
+
+    /* AND A RUN WHERE INIT SUCCEEDS AND THE LOOP BODY EXECUTES.
+     *
+     * "TO_LAB_AppMain ran" and "TO_LAB_AppMain's loop ran" are different claims and coverage
+     * cannot separate them -- the init-failure case above returns before CFE_ES_RunLoop ever
+     * yields true. TO_LAB_AppMain has no exit of its own (nothing in the body writes RunStatus),
+     * so `es_run_passes` writes the app's control request after eight turns through the simulated
+     * queue, the way ES does on flight hardware.
+     *
+     * **`passes` IS THE BODY WITNESS, AND IT HAD TO BE CHOSEN CAREFULLY.** The obvious candidate --
+     * TO_LAB_TaskPipe's call count -- CANNOT move here: TO_LAB_init creates a FRESH command pipe
+     * inside AppMain, so a command queued before the call sits on the pipe the previous run
+     * created and this one never reads it, and there is no way to queue onto the new pipe from
+     * outside the loop. (CI_lab could, because its uplink transmits onto its own pipe; TO_lab's
+     * forwarding writes to a socket, so it has no self-loop.) `calls=0` would have been
+     * indistinguishable from a loop that never ran.
+     *
+     * TO_LAB_forward_telemetry calls OS_SocketAddrFromString once per invocation, unconditionally
+     * and before anything can fail -- so the count of those calls IS the number of loop passes,
+     * and nothing outside the loop touches it. CFE_ES_WaitForStartupSync and the
+     * UpdateSubscriptionsFromTable after it are on the success path only, so `count` moving is
+     * the second half of the claim: init succeeded AND the loop turned. */
+    to_init_reset();
+    CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_RUN;
+    es_run_passes   = 8;
+    es_run_app_slot = 1;
+    exits0          = es_taskexits;
+    addrs0          = to_addr_strings;
+    TO_LAB_AppMain();
+    es_run_passes = -1;
+    printf("toa_main_loop exits=%ld passes=%d count=%u sup=%u\n", (long)(es_taskexits - exits0),
+           to_addr_strings - addrs0, (unsigned)TO_LAB_Global.ActiveSubCount,
+           (unsigned)TO_LAB_Global.suppress_sendto);
+
+    CFE_ES_Global.AppTable[1].Type = save_apptype;
+    es_ctx_init();
+    printf("toa_pipes before=%d after=%d max=%d\n", pipes0,
+           (int)CFE_SB_Global.StatTlmMsg.Payload.PipesInUse, CFE_PLATFORM_SB_MAX_PIPES);
+}
+
+/* ---- conv_block: EVERY CONVERSION check_formats CLAIMS IS SUPPORTED, DRIVEN -----------------
+ *
+ * check_formats reports "all implemented by StrPrintNV" over a set it SCRAPES out of
+ * Kernel/Cfs/CfsStr.HC with `re.findall(r"\*Fmt == \'(.)\'")` -- which answers what the formatter
+ * COMPARES against, not what it DISPATCHES on. Those are different questions, and the difference
+ * is not theoretical: removing `*Fmt == \'i\'` from StrPrintNV\'s dispatch chain while leaving it
+ * in the two sign-handling tests below it left check_formats GREEN and reporting %i as
+ * implemented, with the formatter emitting the literal text `%i`. Measured, as a deliberate
+ * mutation.
+ *
+ * So the gate is an over-approximation by construction and this is the property test underneath
+ * it: one known value through every conversion, rendered by the C library on one side and by
+ * StrPrintNV on the other. A conversion that is listed but not dispatched prints its own text
+ * and the differential says so on the next run.
+ *
+ * %p IS DELIBERATELY ABSENT. It renders an address, which cannot agree across a host process and
+ * a QEMU guest -- see the note in translated-formatter-conversions about %p in upper case being
+ * invisible for exactly that reason. Everything else the formatter claims is here.
+ */
+static void conv_block(void)
+{
+    char b[96];
+
+    /* the four integer conversions and their signed/unsigned split. -7 through %u must render as
+     * a 32-BIT unsigned value (4294967289) and not a 64-bit one: C's default argument width is
+     * what decides, and getting that wrong cost MM a transcript divergence. */
+    snprintf(b, sizeof(b), "d=%d i=%i u=%u x=%x X=%X", -7, -7, (unsigned)-7, 0xBEEFu, 0xBEEFu);
+    printf("conv_int [%s]\n", b);
+
+    /* the length modifiers, where the SAME -7 must render as 64 bits wide */
+    snprintf(b, sizeof(b), "ld=%ld lu=%lu lX=%lX zu=%zu", -7L, (unsigned long)-7L,
+             0xDEADBEEFCAFEUL, (size_t)1234);
+    printf("conv_long [%s]\n", b);
+
+    /* zero padding at three widths, and the 16-wide long form TA uses for an affinity mask */
+    snprintf(b, sizeof(b), "a=%08X b=%04X c=%02X d=%016llX", 0x1234u, 0x12u, 0x7u,
+             (unsigned long long)0xDEADBEEFCAFEBABEULL);
+    printf("conv_pad [%s]\n", b);
+
+    /* a character, a string, a NULL string and the escaped percent */
+    snprintf(b, sizeof(b), "c=%c s=%s n=%s pct=%%", 'Q', "abc", (char *)NULL);
+    printf("conv_misc [%s]\n", b);
+}
+
 static void to_block(void)
 {
     CFE_SB_Buffer_t       *bp = (CFE_SB_Buffer_t *)to_pkt_buf;
-    const uint8           *gb = (const uint8 *)&to_glob_probe;
+    const uint8           *gb = (const uint8 *)&TO_LAB_Global;
     const void            *outp;
     size_t                 outsz;
     int32                  rc;
@@ -21487,21 +22058,21 @@ static void to_block(void)
      * payload holds a double. */
     printf("to_glob tlmpipe=%d cmdpipe=%d sock=%d ip=%d hk=%d dt=%d dtpay=%d tbl=%d hdl=%d "
            "subs=%d cnt=%d\n",
-           (int)((const uint8 *)&to_glob_probe.Tlm_pipe - gb),
-           (int)((const uint8 *)&to_glob_probe.Cmd_pipe - gb),
-           (int)((const uint8 *)&to_glob_probe.TLMsockid - gb),
-           (int)((const uint8 *)&to_glob_probe.tlm_dest_IP[0] - gb),
-           (int)((const uint8 *)&to_glob_probe.HkTlm - gb),
-           (int)((const uint8 *)&to_glob_probe.DataTypesTlm - gb),
-           (int)((const uint8 *)&to_glob_probe.DataTypesTlm.Payload - gb),
-           (int)((const uint8 *)&to_glob_probe.SubsTblPtr - gb),
-           (int)((const uint8 *)&to_glob_probe.SubsTblHandle - gb),
-           (int)((const uint8 *)&to_glob_probe.ActiveSubs[0] - gb),
-           (int)((const uint8 *)&to_glob_probe.ActiveSubCount - gb));
+           (int)((const uint8 *)&TO_LAB_Global.Tlm_pipe - gb),
+           (int)((const uint8 *)&TO_LAB_Global.Cmd_pipe - gb),
+           (int)((const uint8 *)&TO_LAB_Global.TLMsockid - gb),
+           (int)((const uint8 *)&TO_LAB_Global.tlm_dest_IP[0] - gb),
+           (int)((const uint8 *)&TO_LAB_Global.HkTlm - gb),
+           (int)((const uint8 *)&TO_LAB_Global.DataTypesTlm - gb),
+           (int)((const uint8 *)&TO_LAB_Global.DataTypesTlm.Payload - gb),
+           (int)((const uint8 *)&TO_LAB_Global.SubsTblPtr - gb),
+           (int)((const uint8 *)&TO_LAB_Global.SubsTblHandle - gb),
+           (int)((const uint8 *)&TO_LAB_Global.ActiveSubs[0] - gb),
+           (int)((const uint8 *)&TO_LAB_Global.ActiveSubCount - gb));
 
     /* and the deepest reach: the last subscription slot and the last table entry */
     printf("to_glob_end lastsub=%d lasttbl=%d\n",
-           (int)((const uint8 *)&to_glob_probe.ActiveSubs[TO_LAB_MISSION_MAX_SUBSCRIPTIONS - 1] - gb),
+           (int)((const uint8 *)&TO_LAB_Global.ActiveSubs[TO_LAB_MISSION_MAX_SUBSCRIPTIONS - 1] - gb),
            (int)((const uint8 *)&to_subs_probe.Subs[TO_LAB_MISSION_MAX_SUBSCRIPTIONS - 1] - (const uint8 *)&to_subs_probe));
 
     /* ---- THE FOUR FLOAT VALUES TO_LAB_SendDataTypesCmd ASSIGNS ----
@@ -21548,6 +22119,9 @@ static void to_block(void)
     rc    = TO_LAB_EncodeOutputMessage(NULL, &outp, &outsz);
     printf("to_enc_null rc=%ld null=%d size=%lu\n", (long)rc, (int)(outp == NULL),
            (unsigned long)outsz);
+
+    to_app_block();
+    conv_block();
 }
 
 static void ci_block(void)
