@@ -188,6 +188,25 @@ C_TYPES = [(r'\bconst\b', ' '),
            (r'\bCS_ChecksumType_Enum_t\b', ' NUM '),
            (r'\bCS_ChecksumState_Enum_t\s*\*', ' PTRNUM '),
            (r'\bCS_ChecksumState_Enum_t\b', ' NUM '),
+           # FM'S TWO NAMED ENUMS, same shape as MM's and CS's. FM_FileNameStates_Enum_t is what
+           # a path currently IS (invalid / not in use / open / closed / directory) and
+           # FM_FileStates_Enum_t is what a caller REQUIRES of it; every enumerator of both is
+           # non-negative, so the compiler makes them unsigned and four bytes wide, and the
+           # translation spells both U32. Without the second rule NASA's FM_VerifyFileState reads
+           # (,PTRB,SZ,NUM,PTRB) -- a BLANK first parameter against the translation's NUM.
+           (r'\bFM_FileNameStates_Enum_t\s*\*', ' PTRNUM '),
+           (r'\bFM_FileNameStates_Enum_t\b', ' NUM '),
+           (r'\bFM_FileStates_Enum_t\s*\*', ' PTRNUM '),
+           (r'\bFM_FileStates_Enum_t\b', ' NUM '),
+           # **uint64, AND FM IS THE FIRST GATED SOURCE IN THE PORT TO USE IT IN A SIGNATURE.**
+           # FM_GetVolumeFreeSpace and FM_GetDirectorySpaceEstimate both take `uint64 *` out
+           # parameters for a block and a byte count, and the translation spells them U64 *. Eight
+           # bytes either way, so they join cpuaddr and CFE_MSG_Size_t in SZ rather than the
+           # 32-bit NUM. Until FM arrived nothing exercised this, and the gate read NASA's two
+           # trailing parameters as BLANKS -- which is the shape that lets two unrecognised types
+           # agree with each other, and here instead disagreed loudly with a correct translation.
+           (r'\buint64\s*\*', ' PTRSZ '), (r'\buint64\b', ' SZ '),
+           (r'\bint64\s*\*', ' PTRSZ '), (r'\bint64\b', ' SZ '),
            # CS's own helper structs, declared in a .c rather than a header.
            (r'\bCS_LocalChecksumState_t\s*\*', ' PTR_CS_LocalChecksumState '),
            (r'\bCS_ValidationMetrics_t\s*\*', ' PTR_CS_ValidationMetrics '),

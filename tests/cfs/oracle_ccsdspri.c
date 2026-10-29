@@ -234,6 +234,7 @@ bool DS_VerifyLength(const CFE_SB_Buffer_t *BufPtr, size_t ExpectedLength, uint1
 #include "fm_extern_typedefs.h"
 #include "fm_perfids.h"
 #include "fm_table_utils.h"
+#include "fm_cmd_utils.h"
 
 /* FM_AppData lives in fm_app.c, which is five sources away from being gated, so the C half has
  * to define the instance itself. THIS IS A TENTATIVE DEFINITION AND IT WILL MERGE SILENTLY with
@@ -512,7 +513,12 @@ static fs_slot_t    fs_slot[FS_SLOTS];
 static int          fs_cur;                 /* the slot the legacy names refer to */
 static unsigned int fs_next_fd = FS_FD_BASE;
 static unsigned int fs_fd;                  /* 0 is OS_OBJECT_ID_UNDEFINED */
-static long         fs_stamp;               /* bumped on every create and write; see OS_stat */
+/* NAMED fs_wrclock TO MATCH THE HOLYC HALF, WHICH CANNOT CALL IT fs_stamp. That name aliases
+ * something in the HolyC compiler's symbol table and reads back as poison; the note in
+ * tests/exec/cases/cfs_xlat_ccsdspri.hc has the reproduction. A `static long` here is zeroed by
+ * the C standard, so THIS side would have worked under either name -- which is exactly why the
+ * two halves have to agree on it, and why the differential was the only thing that could see it. */
+static long         fs_wrclock;               /* bumped on every create and write; see OS_stat */
 
 /* THE LEGACY NAMES, unchanged for ~180 call sites in this file. Each is the CURRENT slot's
  * field, so `sizeof(fs_data)` is still FS_SLOT_BYTES and `fs_len = 0` still means what it did. */
@@ -1040,7 +1046,7 @@ int32 OS_mkdir(const char *path, uint32 access)
     s                = fs_slot_for(path, NULL);
     fs_slot[s].isdir = 1;
     fs_slot[s].len   = 0;
-    fs_slot[s].mtime = ++fs_stamp;
+    fs_slot[s].mtime = ++fs_wrclock;
     return OS_SUCCESS;
 }
 
@@ -1091,7 +1097,7 @@ int32 OS_cp(const char *src, const char *dest)
     fs_slot[to].len   = fs_slot[from].len;
     fs_slot[to].pos   = 0;
     fs_slot[to].isdir = 0;
-    fs_slot[to].mtime = ++fs_stamp;
+    fs_slot[to].mtime = ++fs_wrclock;
     return OS_SUCCESS;
 }
 
@@ -1104,6 +1110,74 @@ static int   fs_csem_create, fs_csem_take, fs_csem_give;
 static int32 fs_csem_create_rc = OS_SUCCESS;
 static int32 fs_csem_take_rc   = OS_SUCCESS;
 static int32 fs_csem_give_rc   = OS_SUCCESS;
+
+/* OS_FDGetInfo -- NEW with FM, and FM is the only caller in the port. FM_GetFilenameState has
+ * to tell FM_FileNameStates_FILE_OPEN from FILE_CLOSED, and OS_stat cannot: a closed file and an
+ * open one have the same stat. So NASA asks the OS instead -- OS_ForEachObject hands every object
+ * to SearchOpenFileData, which asks OS_IdentifyObject for the type and then OS_FDGetInfo for the
+ * PATH, and compares it against the name being checked.
+ *
+ * IT DOES NOT USE fs_by_fd, DELIBERATELY. fs_by_fd falls through to the "current" slot for a
+ * handle it does not recognise, which is right for the legacy literal-7 sites and would be
+ * catastrophic here: every object in ES's table would report whatever file was last touched, and
+ * FileIsOpen would come back true for an unrelated name. An exact match or OS_ERROR -- the same
+ * rule handle 0 taught the file side (trap #11).
+ *
+ * The OBJECT TABLE IS ES'S, hand-populated by es_obj_add rather than by OS_OpenCreate: the suite
+ * does 114 opens and ES_OBJS_MAX is 8. So an exercise that wants a file seen as open registers
+ * its handle as an OS_OBJECT_TYPE_OS_STREAM, which is exactly what "this stream exists in the
+ * OS's records" means here. */
+/* EVERY SIMULATED OPEN FILE HAS THE SAME OWNER TASK. FM_GetOpenFilesData reports WHO opened each
+ * file: it takes FdProp.User and asks OS_TaskGetInfo for that task's name. A `User` left at zero
+ * would be OS_OBJECT_ID_UNDEFINED, OS_TaskGetInfo would refuse it, and the App field would stay
+ * empty -- which is a real arm of NASA's code but the only one that would ever run. One owner id
+ * that resolves makes the OTHER arm the default, and fs_taskinfo_rc reaches the empty one. */
+#define FS_FD_OWNER 0x6100
+
+int32 OS_FDGetInfo(osal_id_t filedes, OS_file_prop_t *fd_prop)
+{
+    unsigned int f = (unsigned int)OS_ObjectIdToInteger(filedes);
+    int          i;
+    if (fd_prop == NULL || f == 0)
+    {
+        return OS_ERROR;
+    }
+    for (i = 0; i < FS_SLOTS; ++i)
+    {
+        if (fs_slot[i].inuse && fs_slot[i].fd == f)
+        {
+            memset(fd_prop, 0, sizeof(*fd_prop));
+            snprintf(fd_prop->Path, OS_MAX_PATH_LEN, "%s", fs_slot[i].path);
+            fd_prop->User    = OS_ObjectIdFromInteger(FS_FD_OWNER);
+            fd_prop->IsValid = true;
+            return OS_SUCCESS;
+        }
+    }
+    return OS_ERROR;
+}
+
+/* OS_TaskGetInfo -- NEW with FM. Only FM_GetOpenFilesData's callback calls it, to turn the owner
+ * id OS_FDGetInfo reported into an application NAME. It resolves exactly the one simulated owner
+ * and refuses everything else, so an id the fixture did not issue cannot come back with a name. */
+static int32 fs_taskinfo_rc = OS_SUCCESS; /* force the arm where App is left empty */
+
+int32 OS_TaskGetInfo(osal_id_t task_id, OS_task_prop_t *task_prop)
+{
+    if (task_prop == NULL || fs_taskinfo_rc != OS_SUCCESS)
+    {
+        return fs_taskinfo_rc != OS_SUCCESS ? fs_taskinfo_rc : OS_ERROR;
+    }
+    if (OS_ObjectIdToInteger(task_id) != FS_FD_OWNER)
+    {
+        return OS_ERROR;
+    }
+    memset(task_prop, 0, sizeof(*task_prop));
+    snprintf((char *)task_prop->name, OS_MAX_API_NAME, "%s", "FM_FILE_OWNER");
+    task_prop->creator    = OS_ObjectIdFromInteger(FS_FD_OWNER);
+    task_prop->stack_size = 4096;
+    task_prop->priority   = 100;
+    return OS_SUCCESS;
+}
 
 int32 OS_CountSemCreate(osal_id_t *sem_id, const char *sem_name, uint32 sem_initial_value, uint32 options)
 {
@@ -1196,7 +1270,7 @@ int32 OS_write(osal_id_t filedes, const void *buffer, size_t nbytes)
     {
         f->len = f->pos;
     }
-    f->mtime = ++fs_stamp; /* invisible until something stats the file; see fs_stat_bypath */
+    f->mtime = ++fs_wrclock; /* invisible until something stats the file; see fs_stat_bypath */
     return (int32)n;
 }
 
@@ -18808,6 +18882,244 @@ static void fsd_block(void)
  * either. The C half expands NASA's headers and the HolyC half expands the translation, so
  * printing a constant is what makes the two copies compared. The event ids matter most: they
  * are chains of up to eleven nested additions, and 279 is the one with a hole beneath it. */
+/* ---- fm_cu_block: fm_cmd_utils.c's EIGHTEEN FUNCTIONS -------------------------------------
+ *
+ * THE FLAG IS SET HERE AND CLEARED AT THE END, AND BOTH HALVES OF THAT MATTER.
+ *
+ * Set, because fm_cmd_utils.c is the first thing in FM that asks what a PATH is.
+ * fs_stat_bypath = 0 means OS_stat answers from the knobs: every path reads as an existing
+ * zero-size file, OS_FILESTAT_ISDIR is always false, and FM_FileNameStates_DIRECTORY and
+ * NOT_IN_USE become unreachable -- identically in both halves, so the differential would stay
+ * green over dead arms.
+ *
+ * Cleared, because DS's and MM's exercises run AFTER this block and were written against the
+ * knobs. Leaving it on changes their os_stat answers, also identically in both halves, and the
+ * floor only refuses SHRINKAGE. Neither mistake is visible to any gate, which is why the
+ * set/clear pair is written at the top and bottom of the block rather than once per file. */
+static void fm_cu_state(const char *tag, const char *path, size_t bufsz, bool infocmd)
+{
+    uint32 st = FM_GetFilenameState(path, bufsz, infocmd);
+    printf("fmu_state %s st=%u time=%u size=%u mode=%u\n", tag, (unsigned)st,
+           (unsigned)FM_AppData.FileStatTime, (unsigned)FM_AppData.FileStatSize,
+           (unsigned)FM_AppData.FileStatMode);
+}
+
+/* One cell of FM_VerifyFileState's matrix. The event id the failure raises is EventID+offset, so
+ * passing a round base makes the FM_FNAME_*_EID_OFFSET value readable straight off the event. */
+static void fm_cu_verify(const char *tag, FM_FileStates_Enum_t want, const char *path)
+{
+    bool r = FM_VerifyFileState(want, path, CFE_MISSION_MAX_PATH_LEN, 900, "VFS");
+    printf("fmu_vfs %s want=%d r=%d\n", tag, (int)want, (int)r);
+}
+
+static void fm_cu_block(void)
+{
+    osal_id_t           fh  = OS_OBJECT_ID_UNDEFINED;
+    osal_id_t           fh2 = OS_OBJECT_ID_UNDEFINED;
+    FM_OpenFilesEntry_t openlist[4];
+    char                buf[CFE_MISSION_MAX_PATH_LEN];
+    char                longdir[CFE_MISSION_MAX_PATH_LEN];
+    uint64              blocks, bytes;
+    int                 keep_objs;
+    int32               rc;
+    uint32              n;
+    int                 i;
+    /* HOISTS. Every call below emits -- an EVS event, or at least os_stat's own line -- so none
+     * of them may be a printf ARGUMENT: C evaluates all arguments before printing and in an
+     * UNSPECIFIED order, so the emitted lines would come out in clang's order and the HolyC half
+     * would have to reproduce it. Hoisting in source order makes the order a property of the
+     * source instead. This is the trap docs/ records seven instances of. */
+    bool                b0, b1, b2, b3, b4, b5;
+    uint32              s0, s1;
+
+    fs_stat_bypath = 1;
+    fs_open_fail   = 0;
+    fs_noexist     = 0;
+    fs_wr_left     = -1;
+    fs_read_rc     = 0;
+
+
+    /* ---- FM_VerifyOverwrite: 0 and 1 are the only acceptable values ---- */
+    b0 = FM_VerifyOverwrite(0, 901, "OVW");
+    b1 = FM_VerifyOverwrite(1, 901, "OVW");
+    b2 = FM_VerifyOverwrite(2, 901, "OVW");
+    printf("fmu_ovw zero=%d one=%d two=%d\n", (int)b0, (int)b1, (int)b2);
+
+    /* ---- the filesystem this block reasons about ----
+     * A directory, a file that is closed, a file left OPEN, and a name nobody created. */
+    OS_mkdir("/fmu", 0);
+    OS_OpenCreate(&fh, "/fmu/closed.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    OS_write(fh, "abcdefghij", 10);
+    OS_close(fh);
+    OS_OpenCreate(&fh2, "/fmu/open.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    OS_write(fh2, "xyz", 3);
+    /* fh2 stays OPEN. For the OS to KNOW it is open, its handle has to be in the object table --
+     * which is ES's, hand-populated, so the count is saved and restored around FM's use of it. */
+    keep_objs = es_objs_n;
+    es_obj_add((uint32)OS_ObjectIdToInteger(fh2), OS_OBJECT_TYPE_OS_STREAM);
+
+    /* ---- FM_GetFilenameState: all five states, and the FileInfoCmd side effect ---- */
+    fm_cu_state("null", NULL, CFE_MISSION_MAX_PATH_LEN, true);
+    fm_cu_state("empty", "", CFE_MISSION_MAX_PATH_LEN, true);
+    /* An UNTERMINATED buffer: every byte non-zero for the whole BufferSize. */
+    memset(buf, 'q', sizeof(buf));
+    fm_cu_state("noterm", buf, CFE_MISSION_MAX_PATH_LEN, true);
+    fm_cu_state("dir", "/fmu", CFE_MISSION_MAX_PATH_LEN, true);
+    fm_cu_state("closed", "/fmu/closed.dat", CFE_MISSION_MAX_PATH_LEN, true);
+    fm_cu_state("open", "/fmu/open.dat", CFE_MISSION_MAX_PATH_LEN, true);
+    /* NOT_IN_USE, and FileInfoCmd true is what ZEROES the three stat fields -- the line before
+     * this one left them non-zero, so the zeroing is what this asserts. */
+    fm_cu_state("absent", "/fmu/gone.dat", CFE_MISSION_MAX_PATH_LEN, true);
+    /* FileInfoCmd FALSE: the state is still decided, and the fields must NOT be touched. */
+    FM_AppData.FileStatSize = 0x5A5A;
+    fm_cu_state("noinfo", "/fmu/closed.dat", CFE_MISSION_MAX_PATH_LEN, false);
+
+    /* ---- FM_GetOpenFilesData and LoadOpenFileData ---- */
+    memset(openlist, 0, sizeof(openlist));
+    n = FM_GetOpenFilesData(openlist);
+    printf("fmu_openfiles n=%u name=[%s] app=[%s]\n", (unsigned)n, openlist[0].LogicalName,
+           openlist[0].App);
+    /* The NULL arm: the count still advances, nothing is written. */
+    n = FM_GetOpenFilesData(NULL);
+    printf("fmu_openfiles_null n=%u\n", (unsigned)n);
+    /* The arm where the owner task cannot be named, so App is left empty. */
+    fs_taskinfo_rc = OS_ERROR;
+    memset(openlist, 0, sizeof(openlist));
+    n              = FM_GetOpenFilesData(openlist);
+    fs_taskinfo_rc = OS_SUCCESS;
+    printf("fmu_openfiles_noapp n=%u name=[%s] app=[%s]\n", (unsigned)n, openlist[0].LogicalName,
+           openlist[0].App);
+
+    /* ---- FM_VerifyNameValid: the state through, and the event on INVALID ---- */
+    s0 = FM_VerifyNameValid("/fmu/closed.dat", CFE_MISSION_MAX_PATH_LEN, 902, "NV");
+    s1 = FM_VerifyNameValid("", CFE_MISSION_MAX_PATH_LEN, 902, "NV");
+    printf("fmu_namevalid ok=%u bad=%u\n", (unsigned)s0, (unsigned)s1);
+
+    /* ---- FM_VerifyFileState: every arm of the switch, and every ErrorDesc ----
+     * The event id printed is 900 + the offset, so each line names its own
+     * FM_FNAME_*_EID_OFFSET without anything having to print the constant. */
+    fm_cu_verify("absent/NOEXIST", FM_FileStates_NOEXIST, "/fmu/gone.dat");
+    fm_cu_verify("absent/EXISTS", FM_FileStates_EXISTS, "/fmu/gone.dat");
+    fm_cu_verify("open/EXISTS", FM_FileStates_EXISTS, "/fmu/open.dat");
+    fm_cu_verify("open/NOEXIST", FM_FileStates_NOEXIST, "/fmu/open.dat");
+    fm_cu_verify("open/DIREXIST", FM_FileStates_DIR_EXISTS, "/fmu/open.dat");
+    fm_cu_verify("open/DIRNOEX", FM_FileStates_DIR_NOEXIST, "/fmu/open.dat");
+    fm_cu_verify("open/CLOSED", FM_FileStates_CLOSED, "/fmu/open.dat");
+    fm_cu_verify("closed/CLOSED", FM_FileStates_CLOSED, "/fmu/closed.dat");
+    fm_cu_verify("closed/DIREXIST", FM_FileStates_DIR_EXISTS, "/fmu/closed.dat");
+    fm_cu_verify("closed/DIRNOEX", FM_FileStates_DIR_NOEXIST, "/fmu/closed.dat");
+    fm_cu_verify("closed/NOEXIST", FM_FileStates_NOEXIST, "/fmu/closed.dat");
+    fm_cu_verify("dir/DIREXIST", FM_FileStates_DIR_EXISTS, "/fmu");
+    fm_cu_verify("dir/CLOSED", FM_FileStates_CLOSED, "/fmu");
+    fm_cu_verify("invalid", FM_FileStates_CLOSED, "");
+
+    /* ---- the six one-line wrappers, each with the state that makes it TRUE ---- */
+    b0 = FM_VerifyFileClosed("/fmu/closed.dat", CFE_MISSION_MAX_PATH_LEN, 903, "W");
+    b1 = FM_VerifyFileExists("/fmu/open.dat", CFE_MISSION_MAX_PATH_LEN, 903, "W");
+    b2 = FM_VerifyFileNoExist("/fmu/gone.dat", CFE_MISSION_MAX_PATH_LEN, 903, "W");
+    b3 = FM_VerifyFileNotOpen("/fmu/closed.dat", CFE_MISSION_MAX_PATH_LEN, 903, "W");
+    b4 = FM_VerifyDirExists("/fmu", CFE_MISSION_MAX_PATH_LEN, 903, "W");
+    b5 = FM_VerifyDirNoExist("/fmu/gone.dat", CFE_MISSION_MAX_PATH_LEN, 903, "W");
+    printf("fmu_wrap closed=%d exists=%d noexist=%d notopen=%d direx=%d dirno=%d\n", (int)b0,
+           (int)b1, (int)b2, (int)b3, (int)b4, (int)b5);
+
+    /* ---- FM_VerifyChildTask: all four arms ---- */
+    FM_AppData.ChildSemaphore                 = OS_OBJECT_ID_UNDEFINED;
+    FM_AppData.HkTlm.Payload.ChildQueueCount  = 0;
+    FM_AppData.ChildWriteIndex                = 0;
+    b0 = FM_VerifyChildTask(904, "CT");
+    printf("fmu_child disabled=%d\n", (int)b0);
+    FM_AppData.ChildSemaphore                = OS_ObjectIdFromInteger(0x4321);
+    FM_AppData.HkTlm.Payload.ChildQueueCount = FM_CHILD_QUEUE_DEPTH;
+    b0 = FM_VerifyChildTask(904, "CT");
+    printf("fmu_child full=%d\n", (int)b0);
+    FM_AppData.HkTlm.Payload.ChildQueueCount = FM_CHILD_QUEUE_DEPTH + 1;
+    b0 = FM_VerifyChildTask(904, "CT");
+    printf("fmu_child overcount=%d\n", (int)b0);
+    FM_AppData.HkTlm.Payload.ChildQueueCount = 0;
+    FM_AppData.ChildWriteIndex               = FM_CHILD_QUEUE_DEPTH;
+    b0 = FM_VerifyChildTask(904, "CT");
+    printf("fmu_child badindex=%d\n", (int)b0);
+    /* The accept arm ZEROES the queue slot it is about to hand out, so the slot is poisoned
+     * first and the zeroing is what the next line reports. */
+    FM_AppData.ChildWriteIndex = 1;
+    memset(&FM_AppData.ChildQueue[1], 0xEE, sizeof(FM_AppData.ChildQueue[1]));
+    rc = (int32)FM_VerifyChildTask(904, "CT");
+    printf("fmu_child ok=%d cc=%u mode=%u src1=0x%02X\n", (int)rc,
+           (unsigned)FM_AppData.ChildQueue[1].CommandCode, (unsigned)FM_AppData.ChildQueue[1].Mode,
+           (unsigned char)FM_AppData.ChildQueue[1].Source1[0]);
+
+    /* ---- FM_InvokeChildTask: the index advances and WRAPS, the count rises, the sem is given */
+    FM_AppData.ChildWriteIndex               = FM_CHILD_QUEUE_DEPTH - 1;
+    FM_AppData.HkTlm.Payload.ChildQueueCount = 0;
+    FM_InvokeChildTask();
+    printf("fmu_invoke wrapped=%u count=%u gives=%d\n", (unsigned)FM_AppData.ChildWriteIndex,
+           (unsigned)FM_AppData.HkTlm.Payload.ChildQueueCount, fs_csem_give);
+    /* With no semaphore the counter still moves but nothing is signalled. */
+    FM_AppData.ChildSemaphore = OS_OBJECT_ID_UNDEFINED;
+    FM_InvokeChildTask();
+    printf("fmu_invoke_nosem idx=%u count=%u gives=%d\n", (unsigned)FM_AppData.ChildWriteIndex,
+           (unsigned)FM_AppData.HkTlm.Payload.ChildQueueCount, fs_csem_give);
+
+    /* ---- FM_AppendPathSep: appends, leaves alone, and refuses when there is no room ---- */
+    snprintf(buf, sizeof(buf), "%s", "/fmu");
+    FM_AppendPathSep(buf, CFE_MISSION_MAX_PATH_LEN);
+    printf("fmu_sep add=[%s]\n", buf);
+    snprintf(buf, sizeof(buf), "%s", "/fmu/");
+    FM_AppendPathSep(buf, CFE_MISSION_MAX_PATH_LEN);
+    printf("fmu_sep keep=[%s]\n", buf);
+    snprintf(buf, sizeof(buf), "%s", "");
+    FM_AppendPathSep(buf, CFE_MISSION_MAX_PATH_LEN);
+    printf("fmu_sep empty=[%s] len=%u\n", buf, (unsigned)strlen(buf));
+    /* NO ROOM: BufferSize is passed as the length that is already used, so the guard refuses. */
+    snprintf(buf, sizeof(buf), "%s", "/fmu");
+    FM_AppendPathSep(buf, 4);
+    printf("fmu_sep noroom=[%s]\n", buf);
+
+    /* ---- FM_GetVolumeFreeSpace: both arms ---- */
+    blocks = bytes = 0;
+    rc             = FM_GetVolumeFreeSpace("/ram", &blocks, &bytes);
+    printf("fmu_vol rc=0x%08X blocks=%lu bytes=%lu\n", (unsigned)rc, (unsigned long)blocks,
+           (unsigned long)bytes);
+    es_statvol_rc = OS_ERROR;
+    blocks = bytes = 0;
+    rc             = FM_GetVolumeFreeSpace("/nope", &blocks, &bytes);
+    es_statvol_rc  = OS_SUCCESS;
+    printf("fmu_vol_err rc=0x%08X blocks=%lu bytes=%lu\n", (unsigned)rc, (unsigned long)blocks,
+           (unsigned long)bytes);
+
+    /* ---- FM_GetDirectorySpaceEstimate ----
+     * /fmu holds closed.dat (10 bytes) and open.dat (3), so a correct sum is 13 and the
+     * subdirectory below must NOT be counted. BLOCKS IS LEFT AS IT WAS FOUND -- see the note in
+     * fm_cmd_utils.HC: NASA never writes it on the success path, so it is seeded with a
+     * recognisable value and the line reports that the value SURVIVED. */
+    OS_mkdir("/fmu/sub", 0);
+    blocks = 0xBEEF;
+    bytes  = 0;
+    rc     = FM_GetDirectorySpaceEstimate("/fmu", &blocks, &bytes);
+    printf("fmu_direst rc=0x%08X bytes=%lu blocks_untouched=%d\n", (unsigned)rc,
+           (unsigned long)bytes, (int)(blocks == 0xBEEF));
+    /* The open failure arm: a directory nobody made. */
+    bytes = 0;
+    rc    = FM_GetDirectorySpaceEstimate("/fmu/nothere", &blocks, &bytes);
+    printf("fmu_direst_open rc=0x%08X\n", (unsigned)rc);
+    /* THE NAME-TOO-LONG ARM, which is reached before OS_DirectoryOpen is even called: DirLen must
+     * be at least CFE_MISSION_MAX_PATH_LEN - 2, so the name is filled to 62 characters. */
+    for (i = 0; i < CFE_MISSION_MAX_PATH_LEN - 2; ++i)
+    {
+        longdir[i] = 'd';
+    }
+    longdir[CFE_MISSION_MAX_PATH_LEN - 2] = '\0';
+    bytes                                 = 0;
+    rc                                    = FM_GetDirectorySpaceEstimate(longdir, &blocks, &bytes);
+    printf("fmu_direst_long rc=0x%08X len=%u\n", (unsigned)rc, (unsigned)strlen(longdir));
+
+    /* Put the world back: the open handle, ES's object table, and the stat mode. */
+    OS_close(fh2);
+    es_objs_n      = keep_objs;
+    fs_stat_bypath = 0;
+}
+
 /* ---- fm_table_block: fm_table_utils.c's TWO FUNCTIONS, AND ALL FIVE OF ITS ARMS -----------
  *
  * FM_ValidateTable sends an event for the FIRST error only, so one table cannot show more than
@@ -18913,6 +19225,7 @@ static void fm_block(void)
            FM_FileNameStates_DIRECTORY, FM_FileStates_DIR_NOEXIST);
 
     fm_table_block();
+    fm_cu_block();
 }
 
 static void str_block(void)

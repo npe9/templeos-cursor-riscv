@@ -170,6 +170,9 @@ I64 StrCmp(U8 *st1, U8 *st2)
 // SILENTLY, so the layout would then live in two places for check_padding to measure
 // separately and for one of them to drift.
 #include "/Kernel/Cfs/osal/os_shared_dir.HC"
+// OS_task_prop_t, for FM_GetOpenFilesData -- which reports which APPLICATION opened each file.
+// Types-only as well, for the same reason os_shared_dir.HC is safe to include here.
+#include "/Kernel/Cfs/osal/os_shared_task.HC"
 #define XUART 0x10000000
 U0 S(U8 *s)
 {
@@ -431,10 +434,23 @@ class fs_slot_t
 
 fs_slot_t fs_slot[FS_SLOTS];
 I64 fs_cur;
+// **THIS GLOBAL IS CALLED fs_wrclock BECAUSE fs_stamp DOES NOT WORK, AND THAT IS A COMPILER
+// BUG, NOT A STYLE CHOICE. DO NOT RENAME IT BACK.**
+//
+// Declared as `I64 fs_stamp = 0;` it read back as -1157726452361532940 -- poison -- while an
+// `I64 fs_probe_a = 0;` on the ADJACENT LINE read 0. Moving it did not help; renaming it to
+// fs_wrclock, changing nothing else, fixed it. So the name aliases something in the compiler's
+// symbol table. There is no `fs_stamp` anywhere in the compiler, the runtime name list or the
+// linked ELF, so it is a hash collision rather than a duplicate definition -- the same shape as
+// the FIXED static-local collision, whose tell was also a global resolving to a wrong address.
+//
+// THE C HALF CANNOT SHOW THIS. A file-scope `static` is zeroed by the C standard, so the C side
+// was right under either name and only the differential disagreed: `time=3874753071` against
+// `time=152` on FM's first stat. No static gate can see a global that resolves wrongly.
+I64 fs_wrclock = 0; // bumped on every create and write; see OS_stat
 U32 fs_next_fd = FS_FD_BASE;
 U32 fs_fd;
 // 0 is OS_OBJECT_ID_UNDEFINED
-I64 fs_stamp; // bumped on every create and write; see OS_stat
 
 #define fs_data fs_slot[fs_cur].data
 #define fs_len  fs_slot[fs_cur].len
@@ -670,7 +686,7 @@ class fs_dir_t
 
 fs_dir_t fs_dir[FS_DIRS];
 U32 fs_next_dirid = FS_DIR_BASE;
-I64 fs_diropen_fail; // reach the OS_DirectoryOpen error arm for a dir that EXISTS
+I64 fs_diropen_fail = 0; // reach the OS_DirectoryOpen error arm for a dir that EXISTS
 
 // LOOKUP ONLY. Returns -1 for a path no slot holds -- it never creates one.
 I64 fs_find(U8 *path)
@@ -867,7 +883,7 @@ I32 OS_mkdir(U8 *path, U32 access)
   s = fs_slot_for(path, NULL);
   fs_slot[s].isdir = 1;
   fs_slot[s].len = 0;
-  fs_slot[s].mtime = ++fs_stamp;
+  fs_slot[s].mtime = ++fs_wrclock;
   return 0;
 }
 
@@ -911,7 +927,7 @@ I32 OS_cp(U8 *src, U8 *dest)
   fs_slot[to].len = fs_slot[from].len;
   fs_slot[to].pos = 0;
   fs_slot[to].isdir = 0;
-  fs_slot[to].mtime = ++fs_stamp;
+  fs_slot[to].mtime = ++fs_wrclock;
   return 0;
 }
 
@@ -919,10 +935,67 @@ I32 OS_cp(U8 *src, U8 *dest)
 // the parent gives it; in this fixture the child's entry points are called directly, so a Take
 // that actually blocked would deadlock the single process. Returning immediately is what lets
 // FM_ChildTask's body be exercised at all, and the three rc dials reach its error arms.
-I64 fs_csem_create, fs_csem_take, fs_csem_give;
-I32 fs_csem_create_rc;
-I32 fs_csem_take_rc;
-I32 fs_csem_give_rc;
+I64 fs_csem_create = 0, fs_csem_take = 0, fs_csem_give = 0;
+I32 fs_csem_create_rc = 0;
+I32 fs_csem_take_rc = 0;
+I32 fs_csem_give_rc = 0;
+
+// OS_FDGetInfo -- NEW with FM, and FM is the only caller in the port. FM_GetFilenameState has
+// to tell FM_FileNameStates_FILE_OPEN from FILE_CLOSED, and OS_stat cannot: a closed file and an
+// open one have the same stat. So NASA asks the OS instead -- OS_ForEachObject hands every object
+// to SearchOpenFileData, which asks OS_IdentifyObject for the type and then OS_FDGetInfo for the
+// PATH, and compares it against the name being checked.
+//
+// IT DOES NOT USE fs_by_fd, DELIBERATELY. fs_by_fd falls through to the "current" slot for a
+// handle it does not recognise, which is right for the legacy literal-7 sites and would be
+// catastrophic here: every object in ES's table would report whatever file was last touched, and
+// FileIsOpen would come back true for an unrelated name. An exact match or an error -- the same
+// rule handle 0 taught the file side (trap #11).
+// EVERY SIMULATED OPEN FILE HAS THE SAME OWNER TASK. FM_GetOpenFilesData reports WHO opened each
+// file: it takes FdProp.User and asks OS_TaskGetInfo for that task's name. A `User` left at zero
+// would be OS_OBJECT_ID_UNDEFINED, OS_TaskGetInfo would refuse it, and the App field would stay
+// empty -- a real arm of NASA's code, but the only one that would ever run.
+#define FS_FD_OWNER 0x6100
+
+I32 OS_FDGetInfo(U32 filedes, OS_file_prop_t *fd_prop)
+{
+  I64 i;
+
+  if (fd_prop == NULL || filedes == 0)
+    return -1;
+  for (i = 0; i < FS_SLOTS; i++) {
+    if (fs_slot[i].inuse && fs_slot[i].fd == filedes) {
+      MemSet(fd_prop, 0, sizeof(OS_file_prop_t));
+      StrPrintN(fd_prop->Path, OS_MAX_PATH_LEN, "%s", fs_slot[i].path);
+      fd_prop->User = FS_FD_OWNER;
+      fd_prop->IsValid = TRUE;
+      return 0;
+    }
+  }
+  return -1;
+}
+
+// OS_TaskGetInfo -- NEW with FM. Only FM_GetOpenFilesData's callback calls it, to turn the owner
+// id OS_FDGetInfo reported into an application NAME. It resolves exactly the one simulated owner
+// and refuses everything else, so an id the fixture did not issue cannot come back with a name.
+I32 fs_taskinfo_rc = 0; // force the arm where App is left empty
+
+I32 OS_TaskGetInfo(U32 task_id, OS_task_prop_t *task_prop)
+{
+  if (task_prop == NULL || fs_taskinfo_rc != 0) {
+    if (fs_taskinfo_rc != 0)
+      return fs_taskinfo_rc;
+    return -1;
+  }
+  if (task_id != FS_FD_OWNER)
+    return -1;
+  MemSet(task_prop, 0, sizeof(OS_task_prop_t));
+  StrPrintN(task_prop->name, OS_MAX_API_NAME, "%s", "FM_FILE_OWNER");
+  task_prop->creator = FS_FD_OWNER;
+  task_prop->stack_size = 4096;
+  task_prop->priority = 100;
+  return 0;
+}
 
 I32 OS_CountSemCreate(U32 *sem_id, U8 *sem_name, U32 sem_initial_value, U32 options)
 {
@@ -988,7 +1061,7 @@ I32 OS_write(U32 filedes, U8 *buffer, I64 nbytes)
   fs_slot[f].pos += n;
   if (fs_slot[f].pos > fs_slot[f].len)
     fs_slot[f].len = fs_slot[f].pos;
-  fs_slot[f].mtime = ++fs_stamp; // invisible until something stats the file; see fs_stat_bypath
+  fs_slot[f].mtime = ++fs_wrclock; // invisible until something stats the file; see fs_stat_bypath
   return n;
 }
 
@@ -1173,7 +1246,7 @@ I32 es_stat_rc;
 // which leaves every pre-FM transcript line byte-identical by construction. THE COST IS THE
 // SBQ_MAX SHAPE: this flag and every set and clear of it must exist in BOTH driver files and no
 // static gate pairs them. fsd_block drives the default path too, so it cannot become always-on.
-I64 fs_stat_bypath;
+I64 fs_stat_bypath = 0;
 I32 es_starttask_rc;
 I64 es_taskdeletes, es_taskexits;
 I32 es_taskdelete_rc;
@@ -1498,6 +1571,12 @@ U0 es_obj_mark(U32 object_id)
     }
   }
 }
+
+// OS_OBJECT_CREATOR_ANY, from OSAL's osapi-constants.h, where it is OS_OBJECT_ID_UNDEFINED --
+// i.e. "do not filter by creator". The C half gets it from NASA's header; the OSAL translation
+// has it in os_shared_idmap.HC, which this driver does not include, so it is defined here next to
+// the stub that consumes it. FM is the first caller in this driver to pass it by name.
+#define OS_OBJECT_CREATOR_ANY 0
 
 U0 OS_ForEachObject(U32 creator_id, U0 (*callback_ptr)(U32, U8 *), U8 *callback_arg)
 {
@@ -2485,6 +2564,7 @@ I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
 #include "/Kernel/Cfs/fm/fm_events.HC"
 #include "/Kernel/Cfs/fm/fm_compression_none.HC"
 #include "/Kernel/Cfs/fm/fm_table_utils.HC"
+#include "/Kernel/Cfs/fm/fm_cmd_utils.HC"
 
 // ===================== CS, THE THIRD cFS APP -- STEP 1'S STATE =====================
 //
@@ -22507,6 +22587,344 @@ U0 fsd_block()
   fs_cur = keep;
 }
 
+// ---- fm_cu_block: fm_cmd_utils.c's EIGHTEEN FUNCTIONS -------------------------------------
+//
+// THE FLAG IS SET HERE AND CLEARED AT THE END, AND BOTH HALVES OF THAT MATTER.
+//
+// Set, because fm_cmd_utils.c is the first thing in FM that asks what a PATH is.
+// fs_stat_bypath = 0 means OS_stat answers from the knobs: every path reads as an existing
+// zero-size file, OS_FILESTAT_ISDIR is always false, and FM_FileNameStates_DIRECTORY and
+// NOT_IN_USE become unreachable -- identically in both halves, so the differential would stay
+// green over dead arms.
+//
+// Cleared, because DS's and MM's exercises run AFTER this block and were written against the
+// knobs. Leaving it on changes their os_stat answers, also identically in both halves, and the
+// floor only refuses SHRINKAGE. Neither mistake is visible to any gate.
+U0 fm_cu_state(U8 *tag, U8 *path, I64 bufsz, Bool infocmd)
+{
+  U32 st = FM_GetFilenameState(path, bufsz, infocmd);
+
+  S("fmu_state ");
+  S(tag);
+  S(" st=");
+  D(st);
+  S(" time=");
+  D(FM_AppData.FileStatTime);
+  S(" size=");
+  D(FM_AppData.FileStatSize);
+  S(" mode=");
+  D(FM_AppData.FileStatMode);
+  S("\n");
+}
+
+// One cell of FM_VerifyFileState's matrix. The event id the failure raises is EventID+offset, so
+// passing a round base makes the FM_FNAME_*_EID_OFFSET value readable straight off the event.
+U0 fm_cu_verify(U8 *tag, U32 want, U8 *path)
+{
+  Bool r = FM_VerifyFileState(want, path, CFE_MISSION_MAX_PATH_LEN, 900, "VFS");
+
+  S("fmu_vfs ");
+  S(tag);
+  S(" want=");
+  D(want);
+  S(" r=");
+  D(r);
+  S("\n");
+}
+
+U0 fm_cu_block()
+{
+  U32 fh = 0, fh2 = 0;
+  FM_OpenFilesEntry_t openlist[4];
+  U8 buf[CFE_MISSION_MAX_PATH_LEN];
+  U8 longdir[CFE_MISSION_MAX_PATH_LEN];
+  U64 blocks, bytes;
+  I64 keep_objs;
+  I32 rc;
+  U32 n;
+  I64 i;
+  // HOISTS. Every call below emits -- an EVS event, or at least os_stat's own line -- so none of
+  // them may be printed INSIDE a line: the label would come out first and the emitted lines would
+  // land in the middle of it. The C half hoists the same calls in the same order, so the order of
+  // what they emit is a property of the source rather than of either compiler.
+  Bool b0, b1, b2, b3, b4, b5;
+  U32 s0, s1;
+
+  fs_stat_bypath = 1;
+  fs_open_fail = 0;
+  fs_noexist = 0;
+  fs_wr_left = -1;
+  fs_read_rc = 0;
+
+  // ---- FM_VerifyOverwrite: 0 and 1 are the only acceptable values ----
+  b0 = FM_VerifyOverwrite(0, 901, "OVW");
+  b1 = FM_VerifyOverwrite(1, 901, "OVW");
+  b2 = FM_VerifyOverwrite(2, 901, "OVW");
+  S("fmu_ovw zero=");
+  D(b0);
+  S(" one=");
+  D(b1);
+  S(" two=");
+  D(b2);
+  S("\n");
+
+  // ---- the filesystem this block reasons about ----
+  // A directory, a file that is closed, a file left OPEN, and a name nobody created.
+  OS_mkdir("/fmu", 0);
+  OS_OpenCreate(&fh, "/fmu/closed.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+  OS_write(fh, "abcdefghij", 10);
+  OS_close(fh);
+  OS_OpenCreate(&fh2, "/fmu/open.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+  OS_write(fh2, "xyz", 3);
+  // fh2 stays OPEN. For the OS to KNOW it is open, its handle has to be in the object table --
+  // which is ES's, hand-populated, so the count is saved and restored around FM's use of it.
+  keep_objs = es_objs_n;
+  es_obj_add(fh2, OS_OBJECT_TYPE_OS_STREAM);
+
+  // ---- FM_GetFilenameState: all five states, and the FileInfoCmd side effect ----
+  fm_cu_state("null", NULL, CFE_MISSION_MAX_PATH_LEN, TRUE);
+  fm_cu_state("empty", "", CFE_MISSION_MAX_PATH_LEN, TRUE);
+  // An UNTERMINATED buffer: every byte non-zero for the whole BufferSize.
+  MemSet(buf, 'q', CFE_MISSION_MAX_PATH_LEN);
+  fm_cu_state("noterm", buf, CFE_MISSION_MAX_PATH_LEN, TRUE);
+  fm_cu_state("dir", "/fmu", CFE_MISSION_MAX_PATH_LEN, TRUE);
+  fm_cu_state("closed", "/fmu/closed.dat", CFE_MISSION_MAX_PATH_LEN, TRUE);
+  fm_cu_state("open", "/fmu/open.dat", CFE_MISSION_MAX_PATH_LEN, TRUE);
+  // NOT_IN_USE, and FileInfoCmd true is what ZEROES the three stat fields -- the line before
+  // this one left them non-zero, so the zeroing is what this asserts.
+  fm_cu_state("absent", "/fmu/gone.dat", CFE_MISSION_MAX_PATH_LEN, TRUE);
+  // FileInfoCmd FALSE: the state is still decided, and the fields must NOT be touched.
+  FM_AppData.FileStatSize = 0x5A5A;
+  fm_cu_state("noinfo", "/fmu/closed.dat", CFE_MISSION_MAX_PATH_LEN, FALSE);
+
+  // ---- FM_GetOpenFilesData and LoadOpenFileData ----
+  MemSet(openlist, 0, 4 * sizeof(FM_OpenFilesEntry_t));
+  n = FM_GetOpenFilesData(openlist);
+  S("fmu_openfiles n=");
+  D(n);
+  S(" name=[");
+  S(openlist[0].LogicalName);
+  S("] app=[");
+  S(openlist[0].App);
+  S("]\n");
+  // The NULL arm: the count still advances, nothing is written.
+  n = FM_GetOpenFilesData(NULL);
+  S("fmu_openfiles_null n=");
+  D(n);
+  S("\n");
+  // The arm where the owner task cannot be named, so App is left empty.
+  fs_taskinfo_rc = -1;
+  MemSet(openlist, 0, 4 * sizeof(FM_OpenFilesEntry_t));
+  n = FM_GetOpenFilesData(openlist);
+  fs_taskinfo_rc = 0;
+  S("fmu_openfiles_noapp n=");
+  D(n);
+  S(" name=[");
+  S(openlist[0].LogicalName);
+  S("] app=[");
+  S(openlist[0].App);
+  S("]\n");
+
+  // ---- FM_VerifyNameValid: the state through, and the event on INVALID ----
+  s0 = FM_VerifyNameValid("/fmu/closed.dat", CFE_MISSION_MAX_PATH_LEN, 902, "NV");
+  s1 = FM_VerifyNameValid("", CFE_MISSION_MAX_PATH_LEN, 902, "NV");
+  S("fmu_namevalid ok=");
+  D(s0);
+  S(" bad=");
+  D(s1);
+  S("\n");
+
+  // ---- FM_VerifyFileState: every arm of the switch, and every ErrorDesc ----
+  // The event id printed is 900 + the offset, so each line names its own
+  // FM_FNAME_*_EID_OFFSET without anything having to print the constant.
+  fm_cu_verify("absent/NOEXIST", FM_FileStates_NOEXIST, "/fmu/gone.dat");
+  fm_cu_verify("absent/EXISTS", FM_FileStates_EXISTS, "/fmu/gone.dat");
+  fm_cu_verify("open/EXISTS", FM_FileStates_EXISTS, "/fmu/open.dat");
+  fm_cu_verify("open/NOEXIST", FM_FileStates_NOEXIST, "/fmu/open.dat");
+  fm_cu_verify("open/DIREXIST", FM_FileStates_DIR_EXISTS, "/fmu/open.dat");
+  fm_cu_verify("open/DIRNOEX", FM_FileStates_DIR_NOEXIST, "/fmu/open.dat");
+  fm_cu_verify("open/CLOSED", FM_FileStates_CLOSED, "/fmu/open.dat");
+  fm_cu_verify("closed/CLOSED", FM_FileStates_CLOSED, "/fmu/closed.dat");
+  fm_cu_verify("closed/DIREXIST", FM_FileStates_DIR_EXISTS, "/fmu/closed.dat");
+  fm_cu_verify("closed/DIRNOEX", FM_FileStates_DIR_NOEXIST, "/fmu/closed.dat");
+  fm_cu_verify("closed/NOEXIST", FM_FileStates_NOEXIST, "/fmu/closed.dat");
+  fm_cu_verify("dir/DIREXIST", FM_FileStates_DIR_EXISTS, "/fmu");
+  fm_cu_verify("dir/CLOSED", FM_FileStates_CLOSED, "/fmu");
+  fm_cu_verify("invalid", FM_FileStates_CLOSED, "");
+
+  // ---- the six one-line wrappers, each with the state that makes it TRUE ----
+  b0 = FM_VerifyFileClosed("/fmu/closed.dat", CFE_MISSION_MAX_PATH_LEN, 903, "W");
+  b1 = FM_VerifyFileExists("/fmu/open.dat", CFE_MISSION_MAX_PATH_LEN, 903, "W");
+  b2 = FM_VerifyFileNoExist("/fmu/gone.dat", CFE_MISSION_MAX_PATH_LEN, 903, "W");
+  b3 = FM_VerifyFileNotOpen("/fmu/closed.dat", CFE_MISSION_MAX_PATH_LEN, 903, "W");
+  b4 = FM_VerifyDirExists("/fmu", CFE_MISSION_MAX_PATH_LEN, 903, "W");
+  b5 = FM_VerifyDirNoExist("/fmu/gone.dat", CFE_MISSION_MAX_PATH_LEN, 903, "W");
+  S("fmu_wrap closed=");
+  D(b0);
+  S(" exists=");
+  D(b1);
+  S(" noexist=");
+  D(b2);
+  S(" notopen=");
+  D(b3);
+  S(" direx=");
+  D(b4);
+  S(" dirno=");
+  D(b5);
+  S("\n");
+
+  // ---- FM_VerifyChildTask: all four arms ----
+  FM_AppData.ChildSemaphore = 0;
+  FM_AppData.HkTlm.Payload.ChildQueueCount = 0;
+  FM_AppData.ChildWriteIndex = 0;
+  b0 = FM_VerifyChildTask(904, "CT");
+  S("fmu_child disabled=");
+  D(b0);
+  S("\n");
+  FM_AppData.ChildSemaphore = 0x4321;
+  FM_AppData.HkTlm.Payload.ChildQueueCount = FM_CHILD_QUEUE_DEPTH;
+  b0 = FM_VerifyChildTask(904, "CT");
+  S("fmu_child full=");
+  D(b0);
+  S("\n");
+  FM_AppData.HkTlm.Payload.ChildQueueCount = FM_CHILD_QUEUE_DEPTH + 1;
+  b0 = FM_VerifyChildTask(904, "CT");
+  S("fmu_child overcount=");
+  D(b0);
+  S("\n");
+  FM_AppData.HkTlm.Payload.ChildQueueCount = 0;
+  FM_AppData.ChildWriteIndex = FM_CHILD_QUEUE_DEPTH;
+  b0 = FM_VerifyChildTask(904, "CT");
+  S("fmu_child badindex=");
+  D(b0);
+  S("\n");
+  // The accept arm ZEROES the queue slot it is about to hand out, so the slot is poisoned first
+  // and the zeroing is what the next line reports.
+  FM_AppData.ChildWriteIndex = 1;
+  MemSet(&FM_AppData.ChildQueue[1], 0xEE, sizeof(FM_ChildQueueEntry_t));
+  rc = FM_VerifyChildTask(904, "CT");
+  S("fmu_child ok=");
+  D(rc);
+  S(" cc=");
+  D(FM_AppData.ChildQueue[1].CommandCode);
+  S(" mode=");
+  D(FM_AppData.ChildQueue[1].Mode);
+  S(" src1=0x");
+  H2(FM_AppData.ChildQueue[1].Source1[0]);
+  S("\n");
+
+  // ---- FM_InvokeChildTask: the index advances and WRAPS, the count rises, the sem is given
+  FM_AppData.ChildWriteIndex = FM_CHILD_QUEUE_DEPTH - 1;
+  FM_AppData.HkTlm.Payload.ChildQueueCount = 0;
+  FM_InvokeChildTask();
+  S("fmu_invoke wrapped=");
+  D(FM_AppData.ChildWriteIndex);
+  S(" count=");
+  D(FM_AppData.HkTlm.Payload.ChildQueueCount);
+  S(" gives=");
+  D(fs_csem_give);
+  S("\n");
+  // With no semaphore the counter still moves but nothing is signalled.
+  FM_AppData.ChildSemaphore = 0;
+  FM_InvokeChildTask();
+  S("fmu_invoke_nosem idx=");
+  D(FM_AppData.ChildWriteIndex);
+  S(" count=");
+  D(FM_AppData.HkTlm.Payload.ChildQueueCount);
+  S(" gives=");
+  D(fs_csem_give);
+  S("\n");
+
+  // ---- FM_AppendPathSep: appends, leaves alone, and refuses when there is no room ----
+  StrPrintN(buf, CFE_MISSION_MAX_PATH_LEN, "%s", "/fmu");
+  FM_AppendPathSep(buf, CFE_MISSION_MAX_PATH_LEN);
+  S("fmu_sep add=[");
+  S(buf);
+  S("]\n");
+  StrPrintN(buf, CFE_MISSION_MAX_PATH_LEN, "%s", "/fmu/");
+  FM_AppendPathSep(buf, CFE_MISSION_MAX_PATH_LEN);
+  S("fmu_sep keep=[");
+  S(buf);
+  S("]\n");
+  StrPrintN(buf, CFE_MISSION_MAX_PATH_LEN, "%s", "");
+  FM_AppendPathSep(buf, CFE_MISSION_MAX_PATH_LEN);
+  S("fmu_sep empty=[");
+  S(buf);
+  S("] len=");
+  D(StrLen(buf));
+  S("\n");
+  // NO ROOM: BufferSize is passed as the length that is already used, so the guard refuses.
+  StrPrintN(buf, CFE_MISSION_MAX_PATH_LEN, "%s", "/fmu");
+  FM_AppendPathSep(buf, 4);
+  S("fmu_sep noroom=[");
+  S(buf);
+  S("]\n");
+
+  // ---- FM_GetVolumeFreeSpace: both arms ----
+  blocks = 0;
+  bytes = 0;
+  rc = FM_GetVolumeFreeSpace("/ram", &blocks, &bytes);
+  S("fmu_vol rc=0x");
+  H8(rc);
+  S(" blocks=");
+  D(blocks);
+  S(" bytes=");
+  D(bytes);
+  S("\n");
+  es_statvol_rc = -1;
+  blocks = 0;
+  bytes = 0;
+  rc = FM_GetVolumeFreeSpace("/nope", &blocks, &bytes);
+  es_statvol_rc = 0;
+  S("fmu_vol_err rc=0x");
+  H8(rc);
+  S(" blocks=");
+  D(blocks);
+  S(" bytes=");
+  D(bytes);
+  S("\n");
+
+  // ---- FM_GetDirectorySpaceEstimate ----
+  // /fmu holds closed.dat (10 bytes) and open.dat (3), so a correct sum is 13 and the
+  // subdirectory below must NOT be counted. BLOCKS IS LEFT AS IT WAS FOUND -- see the note in
+  // fm_cmd_utils.HC: NASA never writes it on the success path, so it is seeded with a
+  // recognisable value and the line reports that the value SURVIVED.
+  OS_mkdir("/fmu/sub", 0);
+  blocks = 0xBEEF;
+  bytes = 0;
+  rc = FM_GetDirectorySpaceEstimate("/fmu", &blocks, &bytes);
+  S("fmu_direst rc=0x");
+  H8(rc);
+  S(" bytes=");
+  D(bytes);
+  S(" blocks_untouched=");
+  D(blocks == 0xBEEF);
+  S("\n");
+  // The open failure arm: a directory nobody made.
+  bytes = 0;
+  rc = FM_GetDirectorySpaceEstimate("/fmu/nothere", &blocks, &bytes);
+  S("fmu_direst_open rc=0x");
+  H8(rc);
+  S("\n");
+  // THE NAME-TOO-LONG ARM, which is reached before OS_DirectoryOpen is even called: DirLen must
+  // be at least CFE_MISSION_MAX_PATH_LEN - 2, so the name is filled to 62 characters.
+  for (i = 0; i < CFE_MISSION_MAX_PATH_LEN - 2; i++)
+    longdir[i] = 'd';
+  longdir[CFE_MISSION_MAX_PATH_LEN - 2] = 0;
+  bytes = 0;
+  rc = FM_GetDirectorySpaceEstimate(longdir, &blocks, &bytes);
+  S("fmu_direst_long rc=0x");
+  H8(rc);
+  S(" len=");
+  D(StrLen(longdir));
+  S("\n");
+
+  // Put the world back: the open handle, ES's object table, and the stat mode.
+  OS_close(fh2);
+  es_objs_n = keep_objs;
+  fs_stat_bypath = 0;
+}
+
 // ---- fm_table_block: fm_table_utils.c's TWO FUNCTIONS, AND ALL FIVE OF ITS ARMS -----------
 //
 // FM_ValidateTable sends an event for the FIRST error only, so one table cannot show more than
@@ -22706,6 +23124,7 @@ U0 fm_block()
   S("\n");
 
   fm_table_block();
+  fm_cu_block();
 }
 
 U0 str_block()
