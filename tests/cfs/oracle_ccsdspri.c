@@ -18012,6 +18012,74 @@ static void fs_block_multifile(void)
     OS_close(fb);
 }
 
+
+/* ---- CfsStr.HC's THREE NEW PRIMITIVES, COMPARED AGAINST libc ------------------------------
+ *
+ * StrCat, StrNCat and StrRChr are hand-written in Kernel/Cfs/CfsStr.HC because TempleOS has no
+ * equivalent (StrOcc COUNTS occurrences; nothing in the distro finds a last one). ds_file.c is
+ * the first thing to need them, and it builds every destination FILENAME out of them -- so a
+ * wrong one corrupts a filename subtly rather than failing, which is the hardest kind of wrong.
+ *
+ * THIS SIDE CALLS libc. The HolyC side calls the translation's own. So this block is not a
+ * self-consistency check: it is the implementations measured against the C library they are
+ * copies of, and the edges are chosen to be the ones a plausible mistake would get wrong.
+ *
+ *   - strncat's `n` bounds SRC, not the destination, and a terminator is ALWAYS added -- so with
+ *     n smaller than src it writes n + 1 bytes past the end. Writing it as a strncpy instead
+ *     would both lose the append and zero-fill the tail, which is the mistake available here.
+ *   - strrchr must return the LAST match, so a string with several is the only input that tells
+ *     a last-match implementation from a first-match one.
+ *   - strrchr(s, '\0') returns a pointer to the TERMINATOR, which is a case a loop that stops at
+ *     the NUL never reaches. ds_file.c does not use it; it is here so the two cannot diverge
+ *     about it later. */
+static void str_block(void)
+{
+    char  b[32];
+    char *p;
+
+    memset(b, 0, sizeof(b));
+    strcpy(b, "dir");
+    strcat(b, "/file");
+    printf("str_cat '%s' len=%d\n", b, (int)strlen(b));
+
+    /* n SMALLER than src: three bytes taken, then a terminator */
+    memset(b, 0, sizeof(b));
+    strcpy(b, "ab");
+    strncat(b, "XYZQQQ", 3);
+    printf("str_ncat_short '%s' len=%d tail=%d\n", b, (int)strlen(b), (int)b[6]);
+
+    /* n LARGER than src: the whole of src, one terminator, no padding */
+    memset(b, 0, sizeof(b));
+    strcpy(b, "ab");
+    strncat(b, "XY", 9);
+    printf("str_ncat_long '%s' len=%d tail=%d\n", b, (int)strlen(b), (int)b[5]);
+
+    /* n == 0: nothing appended, still terminated */
+    memset(b, 0, sizeof(b));
+    strcpy(b, "ab");
+    strncat(b, "XY", 0);
+    printf("str_ncat_zero '%s' len=%d\n", b, (int)strlen(b));
+
+    /* strrchr: LAST of several, which is the only input that proves it is not first-of-several */
+    strcpy(b, "/a/bb/ccc/d.dat");
+    p = strrchr(b, '/');
+    printf("str_rchr_last off=%d rest='%s'\n", (int)(p - b), p);
+    p = strrchr(b, 'a');
+    printf("str_rchr_one off=%d\n", (int)(p - b));
+    printf("str_rchr_none null=%d\n", (int)(strrchr(b, 'Z') == NULL));
+    p = strrchr(b, '\0');
+    printf("str_rchr_nul off=%d\n", (int)(p - b));
+
+    /* and StrNCpy's two sharp edges, which the translation already relies on everywhere:
+     * a short src is NUL-PADDED to n, and a src of n or longer is NOT terminated. */
+    memset(b, 0x7E, sizeof(b));
+    strncpy(b, "ab", 6);
+    printf("str_ncpy_pad b2=%d b5=%d b6=%d\n", (int)b[2], (int)b[5], (int)(b[6] & 0xFF));
+    memset(b, 0x7E, sizeof(b));
+    strncpy(b, "abcdef", 4);
+    printf("str_ncpy_noterm b3=%d b4=%d\n", (int)b[3], (int)(b[4] & 0xFF));
+}
+
 int main(void)
 {
     CFE_MSG_Message_t msg;
@@ -26655,6 +26723,7 @@ int main(void)
         sc_block_app();
 
         fs_block_multifile();
+        str_block();
         ds_block_leaf();
         ds_block_entry();
         ds_block_tbl();

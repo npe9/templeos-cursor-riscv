@@ -123,6 +123,74 @@ U8 *StrNCpy(U8 *dst, U8 *src, I64 n)
   return dst;
 }
 
+// C's strcat. UNBOUNDED, exactly as C's is. ds_file.c has the only call site in the port --
+// DS_FileCloseDest appends a filename onto a downlink directory name -- and it is safe there for
+// one reason, which is worth stating because it is the whole argument: the combined length is
+// CHECKED against DS_TOTAL_FNAME_BUFSIZE immediately above the call. Remove that check and this
+// function will happily run off the end, which is what C's does too.
+U8 *StrCat(U8 *dst, U8 *src)
+{
+  I64 d = 0;
+  I64 i = 0;
+
+  while (dst[d])
+    d++;
+  while (src[i]) {
+    dst[d + i] = src[i];
+    i++;
+  }
+  dst[d + i] = 0;
+  return dst;
+}
+
+// C's strncat, AND ITS BOUND IS THE EASY ONE TO GET WRONG. `n` is NOT the size of the
+// destination: it is the maximum number of bytes taken from SRC, and a terminator is ALWAYS
+// written afterwards. So the most this writes is n + 1 bytes past the existing end of dst, which
+// is exactly why ds_file.c's call sites pass `sizeof(buf) - strlen(buf) - 1` and not
+// `sizeof(buf)`.
+//
+// It also differs from StrNCpy in the other direction: StrNCpy pads the remainder of n with NULs
+// and may leave the result UNTERMINATED, while this writes exactly one terminator and no padding.
+// Translating a strncat as a StrNCpy would therefore both lose the append and zero-fill the tail.
+U8 *StrNCat(U8 *dst, U8 *src, I64 n)
+{
+  I64 d = 0;
+  I64 i = 0;
+
+  while (dst[d])
+    d++;
+  while (i < n && src[i]) {
+    dst[d + i] = src[i];
+    i++;
+  }
+  dst[d + i] = 0;
+  return dst;
+}
+
+// C's strrchr -- the LAST occurrence of a character, or NULL. TempleOS has StrOcc, which COUNTS
+// occurrences rather than finding one (Kernel/StrA.HC:462), and nothing in the distro finds a
+// last one, so this is an addition rather than a rename. Grepped, not assumed, which is the rule
+// stated at the top of this file.
+//
+// THE NUL CASE IS C'S, not an accident: strrchr(s, '\0') returns a pointer to the TERMINATOR, so
+// the search has to run past the loop. ds_file.c only ever looks for '/', so this file is the
+// only place that edge is visible -- which is the reason to get it right here rather than to
+// discover later that the translation and C disagree about it.
+U8 *StrRChr(U8 *s, I64 c)
+{
+  U8 *last = NULL;
+  I64 i = 0;
+
+  while (s[i]) {
+    if (s[i] == (c & 0xFF))
+      last = &s[i];
+    i++;
+  }
+  if ((c & 0xFF) == 0)
+    return &s[i];
+  return last;
+}
+
 
 // C's strcpy. UNBOUNDED, exactly as C's is -- cfe_tbl_internal.c's one call site appends a
 // three-character literal to a buffer whose room it has already measured, which is the only

@@ -21743,6 +21743,107 @@ U0 fs_block_multifile()
   OS_close(fb);
 }
 
+
+// ---- CfsStr.HC's THREE NEW PRIMITIVES, COMPARED AGAINST libc -------------------------------
+//
+// StrCat, StrNCat and StrRChr are hand-written in Kernel/Cfs/CfsStr.HC because TempleOS has no
+// equivalent (StrOcc COUNTS occurrences; nothing in the distro finds a last one). ds_file.c is
+// the first thing to need them, and it builds every destination FILENAME out of them -- so a
+// wrong one corrupts a filename subtly rather than failing.
+//
+// THE C HALF OF THIS BLOCK CALLS libc. This half calls the translation's own. So it is not a
+// self-consistency check: it measures these implementations against the C library they are
+// copies of, on the edges a plausible mistake would get wrong -- strncat's bound being on SRC
+// rather than the destination, strrchr returning the LAST match, and strrchr('\0') pointing at
+// the terminator.
+U0 str_block()
+{
+  U8 b[32];
+  U8 *p;
+
+  MemSet(b, 0, 32);
+  StrCpy(b, "dir");
+  StrCat(b, "/file");
+  S("str_cat '");
+  S(b);
+  S("' len=");
+  D(StrLen(b));
+  S("\n");
+
+  // n SMALLER than src: three bytes taken, then a terminator
+  MemSet(b, 0, 32);
+  StrCpy(b, "ab");
+  StrNCat(b, "XYZQQQ", 3);
+  S("str_ncat_short '");
+  S(b);
+  S("' len=");
+  D(StrLen(b));
+  S(" tail=");
+  D(b[6]);
+  S("\n");
+
+  // n LARGER than src: the whole of src, one terminator, no padding
+  MemSet(b, 0, 32);
+  StrCpy(b, "ab");
+  StrNCat(b, "XY", 9);
+  S("str_ncat_long '");
+  S(b);
+  S("' len=");
+  D(StrLen(b));
+  S(" tail=");
+  D(b[5]);
+  S("\n");
+
+  // n == 0: nothing appended, still terminated
+  MemSet(b, 0, 32);
+  StrCpy(b, "ab");
+  StrNCat(b, "XY", 0);
+  S("str_ncat_zero '");
+  S(b);
+  S("' len=");
+  D(StrLen(b));
+  S("\n");
+
+  // StrRChr: LAST of several, which is the only input that proves it is not first-of-several
+  StrCpy(b, "/a/bb/ccc/d.dat");
+  p = StrRChr(b, '/');
+  S("str_rchr_last off=");
+  D(p - b);
+  S(" rest='");
+  S(p);
+  S("'\n");
+  p = StrRChr(b, 'a');
+  S("str_rchr_one off=");
+  D(p - b);
+  S("\n");
+  S("str_rchr_none null=");
+  D(StrRChr(b, 'Z') == NULL);
+  S("\n");
+  p = StrRChr(b, 0);
+  S("str_rchr_nul off=");
+  D(p - b);
+  S("\n");
+
+  // and StrNCpy's two sharp edges, which the translation already relies on everywhere:
+  // a short src is NUL-PADDED to n, and a src of n or longer is NOT terminated.
+  MemSet(b, 0x7E, 32);
+  StrNCpy(b, "ab", 6);
+  S("str_ncpy_pad b2=");
+  D(b[2]);
+  S(" b5=");
+  D(b[5]);
+  S(" b6=");
+  D(b[6] & 0xFF);
+  S("\n");
+  MemSet(b, 0x7E, 32);
+  StrNCpy(b, "abcdef", 4);
+  S("str_ncpy_noterm b3=");
+  D(b[3]);
+  S(" b4=");
+  D(b[4] & 0xFF);
+  S("\n");
+}
+
 I64 main()
 {
   CFE_MSG_Message msg;
@@ -33325,6 +33426,7 @@ I64 main()
     sc_block_app();
 
     fs_block_multifile();
+    str_block();
     ds_block_leaf();
     ds_block_entry();
     ds_block_tbl();
