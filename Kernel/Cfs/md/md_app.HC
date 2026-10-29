@@ -58,6 +58,13 @@
 #define MD_TBL_REGISTER_CRIT_EID           6
 #define MD_TBL_INIT_INF_EID                7
 #define MD_TBL_STATUS_ERR_EID              20
+// NASA DEFINES THIS AND SENDS IT NOWHERE. md_eventids.h:227 declares MD_MSG_LEN_ERR_EID and no
+// MD source references it -- the length check in md_dispatch.c uses CFE's own error instead. It
+// is translated because a 1:1 header set is a 1:1 header set, and the gap was found by giving
+// check_defines md_eventids.h to pair against: md_app.HC already paired with md_app.h, so until
+// ALIASES learned to take a LIST this id was demanded by nobody. Same shape as CI_lab's
+// CI_LAB_INGEST_INF_EID, which no gated source sends either.
+#define MD_MSG_LEN_ERR_EID                 22
 #define MD_NO_TBL_COPY_ERR_EID             39
 #define MD_INIT_TBL_NAME_ERR_EID           61
 #define MD_INIT_TBL_FILENAME_ERR_EID       62

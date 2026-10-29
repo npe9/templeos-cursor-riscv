@@ -101,6 +101,28 @@ PASTE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+[A-Za-z_]\w*[ \t]+[A-Za-z_]\w*\([
 # So the pairing is made EXPLICIT rather than left to depend on which sources happen to be gated.
 # `*_global.HC` is checked against `*_app.h` directly, for every app, which also means the
 # requirement does not silently disappear if an `*_app.HC` is ever renamed or split.
+# A VALUE MAY BE A LIST, and four of them are. The pairing is otherwise one NASA header per
+# translated file, which left both of CI_lab's, DS's, FM's and HK's EVENT headers paired with
+# nothing -- `fm_events.HC` vs `fm_eventids.h` is the same basename mismatch `*_global.HC` vs
+# `*_app.h` was, and it was never noticed because the use-scoped pass covers every event id a
+# gated source actually REFERENCES. The hole is exactly the ids nothing sends.
+#
+# **IT WAS FOUND BY A FALSE CLAIM IN A COMMENT.** ci_lab_events.HC said "check_defines will pair
+# it and nothing will exercise it" about CI_LAB_INGEST_INF_EID, the one event id no gated source
+# sends. Deleting that #define and re-running this gate came back GREEN -- so the comment was a
+# false statement about a gate, which is the failure mode check_defines' own PARTIAL_OK notes are
+# written to avoid. The measurement is what settled it; reading the code had not.
+#
+# MD needs the list form for a second reason: it carries its event ids in md_app.HC, which already
+# pairs with md_app.h, so md_eventids.h was demanded of nobody. Pairing it found a real gap --
+# MD_MSG_LEN_ERR_EID (22), which NASA defines and no MD source sends, was absent from the
+# translation. Now translated.
+#
+# **sc_eventids.h IS DELIBERATELY NOT LISTED.** SC ships TWO event headers, sc_events.h (118
+# defines) and sc_eventids.h (59), and **nothing in SC includes sc_eventids.h** -- grep the whole
+# repository. It is a dead duplicate upstream, the second of the two duplicate-header findings SC
+# produced, and demanding its 59 ids would make this gate insist on 53 constants that no cFS build
+# can ever reach. Listing it was tried and measured; this is the measurement.
 ALIASES = {
     "md_global":  "md_app",
     "mm_global":  "mm_app",
@@ -112,6 +134,13 @@ ALIASES = {
     "ds_global":  "ds_app",
     "fm_global":  "fm_app",
     "ci_lab_global": "ci_lab_app",
+    # the event headers whose basenames do not match
+    "hk_eventids":    "hk_events",
+    "ds_events":      "ds_eventids",
+    "fm_events":      "fm_eventids",
+    "ci_lab_events":  "ci_lab_eventids",
+    # one translated file, two NASA headers
+    "md_app":    ["md_app", "md_eventids"],
 }
 
 # Pairs where a translated file deliberately carries only part of NASA's header, each with the
@@ -249,29 +278,34 @@ def main(argv):
             if not f.endswith(".HC"):
                 continue
             hc = os.path.join(d, f)
-            # hs_eventids.HC <-> hs_eventids.h, and also the config/default_ spelling.
+            # hs_eventids.HC <-> hs_eventids.h, and also the config/default_ spelling. An ALIASES
+            # value may be a LIST, for a translated file that carries two NASA headers.
             stem = f[:-3]
-            cand = (index.get(ALIASES.get(stem, stem) + ".h")
-                    or index.get(stem + ".h")
-                    or index.get("default_" + stem + ".h"))
-            if cand is None:
+            alias = ALIASES.get(stem, stem)
+            names = [alias] if isinstance(alias, str) else list(alias)
+            cands = [index[n + ".h"] for n in names if (n + ".h") in index]
+            if not cands:
+                cands = [c for c in (index.get(stem + ".h"),
+                                     index.get("default_" + stem + ".h")) if c]
+            if not cands:
                 unpaired += 1
                 continue
-            pairs += 1
-            want, funs, pastes = nasa_defines(cand)
-            skipped_fun += funs
-            skipped_paste += pastes
-            compared += len(want)
-            pairset |= want
             key = os.path.relpath(hc, ROOT)
             allowed = PARTIAL_OK.get(key, set())
-            # ALL_HC, not this file's own defines -- see the module docstring.
-            gone = sorted(n for n in want if n not in ALL_HC and n not in allowed)
-            if gone:
-                missing.append((key, os.path.relpath(cand, ROOT), gone))
-            if verbose:
-                print("  %-44s <- %-44s %d compared" % (key, os.path.relpath(cand, ROOT),
-                                                        len(want)))
+            for cand in cands:
+                pairs += 1
+                want, funs, pastes = nasa_defines(cand)
+                skipped_fun += funs
+                skipped_paste += pastes
+                compared += len(want)
+                pairset |= want
+                # ALL_HC, not this file's own defines -- see the module docstring.
+                gone = sorted(n for n in want if n not in ALL_HC and n not in allowed)
+                if gone:
+                    missing.append((key, os.path.relpath(cand, ROOT), gone))
+                if verbose:
+                    print("  %-44s <- %-44s %d compared" % (key, os.path.relpath(cand, ROOT),
+                                                            len(want)))
 
     if missing:
         print("FAIL cfs-defines — NASA defines a constant the translation does not. A #define", file=sys.stderr)
