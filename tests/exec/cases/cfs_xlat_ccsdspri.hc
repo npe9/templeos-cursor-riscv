@@ -7315,10 +7315,26 @@ I32 OS_QueuePut(U32 queue_id, U8 *data, I64 size, I32 timeout)
   return OS_SUCCESS;
 }
 
+// **A BUDGET OF SUCCESSFUL GETS, SO AN APP'S MAIN LOOP CAN BE RUN AND STILL END.** < 0 is
+// unlimited, which is the default and what every exercise before FM wanted.
+//
+// It exists because FM_AppMain's loop cannot otherwise be driven through its MESSAGE arm. An
+// empty queue answers OS_QUEUE_EMPTY, cFE turns that into CFE_SB_NO_MESSAGE, and FM treats that
+// as "keep waiting" and loops. With a budget of 1 the loop processes its message, finds the next
+// get refused, raises FM_SB_RECEIVE_ERR_EID, sets APP_ERROR and leaves.
+I64 sb_queueget_ok_left = -1;
+
 I32 OS_QueueGet(U32 queue_id, U8 *data, I64 size, I64 *size_copied, I32 timeout)
 {
   I64 i = queue_id;
   ++sb_qgets;
+  if (sb_queueget_ok_left >= 0) {
+    if (sb_queueget_ok_left == 0) {
+      *size_copied = 0;
+      return -1;
+    }
+    --sb_queueget_ok_left;
+  }
   if (sb_queueget_rc != OS_SUCCESS) {
     *size_copied = 0;
     return sb_queueget_rc;
@@ -23723,6 +23739,9 @@ U0 fm_disp_block()
   I64 keep_objs;
   U32 fd = 0;
   I32 rc0;
+  U8 tblnm[CFE_TBL_MAX_FULL_NAME_LEN];
+  CFE_TBL_RegistryRec_t *rrp;
+  I64 qgets0;
 
   fs_stat_bypath = 1;
   fs_open_fail = 0;
@@ -23867,6 +23886,50 @@ U0 fm_disp_block()
   S("fmd_main_initfail exits=");
   D(es_taskexits - exits0);
   S("\n");
+
+  // ---- AND A RUN WHERE AppInit SUCCEEDS AND THE LOOP BODY ACTUALLY EXECUTES ----
+  //
+  // **"FM_AppMain ran" and "FM_AppMain's loop ran" are different claims**, and
+  // run_cfs_exercised.sh cannot tell them apart: the init-failure case above returns before
+  // CFE_ES_RunLoop ever yields true, so every line inside the `while` was unexecuted while the
+  // function counted as covered -- on the one arm a flight system spends all of its time in.
+  //
+  // Three things have to be true for the loop to run AND end: AppInit must SUCCEED (so the
+  // registry record holding the monitor table's NAME is freed and the pipe name released),
+  // ControlReq must be APP_RUN, and the receive must eventually HARD-ERROR, because an empty
+  // queue answers CFE_SB_NO_MESSAGE and FM treats that as "keep waiting". A budget of two gives
+  // two quiet passes -- the real steady state -- then the error arm, which is FM's own way out.
+  //
+  // **CFE_TBL_Unregister WAS THE WRONG TOOL AND SAID SO**: `App(...) does not have access to Tbl
+  // Handle=...`. Unregister wants an ACCESS DESCRIPTOR under the calling app; what is in the way
+  // is the REGISTRY RECORD holding the name.
+  //
+  // FM_TaskPipe is NOT reached through the loop here: a message would have to be queued into a
+  // pipe AppMain itself creates. It is exercised directly instead, 37 cases above.
+  StrPrintN(tblnm, CFE_TBL_MAX_FULL_NAME_LEN, "CFE_EVS.%s", FM_TABLE_CFE_NAME);
+  rrp = CFE_TBL_LocateRegRecByName(tblnm);
+  if (rrp != NULL)
+    CFE_TBL_RegRecSetFree(rrp);
+  S("fmd_main_freed name=[");
+  S(tblnm);
+  S("] found=");
+  D(rrp != NULL);
+  S("\n");
+  sb_forget_queue_name(FM_APP_PIPE_NAME);
+  CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_RUN;
+  sb_queueget_ok_left = 2;
+  qgets0 = sb_qgets;
+  exits0 = es_taskexits;
+  FM_AppMain();
+  sb_queueget_ok_left = -1;
+  S("fmd_main_loop gets=");
+  D(sb_qgets - qgets0);
+  S(" exits=");
+  D(es_taskexits - exits0);
+  S(" childsem=");
+  D(OS_ObjectIdDefined(FM_AppData.ChildSemaphore));
+  S("\n");
+
   CFE_ES_Global.AppTable[1].Type = save_apptype;
   es_ctx_init();
 

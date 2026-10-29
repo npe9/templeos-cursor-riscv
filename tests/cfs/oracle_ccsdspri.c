@@ -2894,11 +2894,33 @@ int32 OS_QueuePut(osal_id_t queue_id, const void *data, size_t size, uint32 time
     return OS_SUCCESS;
 }
 
+/* **A BUDGET OF SUCCESSFUL GETS, SO AN APP'S MAIN LOOP CAN BE RUN AND STILL END.** < 0 is
+ * unlimited, which is the default and what every exercise before FM wanted.
+ *
+ * It exists because FM_AppMain's loop cannot otherwise be driven through its MESSAGE arm. An
+ * empty queue answers OS_QUEUE_EMPTY, cFE turns that into CFE_SB_NO_MESSAGE, and FM -- like
+ * every cFS app -- treats that as "keep waiting" and loops. So a run that receives one command
+ * never exits, and the only reachable arm was the error one. With a budget of 1 the loop
+ * processes its message, finds the next get refused, raises FM_SB_RECEIVE_ERR_EID, sets
+ * APP_ERROR and leaves: the body runs, the dispatcher runs INSIDE the loop, and the exit is the
+ * app's own. A knob that counts is the difference between exercising a loop and asserting that
+ * its first line compiled. */
+static long sb_queueget_ok_left = -1;
+
 int32 OS_QueueGet(osal_id_t queue_id, void *data, size_t size, size_t *size_copied, int32 timeout)
 {
     unsigned long i = (unsigned long)queue_id;
     (void)timeout;
     ++sb_qgets;
+    if (sb_queueget_ok_left >= 0)
+    {
+        if (sb_queueget_ok_left == 0)
+        {
+            *size_copied = 0;
+            return OS_ERROR;
+        }
+        --sb_queueget_ok_left;
+    }
     if (sb_queueget_rc != OS_SUCCESS)
     {
         *size_copied = 0;
@@ -19876,6 +19898,9 @@ static void fm_disp_block(void)
     uint32           save_apptype;
     long             exits0;
     int32            rc0;
+    char                   tblnm[CFE_TBL_MAX_FULL_NAME_LEN];
+    CFE_TBL_RegistryRec_t *rrp;
+    long                   qgets0;
     int              keep_objs;
     osal_id_t        fd = OS_OBJECT_ID_UNDEFINED;
 
@@ -20009,6 +20034,53 @@ static void fm_disp_block(void)
     FM_AppMain();
     sb_queuecreate_rc = OS_SUCCESS;
     printf("fmd_main_initfail exits=%ld\n", (long)(es_taskexits - exits0));
+
+    /* ---- AND A RUN WHERE AppInit SUCCEEDS AND THE LOOP BODY ACTUALLY EXECUTES ----
+     *
+     * **"FM_AppMain ran" and "FM_AppMain's loop ran" are different claims**, and
+     * run_cfs_exercised.sh cannot tell them apart: the init-failure case above returns before
+     * CFE_ES_RunLoop ever yields true, so every line inside the `while` was unexecuted while the
+     * function counted as covered. That is the vacuous-coverage shape, on the one arm a flight
+     * system spends all of its time in.
+     *
+     * Three things have to be true for the loop to run AND end:
+     *
+     *   - AppInit must SUCCEED, so the monitor table is unregistered first (its handle captured
+     *     BEFORE AppInit's memset zeroes the field -- zero is a VALID cFE table handle and
+     *     unregistering it would hit a stranger's table) and the pipe name is released.
+     *   - ControlReq must be APP_RUN, or CFE_ES_RunLoop's second test writes the control request
+     *     into RunStatus and returns false before the body.
+     *   - The receive must eventually HARD-ERROR, because an empty queue answers
+     *     CFE_SB_NO_MESSAGE and FM treats that as "keep waiting". A budget of two gives two
+     *     quiet passes -- the real steady state -- and then the error arm, which sets APP_ERROR
+     *     and is the app's own way out.
+     *
+     * FM_TaskPipe is NOT reached through the loop here: a message would have to be queued into
+     * a pipe AppMain itself creates. It is exercised directly instead, 37 cases above.
+     *
+     * **CFE_TBL_Unregister WAS THE WRONG TOOL AND SAID SO**: `App(1114113) does not have access
+     * to Tbl Handle=...`. Unregister wants an ACCESS DESCRIPTOR under the calling app, and what
+     * is in the way here is the REGISTRY RECORD holding the name -- a record this exercise's
+     * earlier FM_TableInit created and whose descriptors the three failed AppInit calls have
+     * since dropped. Freeing the record by name is what releases the name, and these accessors
+     * are what the rest of this driver already uses to reach into CFE_TBL_Global. */
+    snprintf(tblnm, sizeof(tblnm), "CFE_EVS.%s", FM_TABLE_CFE_NAME);
+    rrp = CFE_TBL_LocateRegRecByName(tblnm);
+    if (rrp != NULL)
+    {
+        CFE_TBL_RegRecSetFree(rrp);
+    }
+    printf("fmd_main_freed name=[%s] found=%d\n", tblnm, (int)(rrp != NULL));
+    sb_forget_queue_name(FM_APP_PIPE_NAME);
+    CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_RUN;
+    sb_queueget_ok_left = 2;
+    qgets0              = sb_qgets;
+    exits0              = es_taskexits;
+    FM_AppMain();
+    sb_queueget_ok_left = -1;
+    printf("fmd_main_loop gets=%ld exits=%ld childsem=%d\n", (long)(sb_qgets - qgets0),
+           (long)(es_taskexits - exits0), (int)OS_ObjectIdDefined(FM_AppData.ChildSemaphore));
+
     CFE_ES_Global.AppTable[1].Type = save_apptype;
     es_ctx_init();
 
