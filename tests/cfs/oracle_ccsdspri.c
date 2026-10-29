@@ -251,41 +251,24 @@ bool DS_VerifyLength(const CFE_SB_Buffer_t *BufPtr, size_t ExpectedLength, uint1
 #include "ci_lab_msgids.h"
 #include "ci_lab_version.h"
 
-/* ---- THE ONE STAND-IN CI_lab NEEDS ---------------------------------------------------------
- *
- * CI_lab's last three sources are a call cycle -- app -> dispatch -> cmds -> app -- and cutting
- * it at app -> dispatch costs exactly one stand-in. Gating ci_lab_dispatch.c or ci_lab_cmds.c
- * first would cost four or more, and five of the eight recorded ways a stub replacement breaks
- * are in the driver rather than in the translation, so one is worth arranging for.
- *
- * **IT IS NOT `static`.** A static forward declaration makes a later non-static definition
- * internal, silently, and that is one of those eight. The signature is copied from
- * ci_lab_dispatch.h verbatim, so the real definition replaces this one without a cast.
- *
- * It RECORDS rather than ignores: CI_LAB_AppMain's loop body is unreachable unless a message
- * actually arrives on the pipe it created, and "CI_LAB_AppMain ran" and "CI_LAB_AppMain's loop
- * ran" are different claims that coverage cannot separate -- the FM_AppMain lesson, two commits
- * ago. The call count is the witness that the body executed, and the message id is the witness
- * that it routed the right buffer.
- *
- * REMOVE THIS WHEN ci_lab_dispatch.c IS GATED. */
-static int            ci_taskpipe_calls;
-static CFE_SB_MsgId_t ci_taskpipe_mid;
+/* TWO OF CI_lab's DISPATCH FUNCTIONS ARE IN NO HEADER. ci_lab_dispatch.h declares only
+ * CI_LAB_TaskPipe; CI_LAB_VerifyCmdLength and CI_LAB_ProcessGroundCommand are not `static` --
+ * they have external linkage and the exercises below call them -- but NASA declares neither, so
+ * a caller outside their own file has to state them. Copied verbatim from the definitions, which
+ * is the same thing three of CS's functions needed. */
+bool CI_LAB_VerifyCmdLength(const CFE_MSG_Message_t *MsgPtr, size_t ExpectedLength);
+void CI_LAB_ProcessGroundCommand(const CFE_SB_Buffer_t *SBBufPtr);
 
-void CI_LAB_TaskPipe(const CFE_SB_Buffer_t *SBBufPtr)
-{
-    ++ci_taskpipe_calls;
-    ci_taskpipe_mid = CFE_SB_INVALID_MSG_ID;
-    if (SBBufPtr != NULL)
-    {
-        CFE_MSG_GetMsgId(&SBBufPtr->Msg, &ci_taskpipe_mid);
-    }
-}
+/* ---- THE STAND-IN IS GONE ------------------------------------------------------------------
+ *
+ * ci_lab_dispatch.c is gated and defines CI_LAB_TaskPipe, so the recording stub that stood in
+ * for it through two commits is removed, and ci_lab_dispatch.h is what declares it now.
+ *
+ * The stub's `ci_taskpipe_calls` counter went with it. The witness that CI_LAB_AppMain's loop
+ * body executed is now CommandCounter: the uplink datagram carries CI_LAB_CMD_MID with the NOOP
+ * function code, so the real dispatcher routes it to the real CI_LAB_NoopCmd. A count is a
+ * stronger claim than the stub's was -- it says the body ran AND routed correctly. */
 
-/* FM_AppData's STAND-IN IS GONE: fm_app.c is gated and defines the instance, as NASA wrote it.
- * The comment that used to sit here promised exactly that, and check_oracle_globals.py is what
- * made the promise binding -- two earlier promises of the same kind had already rotted, because
- * a tentative definition MERGES with NASA's silently and nothing says which object was read. */
 #include "ds_tbldefs.h"
 #include "ds_tblstruct.h"
 #include "iodriver_base.h"
@@ -20776,7 +20759,6 @@ static void ci_app_block(void)
     long   exits0;
     long   qgets0;
     int    pipes0;
-    int    calls0;
     int    recvs0;
     int    errs0;
     int    pkts0;
@@ -21055,26 +21037,33 @@ static void ci_app_block(void)
      * witness -- for a CORE app ExitApp REFUSES and logs "Cannot Exit CORE Application", which
      * is the line that proves it was reached.
      *
-     * `taskpipe` is the witness that the body ran at all, and it can only move because the
-     * uplink transmitted a CI_LAB_CMD_MID packet onto the pipe CI_LAB_TaskInit subscribed --
-     * pass 1 sends it, pass 2 receives it. `qto` is the CI_LAB_PLATFORM_SB_RECEIVE_TIMEOUT
-     * witness, read out of the simulated queue. */
+     * `cc` IS THE WITNESS THAT THE BODY RAN, and it is a stronger one than the stand-in's call
+     * count was. The uplink datagram carries CI_LAB_CMD_MID with the NOOP function code, so the
+     * real dispatcher has to route it to the real CI_LAB_NoopCmd for the accept counter to move
+     * -- pass 1 transmits it onto the pipe CI_LAB_TaskInit subscribed, pass 2 receives it. And
+     * CI_LAB_NoopCmd is the ONLY thing in CI_lab that increments CommandCounter: the dispatcher
+     * does not count accepted commands, so `cc=1` names the handler and not just the arm. `qto`
+     * is the CI_LAB_PLATFORM_SB_RECEIVE_TIMEOUT witness, read out of the simulated queue. */
     sb_forget_queue_name("CI_LAB_CMD_PIPE");
     CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_RUN;
     ci_recv_mid     = CI_LAB_CMD_MID;
-    ci_recv_len     = 16;
+    /* EXACTLY sizeof(CI_LAB_NoopCmd_t), AND THAT IS WHAT MAKES cc THE WITNESS. At 16 bytes the
+     * decode passes and the dispatcher routes correctly, but CI_LAB_VerifyCmdLength refuses the
+     * length and the run reported `cc=0 ce=1` -- the loop body ran and the ERROR counter moved,
+     * which proves the arm but not the handler. Eight bytes is both the minimum the decoder
+     * accepts and the exact length the NOOP case expects, so `cc=1` names CI_LAB_NoopCmd. */
+    ci_recv_len     = 8;
     ci_recv_left    = 1;
     es_run_passes   = 3;
     es_run_app_slot = 1;
-    calls0          = ci_taskpipe_calls;
     recvs0          = ci_sock_recvs;
     qgets0          = sb_qgets;
     exits0          = es_taskexits;
     CI_LAB_AppMain();
     es_run_passes = -1;
-    printf("cil_main gets=%ld taskpipe=%d mid=0x%04X recvs=%d exits=%ld qto=%d\n",
-           (long)(sb_qgets - qgets0), ci_taskpipe_calls - calls0,
-           (unsigned)CFE_SB_MsgIdToValue(ci_taskpipe_mid), ci_sock_recvs - recvs0,
+    printf("cil_main gets=%ld cc=%u ce=%u recvs=%d exits=%ld qto=%d\n",
+           (long)(sb_qgets - qgets0), (unsigned)CI_LAB_Global.HkTlm.Payload.CommandCounter,
+           (unsigned)CI_LAB_Global.HkTlm.Payload.CommandErrorCounter, ci_sock_recvs - recvs0,
            (long)(es_taskexits - exits0), sb_last_qget_timeout);
 
     /* **THE `Scheduled` ARM OF AppMain IS NOT REACHABLE YET, AND SAYING SO IS THE POINT.**
@@ -21101,6 +21090,273 @@ static void ci_app_block(void)
         CI_LAB_Global.NetBufSize = 0;
     }
     printf("cil_pipes before=%d after=%d max=%d\n", pipes0,
+           (int)CFE_SB_Global.StatTlmMsg.Payload.PipesInUse, CFE_PLATFORM_SB_MAX_PIPES);
+}
+
+/* ---- ci_cmd_block: ci_lab_cmds.c, CI_lab's four command handlers --------------------------
+ *
+ * ZERO STAND-INS. ci_lab_app.c is gated, so CI_LAB_ResetCounters_Internal and CI_LAB_ReadUpLink
+ * are NASA's own when these handlers call them -- which is the whole reason the app -> dispatch
+ * edge was the one cut. Each handler is called DIRECTLY here; the dispatcher's routing is a
+ * separate claim and belongs with ci_lab_dispatch.c.
+ *
+ * Every one of these commands is payload-free and none of the four handlers reads its argument,
+ * so NULL is what they are given. That is not a shortcut: passing a buffer would suggest the
+ * handlers look at it, and check_members would have nothing to say either way.
+ */
+static void ci_cmd_block(void)
+{
+    CFE_TIME_SysTime_t  stamp;
+    int                 recvs0;
+    int                 tx0;
+    int32               rc0;
+
+    /* EVERY HANDLER CALL IS HOISTED OUT OF ITS printf. All four emit an event, and the HolyC
+     * half prints incrementally -- so as an argument the event text lands in the MIDDLE of the
+     * label. Instances nine and ten of a trap this driver has hit eight times before; C's
+     * argument evaluation order is unspecified too, so the hoist is right in both halves. */
+
+    memset(&stamp, 0, sizeof(stamp));
+
+    /* ---- CI_LAB_NoopCmd: the counter is INCREMENTED, not set ----
+     * Poisoned with 7 first, because a handler that assigned 1 would be indistinguishable from
+     * one that incremented 0. The event text carries the version as four decimals, and the last
+     * is CI_LAB_MISSION_REV = 0xFF through a `%d`, so it must read 255. */
+    CI_LAB_Global.HkTlm.Payload.CommandCounter      = 7;
+    CI_LAB_Global.HkTlm.Payload.CommandErrorCounter = 3;
+    rc0 = CI_LAB_NoopCmd(NULL);
+    printf("cil_noop rc=%ld cc=%u ce=%u\n", (long)rc0,
+           (unsigned)CI_LAB_Global.HkTlm.Payload.CommandCounter,
+           (unsigned)CI_LAB_Global.HkTlm.Payload.CommandErrorCounter);
+
+    /* ---- CI_LAB_ResetCountersCmd: all four counters, poisoned first ----
+     * And CommandCounter must end at ZERO, not one: the handler sends its event BEFORE clearing,
+     * and the dispatcher -- which is what counts an accepted command -- runs after the handler
+     * returns and is not in play here. */
+    CI_LAB_Global.HkTlm.Payload.CommandCounter      = 0x55;
+    CI_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0x66;
+    CI_LAB_Global.HkTlm.Payload.IngestPackets       = 0x77777777;
+    CI_LAB_Global.HkTlm.Payload.IngestErrors        = 0x88888888;
+    rc0 = CI_LAB_ResetCountersCmd(NULL);
+    printf("cil_rst rc=%ld cc=%u ce=%u ip=%lu ie=%lu\n", (long)rc0,
+           (unsigned)CI_LAB_Global.HkTlm.Payload.CommandCounter,
+           (unsigned)CI_LAB_Global.HkTlm.Payload.CommandErrorCounter,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestPackets,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestErrors);
+
+    /* ---- CI_LAB_SendHkCmd: the ONE field it copies, in the ONE direction it copies it ----
+     *
+     * SocketConnected is the only payload field the handler writes, and it writes it FROM the
+     * global's own flag. The poison is the opposite value, so a handler that copied the wrong way
+     * -- or not at all -- reports the poison. Driven both ways round for that reason: `conn=1`
+     * then `conn=0`, with the poison inverted each time.
+     *
+     * `tx` is the transmit witness, counted out of SB's no-subscribers counter, because
+     * CI_LAB_HK_TLM_MID has no subscriber in this fixture. `sec` is the timestamp witness: the
+     * handler calls CFE_SB_TimeStampMsg before transmitting, and nothing else in CI_lab writes
+     * that header's time, so a zero here means the stamp never happened. */
+    CI_LAB_Global.SocketConnected               = true;
+    CI_LAB_Global.HkTlm.Payload.SocketConnected = 0;
+    sb_tx_reset();
+    tx0 = (int)CI_LAB_SendHkCmd(NULL);
+    CFE_MSG_GetMsgTime(CFE_MSG_PTR(CI_LAB_Global.HkTlm.TelemetryHeader), &stamp);
+    printf("cil_hk rc=%d conn=%u tx=%d sec=%d\n", tx0,
+           (unsigned)CI_LAB_Global.HkTlm.Payload.SocketConnected, sb_tx_since(),
+           (int)(stamp.Seconds != 0));
+
+    CI_LAB_Global.SocketConnected               = false;
+    CI_LAB_Global.HkTlm.Payload.SocketConnected = 0xAA;
+    sb_tx_reset();
+    tx0 = (int)CI_LAB_SendHkCmd(NULL);
+    printf("cil_hk_down rc=%d conn=%u tx=%d\n", tx0,
+           (unsigned)CI_LAB_Global.HkTlm.Payload.SocketConnected, sb_tx_since());
+
+    /* ---- CI_LAB_ReadUplinkCmd: it LATCHES Scheduled and then reads immediately ----
+     *
+     * Two claims, and they are separate. `sched=1` is the latch -- nothing in CI_lab ever clears
+     * it, which is what switches the main loop from polling every pass to polling only on
+     * request. `recvs` moving is the second: the handler does not merely set the flag and leave
+     * the reading to the next pass of the loop, it calls CI_LAB_ReadUpLink itself. A translation
+     * that dropped that call would pass the latch assertion.
+     *
+     * SocketConnected is FALSE at this point, from the pass above -- and that does NOT stop the
+     * read, because the `SocketConnected` guard is in CI_LAB_AppMain and not in the handler. */
+    CI_LAB_Global.Scheduled = false;
+    ci_recv_mid             = 0x1899;
+    ci_recv_len             = 16;
+    ci_recv_left            = 2;
+    recvs0                  = ci_sock_recvs;
+    rc0 = CI_LAB_ReadUplinkCmd(NULL);
+    printf("cil_ulcmd rc=%ld sched=%u recvs=%d ip=%lu\n", (long)rc0,
+           (unsigned)CI_LAB_Global.Scheduled, ci_sock_recvs - recvs0,
+           (unsigned long)CI_LAB_Global.HkTlm.Payload.IngestPackets);
+
+    /* The latch is left SET on purpose -- it is what ci_lab_dispatch.c's exercise will need to
+     * reach CI_LAB_AppMain's `Scheduled` arm, and clearing it here would hide that nothing in
+     * CI_lab clears it. CI_LAB_TaskInit's memset is the only thing that does, and the next
+     * AppMain run goes through TaskInit anyway. */
+    ci_recv_left = 0;
+    if (CI_LAB_Global.NetBufPtr != NULL)
+    {
+        CFE_SB_ReleaseMessageBuffer((CFE_SB_Buffer_t *)CI_LAB_Global.NetBufPtr);
+        CI_LAB_Global.NetBufPtr  = NULL;
+        CI_LAB_Global.NetBufSize = 0;
+    }
+}
+
+/* ---- ci_disp_block: ci_lab_dispatch.c, CI_lab's last three functions ----------------------
+ *
+ * EVERY PACKET GOES IN THROUGH CI_LAB_TaskPipe and not through CI_LAB_ProcessGroundCommand,
+ * because the pipe is what chooses between the three message ids and neither -- and its fourth
+ * arm is the only place CI_LAB_MID_ERR_EID comes from.
+ *
+ * The buffer is a `uint64` array rather than a `char` one so it is guaranteed 8-aligned: a CCSDS
+ * header read out of an odd address is not a thing either half would survive, and C does not
+ * promise alignment for a byte array at all.
+ *
+ * **CI_lab's ACCEPT COUNTER IS NOT THE DISPATCHER'S.** Six of the seven dispatchers in this port
+ * increment CommandCounter for an accepted command; CI_lab's does not. CI_LAB_NoopCmd increments
+ * it itself and no other handler touches it, so `cc` moving means NOOP RAN -- and a reset, a
+ * housekeeping request and a scheduler request all leave it alone. That is what makes `cc` the
+ * witness for CI_LAB_AppMain's loop body in cil_main.
+ */
+static uint64 ci_pipe_buf[8];
+
+static void ci_disp_send(const char *tag, uint16 mid, uint16 cc, size_t len)
+{
+    CFE_SB_Buffer_t *bp = (CFE_SB_Buffer_t *)ci_pipe_buf;
+
+    CI_LAB_Global.HkTlm.Payload.CommandCounter      = 0;
+    CI_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0;
+    memset(ci_pipe_buf, 0, sizeof(ci_pipe_buf));
+    CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(mid), len);
+    CFE_MSG_SetFcnCode(&bp->Msg, cc);
+    CI_LAB_TaskPipe(bp);
+    printf("cild_%s acc=%u err=%u\n", tag, (unsigned)CI_LAB_Global.HkTlm.Payload.CommandCounter,
+           (unsigned)CI_LAB_Global.HkTlm.Payload.CommandErrorCounter);
+}
+
+static void ci_disp_block(void)
+{
+    CFE_SB_Buffer_t *bp = (CFE_SB_Buffer_t *)ci_pipe_buf;
+    uint32           save_apptype;
+    long             exits0;
+    long             qgets0;
+    int              recvs0;
+    int              tx0;
+
+    /* ---- CI_LAB_TaskPipe's FOURTH arm, which is the only source of CI_LAB_MID_ERR_EID ---- */
+    ci_disp_send("badmid", 0x1FFF, CI_LAB_NOOP_CC, sizeof(CI_LAB_NoopCmd_t));
+
+    /* ---- the two ids that are NOT ground commands ----
+     *
+     * ONE `if (!CFE_SB_IsValidMsgId(CMD_MID))` FILLS ALL THREE CACHED IDS, so SEND_HK_MID and
+     * READ_UPLINK_MID are never tested for validity. A translation that filled only the first
+     * would pass every static gate and send both of these to the MID_ERR arm above -- which is
+     * why they are sent here rather than their handlers being trusted from ci_cmd_block.
+     *
+     * Neither moves a counter. `tx` is what says the housekeeping request reached
+     * CI_LAB_SendHkCmd, and `recvs` is what says the scheduler request reached
+     * CI_LAB_ReadUplinkCmd; the accept/error pair cannot tell either of them from nothing. */
+    CI_LAB_Global.Scheduled = false;
+    sb_tx_reset();
+    ci_disp_send("hk", CI_LAB_SEND_HK_MID, 0, sizeof(CI_LAB_SendHkCmd_t));
+    printf("cild_hk_tx tx=%d\n", sb_tx_since());
+
+    ci_recv_mid  = 0x1899;
+    ci_recv_len  = 16;
+    ci_recv_left = 1;
+    recvs0       = ci_sock_recvs;
+    ci_disp_send("uplink", CI_LAB_READ_UPLINK_MID, 0, sizeof(CI_LAB_ReadUplinkCmd_t));
+    printf("cild_uplink_run recvs=%d sched=%u\n", ci_sock_recvs - recvs0,
+           (unsigned)CI_LAB_Global.Scheduled);
+
+    /* ---- the ground commands, each at its OWN length and then one byte longer ----
+     *
+     * The accept pass and the reject pass are what pin the two ExpectedLength values: a
+     * dispatcher that wrote the wrong type's sizeof into one case would pass one pass and fail
+     * the other. Both empty-command types are 8 bytes, so the reject pass is the only thing that
+     * separates them from each other at all.
+     *
+     * NOOP accepted moves `acc`; RESET accepted moves NEITHER, because the handler's own
+     * CI_LAB_ResetCounters_Internal zeroes the pair the dispatcher never incremented. */
+    ci_disp_send("noop",      CI_LAB_CMD_MID, CI_LAB_NOOP_CC, sizeof(CI_LAB_NoopCmd_t));
+    ci_disp_send("noop_long", CI_LAB_CMD_MID, CI_LAB_NOOP_CC, sizeof(CI_LAB_NoopCmd_t) + 1);
+    ci_disp_send("reset",     CI_LAB_CMD_MID, CI_LAB_RESET_COUNTERS_CC,
+                 sizeof(CI_LAB_ResetCountersCmd_t));
+    ci_disp_send("reset_long", CI_LAB_CMD_MID, CI_LAB_RESET_COUNTERS_CC,
+                 sizeof(CI_LAB_ResetCountersCmd_t) + 1);
+
+    /* an unknown function code never reaches the length check, which is why the default arm has
+     * to increment the error counter itself */
+    ci_disp_send("badcc", CI_LAB_CMD_MID, 99, sizeof(CI_LAB_NoopCmd_t));
+
+    /* CI_LAB_ProcessGroundCommand reached DIRECTLY, with no message id at all in the buffer.
+     * NASA's own call site always comes from TaskPipe, but the function is public in
+     * ci_lab_dispatch.h and this is the one arm where the `default:` reads back the message id it
+     * was NOT routed by -- 0x0000, and the event prints it. */
+    memset(ci_pipe_buf, 0, sizeof(ci_pipe_buf));
+    CFE_MSG_SetFcnCode(&bp->Msg, 42);
+    CI_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0;
+    CI_LAB_ProcessGroundCommand(bp);
+    printf("cild_direct err=%u\n", (unsigned)CI_LAB_Global.HkTlm.Payload.CommandErrorCounter);
+
+    /* ---- CI_LAB_VerifyCmdLength called DIRECTLY, both verdicts ----
+     * The dispatcher only ever calls it with a command's own sizeof, so the TRUE arm's return
+     * value is never read anywhere above -- the accept is inferred from the handler running. */
+    memset(ci_pipe_buf, 0, sizeof(ci_pipe_buf));
+    CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(CI_LAB_CMD_MID), 24);
+    CI_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0;
+    tx0 = (int)CI_LAB_VerifyCmdLength(&bp->Msg, 24);
+    printf("cild_vlen_ok rc=%d err=%u\n", tx0,
+           (unsigned)CI_LAB_Global.HkTlm.Payload.CommandErrorCounter);
+    tx0 = (int)CI_LAB_VerifyCmdLength(&bp->Msg, 25);
+    printf("cild_vlen_bad rc=%d err=%u\n", tx0,
+           (unsigned)CI_LAB_Global.HkTlm.Payload.CommandErrorCounter);
+
+    /* ---- AND NOW CI_LAB_AppMain'S `Scheduled` ARM, WHICH WAS UNREACHABLE UNTIL THIS SOURCE ----
+     *
+     * The guard is `SocketConnected && !Scheduled`, and CI_LAB_TaskInit's own memset clears
+     * Scheduled on entry -- so the only way into the second half of that condition is for a
+     * CI_LAB_READ_UPLINK_MID packet to arrive WHILE the loop is running. Which is exactly what
+     * the uplink does to itself here: pass 1 polls the socket, the datagram carries
+     * READ_UPLINK_MID, the transmit puts it on CI_lab's own pipe, pass 2 receives it, the real
+     * dispatcher routes it to CI_LAB_ReadUplinkCmd, and the latch closes. From pass 3 on, the
+     * loop does NOT poll the socket -- `gets` keeps climbing and `recvs` stops.
+     *
+     * That is the arm; `sched=1` is the claim, and it cannot be set from outside because TaskInit
+     * would clear it. Two commits ago the only honest thing to say about it was that it was
+     * unreachable. */
+    save_apptype                   = CFE_ES_Global.AppTable[1].Type;
+    CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
+    es_set_ctx(1);
+    sb_forget_queue_name("CI_LAB_CMD_PIPE");
+    CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_RUN;
+    ci_recv_mid     = CI_LAB_READ_UPLINK_MID;
+    ci_recv_len     = 16;
+    ci_recv_left    = 2;
+    es_run_passes   = 4;
+    es_run_app_slot = 1;
+    recvs0          = ci_sock_recvs;
+    qgets0          = sb_qgets;
+    exits0          = es_taskexits;
+    CI_LAB_AppMain();
+    es_run_passes = -1;
+    printf("cild_main_sched gets=%ld recvs=%d sched=%u conn=%u exits=%ld\n",
+           (long)(sb_qgets - qgets0), ci_sock_recvs - recvs0, (unsigned)CI_LAB_Global.Scheduled,
+           (unsigned)CI_LAB_Global.SocketConnected, (long)(es_taskexits - exits0));
+
+    CFE_ES_Global.AppTable[1].Type = save_apptype;
+    es_ctx_init();
+    ci_recv_mid  = 0x1899;
+    ci_recv_left = 0;
+    if (CI_LAB_Global.NetBufPtr != NULL)
+    {
+        CFE_SB_ReleaseMessageBuffer((CFE_SB_Buffer_t *)CI_LAB_Global.NetBufPtr);
+        CI_LAB_Global.NetBufPtr  = NULL;
+        CI_LAB_Global.NetBufSize = 0;
+    }
+    printf("cild_pipes after=%d max=%d\n",
            (int)CFE_SB_Global.StatTlmMsg.Payload.PipesInUse, CFE_PLATFORM_SB_MAX_PIPES);
 }
 
@@ -21241,6 +21497,8 @@ static void ci_block(void)
     }
 
     ci_app_block();
+    ci_cmd_block();
+    ci_disp_block();
 }
 
 static void str_block(void)
