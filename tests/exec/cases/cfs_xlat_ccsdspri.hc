@@ -20465,27 +20465,20 @@ U0 sc_block_dispatch()
 }
 
 
-// ---------------------------------------------------------------------------------------------
-// SC BLOCK 9: sc_app.c -- the entry point, and SC's thirteen real table registrations.
+// Live entries in cFE's table registry.
 //
-// **THIS BLOCK RUNS LAST, AND IT HAS TO.** Every block before it calls sc_wire(), which aims
-// SC_OperData's pointers at static arrays instead of registering tables -- the arrangement that
-// let the other seven sources be driven while sc_app.c was ungated. SC_AppInit memsets both
-// globals and registers for real, so anything after it would be looking at cFE's buffers rather
-// than this file's.
-//
-// ### THE SHARED TABLE REGISTRY IS THE RISK, AND IT IS MEASURED RATHER THAN HOPED
-//
-// cFE's registry is CFE_PLATFORM_TBL_MAX_NUM_TABLES (128) entries and SIX APPS have already
-// filled part of it in this one process. SC wants THIRTEEN:
-// `4 + SC_NUMBER_OF_ATS + SC_NUMBER_OF_RTS + SC_NUMBER_OF_ATS + 1`.
+// **`RegId`, NOT THE NAME.** The first version tested `Config.Name[0] != '\0'`, which is a
+// liveness PROXY and not liveness: CFE_TBL_RegRecSetFree clears ONLY RegId and leaves the name in
+// place, so a freed slot still counts and the number is monotonic. It was wrong by four here --
+// 22 named slots against 18 live ones -- and `added=13` was right anyway, which is exactly how a
+// bad metric survives. CFE_TBL_RegRecIsUsed is cFE's own answer and is what the registry uses.
 U16 sc_registry_count()
 {
   U16 n = 0;
   I64 i;
 
   for (i = 0; i < CFE_PLATFORM_TBL_MAX_NUM_TABLES; i++) {
-    if (CFE_TBL_Global.Registry[i].Config.Name[0] != '\0') {
+    if (CFE_TBL_RegRecIsUsed(&CFE_TBL_Global.Registry[i])) {
       n++;
     }
   }
@@ -20741,23 +20734,34 @@ U0 sc_block_app()
   CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
   CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_EXIT;
 
-  // THE INIT-FAILS PATH: every table name and the pipe name are still held, so SC_AppInit returns
-  // the duplicate warning, RunStatus becomes APP_ERROR and the terminating event fires.
+  // **THE TWO PASSES FAIL AT DIFFERENT PLACES, AND THE FIRST VERSION OF THESE LINES DID NOT SAY
+  // SO.** Both printed `exits=0` and the only thing separating them was the terminating event
+  // text above each -- 0xCA000005 for one and 0x4C000007 for the other. That is the "two lines
+  // asserting the same thing under different names" collapse HS's pair taught, two apps later.
+  //
+  // What differs is HOW FAR SC_AppInit got, and SC's own command pipe says it. Each pass now
+  // prints whether the pipe exists afterwards, so the two lines disagree on a field.
+  //
+  // PASS ONE: the pipe name is still held from every block above.
   x0 = es_taskexits;
   SC_AppMain();
-  S("sci_main_initfail exits=");
+  S("sci_main_pipefail exits=");
   D(es_taskexits - x0);
+  S(" pipe_made=");
+  D(!CFE_ResourceId_Equal(SC_OperData.CmdPipe, CFE_SB_INVALID_PIPE));
   S("\n");
 
-  // AND AGAIN with the pipe name released. The tables stay registered -- they cannot be
-  // unregistered without the owning app -- so this still ends in the duplicate warning, which is
-  // the honest state of a second init in one process.
+  // PASS TWO: release the pipe name so SC_AppInit gets past CreatePipe. The tables stay
+  // registered -- they cannot be unregistered without the owning app -- so this ends in the
+  // duplicate warning instead, which is the honest state of a second init in one process.
   sb_forget_queue_name(SC_CMD_PIPE_NAME);
   x0 = es_taskexits;
   SC_AppMain();
-  S("sci_main_again exits=");
+  S("sci_main_tbldup exits=");
   D(es_taskexits - x0);
-  S(" runstatus_is_error=");
+  S(" pipe_made=");
+  D(!CFE_ResourceId_Equal(SC_OperData.CmdPipe, CFE_SB_INVALID_PIPE));
+  S(" runstatus_is_exit=");
   D(CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest == CFE_ES_RunStatus_APP_EXIT);
   S("\n");
 

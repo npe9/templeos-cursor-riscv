@@ -16869,7 +16869,15 @@ static void sc_block_dispatch(void)
  * filled part of it in this one process -- docs/ records the same fixture exhausting for CS's and
  * HK's memory pools. SC wants THIRTEEN. The count in use is printed before and after, so a future
  * app that pushes this over the edge sees why rather than seeing SC fail. */
-/* Live entries in cFE's table registry. A record is in use when it carries a name. */
+/* Live entries in cFE's table registry.
+ *
+ * **`RegId`, NOT THE NAME.** The first version tested `Config.Name[0] != '\0'`, which is a
+ * liveness proxy and not liveness: `CFE_TBL_RegRecSetFree` clears ONLY `RegId` and leaves the
+ * name in place, so a freed slot still counts and the number is monotonic. It happened to be
+ * **IT WAS WRONG BY FOUR.** 22 slots carry a name and only 18 are live, so four tables really had
+ * been freed in this process and the old count said otherwise. `added=13` was right either way,
+ * which is exactly how a bad metric survives: the number that mattered was a DIFFERENCE and the
+ * error cancelled. `CFE_TBL_RegRecIsUsed` is cFE's own answer and is what the registry uses. */
 static uint16 sc_registry_count(void)
 {
     uint16 n = 0;
@@ -16877,7 +16885,7 @@ static uint16 sc_registry_count(void)
 
     for (i = 0; i < CFE_PLATFORM_TBL_MAX_NUM_TABLES; i++)
     {
-        if (CFE_TBL_Global.Registry[i].Config.Name[0] != '\0')
+        if (CFE_TBL_RegRecIsUsed(&CFE_TBL_Global.Registry[i]))
         {
             n++;
         }
@@ -17088,21 +17096,33 @@ static void sc_block_app(void)
     CFE_ES_Global.AppTable[1].Type                         = CFE_ES_AppType_CORE;
     CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_EXIT;
 
-    /* THE INIT-FAILS PATH: every table name and the pipe name are still held from the passes
-     * above, so SC_AppInit returns the duplicate warning, RunStatus becomes APP_ERROR and the
-     * terminating event fires. */
+    /* **THE TWO PASSES FAIL AT DIFFERENT PLACES, AND THE FIRST VERSION OF THESE LINES DID NOT SAY
+     * SO.** Both printed `exits=0` and the only thing separating them was the terminating event
+     * text above each -- 0xCA000005 for one and 0x4C000007 for the other. That is the "two lines
+     * asserting the same thing under different names" collapse HS's hsa_main_ok /
+     * hsa_main_initfail pair taught, reproduced two apps later.
+     *
+     * What actually differs is HOW FAR SC_AppInit got, and SC's own command pipe says it: with
+     * the pipe NAME still held, CFE_SB_CreatePipe fails and SC never reaches the tables; with the
+     * name released, the pipe is created and initialisation gets as far as the duplicate table
+     * registration. So each pass prints whether the pipe exists afterwards, and the two lines
+     * now disagree on a field rather than on their labels.
+     *
+     * PASS ONE: the pipe name is still held from every block above. */
     x0 = es_taskexits;
     SC_AppMain();
-    printf("sci_main_initfail exits=%ld\n", es_taskexits - x0);
+    printf("sci_main_pipefail exits=%ld pipe_made=%d\n", es_taskexits - x0,
+           (int)(!CFE_RESOURCEID_TEST_EQUAL(SC_OperData.CmdPipe, CFE_SB_INVALID_PIPE)));
 
-    /* AND THE NOMINAL PATH: release the pipe name so SC_AppInit gets further. The tables stay
-     * registered -- they cannot be unregistered without the owning app -- so this still ends in
-     * the duplicate warning, which is the honest state of a second init in one process and is
-     * said here rather than dressed up as a clean start. */
+    /* PASS TWO: release the pipe name so SC_AppInit gets past CreatePipe. The tables stay
+     * registered -- they cannot be unregistered without the owning app -- so this ends in the
+     * duplicate warning instead, which is the honest state of a second init in one process and
+     * is named rather than dressed up as a clean start. */
     sb_forget_queue_name(SC_CMD_PIPE_NAME);
     x0 = es_taskexits;
     SC_AppMain();
-    printf("sci_main_again exits=%ld runstatus_is_error=%d\n", es_taskexits - x0,
+    printf("sci_main_tbldup exits=%ld pipe_made=%d runstatus_is_exit=%d\n", es_taskexits - x0,
+           (int)(!CFE_RESOURCEID_TEST_EQUAL(SC_OperData.CmdPipe, CFE_SB_INVALID_PIPE)),
            (int)(CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest == CFE_ES_RunStatus_APP_EXIT));
 
     /* PUT THE APP TYPE BACK, which docs/ records MD's block forgetting: the next app's exercise
