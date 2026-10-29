@@ -64,9 +64,9 @@ HS_SHA="947b903174bca0878210e7fbc53104cff8e7b335"
 # breaks, and SC is what actually runs that RTS.
 #
 # **CHOSEN BY MEASURING NEW SIMULATION SURFACE, which is this project's real selection criterion.**
-# Five apps remained translatable (DS, FM, SC, CI_lab, TO_lab); all five have draco-integration
-# branches and ZERO cFE-6.x legacy calls, so none is blocked the way SCH is. What separates them is
-# what has to be invented before a line can be gated:
+# Five apps remained translatable (DS, FM, SC, CI_lab, TO_lab) with ZERO cFE-6.x legacy calls, so
+# none is blocked the way SCH is. What separates them is what has to be invented before a line can
+# be gated:
 #
 #   SC      ~4545 lines, 20 sources   NOTHING new            34 distinct CFE/OS calls
 #   DS      ~4626 lines, 14 sources   a filesystem           53
@@ -74,6 +74,19 @@ HS_SHA="947b903174bca0878210e7fbc53104cff8e7b335"
 #   CI_lab  ~1003 lines, 11 sources   sockets / UDP          39
 #   TO_lab  ~1075 lines, 11 sources   sockets / UDP          42
 #
+# **TWO CLAIMS IN THAT PARAGRAPH WENT STALE AND ARE CORRECTED ABOVE AND BELOW (2026-10-28).**
+#
+# It used to say all five "have draco-integration branches". **None of them does any more.**
+# `git ls-remote` shows DS, FM and SC with only dev/gh-pages/main, and CI_lab/TO_lab with
+# 2.4.x/dev/main. The branches were MERGED and deleted: SC's pinned 8d69410 is now reachable from
+# both origin/dev and origin/main. The substance survives -- the Draco work is in dev -- but the
+# test to apply to a new app is "does it call the cFE-6.x API", not "does it have that branch".
+#
+# A LOCAL CLONE WILL LIE ABOUT THIS. vendor/SC still carries a remote-tracking
+# `remotes/origin/draco-integration` from when it was cloned, so `git branch -a` shows the branch
+# as if it existed. Only `git ls-remote` (or a fetch --prune) sees that it is gone.
+#
+# The DS row's source and line counts are also wrong, and the real ones are measured below.
 # SC's 34 matches LC's documented 34 BY THE SAME GREP METHOD -- calibrated against a finished app
 # rather than counted in isolation, which is the mistake that would make the number meaningless.
 # Zero missing symbols against this pin: the only grep hit, CFE_MSG_PTR, is a false positive (it is
@@ -92,6 +105,54 @@ HS_SHA="947b903174bca0878210e7fbc53104cff8e7b335"
 # maintenance rather than a choice here, and it means SC is the first app in this port whose
 # sources are materially older than the core it is being compiled against.
 SC_SHA="8d6941096ae21be8f8be7f0977a31a244cadd236"
+
+# The EIGHTH cFS APP. DS (Data Storage) writes software-bus packets into files on board: a packet
+# arrives, DS looks it up in a filter table, and appends it to whichever of its destination files
+# that filter names. It is the first app in this port that needs a FILESYSTEM.
+#
+# **THE MEASURED SURFACE, because the table above was wrong about two of its three numbers.**
+# At this pin DS is SIX sources and 4,894 lines, not fourteen and 4,626 -- and one of the six,
+# ds_eds_dispatch.c, is excluded by CFE_EDS_ENABLED, so five are live. That is SMALLER than SC's
+# eight and the simplest app since HK.
+#
+#   measured                         table said
+#   6 sources (5 live)               14
+#   4,894 lines                      ~4,626
+#   53 distinct CFE_*/OS_* calls     53        <- the one that was right
+#
+# **AND THE FILESYSTEM IS SIX CALLS, NOT A FILESYSTEM.** DS reaches the OS through exactly
+# OS_OpenCreate, OS_write, OS_lseek, OS_close, OS_mv and OS_ObjectIdDefined. Every one of the 53
+# already exists in the translation or the differential's fixture -- there are no missing symbols
+# at this pin. What has to grow is the fixture's file STORE: it is one buffer with one descriptor
+# today, and DS keeps several destination files open at once and renames them.
+#
+# **THE STORE'S REDESIGN WAS MEASURED BEFORE IT WAS DESIGNED, and two guesses were wrong.** An
+# instrumented copy of the oracle (scratch only, never committed) counted what the EXISTING suite
+# does to the file stubs, and answered three questions in one run:
+#
+#   114 opens, max 30 concurrent, 29 never closed   <- "one file at a time" is FALSE
+#   writes/reads/seeks to a non-latest live fd: 0   <- but the 29 are DEAD; nothing touches them
+#   38 distinct paths
+#
+# The first number says a free-list or "is slot 0 free" rule would decay permanently after the
+# first leaked descriptor. The second says the existing suite really does use one file at a time,
+# so keying slots BY PATH and pointing the legacy names at the most recently opened slot keeps
+# every existing line. The third sizes the table from data rather than from a guess.
+#
+# **AND THE fd VALUE IS NOT OBSERVABLE.** The same probe handed out 7, 8, 9, ... instead of a
+# constant 7 and the transcript stayed byte-identical at 5,777 lines. That was NOT obvious --
+# OS_close feeds its descriptor to es_obj_mark, which compares it against recorded ids -- and it
+# is what frees the store to number descriptors per slot. Had it moved, slot 0 would have had to
+# stay pinned to fd 7.
+#
+# **ds_table.c NEEDS NONE OF IT.** The file I/O is in ds_file.c alone (7 calls); ds_table.c,
+# ds_cmds.c, ds_app.c and ds_dispatch.c have ZERO between them. So the store grows between the
+# first source and the second, not before the app.
+#
+# PINNED 2026-09-24, the newest commit on or before the cFE pin's date, which is the same rule MD,
+# CS and LC follow. DS's dev branch is active -- it moved on 2026-10-27 -- so unlike SC this is a
+# date match rather than a branch HEAD.
+DS_SHA="9e5fb922f63e84d9a4507e36568f51fd90375bdb"
 mkdir -p "$V"
 fetch() {
   name="$1"; url="$2"; sha="$3"
@@ -115,4 +176,5 @@ fetch LC   https://github.com/nasa/LC.git   "$LC_SHA"
 fetch HK   https://github.com/nasa/HK.git   "$HK_SHA"
 fetch HS   https://github.com/nasa/HS.git   "$HS_SHA"
 fetch SC   https://github.com/nasa/SC.git   "$SC_SHA"
+fetch DS   https://github.com/nasa/DS.git   "$DS_SHA"
 echo "vendor/shim is committed in this repo: it stands in for the headers CMake would generate."
