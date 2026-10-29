@@ -133,5 +133,13 @@ class FM_AppData_t
   FM_Compressor_State_t *CompressorStatePtr;     // NULL in this build    offset 9584
 };
 
+// **THE INSTANCE LIVES HERE AND NOT IN fm_app.HC, WHICH IS WHERE NASA PUTS IT.** HolyC is single
+// pass and the driver includes the headers before the sources, so a definition in fm_app.HC --
+// the LAST source included -- is undefined at every one of the 58 uses that precede it. The
+// deviation is forced by the compiler, not chosen, and it is what ds_global.HC, hs_global.HC and
+// the other six do for the same reason.
+//
+// The C half has no such constraint, so fm_app.c defines it there as NASA wrote it -- which is
+// also why the oracle's stand-in had to be removed the moment fm_app.c was gated.
 FM_AppData_t FM_AppData;
 #endif

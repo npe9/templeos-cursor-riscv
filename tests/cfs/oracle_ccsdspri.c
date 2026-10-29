@@ -237,13 +237,12 @@ bool DS_VerifyLength(const CFE_SB_Buffer_t *BufPtr, size_t ExpectedLength, uint1
 #include "fm_cmd_utils.h"
 #include "fm_cmds.h"
 #include "fm_child.h"
+#include "fm_dispatch.h"
 
-/* FM_AppData lives in fm_app.c, which is five sources away from being gated, so the C half has
- * to define the instance itself. THIS IS A TENTATIVE DEFINITION AND IT WILL MERGE SILENTLY with
- * NASA's once fm_app.c is in SRC_C -- check_oracle_globals.py is what fails then, by name, which
- * is the whole reason that gate exists. Nothing but that gate enforces this; a comment did not,
- * twice before. */
-FM_AppData_t FM_AppData;
+/* FM_AppData's STAND-IN IS GONE: fm_app.c is gated and defines the instance, as NASA wrote it.
+ * The comment that used to sit here promised exactly that, and check_oracle_globals.py is what
+ * made the promise binding -- two earlier promises of the same kind had already rotted, because
+ * a tentative definition MERGES with NASA's silently and nothing says which object was read. */
 #include "ds_tbldefs.h"
 #include "ds_tblstruct.h"
 #include "iodriver_base.h"
@@ -19838,6 +19837,185 @@ static void fm_child_block(void)
     fs_stat_bypath = 0;
 }
 
+/* ---- fm_disp_block: fm_dispatch.c AND fm_app.c, FM's last two sources --------------------
+ *
+ * EVERY COMMAND GOES IN THROUGH FM_TaskPipe, not through FM_ProcessGroundCommand, because the
+ * pipe is what decides between the ground-command MID, the housekeeping MID and neither -- and
+ * its third arm is the only place FM_MID_ERR_EID comes from.
+ *
+ * The buffer is a `uint64` array rather than a `char` one so it is guaranteed 8-aligned: a
+ * CCSDS header read out of an odd address is not a thing either half would survive, and C does
+ * not promise alignment for a byte array at all.
+ *
+ * THE LENGTH SWEEP IS WHAT PINS ALL EIGHTEEN ExpectedLength VALUES. Each command is sent twice:
+ * once at its own sizeof, which must be ACCEPTED, and once one byte longer, which must be
+ * REFUSED by FM_VerifyCmdLength. A translation that wrote the wrong type's sizeof into one case
+ * would pass the accept pass and fail the reject pass, or the other way round -- and either way
+ * the two counters move differently from NASA's. */
+static uint64 fm_pipe_buf[40];
+
+static void fm_disp_send(const char *tag, uint16 cc, size_t len)
+{
+    CFE_SB_Buffer_t *bp = (CFE_SB_Buffer_t *)fm_pipe_buf;
+
+    FM_AppData.HkTlm.Payload.CommandCounter      = 0;
+    FM_AppData.HkTlm.Payload.CommandErrorCounter = 0;
+    memset(fm_pipe_buf, 0, sizeof(fm_pipe_buf));
+    CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(FM_CMD_MID), len);
+    CFE_MSG_SetFcnCode(&bp->Msg, cc);
+    FM_TaskPipe(bp);
+    printf("fmd_%s cc=%u acc=%u err=%u\n", tag, (unsigned)cc,
+           (unsigned)FM_AppData.HkTlm.Payload.CommandCounter,
+           (unsigned)FM_AppData.HkTlm.Payload.CommandErrorCounter);
+}
+
+static void fm_disp_block(void)
+{
+    CFE_SB_Buffer_t *bp = (CFE_SB_Buffer_t *)fm_pipe_buf;
+    uint32           save_type;
+    uint32           save_apptype;
+    long             exits0;
+    int32            rc0;
+    int              keep_objs;
+    osal_id_t        fd = OS_OBJECT_ID_UNDEFINED;
+
+    fs_stat_bypath = 1;
+    fs_open_fail   = 0;
+    fs_noexist     = 0;
+    fs_wr_left     = -1;
+    fs_read_rc     = 0;
+
+    /* a directory and one closed file, so the handlers that verify a path can succeed */
+    OS_mkdir("/fmd", 0);
+    OS_OpenCreate(&fd, "/fmd/a.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    OS_write(fd, "z", 1);
+    OS_close(fd);
+    keep_objs = es_objs_n;
+
+    /* make the child task available so the enqueueing handlers reach their accept arms */
+    FM_AppData.ChildSemaphore                = OS_ObjectIdFromInteger(0x4001);
+    FM_AppData.ChildQueueCountSem            = OS_ObjectIdFromInteger(0x3001);
+    FM_AppData.HkTlm.Payload.ChildQueueCount = 0;
+    FM_AppData.ChildWriteIndex               = 0;
+
+    /* ---- FM_TaskPipe's three arms ---- */
+    memset(fm_pipe_buf, 0, sizeof(fm_pipe_buf));
+    CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(0x1FFF), sizeof(FM_NoopCmd_t));
+    FM_AppData.HkTlm.Payload.CommandErrorCounter = 0;
+    FM_TaskPipe(bp);
+    printf("fmd_pipe badmid err=%u\n", (unsigned)FM_AppData.HkTlm.Payload.CommandErrorCounter);
+
+    /* the HOUSEKEEPING id goes straight to FM_SendHkCmd and touches neither counter */
+    memset(fm_pipe_buf, 0, sizeof(fm_pipe_buf));
+    CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(FM_SEND_HK_MID), sizeof(FM_SendHkCmd_t));
+    FM_AppData.HkTlm.Payload.CommandCounter      = 0;
+    FM_AppData.HkTlm.Payload.CommandErrorCounter = 0;
+    FM_TaskPipe(bp);
+    printf("fmd_pipe hk acc=%u err=%u open=%u\n",
+           (unsigned)FM_AppData.HkTlm.Payload.CommandCounter,
+           (unsigned)FM_AppData.HkTlm.Payload.CommandErrorCounter,
+           (unsigned)FM_AppData.HkTlm.Payload.OpenFiles);
+
+    /* ---- ALL EIGHTEEN COMMANDS AT THEIR OWN LENGTH ----
+     * Most reach their handler's reject arm, because the payloads are all zero and an empty
+     * path is invalid -- which is fine and is the point: what is being pinned here is that the
+     * dispatcher routed to the right handler with the right ExpectedLength, and the handler's
+     * own verdict is what fm_cmd_block already covered. */
+    fm_disp_send("noop",     FM_NOOP_CC,                     sizeof(FM_NoopCmd_t));
+    fm_disp_send("reset",    FM_RESET_COUNTERS_CC,           sizeof(FM_ResetCountersCmd_t));
+    fm_disp_send("copy",     FM_COPY_FILE_CC,                sizeof(FM_CopyFileCmd_t));
+    fm_disp_send("move",     FM_MOVE_FILE_CC,                sizeof(FM_MoveFileCmd_t));
+    fm_disp_send("rename",   FM_RENAME_FILE_CC,              sizeof(FM_RenameFileCmd_t));
+    fm_disp_send("delete",   FM_DELETE_FILE_CC,              sizeof(FM_DeleteFileCmd_t));
+    fm_disp_send("delall",   FM_DELETE_ALL_FILES_CC,         sizeof(FM_DeleteAllFilesCmd_t));
+    fm_disp_send("decom",    FM_DECOMPRESS_FILE_CC,          sizeof(FM_DecompressFileCmd_t));
+    fm_disp_send("concat",   FM_CONCAT_FILES_CC,             sizeof(FM_ConcatFilesCmd_t));
+    fm_disp_send("fileinfo", FM_GET_FILE_INFO_CC,            sizeof(FM_GetFileInfoCmd_t));
+    fm_disp_send("openf",    FM_GET_OPEN_FILES_CC,           sizeof(FM_GetOpenFilesCmd_t));
+    fm_disp_send("mkdir",    FM_CREATE_DIRECTORY_CC,         sizeof(FM_CreateDirectoryCmd_t));
+    fm_disp_send("rmdir",    FM_DELETE_DIRECTORY_CC,         sizeof(FM_DeleteDirectoryCmd_t));
+    fm_disp_send("dirfile",  FM_GET_DIR_LIST_FILE_CC,        sizeof(FM_GetDirListFileCmd_t));
+    fm_disp_send("dirpkt",   FM_GET_DIR_LIST_PKT_CC,         sizeof(FM_GetDirListPktCmd_t));
+    fm_disp_send("monitor",  FM_MONITOR_FILESYSTEM_SPACE_CC, sizeof(FM_MonitorFilesystemSpaceCmd_t));
+    fm_disp_send("setstate", FM_SET_TABLE_STATE_CC,          sizeof(FM_SetTableStateCmd_t));
+    fm_disp_send("setperm",  FM_SET_PERMISSIONS_CC,          sizeof(FM_SetPermissionsCmd_t));
+    /* and the unassigned code, which no constant names */
+    fm_disp_send("badcc",    6,                              sizeof(FM_NoopCmd_t));
+
+    /* ---- THE SAME EIGHTEEN, ONE BYTE TOO LONG ----
+     * Every one must be refused by FM_VerifyCmdLength, so err goes to 1 and acc stays 0 in all
+     * eighteen. A case carrying the wrong type's sizeof would not line up in BOTH sweeps. */
+    fm_disp_send("len_noop",     FM_NOOP_CC,                     sizeof(FM_NoopCmd_t) + 1);
+    fm_disp_send("len_reset",    FM_RESET_COUNTERS_CC,           sizeof(FM_ResetCountersCmd_t) + 1);
+    fm_disp_send("len_copy",     FM_COPY_FILE_CC,                sizeof(FM_CopyFileCmd_t) + 1);
+    fm_disp_send("len_move",     FM_MOVE_FILE_CC,                sizeof(FM_MoveFileCmd_t) + 1);
+    fm_disp_send("len_rename",   FM_RENAME_FILE_CC,              sizeof(FM_RenameFileCmd_t) + 1);
+    fm_disp_send("len_delete",   FM_DELETE_FILE_CC,              sizeof(FM_DeleteFileCmd_t) + 1);
+    fm_disp_send("len_delall",   FM_DELETE_ALL_FILES_CC,         sizeof(FM_DeleteAllFilesCmd_t) + 1);
+    fm_disp_send("len_decom",    FM_DECOMPRESS_FILE_CC,          sizeof(FM_DecompressFileCmd_t) + 1);
+    fm_disp_send("len_concat",   FM_CONCAT_FILES_CC,             sizeof(FM_ConcatFilesCmd_t) + 1);
+    fm_disp_send("len_fileinfo", FM_GET_FILE_INFO_CC,            sizeof(FM_GetFileInfoCmd_t) + 1);
+    fm_disp_send("len_openf",    FM_GET_OPEN_FILES_CC,           sizeof(FM_GetOpenFilesCmd_t) + 1);
+    fm_disp_send("len_mkdir",    FM_CREATE_DIRECTORY_CC,         sizeof(FM_CreateDirectoryCmd_t) + 1);
+    fm_disp_send("len_rmdir",    FM_DELETE_DIRECTORY_CC,         sizeof(FM_DeleteDirectoryCmd_t) + 1);
+    fm_disp_send("len_dirfile",  FM_GET_DIR_LIST_FILE_CC,        sizeof(FM_GetDirListFileCmd_t) + 1);
+    fm_disp_send("len_dirpkt",   FM_GET_DIR_LIST_PKT_CC,         sizeof(FM_GetDirListPktCmd_t) + 1);
+    fm_disp_send("len_monitor",  FM_MONITOR_FILESYSTEM_SPACE_CC, sizeof(FM_MonitorFilesystemSpaceCmd_t) + 1);
+    fm_disp_send("len_setstate", FM_SET_TABLE_STATE_CC,          sizeof(FM_SetTableStateCmd_t) + 1);
+    fm_disp_send("len_setperm",  FM_SET_PERMISSIONS_CC,          sizeof(FM_SetPermissionsCmd_t) + 1);
+
+    /* ---- FM_AppInit: each failure made to HAPPEN rather than injected into FM ----
+     *
+     * THE EVS-REGISTER ARM IS THE ONE STEP FM CANNOT REPORT BY EVENT -- a failed
+     * CFE_EVS_Register leaves nothing able to send one, so FM writes to the system log and that
+     * syslog line is the only witness. It is reached by giving the running task an AppId that
+     * resolves to no application: CFE_EVS_Register's first act is to ask who is calling. */
+    /* EVERY FM_AppInit CALL IS HOISTED: it emits a syslog line or an event, and the HolyC half
+     * prints incrementally, so as an argument its output lands in the middle of the label. */
+    save_type                                       = CFE_ES_Global.TaskTable[ES_CTX_TASK_SLOT].AppId;
+    CFE_ES_Global.TaskTable[ES_CTX_TASK_SLOT].AppId = CFE_ES_APPID_UNDEFINED;
+    rc0                                             = FM_AppInit();
+    CFE_ES_Global.TaskTable[ES_CTX_TASK_SLOT].AppId = save_type;
+    printf("fmd_init noevs=0x%08X\n", (unsigned)rc0);
+
+    /* and the pipe, one layer down in SB's queue create */
+    sb_queuecreate_rc = OS_ERROR;
+    rc0               = FM_AppInit();
+    sb_queuecreate_rc = OS_SUCCESS;
+    printf("fmd_init nopipe=0x%08X\n", (unsigned)rc0);
+
+    /* A SUCCESSFUL init, which registers the pipe, subscribes twice, registers the monitor
+     * table and starts the child task. The table is already registered from fm_table_block, so
+     * CFE_TBL_Register answers CFE_TBL_WARN_DUPLICATE -- a POSITIVE status, which is not
+     * CFE_SUCCESS, so FM_AppInit takes its table-init ERROR arm. Naming that is better than
+     * papering over it: it is what a second initialisation of the same app really does. */
+    rc0 = FM_AppInit();
+    printf("fmd_init full=0x%08X pipe=%d childsem=%d\n", (unsigned)rc0,
+           (int)CFE_ResourceId_IsDefined(CFE_RESOURCEID_UNWRAP(FM_AppData.CmdPipe)),
+           (int)OS_ObjectIdDefined(FM_AppData.ChildSemaphore));
+
+    /* ---- FM_AppMain ----
+     * **THE APP MUST BE A CORE APP FOR CFE_ES_ExitApp TO RETURN**, and a zero exit count is NOT
+     * the witness -- for a CORE app ExitApp REFUSES and logs "Cannot Exit CORE Application",
+     * which is the line that proves it was reached. The type is put BACK afterwards, because the
+     * next exercise runs in this same place and would inherit a CORE app. */
+    save_apptype                   = CFE_ES_Global.AppTable[1].Type;
+    CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
+    es_set_ctx(1);
+    /* INIT FAILS, so RunStatus becomes APP_ERROR and CFE_ES_RunLoop returns false at once: the
+     * loop body never runs and AppMain goes straight to its termination event and syslog. */
+    sb_queuecreate_rc = OS_ERROR;
+    exits0            = es_taskexits;
+    FM_AppMain();
+    sb_queuecreate_rc = OS_SUCCESS;
+    printf("fmd_main_initfail exits=%ld\n", (long)(es_taskexits - exits0));
+    CFE_ES_Global.AppTable[1].Type = save_apptype;
+    es_ctx_init();
+
+    es_objs_n      = keep_objs;
+    fs_stat_bypath = 0;
+}
+
 /* ---- fm_cu_block: fm_cmd_utils.c's EIGHTEEN FUNCTIONS -------------------------------------
  *
  * THE FLAG IS SET HERE AND CLEARED AT THE END, AND BOTH HALVES OF THAT MATTER.
@@ -20184,6 +20362,7 @@ static void fm_block(void)
     fm_cu_block();
     fm_cmd_block();
     fm_child_block();
+    fm_disp_block();
 }
 
 static void str_block(void)
