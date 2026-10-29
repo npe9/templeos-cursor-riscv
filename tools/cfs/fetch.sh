@@ -256,6 +256,36 @@ FM_SHA="71386a5929368592f8e55009c5b60a9eb3e97206"
 # ci_lab_eds_decode.c, and the else branch picks ci_lab_dispatch.c + ci_lab_passthru_decode.c.
 # This port builds the else, so the gated set is 656 of the 1,065 lines.
 CI_LAB_SHA="6d8ef339b787544a94e960dda106d0fcc254bc3c"
+
+# TO_lab -- the ELEVENTH app and the LAST one with a NASA repository to pin. Telemetry output: the
+# downlink twin of CI_lab. It takes packets off the software bus and writes them to a UDP socket,
+# where CI_lab reads them off a socket and puts them on the bus.
+#
+# **main AND dev ARE THE DRACO SHAPE; 2.4.x IS NOT, AND THIS WAS MEASURED, NOT INFERRED FROM
+# CI_lab.** `git ls-remote --heads` gives to_lab exactly 2.4.x, dev and main -- the same three
+# CI_lab has, and still no draco-integration branch. Checking each one out:
+#
+#   main    22 config/ headers   11 fsw/src files   40 CFE_Status_t   2 EDS sources
+#   dev     22                   11                 40                2
+#   2.4.x    0                    5                  0                0
+#
+# So 2.4.x is the pre-Draco layout with no config/ directory, exactly as for CI_lab, and the pin
+# is `main` for the same reason CI_lab's is: it is the branch whose shape matches the cFE pin.
+#
+# FOUR OF THE SIX SOURCES ARE BUILT. CFE_EDS_ENABLED picks to_lab_eds_dispatch.c +
+# to_lab_eds_encode.c; the else branch picks to_lab_dispatch.c + to_lab_passthru_encode.c. This
+# port builds the else, so the gated set is 1,093 of the 1,441 source lines:
+#
+#   to_lab_app.c             593
+#   to_lab_cmds.c            327
+#   to_lab_dispatch.c        121
+#   to_lab_passthru_encode.c  52
+#
+# **IT HAS A TABLE AND CI_lab DID NOT.** config/default_to_lab_tbl.h, _tbldefs.h and _tblstruct.h
+# carry a SUBSCRIPTION table -- the list of message ids TO_lab downlinks -- so this app needs
+# cFE Table Services the way DS, FM, CS, LC, HK, HS and SC did and CI_lab did not. That is the
+# one piece of new surface over its twin, and all of it is already gated.
+TO_LAB_SHA="769607896c90d4c62d7c4987daa11cdd6e681e99"
 mkdir -p "$V"
 fetch() {
   name="$1"; url="$2"; sha="$3"
@@ -282,4 +312,5 @@ fetch SC   https://github.com/nasa/SC.git   "$SC_SHA"
 fetch DS   https://github.com/nasa/DS.git   "$DS_SHA"
 fetch FM   https://github.com/nasa/FM.git   "$FM_SHA"
 fetch CI_lab https://github.com/nasa/ci_lab.git "$CI_LAB_SHA"
+fetch TO_lab https://github.com/nasa/to_lab.git "$TO_LAB_SHA"
 echo "vendor/shim is committed in this repo: it stands in for the headers CMake would generate."
