@@ -164,6 +164,12 @@ I64 StrCmp(U8 *st1, U8 *st2)
 #include "/Kernel/Cfs/osal/osapi_heap_decl.HC"
 #include "/Kernel/Cfs/osal/osapi_module_decl.HC"
 #include "/Kernel/Cfs/osal/osapi_filesys_decl.HC"
+// os_dirent_t, for FM's directory listings. This file is TYPES ONLY -- no state and no
+// _Impl calls -- which is why it can be included directly where os_shared_filesys.HC
+// could not, and why os_dirent_t is not re-declared here: a duplicate class is accepted
+// SILENTLY, so the layout would then live in two places for check_padding to measure
+// separately and for one of them to drift.
+#include "/Kernel/Cfs/osal/os_shared_dir.HC"
 #define XUART 0x10000000
 U0 S(U8 *s)
 {
@@ -403,7 +409,11 @@ U0 Rcv2(U8 *label, I32 rc, U8 *k1, I64 v1, U8 *k2, I64 v2)
 // error at the `.`). The C half can and does, so the two sides spell the same number differently
 // -- which is why it is a #define on both rather than a literal in either.
 #define FS_PATH_BYTES 80
-#define FS_SLOTS      64
+// RAISED FOR FM, AND RAISED IN BOTH HALVES. 38 paths the suite uses + DS's 16 destinations
+// + FM's 21-entry listing (it must exceed FM_DIR_LIST_PKT_ENTRIES = 20 to reach the
+// truncation branch) + headroom. EACH mkdir'd DIRECTORY BURNS A WHOLE SLOT. A one-sided
+// change here is invisible to every static gate -- that is exactly how SBQ_MAX drifted.
+#define FS_SLOTS      96
 #define FS_SLOT_BYTES 4096
 #define FS_FD_BASE    7
 
@@ -415,6 +425,8 @@ class fs_slot_t
   I64 pos;  // current position
   U32 fd;   // 0 = not open; the slot and its content outlive the handle
   I64 inuse;
+  I64 isdir; // a slot made by OS_mkdir holds no bytes and lists as a directory
+  I64 mtime; // a monotonic stamp, in seconds, so OS_FILESTAT_TIME is not vacuous
 };
 
 fs_slot_t fs_slot[FS_SLOTS];
@@ -422,6 +434,7 @@ I64 fs_cur;
 U32 fs_next_fd = FS_FD_BASE;
 U32 fs_fd;
 // 0 is OS_OBJECT_ID_UNDEFINED
+I64 fs_stamp; // bumped on every create and write; see OS_stat
 
 #define fs_data fs_slot[fs_cur].data
 #define fs_len  fs_slot[fs_cur].len
@@ -612,6 +625,322 @@ I32 OS_mv(U8 *src, U8 *dest)
   return OS_SUCCESS;
 }
 
+// ---- DIRECTORIES, AND WHY THEY ARE DERIVED RATHER THAN STORED ------------------------------
+//
+// FM is the ninth app and the first to READ a directory, which brings eleven OS_* calls the
+// fixture did not have: the four OS_Directory* entry points, OS_mkdir/OS_rmdir/OS_remove/OS_cp,
+// and the OS_CountSem trio FM's child task blocks on.
+//
+// THERE IS NO SEPARATE DIRECTORY TABLE. The store is already keyed by path, so a listing is
+// DERIVED: every in-use slot whose path sits directly inside the directory is an entry, and the
+// basename is just the tail of that path. A real tree would need parent links and a split; this
+// needs one string compare per slot, and it cannot disagree with the files that actually exist.
+//
+// `.` AND `..` ARE EMITTED FIRST, AND THAT IS LOAD-BEARING. fm_child.c skips exactly those two
+// names (FM_THIS_DIRECTORY / FM_PARENT_DIRECTORY) in all five of its listing loops, and
+// FM_ChildDirRemoveDirCmd decides a directory is EMPTY by finding nothing else.
+//
+// LOOKUP IS SEPARATE FROM CREATION, which is why fs_find exists next to fs_slot_for: the latter
+// creates on first sight, right for an open and fatal for a stat. See the C half for the full
+// argument and for what fsd_phantom asserts about it.
+#define FS_DIRS         8
+#define FS_DIR_BASE     0x500 // clear of the file handles, which start at FS_FD_BASE = 7
+#define FS_DIR_READ_MAX 512   // per open handle; a rewind loop that will not terminate
+
+// The accessor macros from OSAL's osapi-dir.h and osapi-file.h. They live here rather than in
+// the OSAL translation because every other simulated OS_* in this driver does, and because a
+// macro body in HolyC must be an EXPRESSION (limit #30) -- each of these is one.
+#define OS_DIRENTRY_NAME(x)  (x).FileName
+#define OS_FILESTAT_MODE(x)  (x).FileModeBits
+#define OS_FILESTAT_ISDIR(x) ((x).FileModeBits & OS_FILESTAT_MODE_DIR)
+#define OS_FILESTAT_SIZE(x)  (x).FileSize
+#define OS_FILESTAT_TIME(x)  OS_TimeGetTotalSeconds((x).FileTime)
+
+class fs_dir_t
+{
+  U8 pre[FS_PATH_BYTES]; // the directory, always with exactly one trailing '/'
+  I64 cursor;            // 0 -> ".", 1 -> "..", 2+N -> resume the slot scan at N
+  I64 reads;             // runaway guard, reset only by a fresh open
+  U32 id;
+  I64 inuse;
+};
+
+fs_dir_t fs_dir[FS_DIRS];
+U32 fs_next_dirid = FS_DIR_BASE;
+I64 fs_diropen_fail; // reach the OS_DirectoryOpen error arm for a dir that EXISTS
+
+// LOOKUP ONLY. Returns -1 for a path no slot holds -- it never creates one.
+I64 fs_find(U8 *path)
+{
+  I64 i;
+
+  if (path == NULL)
+    return -1;
+  for (i = 0; i < FS_SLOTS; i++) {
+    if (fs_slot[i].inuse && StrCmp(fs_slot[i].path, path) == 0)
+      return i;
+  }
+  return -1;
+}
+
+// Normalise a directory path to exactly one trailing '/', so that a prefix test is a plain
+// string compare and "/ram", "/ram/" and "/ram//" all name the same directory.
+U0 fs_dirprefix(U8 *out, U8 *dir)
+{
+  I64 n;
+
+  StrPrintN(out, FS_PATH_BYTES, "%s", dir);
+  n = StrLen(out);
+  while (n > 0 && out[n - 1] == '/')
+    n--;
+  if (n > FS_PATH_BYTES - 2)
+    n = FS_PATH_BYTES - 2;
+  out[n] = '/';
+  out[n + 1] = 0;
+}
+
+// Is `path` an entry DIRECTLY inside the normalised directory prefix `pre`? Returns the offset
+// of the basename within `path`, or -1. Written without StrNCmp or a character search so that
+// this is the same code as the C half rather than a translation of a different library call.
+I64 fs_under(U8 *path, U8 *pre)
+{
+  I64 dl = 0, i;
+
+  while (pre[dl] != 0) {
+    if (path[dl] != pre[dl])
+      return -1;
+    dl++;
+  }
+  if (path[dl] == 0)
+    return -1; // the directory itself, not an entry in it
+  for (i = dl; path[i] != 0; i++) {
+    if (path[i] == '/')
+      return -1; // deeper than one level: it belongs to a subdirectory
+  }
+  return dl;
+}
+
+// A directory exists if OS_mkdir made it, or if anything at all lives inside it. The second
+// clause is what lets the exercises list "/ram" without staging a mkdir for every path the
+// earlier apps already created there.
+I64 fs_dir_exists(U8 *dir)
+{
+  U8 pre[FS_PATH_BYTES];
+  I64 i, s;
+
+  if (dir == NULL)
+    return 0;
+  s = fs_find(dir);
+  if (s >= 0 && fs_slot[s].isdir)
+    return 1;
+  fs_dirprefix(pre, dir);
+  for (i = 0; i < FS_SLOTS; i++) {
+    if (fs_slot[i].inuse && fs_under(fs_slot[i].path, pre) >= 0)
+      return 1;
+  }
+  return 0;
+}
+
+// A dir handle the table does not recognise FAILS -- it does not fall through to a "current"
+// directory. That is trap #11 from the file side, where handle 0 falling through made
+// DS_FileUpdateHeader's whole error arm unreachable.
+I64 fs_dir_by_id(U32 dir_id)
+{
+  I64 i;
+
+  if (dir_id == 0)
+    return -1;
+  for (i = 0; i < FS_DIRS; i++) {
+    if (fs_dir[i].inuse && fs_dir[i].id == dir_id)
+      return i;
+  }
+  return -1;
+}
+
+I32 OS_DirectoryOpen(U32 *dir_id, U8 *path)
+{
+  I64 i, d = -1;
+
+  if (dir_id == NULL || path == NULL)
+    return -1;
+  *dir_id = 0;
+  if (fs_diropen_fail || !fs_dir_exists(path))
+    return -1;
+  for (i = 0; i < FS_DIRS; i++) {
+    if (!fs_dir[i].inuse) {
+      d = i;
+      break;
+    }
+  }
+  if (d < 0) {
+    S("FS_DIRS EXHAUSTED at '");
+    S(path);
+    S("' -- raise FS_DIRS\n");
+    return -1;
+  }
+  fs_dirprefix(fs_dir[d].pre, path);
+  fs_dir[d].cursor = 0;
+  fs_dir[d].reads = 0;
+  fs_dir[d].id = ++fs_next_dirid;
+  fs_dir[d].inuse = 1;
+  *dir_id = fs_dir[d].id;
+  return 0;
+}
+
+I32 OS_DirectoryRead(U32 dir_id, os_dirent_t *dirent)
+{
+  I64 d = fs_dir_by_id(dir_id);
+  I64 off, i;
+  U8 *pp;
+
+  if (d < 0 || dirent == NULL)
+    return -1;
+  fs_dir[d].reads++;
+  if (fs_dir[d].reads > FS_DIR_READ_MAX) {
+    S("FS_DIR READ RUNAWAY in '");
+    S(fs_dir[d].pre);
+    S("' -- a rewind loop is not terminating\n");
+    return -1;
+  }
+  MemSet(dirent, 0, sizeof(os_dirent_t));
+  if (fs_dir[d].cursor == 0) {
+    fs_dir[d].cursor = 1;
+    StrPrintN(dirent->FileName, OS_MAX_FILE_NAME, "%s", ".");
+    return 0;
+  }
+  if (fs_dir[d].cursor == 1) {
+    fs_dir[d].cursor = 2;
+    StrPrintN(dirent->FileName, OS_MAX_FILE_NAME, "%s", "..");
+    return 0;
+  }
+  for (i = fs_dir[d].cursor - 2; i < FS_SLOTS; i++) {
+    if (!fs_slot[i].inuse)
+      continue;
+    off = fs_under(fs_slot[i].path, fs_dir[d].pre);
+    if (off < 0)
+      continue;
+    fs_dir[d].cursor = i + 3; // resume at i+1
+    // the member array is hoisted to a local pointer before the offset is added, which is the
+    // standing workaround for reaching through a variable subscript
+    pp = fs_slot[i].path;
+    StrPrintN(dirent->FileName, OS_MAX_FILE_NAME, "%s", pp + off);
+    return 0;
+  }
+  fs_dir[d].cursor = FS_SLOTS + 2;
+  return -1;
+}
+
+I32 OS_DirectoryClose(U32 dir_id)
+{
+  I64 d = fs_dir_by_id(dir_id);
+
+  if (d < 0)
+    return -1;
+  fs_dir[d].inuse = 0;
+  fs_dir[d].id = 0;
+  return 0;
+}
+
+I32 OS_DirectoryRewind(U32 dir_id)
+{
+  I64 d = fs_dir_by_id(dir_id);
+
+  if (d < 0)
+    return -1;
+  fs_dir[d].cursor = 0;
+  return 0;
+}
+
+// The name being taken -- by a file OR by a directory -- is an error, which is what makes
+// FM_CREATE_DIR_OS_ERR_EID reachable without a fault-injection dial.
+I32 OS_mkdir(U8 *path, U32 access)
+{
+  I64 s;
+
+  if (path == NULL)
+    return -1;
+  if (fs_find(path) >= 0)
+    return -1;
+  s = fs_slot_for(path, NULL);
+  fs_slot[s].isdir = 1;
+  fs_slot[s].len = 0;
+  fs_slot[s].mtime = ++fs_stamp;
+  return 0;
+}
+
+// rmdir takes only a directory and remove takes only a file. Neither does the other's job, so a
+// translation that passed the wrong path to the wrong call gets an error rather than a success
+// that happens to look right.
+I32 OS_rmdir(U8 *path)
+{
+  I64 s = fs_find(path);
+
+  if (s < 0 || !fs_slot[s].isdir)
+    return -1;
+  fs_slot[s].inuse = 0;
+  return 0;
+}
+
+I32 OS_remove(U8 *path)
+{
+  I64 s = fs_find(path);
+
+  if (s < 0 || fs_slot[s].isdir)
+    return -1;
+  fs_slot[s].inuse = 0;
+  fs_slot[s].fd = 0;
+  return 0;
+}
+
+I32 OS_cp(U8 *src, U8 *dest)
+{
+  I64 from, to;
+
+  if (src == NULL || dest == NULL)
+    return -1;
+  from = fs_find(src);
+  if (from < 0 || fs_slot[from].isdir)
+    return -1;
+  to = fs_slot_for(dest, NULL); // the DESTINATION is the one site that creates
+  if (to == from)
+    return 0;
+  MemCpy(fs_slot[to].data, fs_slot[from].data, FS_SLOT_BYTES);
+  fs_slot[to].len = fs_slot[from].len;
+  fs_slot[to].pos = 0;
+  fs_slot[to].isdir = 0;
+  fs_slot[to].mtime = ++fs_stamp;
+  return 0;
+}
+
+// THE COUNTING SEMAPHORE IS A COUNTER, NOT A BLOCK. FM's child task waits on ChildSemaphore and
+// the parent gives it; in this fixture the child's entry points are called directly, so a Take
+// that actually blocked would deadlock the single process. Returning immediately is what lets
+// FM_ChildTask's body be exercised at all, and the three rc dials reach its error arms.
+I64 fs_csem_create, fs_csem_take, fs_csem_give;
+I32 fs_csem_create_rc;
+I32 fs_csem_take_rc;
+I32 fs_csem_give_rc;
+
+I32 OS_CountSemCreate(U32 *sem_id, U8 *sem_name, U32 sem_initial_value, U32 options)
+{
+  ++fs_csem_create;
+  if (sem_id != NULL)
+    *sem_id = 0x4000 + fs_csem_create;
+  return fs_csem_create_rc;
+}
+
+I32 OS_CountSemTake(U32 sem_id)
+{
+  ++fs_csem_take;
+  return fs_csem_take_rc;
+}
+
+I32 OS_CountSemGive(U32 sem_id)
+{
+  ++fs_csem_give;
+  return fs_csem_give_rc;
+}
+
 // MAKE OS_read FAIL. mm_utils.c's MM_ComputeCRCFromFile has a branch that runs only on a
 // NEGATIVE return -- it hands the error back INSTEAD of writing the caller's CRC -- and nothing
 // in the port had ever made a read fail, so that branch was unreachable. Defaults to 0, which is
@@ -656,6 +985,7 @@ I32 OS_write(U32 filedes, U8 *buffer, I64 nbytes)
   fs_slot[f].pos += n;
   if (fs_slot[f].pos > fs_slot[f].len)
     fs_slot[f].len = fs_slot[f].pos;
+  fs_slot[f].mtime = ++fs_stamp; // invisible until something stats the file; see fs_stat_bypath
   return n;
 }
 
@@ -832,6 +1162,15 @@ I64 es_cds_locks, es_cds_unlocks, es_starttasks, es_restarts;
 I64 es_stats;
 I32 es_stat_rc;
 // what OS_stat says: Restart/Reload branch on it
+// MAKE OS_stat ANSWER FROM THE STORE INSTEAD OF THE KNOBS. es_stat_rc and es_stat_size are what
+// every caller before FM wanted: a return code and a size chosen per exercise, with the path
+// ignored. FM wants the opposite -- FM_VerifyFileState asks whether a path is a file, a
+// directory or absent, and a listing stats every entry it finds. Those cannot be dialled one
+// call at a time. SO THE KNOBS STAY AUTHORITATIVE BY DEFAULT and this switches OS_stat over,
+// which leaves every pre-FM transcript line byte-identical by construction. THE COST IS THE
+// SBQ_MAX SHAPE: this flag and every set and clear of it must exist in BOTH driver files and no
+// static gate pairs them. fsd_block drives the default path too, so it cannot become always-on.
+I64 fs_stat_bypath;
 I32 es_starttask_rc;
 I64 es_taskdeletes, es_taskexits;
 I32 es_taskdelete_rc;
@@ -855,7 +1194,37 @@ I64 es_stat_size;
 
 I32 OS_stat(U8 *path, os_fstat_t *filestats)
 {
+  I64 s;
+
   ++es_stats;
+  if (fs_stat_bypath) {
+    s = fs_find(path); // LOOKUP ONLY: a stat must never create the thing it reports on
+    if (s < 0) {
+      S("os_stat ");
+      S(path);
+      S(" rc=");
+      D(-1);
+      S("\n");
+      return -1;
+    }
+    if (filestats != NULL) {
+      MemSet(filestats, 0, sizeof(os_fstat_t));
+      filestats->FileSize = fs_slot[s].len;
+      // The ticks are built by hand in both halves rather than through OS_TimeFromTotalSeconds,
+      // so the stamp does not depend on a second header inline being translated the same way.
+      filestats->FileTime.ticks = fs_slot[s].mtime * OS_TIME_TICKS_PER_SECOND;
+      if (fs_slot[s].isdir)
+        filestats->FileModeBits = OS_FILESTAT_MODE_DIR | OS_FILESTAT_MODE_READ;
+      else
+        filestats->FileModeBits = OS_FILESTAT_MODE_READ | OS_FILESTAT_MODE_WRITE;
+    }
+    S("os_stat ");
+    S(path);
+    S(" rc=");
+    D(0);
+    S("\n");
+    return 0;
+  }
   if (filestats != NULL)
     filestats->FileSize = es_stat_size;
   S("os_stat ");
@@ -21794,6 +22163,334 @@ U0 fs_block_multifile()
 // copies of, on the edges a plausible mistake would get wrong -- strncat's bound being on SRC
 // rather than the destination, strrchr returning the LAST match, and strrchr('\0') pointing at
 // the terminator.
+
+// ---- fsd_block: THE DIRECTORY SIMULATION'S WITNESS ----------------------------------------
+//
+// The eleven directory and semaphore calls arrived for FM, and fs_block_multifile is the
+// precedent for why they get a witness BEFORE the app that needs them: a fixture function with
+// no caller is unverified code, and the first real caller is a bad place to find out that a
+// stand-in was wrong.
+//
+// THE LINE THAT DISCRIMINATES is fsd_phantom. Everything else here would still pass if fs_find
+// were fs_slot_for -- rc=0 on eleven calls proves almost nothing. See the C half for the full
+// argument. Every multi-call line is HOISTED, because printf evaluates all of its arguments
+// before printing: fsd_dots originally read `second=[]` because the third argument's read had
+// already zeroed the entry the second argument was about to name.
+I64 fsd_list(U8 *dir, U8 *names, I64 namesz)
+{
+  U32 dp = 0;
+  os_dirent_t de;
+  I64 n = 0, k = 0;
+
+  names[0] = 0;
+  if (OS_DirectoryOpen(&dp, dir) != 0) {
+    StrPrintN(names, namesz, "%s", "OPENFAIL");
+    return -1;
+  }
+  while (OS_DirectoryRead(dp, &de) == 0) {
+    // skipping exactly the two names fm_child.c skips, in all five of its listing loops
+    if (StrCmp(OS_DIRENTRY_NAME(de), ".") == 0 || StrCmp(OS_DIRENTRY_NAME(de), "..") == 0)
+      continue;
+    if (k > 0 && k < namesz - 2) {
+      names[k] = ',';
+      k++;
+      names[k] = 0;
+    }
+    StrPrintN(names + k, namesz - k, "%s", OS_DIRENTRY_NAME(de));
+    k = StrLen(names);
+    n++;
+  }
+  OS_DirectoryClose(dp);
+  return n;
+}
+
+U0 fsd_block()
+{
+  U32 dp = 0, fh = 0, sem = 0;
+  I64 keep = fs_cur; // fs_by_fd falls through to fs_cur; do not disturb it
+  os_dirent_t de;
+  os_fstat_t st;
+  U8 names[160];
+  U8 names2[160];
+  U8 buf[8];
+  I64 n0, n1, n2, nn, i;
+  I32 r1, r2, r3, r4;
+  I64 t1, t2;
+
+  fs_open_fail = 0;
+  fs_noexist = 0;
+  fs_wr_left = -1;
+  fs_read_rc = 0;
+  fs_diropen_fail = 0;
+
+  for (i = 0; i < 8; i++)
+    buf[i] = 0xD0 + i;
+
+  // A DIRECTORY THAT DOES NOT EXIST CANNOT BE OPENED, and making one twice is an error -- which
+  // is how FM_CREATE_DIR_OS_ERR_EID is reached without a fault-injection dial.
+  r1 = OS_DirectoryOpen(&dp, "/fsd/nothere");
+  S("fsd_open_absent rc=");
+  D(r1);
+  S("\n");
+  r1 = OS_mkdir("/fsd", 0);
+  r2 = OS_mkdir("/fsd", 0);
+  S("fsd_mkdir rc=");
+  D(r1);
+  S(" again=");
+  D(r2);
+  S("\n");
+
+  // An EMPTY directory lists zero real entries.
+  n0 = fsd_list("/fsd", names, 160);
+  S("fsd_empty n=");
+  D(n0);
+  S(" names=[");
+  S(names);
+  S("]\n");
+
+  // AND THE TWO DOT ENTRIES MUST ACTUALLY BE THERE. `n=0` above is equally true of a simulation
+  // that emits nothing at all, so it cannot see their absence -- and their absence is exactly
+  // what would make FM_ChildDirRemoveDirCmd call every directory empty.
+  OS_DirectoryOpen(&dp, "/fsd");
+  OS_DirectoryRead(dp, &de);
+  StrPrintN(names, 160, "%s", OS_DIRENTRY_NAME(de));
+  OS_DirectoryRead(dp, &de);
+  StrPrintN(names2, 160, "%s", OS_DIRENTRY_NAME(de));
+  r1 = OS_DirectoryRead(dp, &de);
+  S("fsd_dots first=[");
+  S(names);
+  S("] second=[");
+  S(names2);
+  S("] third=");
+  D(r1);
+  S("\n");
+  OS_DirectoryClose(dp);
+
+  // Three files and a subdirectory.
+  OS_OpenCreate(&fh, "/fsd/one.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+  OS_write(fh, buf, 8);
+  OS_close(fh);
+  OS_OpenCreate(&fh, "/fsd/two.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+  OS_write(fh, buf, 3);
+  OS_close(fh);
+  OS_OpenCreate(&fh, "/fsd/three.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+  OS_write(fh, buf, 5);
+  OS_close(fh);
+  OS_mkdir("/fsd/sub", 0);
+
+  // A FILE ONE LEVEL DEEPER IS NOT AN ENTRY OF THE PARENT. Without this, FM's listings would see
+  // a flattened tree and its path-length warnings would never fire.
+  OS_OpenCreate(&fh, "/fsd/sub/deep.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE,
+                OS_WRITE_ONLY);
+  OS_write(fh, buf, 2);
+  OS_close(fh);
+
+  n1 = fsd_list("/fsd", names, 160);
+  S("fsd_list n=");
+  D(n1);
+  S(" names=[");
+  S(names);
+  S("]\n");
+  n2 = fsd_list("/fsd/sub", names, 160);
+  S("fsd_sub n=");
+  D(n2);
+  S(" names=[");
+  S(names);
+  S("]\n");
+
+  // a trailing slash and a doubled slash name the same directory
+  n2 = fsd_list("/fsd/", names, 160);
+  nn = fsd_list("/fsd//", names, 160);
+  S("fsd_norm plain=");
+  D(n1);
+  S(" slash=");
+  D(n2);
+  S(" dbl=");
+  D(nn);
+  S("\n");
+
+  // ==== THE DISCRIMINATING LINE ====
+  // Stat a path nobody ever created, with OS_stat answering from the store. It must FAIL, and
+  // the directory must afterwards hold exactly what it held before: a stat that created its
+  // subject would both succeed here and leave a phantom entry behind.
+  fs_stat_bypath = 1;
+  r1 = OS_stat("/fsd/ghost.dat", &st);
+  n2 = fsd_list("/fsd", names, 160);
+  S("fsd_phantom rc=");
+  D(r1);
+  S(" was=");
+  D(n1);
+  S(" now=");
+  D(n2);
+  S(" names=[");
+  S(names);
+  S("]\n");
+
+  // SIZE, MODE AND TIME PER PATH -- the three fields the knobs could not express. The two sizes
+  // differ, so a stat that ignored its argument cannot pass; ISDIR separates the subdirectory
+  // from the files; and the stamps are ordered because they were written in order.
+  MemSet(&st, 0, sizeof(os_fstat_t));
+  OS_stat("/fsd/one.dat", &st);
+  t1 = OS_FILESTAT_TIME(st);
+  S("fsd_stat1 size=");
+  D(OS_FILESTAT_SIZE(st));
+  S(" isdir=");
+  D(OS_FILESTAT_ISDIR(st) != 0);
+  S(" read=");
+  D((OS_FILESTAT_MODE(st) & OS_FILESTAT_MODE_READ) != 0);
+  S("\n");
+  MemSet(&st, 0, sizeof(os_fstat_t));
+  OS_stat("/fsd/two.dat", &st);
+  t2 = OS_FILESTAT_TIME(st);
+  S("fsd_stat2 size=");
+  D(OS_FILESTAT_SIZE(st));
+  S(" isdir=");
+  D(OS_FILESTAT_ISDIR(st) != 0);
+  S(" later=");
+  D(t2 > t1);
+  S("\n");
+  MemSet(&st, 0, sizeof(os_fstat_t));
+  OS_stat("/fsd/sub", &st);
+  S("fsd_statdir size=");
+  D(OS_FILESTAT_SIZE(st));
+  S(" isdir=");
+  D(OS_FILESTAT_ISDIR(st) != 0);
+  S("\n");
+
+  // OS_cp COPIES BYTES, not names: the destination reads back the source's content and the
+  // source survives. A missing source is an error rather than an empty new file.
+  r1 = OS_cp("/fsd/one.dat", "/fsd/copy.dat");
+  r2 = OS_cp("/fsd/nope.dat", "/fsd/x.dat");
+  MemSet(buf, 0, 8);
+  OS_OpenCreate(&fh, "/fsd/copy.dat", OS_FILE_FLAG_NONE, OS_READ_ONLY);
+  n2 = OS_read(fh, buf, 8);
+  OS_close(fh);
+  S("fsd_cp rc=");
+  D(r1);
+  S(" missing=");
+  D(r2);
+  S(" n=");
+  D(n2);
+  S(" b0=");
+  H2(buf[0]);
+  S(" b7=");
+  H2(buf[7]);
+  S("\n");
+
+  // EACH REMOVER TAKES ONLY ITS OWN KIND. A translation that passed a directory to OS_remove, or
+  // a file to OS_rmdir, gets an error here instead of a success that looks right.
+  r1 = OS_remove("/fsd/sub");
+  r2 = OS_rmdir("/fsd/one.dat");
+  r3 = OS_remove("/fsd/ghost.dat");
+  S("fsd_wrongkind rmfile_on_dir=");
+  D(r1);
+  S(" rmdir_on_file=");
+  D(r2);
+  S(" absent=");
+  D(r3);
+  S("\n");
+
+  // REMOVE AND REWIND, the shape fm_child.c's delete-all loop depends on: read one entry, remove
+  // that exact path, rewind, and the listing must be one shorter. If the reconstructed path did
+  // not match the stored one the remove would fail and the rewind would re-emit the same entry
+  // forever -- identically in both halves, which is a timeout rather than a diff.
+  n1 = fsd_list("/fsd", names, 160);
+  OS_DirectoryOpen(&dp, "/fsd");
+  OS_DirectoryRead(dp, &de); // "."
+  OS_DirectoryRead(dp, &de); // ".."
+  OS_DirectoryRead(dp, &de); // the first real entry
+  StrPrintN(names, 160, "/fsd/%s", OS_DIRENTRY_NAME(de));
+  r1 = OS_remove(names);
+  r2 = OS_DirectoryRewind(dp);
+  n2 = 0;
+  while (OS_DirectoryRead(dp, &de) == 0)
+    n2++;
+  OS_DirectoryClose(dp);
+  S("fsd_rewind removed=");
+  S(names);
+  S(" rc=");
+  D(r1);
+  S(" rewind=");
+  D(r2);
+  S(" was=");
+  D(n1);
+  S(" now=");
+  D(n2 - 2);
+  S("\n");
+
+  // A CLOSED DIR HANDLE IS NOT A DIRECTORY. This is trap #11 on the directory side: while an
+  // unknown file handle fell through to "the current slot", a seek through a closed handle
+  // silently succeeded and an entire error arm was unreachable. All three accessors refuse.
+  r1 = OS_DirectoryRead(dp, &de);
+  r2 = OS_DirectoryRewind(dp);
+  r3 = OS_DirectoryClose(dp);
+  r4 = OS_DirectoryRead(0, &de);
+  S("fsd_closed read=");
+  D(r1);
+  S(" rewind=");
+  D(r2);
+  S(" close=");
+  D(r3);
+  S(" zero=");
+  D(r4);
+  S("\n");
+
+  // The forced failure, for a directory that DOES exist -- FM has five OS_DirectoryOpen error
+  // arms and most of them are reached with a path that is real but unopenable.
+  fs_diropen_fail = 1;
+  r1 = OS_DirectoryOpen(&dp, "/fsd");
+  S("fsd_forced rc=");
+  D(r1);
+  S("\n");
+  fs_diropen_fail = 0;
+
+  // OS_rmdir does not check emptiness, and must not, because FM_ChildDirRemoveDirCmd does that
+  // check itself and the event it raises is its own.
+  r1 = OS_remove("/fsd/sub/deep.dat");
+  r2 = OS_rmdir("/fsd/sub");
+  n2 = fsd_list("/fsd/sub", names, 160);
+  S("fsd_rmdir deep=");
+  D(r1);
+  S(" rmdir=");
+  D(r2);
+  S(" relist=");
+  D(n2);
+  S(" names=[");
+  S(names);
+  S("]\n");
+
+  // THE COUNTING SEMAPHORE TRIO. Counters, not blocks -- a Take that blocked would deadlock the
+  // one process that runs both halves of every exercise.
+  r1 = OS_CountSemCreate(&sem, "FSD_SEM", 0, 0);
+  r2 = OS_CountSemTake(sem);
+  r3 = OS_CountSemGive(sem);
+  S("fsd_csem create=");
+  D(r1);
+  S(" take=");
+  D(r2);
+  S(" give=");
+  D(r3);
+  S(" nonzero=");
+  D(sem != 0);
+  S("\n");
+
+  // BACK TO THE KNOBS. If fs_stat_bypath were left on -- or had never been consulted -- this
+  // line could not report a size the store does not hold for a path the store does not have.
+  fs_stat_bypath = 0;
+  es_stat_rc = 0;
+  es_stat_size = 4321;
+  MemSet(&st, 0, sizeof(os_fstat_t));
+  r1 = OS_stat("/fsd/ghost.dat", &st);
+  S("fsd_knob rc=");
+  D(r1);
+  S(" size=");
+  D(OS_FILESTAT_SIZE(st));
+  S("\n");
+  es_stat_size = 0;
+
+  fs_cur = keep;
+}
+
 U0 str_block()
 {
   U8 b[32];
@@ -35099,6 +35796,7 @@ I64 main()
     sc_block_app();
 
     fs_block_multifile();
+    fsd_block();
     str_block();
     ds_block_leaf();
     ds_block_entry();

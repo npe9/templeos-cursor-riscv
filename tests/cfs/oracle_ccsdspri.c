@@ -463,8 +463,13 @@ void CFE_Config_GetMissionRevString(char *Buf, size_t Size, uint8 MissionRev, co
  * file that has since been closed matches NOTHING and falls through to fs_cur -- which is
  * exactly the single-buffer behaviour those lines were written against. A 7 that is still open
  * routes to its own slot, which is also right. */
-#define FS_SLOTS      64   /* 38 paths the suite already uses + DS's 16 destinations + headroom */
+#define FS_SLOTS      96   /* 38 paths the suite uses + DS's 16 destinations + FM's 21-entry
+                           * directory listing (it must exceed FM_DIR_LIST_PKT_ENTRIES = 20
+                           * to reach the truncation branch) + headroom. EACH mkdir'd
+                           * DIRECTORY BURNS A WHOLE SLOT, data array included, which is the
+                           * lever to pull if this ever runs out. */
 #define FS_SLOT_BYTES 4096 /* per slot, and see the note below on why 4096 and not 256 */
+#define FS_PATH_BYTES 80   /* == sizeof(fs_slot_t.path); named so the two halves read alike */
 #define FS_FD_BASE    7 /* see the note above: the fs module's exercise PRINTS this value */
 
 typedef struct
@@ -475,12 +480,15 @@ typedef struct
     long          pos; /* current position */
     unsigned int  fd;  /* 0 = not open; the slot and its content outlive the handle */
     int           inuse;
+    int           isdir; /* a slot made by OS_mkdir holds no bytes and lists as a directory */
+    long          mtime; /* a monotonic stamp, in seconds, so OS_FILESTAT_TIME is not vacuous */
 } fs_slot_t;
 
 static fs_slot_t    fs_slot[FS_SLOTS];
 static int          fs_cur;                 /* the slot the legacy names refer to */
 static unsigned int fs_next_fd = FS_FD_BASE;
 static unsigned int fs_fd;                  /* 0 is OS_OBJECT_ID_UNDEFINED */
+static long         fs_stamp;               /* bumped on every create and write; see OS_stat */
 
 /* THE LEGACY NAMES, unchanged for ~180 call sites in this file. Each is the CURRENT slot's
  * field, so `sizeof(fs_data)` is still FS_SLOT_BYTES and `fs_len = 0` still means what it did. */
@@ -718,6 +726,385 @@ int32 OS_mv(const char *src, const char *dest)
     return OS_SUCCESS;
 }
 
+/* ---- DIRECTORIES, AND WHY THEY ARE DERIVED RATHER THAN STORED -----------------------------
+ *
+ * FM is the ninth app and the first to READ a directory, which brings eleven OS_* calls the
+ * fixture did not have: the four OS_Directory* entry points, OS_mkdir/OS_rmdir/OS_remove/OS_cp,
+ * and the OS_CountSem trio FM's child task blocks on.
+ *
+ * THERE IS NO SEPARATE DIRECTORY TABLE. The store is already keyed by path, so a listing is
+ * DERIVED: every in-use slot whose path sits directly inside the directory is an entry, and the
+ * basename is just the tail of that path. A real tree would need parent links and a split; this
+ * needs one string compare per slot, and it cannot disagree with the files that actually exist
+ * -- which is the property a hand-maintained second table would quietly lose.
+ *
+ * `.` AND `..` ARE EMITTED FIRST, AND THAT IS LOAD-BEARING, NOT COSMETIC. fm_child.c skips
+ * exactly those two names (FM_THIS_DIRECTORY / FM_PARENT_DIRECTORY) in all five of its listing
+ * loops, and FM_ChildDirRemoveDirCmd decides a directory is EMPTY by finding nothing else. A
+ * simulation that omitted them would report every directory as empty and never exercise the
+ * FM_DELETE_DIR_EMPTY_ERR_EID arm; one that emitted them and did not have FM skip them would
+ * recurse into its own parent.
+ *
+ * LOOKUP IS SEPARATE FROM CREATION, which is the whole reason `fs_find` exists next to
+ * `fs_slot_for`. `fs_slot_for` creates on first sight -- right for an open, fatal for a stat:
+ * if OS_stat/OS_remove/OS_rmdir/OS_DirectoryOpen routed through it, naming a file that does not
+ * exist would BRING IT INTO EXISTENCE. Every FM_FileStates_NOEXIST and
+ * FM_FileNameStates_NOT_IN_USE arm would be unreachable, and the phantom would then show up in
+ * the next listing of its directory. Only OS_cp's DESTINATION and OS_OpenCreate create.
+ * `fsd_block` asserts this directly: it stats a path nobody made, then lists the directory and
+ * shows the entry count UNCHANGED. That one line is what makes the distinction checked.
+ *
+ * THE READ BOUND IS THERE BECAUSE OF THE REWIND. fm_child.c's delete-all loop reads an entry,
+ * removes the file, then calls OS_DirectoryRewind and starts over -- it has to, because
+ * removing an entry invalidates the iteration. Termination depends on FM's reconstructed
+ * "<dir>/<name>" being byte-identical to the slot's stored path, so that OS_remove finds it. If
+ * it ever is not, the rewind re-emits the same entry forever, IDENTICALLY IN BOTH HALVES, and
+ * the differential sees a four-minute timeout instead of a diff. The bound turns that into a
+ * named line, the same way FS_SLOTS EXHAUSTED does. */
+#define FS_DIRS         8
+#define FS_DIR_BASE     0x500 /* clear of the file handles, which start at FS_FD_BASE = 7 */
+#define FS_DIR_READ_MAX 512   /* per open handle; see the rewind note above */
+
+typedef struct
+{
+    char         pre[FS_PATH_BYTES]; /* the directory, always with exactly one trailing '/' */
+    long         cursor;             /* 0 -> ".", 1 -> "..", 2+N -> resume the slot scan at N */
+    long         reads;              /* runaway guard, reset only by a fresh open */
+    unsigned int id;
+    int          inuse;
+} fs_dir_t;
+
+static fs_dir_t     fs_dir[FS_DIRS];
+static unsigned int fs_next_dirid = FS_DIR_BASE;
+static int          fs_diropen_fail; /* reach the OS_DirectoryOpen error arm for a dir that EXISTS */
+
+/* LOOKUP ONLY. Returns -1 for a path no slot holds -- it never creates one. */
+static int fs_find(const char *path)
+{
+    int i;
+    if (path == NULL)
+    {
+        return -1;
+    }
+    for (i = 0; i < FS_SLOTS; ++i)
+    {
+        if (fs_slot[i].inuse && strcmp(fs_slot[i].path, path) == 0)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* Normalise a directory path to exactly one trailing '/', so that a prefix test is a plain
+ * string compare and "/ram", "/ram/" and "/ram//" all name the same directory. */
+static void fs_dirprefix(char *out, const char *dir)
+{
+    long n;
+    snprintf(out, FS_PATH_BYTES, "%s", dir);
+    n = (long)strlen(out);
+    while (n > 0 && out[n - 1] == '/')
+    {
+        --n;
+    }
+    if (n > FS_PATH_BYTES - 2)
+    {
+        n = FS_PATH_BYTES - 2;
+    }
+    out[n]     = '/';
+    out[n + 1] = '\0';
+}
+
+/* Is `path` an entry DIRECTLY inside the normalised directory prefix `pre`? Returns the offset
+ * of the basename within `path`, or -1. Written without strncmp/strchr so that the HolyC half
+ * is the same code rather than a translation of a different library call. */
+static long fs_under(const char *path, const char *pre)
+{
+    long dl = 0, i;
+    while (pre[dl] != '\0')
+    {
+        if (path[dl] != pre[dl])
+        {
+            return -1;
+        }
+        ++dl;
+    }
+    if (path[dl] == '\0')
+    {
+        return -1; /* the directory itself, not an entry in it */
+    }
+    for (i = dl; path[i] != '\0'; ++i)
+    {
+        if (path[i] == '/')
+        {
+            return -1; /* deeper than one level: it belongs to a subdirectory */
+        }
+    }
+    return dl;
+}
+
+/* A directory exists if OS_mkdir made it, or if anything at all lives inside it. The second
+ * clause is what lets the exercises list "/ram" without staging a mkdir for every path the
+ * earlier apps already created there. */
+static int fs_dir_exists(const char *dir)
+{
+    char pre[FS_PATH_BYTES];
+    int  i, s;
+    if (dir == NULL)
+    {
+        return 0;
+    }
+    s = fs_find(dir);
+    if (s >= 0 && fs_slot[s].isdir)
+    {
+        return 1;
+    }
+    fs_dirprefix(pre, dir);
+    for (i = 0; i < FS_SLOTS; ++i)
+    {
+        if (fs_slot[i].inuse && fs_under(fs_slot[i].path, pre) >= 0)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A dir handle the table does not recognise FAILS -- it does not fall through to a "current"
+ * directory. That is trap #11 from the file side, where handle 0 falling through made
+ * DS_FileUpdateHeader's whole error arm unreachable. */
+static int fs_dir_by_id(osal_id_t dir_id)
+{
+    unsigned int d = (unsigned int)OS_ObjectIdToInteger(dir_id);
+    int          i;
+    if (d == 0)
+    {
+        return -1;
+    }
+    for (i = 0; i < FS_DIRS; ++i)
+    {
+        if (fs_dir[i].inuse && fs_dir[i].id == d)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int32 OS_DirectoryOpen(osal_id_t *dir_id, const char *path)
+{
+    int i, d = -1;
+    if (dir_id == NULL || path == NULL)
+    {
+        return OS_ERROR;
+    }
+    *dir_id = OS_OBJECT_ID_UNDEFINED;
+    if (fs_diropen_fail || !fs_dir_exists(path))
+    {
+        return OS_ERROR;
+    }
+    for (i = 0; i < FS_DIRS; ++i)
+    {
+        if (!fs_dir[i].inuse)
+        {
+            d = i;
+            break;
+        }
+    }
+    if (d < 0)
+    {
+        printf("FS_DIRS EXHAUSTED at '%s' -- raise FS_DIRS\n", path);
+        return OS_ERROR;
+    }
+    fs_dirprefix(fs_dir[d].pre, path);
+    fs_dir[d].cursor = 0;
+    fs_dir[d].reads  = 0;
+    fs_dir[d].id     = ++fs_next_dirid;
+    fs_dir[d].inuse  = 1;
+    *dir_id          = OS_ObjectIdFromInteger(fs_dir[d].id);
+    return OS_SUCCESS;
+}
+
+int32 OS_DirectoryRead(osal_id_t dir_id, os_dirent_t *dirent)
+{
+    int       d = fs_dir_by_id(dir_id);
+    long      off, i;
+    fs_dir_t *dp;
+    if (d < 0 || dirent == NULL)
+    {
+        return OS_ERROR;
+    }
+    dp = &fs_dir[d];
+    ++dp->reads;
+    if (dp->reads > FS_DIR_READ_MAX)
+    {
+        printf("FS_DIR READ RUNAWAY in '%s' -- a rewind loop is not terminating\n", dp->pre);
+        return OS_ERROR;
+    }
+    memset(dirent, 0, sizeof(*dirent));
+    if (dp->cursor == 0)
+    {
+        dp->cursor = 1;
+        snprintf(dirent->FileName, OS_MAX_FILE_NAME, "%s", ".");
+        return OS_SUCCESS;
+    }
+    if (dp->cursor == 1)
+    {
+        dp->cursor = 2;
+        snprintf(dirent->FileName, OS_MAX_FILE_NAME, "%s", "..");
+        return OS_SUCCESS;
+    }
+    for (i = dp->cursor - 2; i < FS_SLOTS; ++i)
+    {
+        if (!fs_slot[i].inuse)
+        {
+            continue;
+        }
+        off = fs_under(fs_slot[i].path, dp->pre);
+        if (off < 0)
+        {
+            continue;
+        }
+        dp->cursor = i + 3; /* resume at i+1 */
+        snprintf(dirent->FileName, OS_MAX_FILE_NAME, "%s", fs_slot[i].path + off);
+        return OS_SUCCESS;
+    }
+    dp->cursor = FS_SLOTS + 2;
+    return OS_ERROR;
+}
+
+int32 OS_DirectoryClose(osal_id_t dir_id)
+{
+    int d = fs_dir_by_id(dir_id);
+    if (d < 0)
+    {
+        return OS_ERROR;
+    }
+    fs_dir[d].inuse = 0;
+    fs_dir[d].id    = 0;
+    return OS_SUCCESS;
+}
+
+int32 OS_DirectoryRewind(osal_id_t dir_id)
+{
+    int d = fs_dir_by_id(dir_id);
+    if (d < 0)
+    {
+        return OS_ERROR;
+    }
+    fs_dir[d].cursor = 0;
+    return OS_SUCCESS;
+}
+
+/* The name being taken -- by a file OR by a directory -- is an error, which is what makes
+ * FM_CREATE_DIR_OS_ERR_EID reachable without a fault-injection dial. */
+int32 OS_mkdir(const char *path, uint32 access)
+{
+    int s;
+    (void)access;
+    if (path == NULL)
+    {
+        return OS_ERROR;
+    }
+    if (fs_find(path) >= 0)
+    {
+        return OS_ERROR;
+    }
+    s                = fs_slot_for(path, NULL);
+    fs_slot[s].isdir = 1;
+    fs_slot[s].len   = 0;
+    fs_slot[s].mtime = ++fs_stamp;
+    return OS_SUCCESS;
+}
+
+/* rmdir takes only a directory and remove takes only a file. Neither does the other's job, so a
+ * translation that passed the wrong path to the wrong call gets an error rather than a success
+ * that happens to look right. */
+int32 OS_rmdir(const char *path)
+{
+    int s = fs_find(path);
+    if (s < 0 || !fs_slot[s].isdir)
+    {
+        return OS_ERROR;
+    }
+    fs_slot[s].inuse = 0;
+    return OS_SUCCESS;
+}
+
+int32 OS_remove(const char *path)
+{
+    int s = fs_find(path);
+    if (s < 0 || fs_slot[s].isdir)
+    {
+        return OS_ERROR;
+    }
+    fs_slot[s].inuse = 0;
+    fs_slot[s].fd    = 0;
+    return OS_SUCCESS;
+}
+
+int32 OS_cp(const char *src, const char *dest)
+{
+    int from, to;
+    if (src == NULL || dest == NULL)
+    {
+        return OS_ERROR;
+    }
+    from = fs_find(src);
+    if (from < 0 || fs_slot[from].isdir)
+    {
+        return OS_ERROR;
+    }
+    to = fs_slot_for(dest, NULL); /* the DESTINATION is the one site that creates */
+    if (to == from)
+    {
+        return OS_SUCCESS;
+    }
+    memcpy(fs_slot[to].data, fs_slot[from].data, (size_t)FS_SLOT_BYTES);
+    fs_slot[to].len   = fs_slot[from].len;
+    fs_slot[to].pos   = 0;
+    fs_slot[to].isdir = 0;
+    fs_slot[to].mtime = ++fs_stamp;
+    return OS_SUCCESS;
+}
+
+/* THE COUNTING SEMAPHORE IS A COUNTER, NOT A BLOCK. FM's child task waits on ChildSemaphore and
+ * the parent gives it; in this fixture the child's entry points are called directly, so a Take
+ * that actually blocked would deadlock the single process. Returning immediately is what lets
+ * FM_ChildTask's body be exercised at all, and the three rc dials reach its error arms
+ * (FM_CHILD_INIT_SEM_ERR_EID, FM_CHILD_TERM_SEM_ERR_EID). */
+static int   fs_csem_create, fs_csem_take, fs_csem_give;
+static int32 fs_csem_create_rc = OS_SUCCESS;
+static int32 fs_csem_take_rc   = OS_SUCCESS;
+static int32 fs_csem_give_rc   = OS_SUCCESS;
+
+int32 OS_CountSemCreate(osal_id_t *sem_id, const char *sem_name, uint32 sem_initial_value, uint32 options)
+{
+    (void)sem_name;
+    (void)sem_initial_value;
+    (void)options;
+    ++fs_csem_create;
+    if (sem_id != NULL)
+    {
+        *sem_id = OS_ObjectIdFromInteger(0x4000 + fs_csem_create);
+    }
+    return fs_csem_create_rc;
+}
+
+int32 OS_CountSemTake(osal_id_t sem_id)
+{
+    (void)sem_id;
+    ++fs_csem_take;
+    return fs_csem_take_rc;
+}
+
+int32 OS_CountSemGive(osal_id_t sem_id)
+{
+    (void)sem_id;
+    ++fs_csem_give;
+    return fs_csem_give_rc;
+}
+
 /* MAKE OS_read FAIL. mm_utils.c's MM_ComputeCRCFromFile has a branch that runs only on a
  * NEGATIVE return -- it hands the error back INSTEAD of writing the caller's CRC -- and nothing
  * in the port had ever made a read fail, so that branch was unreachable. Defaults to 0, which
@@ -782,6 +1169,7 @@ int32 OS_write(osal_id_t filedes, const void *buffer, size_t nbytes)
     {
         f->len = f->pos;
     }
+    f->mtime = ++fs_stamp; /* invisible until something stats the file; see fs_stat_bypath */
     return (int32)n;
 }
 
@@ -1442,6 +1830,19 @@ bool CFE_TBL_SendValidationEventHelper(const CFE_TBL_TxnEvent_t *Event,
 static long  es_cds_locks, es_cds_unlocks, es_starttasks, es_restarts;
 static long  es_stats;
 static int32 es_stat_rc       = OS_SUCCESS; /* what OS_stat says: Restart/Reload branch on it */
+/* MAKE OS_stat ANSWER FROM THE STORE INSTEAD OF THE KNOBS. The two dials above are what every
+ * caller before FM wanted: a return code and a size, chosen per exercise, with the path ignored.
+ * FM wants the opposite -- FM_VerifyFileState asks whether a path is a file, a directory or
+ * absent, and a directory listing stats every entry it finds. Those cannot be dialled one call
+ * at a time.
+ *
+ * SO THE KNOBS STAY AUTHORITATIVE BY DEFAULT and this flag switches OS_stat over. Every
+ * transcript line that existed before FM is byte-identical by construction, with no MM or ES
+ * exercise to chase. THE COST IS THE SBQ_MAX SHAPE: the flag and every set and clear of it must
+ * exist in BOTH driver files and no static gate pairs them, so a one-sided edit shows up only as
+ * a differential failure. `fsd_block` drives the default path as well as the switched one, so
+ * the flag cannot quietly become always-on. */
+static int   fs_stat_bypath;
 static int32 es_starttask_rc  = CFE_SUCCESS;
 static long  es_taskdeletes, es_taskexits;
 static int32 es_taskdelete_rc = OS_SUCCESS;
@@ -1464,7 +1865,36 @@ static long es_stat_size;
 
 int32 OS_stat(const char *path, os_fstat_t *filestats)
 {
+    int s;
     ++es_stats;
+    if (fs_stat_bypath)
+    {
+        s = fs_find(path); /* LOOKUP ONLY: a stat must never create the thing it reports on */
+        if (s < 0)
+        {
+            printf("os_stat %s rc=%ld\n", path, (long)OS_ERROR);
+            return OS_ERROR;
+        }
+        if (filestats != NULL)
+        {
+            memset(filestats, 0, sizeof(*filestats));
+            filestats->FileSize = (size_t)fs_slot[s].len;
+            /* The ticks are built by hand in both halves rather than through
+             * OS_TimeFromTotalSeconds, so the stamp does not depend on a second header inline
+             * being translated the same way. OS_TIME_TICKS_PER_SECOND is 1e7 in both. */
+            filestats->FileTime.ticks = (int64)fs_slot[s].mtime * OS_TIME_TICKS_PER_SECOND;
+            if (fs_slot[s].isdir)
+            {
+                filestats->FileModeBits = OS_FILESTAT_MODE_DIR | OS_FILESTAT_MODE_READ;
+            }
+            else
+            {
+                filestats->FileModeBits = OS_FILESTAT_MODE_READ | OS_FILESTAT_MODE_WRITE;
+            }
+        }
+        printf("os_stat %s rc=%ld\n", path, (long)OS_SUCCESS);
+        return OS_SUCCESS;
+    }
     if (filestats != NULL)
     {
         filestats->FileSize = (size_t)es_stat_size;
@@ -18083,6 +18513,256 @@ static void fs_block_multifile(void)
  *   - strrchr(s, '\0') returns a pointer to the TERMINATOR, which is a case a loop that stops at
  *     the NUL never reaches. ds_file.c does not use it; it is here so the two cannot diverge
  *     about it later. */
+
+/* ---- fsd_block: THE DIRECTORY SIMULATION'S WITNESS ---------------------------------------
+ *
+ * The eleven directory and semaphore calls arrived for FM, and `fs_block_multifile` is the
+ * precedent for why they get a witness BEFORE the app that needs them: a fixture function with
+ * no caller is unverified code, and the first real caller is a bad place to discover that a
+ * stand-in was wrong (docs/ records three separate instances of exactly that).
+ *
+ * THE LINE THAT DISCRIMINATES is fsd_phantom. Everything else here would still pass if
+ * `fs_find` were `fs_slot_for` -- rc=0 on eleven calls proves almost nothing. Stat a path nobody
+ * created, then list its directory and show the count UNCHANGED: that is the only assertion
+ * that can tell a lookup from a lookup-or-create, and a create-on-sight stat would make every
+ * FM_FileStates_NOEXIST arm unreachable.
+ *
+ * It also drives OS_stat's DEFAULT knob path at the end, so `fs_stat_bypath` cannot silently
+ * become always-on without a line moving. */
+static int fsd_list(const char *dir, char *names, int namesz)
+{
+    osal_id_t   dp = OS_OBJECT_ID_UNDEFINED;
+    os_dirent_t de;
+    int         n = 0;
+    long        k = 0;
+
+    names[0] = '\0';
+    if (OS_DirectoryOpen(&dp, dir) != OS_SUCCESS)
+    {
+        snprintf(names, (size_t)namesz, "%s", "OPENFAIL");
+        return -1;
+    }
+    while (OS_DirectoryRead(dp, &de) == OS_SUCCESS)
+    {
+        /* skipping exactly the two names fm_child.c skips, in all five of its listing loops */
+        if (strcmp(OS_DIRENTRY_NAME(de), ".") == 0 || strcmp(OS_DIRENTRY_NAME(de), "..") == 0)
+        {
+            continue;
+        }
+        if (k > 0 && k < (long)namesz - 2)
+        {
+            names[k] = ',';
+            ++k;
+            names[k] = '\0';
+        }
+        snprintf(names + k, (size_t)namesz - (size_t)k, "%s", OS_DIRENTRY_NAME(de));
+        k = (long)strlen(names);
+        ++n;
+    }
+    OS_DirectoryClose(dp);
+    return n;
+}
+
+static void fsd_block(void)
+{
+    osal_id_t    dp   = OS_OBJECT_ID_UNDEFINED;
+    osal_id_t    fh   = OS_OBJECT_ID_UNDEFINED;
+    osal_id_t    sem  = OS_OBJECT_ID_UNDEFINED;
+    int          keep = fs_cur; /* fs_by_fd falls through to fs_cur; do not disturb it */
+    os_dirent_t  de;
+    os_fstat_t   st;
+    char         names[160];
+    char         names2[160];
+    unsigned char buf[8];
+    int          n0, n1, n2, nn, i;
+    int32        r1, r2, r3, r4;
+    long         t1, t2;
+
+    fs_open_fail    = 0;
+    fs_noexist      = 0;
+    fs_wr_left      = -1;
+    fs_read_rc      = 0;
+    fs_diropen_fail = 0;
+
+    for (i = 0; i < 8; ++i)
+    {
+        buf[i] = (unsigned char)(0xD0 + i);
+    }
+
+    /* A DIRECTORY THAT DOES NOT EXIST CANNOT BE OPENED, and making one twice is an error --
+     * which is how FM_CREATE_DIR_OS_ERR_EID is reached without a fault-injection dial. */
+    printf("fsd_open_absent rc=%ld\n", (long)OS_DirectoryOpen(&dp, "/fsd/nothere"));
+    r1 = OS_mkdir("/fsd", 0);
+    r2 = OS_mkdir("/fsd", 0);
+    printf("fsd_mkdir rc=%ld again=%ld\n", (long)r1, (long)r2);
+
+    /* An EMPTY directory lists zero real entries -- and it must still have answered twice, for
+     * "." and "..", or FM would call every directory empty. */
+    n0 = fsd_list("/fsd", names, (int)sizeof(names));
+    printf("fsd_empty n=%d names=[%s]\n", n0, names);
+
+    /* AND THE TWO DOT ENTRIES MUST ACTUALLY BE THERE. `n=0` above is equally true of a
+     * simulation that emits nothing at all, so it cannot see their absence -- and their absence
+     * is exactly what would make FM_ChildDirRemoveDirCmd call every directory empty. Name them,
+     * and show that the third read of an empty directory ends the iteration. */
+    OS_DirectoryOpen(&dp, "/fsd");
+    OS_DirectoryRead(dp, &de);
+    snprintf(names, sizeof(names), "%s", OS_DIRENTRY_NAME(de));
+    OS_DirectoryRead(dp, &de);
+    /* BOTH THE NAME AND THE NEXT READ ARE HOISTED. printf evaluates every argument before it
+     * prints anything, so leaving the third read inline let it zero `de` before
+     * OS_DIRENTRY_NAME(de) was fetched -- and `second=[]` is what that looked like. The
+     * recorded form of this trap is about an argument that EMITS; this is the same hazard where
+     * the argument instead overwrites the buffer another argument reads. */
+    snprintf(names2, sizeof(names2), "%s", OS_DIRENTRY_NAME(de));
+    r1 = OS_DirectoryRead(dp, &de);
+    printf("fsd_dots first=[%s] second=[%s] third=%ld\n", names, names2, (long)r1);
+    OS_DirectoryClose(dp);
+
+    /* Three files and a subdirectory. The subdirectory's own slot is the directory itself when
+     * listing IT, and an entry when listing its parent. */
+    OS_OpenCreate(&fh, "/fsd/one.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    OS_write(fh, buf, 8);
+    OS_close(fh);
+    OS_OpenCreate(&fh, "/fsd/two.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    OS_write(fh, buf, 3);
+    OS_close(fh);
+    OS_OpenCreate(&fh, "/fsd/three.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    OS_write(fh, buf, 5);
+    OS_close(fh);
+    OS_mkdir("/fsd/sub", 0);
+
+    /* A FILE ONE LEVEL DEEPER IS NOT AN ENTRY OF THE PARENT. Without this, FM's recursive-looking
+     * listings would see a flattened tree and its path-length warnings would never fire. */
+    OS_OpenCreate(&fh, "/fsd/sub/deep.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    OS_write(fh, buf, 2);
+    OS_close(fh);
+
+    n1 = fsd_list("/fsd", names, (int)sizeof(names));
+    printf("fsd_list n=%d names=[%s]\n", n1, names);
+    n2 = fsd_list("/fsd/sub", names, (int)sizeof(names));
+    printf("fsd_sub n=%d names=[%s]\n", n2, names);
+    /* a trailing slash and a doubled slash name the same directory */
+    /* HOISTED, like every other multi-call line here: printf evaluates all of its arguments
+     * before printing and the order is unspecified, so two calls that share `names` -- or that
+     * change state -- must not be arguments. fsd_dots is where that bit. */
+    n2 = fsd_list("/fsd/", names, (int)sizeof(names));
+    nn = fsd_list("/fsd//", names, (int)sizeof(names));
+    printf("fsd_norm plain=%d slash=%d dbl=%d\n", n1, n2, nn);
+
+    /* ==== THE DISCRIMINATING LINE ====
+     * Stat a path nobody ever created, with OS_stat answering from the store. It must FAIL, and
+     * the directory must afterwards hold exactly what it held before: a stat that created its
+     * subject would both succeed here and leave a phantom entry behind. */
+    fs_stat_bypath = 1;
+    r1             = OS_stat("/fsd/ghost.dat", &st);
+    n2             = fsd_list("/fsd", names, (int)sizeof(names));
+    printf("fsd_phantom rc=%ld was=%d now=%d names=[%s]\n", (long)r1, n1, n2, names);
+
+    /* SIZE, MODE AND TIME PER PATH -- the three fields the knobs could not express. The two
+     * sizes differ, so a stat that ignored its argument cannot pass; ISDIR separates the
+     * subdirectory from the files; and the stamps are ordered because they were written in
+     * order, which makes OS_FILESTAT_TIME non-vacuous. */
+    memset(&st, 0, sizeof(st));
+    OS_stat("/fsd/one.dat", &st);
+    t1 = (long)OS_FILESTAT_TIME(st);
+    printf("fsd_stat1 size=%ld isdir=%d read=%d\n", (long)OS_FILESTAT_SIZE(st),
+           OS_FILESTAT_ISDIR(st) != 0, (OS_FILESTAT_MODE(st) & OS_FILESTAT_MODE_READ) != 0);
+    memset(&st, 0, sizeof(st));
+    OS_stat("/fsd/two.dat", &st);
+    t2 = (long)OS_FILESTAT_TIME(st);
+    printf("fsd_stat2 size=%ld isdir=%d later=%d\n", (long)OS_FILESTAT_SIZE(st),
+           OS_FILESTAT_ISDIR(st) != 0, (int)(t2 > t1));
+    memset(&st, 0, sizeof(st));
+    OS_stat("/fsd/sub", &st);
+    printf("fsd_statdir size=%ld isdir=%d\n", (long)OS_FILESTAT_SIZE(st),
+           OS_FILESTAT_ISDIR(st) != 0);
+
+    /* OS_cp COPIES BYTES, not names: the destination reads back the source's content and the
+     * source survives. A missing source is an error rather than an empty new file. */
+    r1 = OS_cp("/fsd/one.dat", "/fsd/copy.dat");
+    r2 = OS_cp("/fsd/nope.dat", "/fsd/x.dat");
+    memset(buf, 0, sizeof(buf));
+    OS_OpenCreate(&fh, "/fsd/copy.dat", OS_FILE_FLAG_NONE, OS_READ_ONLY);
+    n2 = (int)OS_read(fh, buf, 8);
+    OS_close(fh);
+    printf("fsd_cp rc=%ld missing=%ld n=%d b0=%02X b7=%02X\n", (long)r1, (long)r2, n2, buf[0],
+           buf[7]);
+
+    /* EACH REMOVER TAKES ONLY ITS OWN KIND. A translation that passed a directory to OS_remove,
+     * or a file to OS_rmdir, gets an error here instead of a success that looks right. */
+    r1 = OS_remove("/fsd/sub");
+    r2 = OS_rmdir("/fsd/one.dat");
+    r3 = OS_remove("/fsd/ghost.dat");
+    printf("fsd_wrongkind rmfile_on_dir=%ld rmdir_on_file=%ld absent=%ld\n", (long)r1, (long)r2,
+           (long)r3);
+
+    /* REMOVE AND REWIND, the shape fm_child.c's delete-all loop depends on: read one entry,
+     * remove that exact path, rewind, and the listing must be one shorter. If the reconstructed
+     * path did not match the stored one the remove would fail and the rewind would re-emit the
+     * same entry forever -- identically in both halves. */
+    n1 = fsd_list("/fsd", names, (int)sizeof(names));
+    OS_DirectoryOpen(&dp, "/fsd");
+    OS_DirectoryRead(dp, &de); /* "." */
+    OS_DirectoryRead(dp, &de); /* ".." */
+    OS_DirectoryRead(dp, &de); /* the first real entry */
+    snprintf(names, sizeof(names), "/fsd/%s", OS_DIRENTRY_NAME(de));
+    r1 = OS_remove(names);
+    r2 = OS_DirectoryRewind(dp);
+    n2 = 0;
+    while (OS_DirectoryRead(dp, &de) == OS_SUCCESS)
+    {
+        ++n2;
+    }
+    OS_DirectoryClose(dp);
+    printf("fsd_rewind removed=%s rc=%ld rewind=%ld was=%d now=%d\n", names, (long)r1, (long)r2,
+           n1, n2 - 2);
+
+    /* A CLOSED DIR HANDLE IS NOT A DIRECTORY. This is trap #11 on the directory side: while an
+     * unknown file handle fell through to "the current slot", a seek through a closed handle
+     * silently succeeded and an entire error arm was unreachable. All three accessors refuse. */
+    r1 = OS_DirectoryRead(dp, &de);
+    r2 = OS_DirectoryRewind(dp);
+    r3 = OS_DirectoryClose(dp);
+    r4 = OS_DirectoryRead(OS_OBJECT_ID_UNDEFINED, &de);
+    printf("fsd_closed read=%ld rewind=%ld close=%ld zero=%ld\n", (long)r1, (long)r2, (long)r3,
+           (long)r4);
+
+    /* The forced failure, for a directory that DOES exist -- FM has five OS_DirectoryOpen error
+     * arms and most of them are reached with a path that is real but unopenable. */
+    fs_diropen_fail = 1;
+    printf("fsd_forced rc=%ld\n", (long)OS_DirectoryOpen(&dp, "/fsd"));
+    fs_diropen_fail = 0;
+
+    /* rmdir only empties that are empty by FM's reckoning; the subdirectory still holds a file,
+     * so FM would refuse it -- but OS_rmdir itself does not check, and must not, because
+     * FM_ChildDirRemoveDirCmd does that check and the event it raises is its own. */
+    r1 = OS_remove("/fsd/sub/deep.dat");
+    r2 = OS_rmdir("/fsd/sub");
+    n2 = fsd_list("/fsd/sub", names, (int)sizeof(names));
+    printf("fsd_rmdir deep=%ld rmdir=%ld relist=%d names=[%s]\n", (long)r1, (long)r2, n2, names);
+
+    /* THE COUNTING SEMAPHORE TRIO. Counters, not blocks -- a Take that blocked would deadlock
+     * the one process that runs both halves of every exercise. */
+    r1 = OS_CountSemCreate(&sem, "FSD_SEM", 0, 0);
+    r2 = OS_CountSemTake(sem);
+    r3 = OS_CountSemGive(sem);
+    printf("fsd_csem create=%ld take=%ld give=%ld nonzero=%d\n", (long)r1, (long)r2, (long)r3,
+           (int)(OS_ObjectIdToInteger(sem) != 0));
+
+    /* BACK TO THE KNOBS. If fs_stat_bypath were left on -- or had never been consulted -- this
+     * line could not report a size the store does not hold for a path the store does not have. */
+    fs_stat_bypath = 0;
+    es_stat_rc     = OS_SUCCESS;
+    es_stat_size   = 4321;
+    memset(&st, 0, sizeof(st));
+    r1 = OS_stat("/fsd/ghost.dat", &st);
+    printf("fsd_knob rc=%ld size=%ld\n", (long)r1, (long)OS_FILESTAT_SIZE(st));
+    es_stat_size = 0;
+
+    fs_cur = keep;
+}
+
 static void str_block(void)
 {
     char  b[32];
@@ -28143,6 +28823,7 @@ int main(void)
         sc_block_app();
 
         fs_block_multifile();
+        fsd_block();
         str_block();
         ds_block_leaf();
         ds_block_entry();
