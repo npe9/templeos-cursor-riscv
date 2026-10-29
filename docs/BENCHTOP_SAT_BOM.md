@@ -84,11 +84,15 @@ Buy these when the address-translation milestone is done, not before.
 
 ## What the cFS translation simulates today, and the part that replaces each one
 
-This list is the other half of a bill of materials: the port now carries **32 simulated
-`CFE_PSP_*` functions and 59 simulated `OS_*` functions** behind the differential driver, and
+This list is the other half of a bill of materials: the port now carries **41 simulated
+`CFE_PSP_*` functions and 75 simulated `OS_*` functions** behind the differential driver, and
 every one of them is a place where real hardware or a real OS has to appear eventually. Most are
 not parts at all — they are driver work on silicon the board already has — and saying which is
 which is the useful distinction.
+
+> Counts as of 2026-10-29, with **all ten cFS apps translated** (MD, MM, CS, LC, HK, HS, SC, DS,
+> FM, CI_lab) plus the cFE core and OSAL. The section after this one is what the eight apps
+> *after* MM added to the list, and it moves two Tier-1 lines and adds two.
 
 **MM, the Memory Manager, is what made this concrete.** It is the app whose whole job is to touch
 memory the ground names, so it is the first thing in the port whose simulation is a *device*
@@ -124,6 +128,125 @@ is on SPI in Tier 1, and one `MM_PokeEeprom` of a known pattern followed by a po
   `MM_VerifyPeekPokeParams` and `MM_VerifyLoadDumpParams`, and both of them defer the final
   question — "is this real memory, and of the right kind?" — to the PSP.
 
+## What the eight apps after MM added — and what it changes
+
+MM was the newest app when the list above was written. Eight more have landed since (CS, LC, HK,
+HS, SC, DS, FM and CI_lab), and between them they turned three things from *nice to have* into
+*there is nowhere for this to live*.
+
+### 1. The Critical Data Store now has FOUR customers and no home — buy the FRAM
+
+`CFE_PSP_ReadFromCDS`, `CFE_PSP_WriteToCDS` and `CFE_PSP_GetCDSSize` are simulated as a plain
+array. The CDS is the part of cFE whose **entire contract is that it survives a processor reset**,
+and four of the ten apps now call `CFE_ES_RegisterCDS` — measured, not assumed:
+
+| app | what it keeps in the CDS | what a lost CDS costs |
+|---|---|---|
+| **DS** | the per-destination file sequence counters (`FileStatus[i].FileCount`) | a restart reuses yesterday's filenames and overwrites the downlink |
+| **LC** | three regions: watchpoint results, actionpoint results, app data | every limit's trip history and every action's state, so a restart forgets that a limit was already violated |
+| **HS** | its own `HS_CDSData_t` | which reset action it has already taken — so a reset loop cannot be detected |
+| **CS** | a checksum data store buffer | the baseline checksums, so corruption after a reset reads as normal |
+
+With it in RAM, a warm reset silently loses exactly the state the design says cannot be lost — and
+nothing in the transcript can tell, because both halves forget it identically.
+
+`CFE_PSP_GetResetArea` is the same argument one layer down: cFE's reset type, its exception log and
+its system log live there, and "was this a power-on or a processor reset" is a question the whole
+startup path branches on.
+
+**This promotes the FM25V02A FRAM from Tier 1 to the first thing to buy.** It was listed as the
+part that makes Memory Manager touch a device; it is now also the only place the CDS and the reset
+area can honestly live. 32 KB is enough for both (cFE's default CDS is a few KB). Wire its `WP`
+pin to a free GPIO as before — but note the CDS must stay writable at run time, so CDS and the
+ground-patchable EEPROM region want **either two parts or two address ranges with only the second
+behind the interlock.** That is a port decision to make before soldering, not after.
+
+### 2. Storage became a real subsystem — DS and FM need the SD **write** path
+
+DS writes software-bus packets into files; FM copies, moves, renames, deletes, concatenates and
+lists directories, and polls volumes for free space. FM alone drove **fifteen new
+simulated OSAL calls** (`OS_mkdir`, `OS_rmdir`, `OS_DirectoryOpen/Read/Close/Rewind`, `OS_cp`,
+`OS_mv`, `OS_rename`, `OS_chmod`, `OS_remove`, `OS_FileSysStatVolume`, …), on top of the file
+store DS had already needed.
+
+**Nothing to buy if you already have the SD card** — the QSPI2 read path is proven. What is missing
+is driver work, and it is more than "add writes":
+
+| what it needs | why it is not just a write call |
+|---|---|
+| a filesystem with **directories** | FM lists them, and the simulation is path-keyed because a flat store cannot answer `OS_DirectoryRead` |
+| **free-space reporting** | FM's `MonitorFilesystemSpace` command polls it, and the ground's disk-full alarms are built on it |
+| **file modify time** | FM reports it per file; the simulation keeps a monotonic write clock |
+| an **owner** per open file | FM's open-files report asks OSAL which app holds each descriptor |
+
+A second **microSD card and a reader** are worth having so one card can be sacrificed to
+power-loss-during-write testing, which is the failure DS actually has to survive.
+
+### 3. HS wants an ADC, and the external watchdog is now load-bearing
+
+Health and Safety is the app that *acts*: it services the watchdog, counts missed application
+check-ins, and reads an analog channel through the PSP's I/O driver module
+(`CFE_PSP_IODriver_Command`, `CFE_PSP_IODriver_FindByName`) — simulated as a settable number.
+
+- **The external watchdog moves from "underrated" to required.** `CFE_PSP_WatchdogService` is one
+  of six simulated watchdog calls, and with all six stubbed HS's whole FDIR chain ends in a log
+  line. The TPS3813 / MAX6369 line in Tier 1 is what makes it end in a reset.
+- **Add an ADC.** The FU740 has no usable analog input, so this is a part:
+
+| part | interface | why this one |
+|---|---|---|
+| **TI ADS1115** breakout (16-bit, 4-channel, I²C) | I²C | the obvious one, and the channels map straight onto a PSP analog subsystem. Gated behind the I²C write gap — needs the TCA9548A mux |
+| **TI ADS8688** or **MCP3008** breakout | SPI | avoids the I²C write gap entirely, which is the same reason the IMU and the FRAM are on SPI. Prefer this |
+| a **10 kΩ potentiometer** and a **thermistor + divider** | — | two cents of parts, and the only way to make a limit check trip *with your thumb* while watching the transcript |
+
+Pick the SPI ADC and the potentiometer. A knob that drives `LC`'s watchpoints over a limit and
+makes `HS` take an action is the cheapest complete end-to-end demonstration on this whole list.
+
+### 4. CI_lab made the uplink real — and it is not a part
+
+CI_lab opens a UDP socket, takes whatever CCSDS packet arrives and puts it on the software bus.
+Gigabit Ethernet already works both directions on this board, so the uplink is **driver work: a
+UDP/IP stack**, not hardware. What it does imply is a **ground station**, which is a laptop you
+already own running NASA's `cFS-GroundSystem` (Python/Qt, in the cFS bundle) — plus an ordinary
+Cat-6 cable and a small unmanaged switch so the board, the ground laptop and the STM32 second node
+share a segment.
+
+TO_lab, the downlink twin, is the one app still untranslated; it needs nothing new.
+
+### 5. Four things the new apps need that are not parts at all
+
+- **A real `CFE_PSP_MemValidateRange`** — already the most safety-relevant unwritten table in the
+  port, and CS made it worse: the checksum app walks memory the ground names, so now *two* apps
+  defer "is this real memory" to a PSP table that does not exist.
+- **Real text-segment bounds.** `CFE_PSP_GetCFETextSegmentInfo` and
+  `CFE_PSP_GetKernelTextSegmentInfo` are simulated as a small array. CS checksums the cFE and
+  kernel code segments to detect in-flight corruption; against a stub array it checksums nothing
+  that matters.
+- **Single-precision floats, which are a COMPILER gap and not a hardware one.** LC is the first
+  app in the port to use floating point: `LC_FloatCompare` does all of its arithmetic in `float`,
+  and HolyC's type keywords are `Bool F64 I16 I32 I64 I8 U0 U16 U32 U64 U8` — there is no `F32`.
+  The FU740 has the F and D extensions, so nothing needs buying; the translation routes it
+  through `Kernel/Cfs/CfsF32.HC`, and closing that is work on the compiler.
+- **The GNSS 1PPS matters more than it did.** SC releases stored command sequences *when their time
+  arrives*; with cFE TIME running off an undisciplined local clock, a stored sequence drifts. The
+  SAM-M10Q's pulse-per-second pin into a free GPIO was already in Tier 1 for `GNSS_TIME`; SC is
+  what makes it the difference between a sequencer and a timer.
+
+### Revised first order
+
+Everything in Tier 1, plus:
+
+1. **FM25V02A FRAM breakout** (SPI) + a wire to `WP` — now first, not last: MM's patch target, the
+   CDS and the reset area.
+2. **An SPI ADC** (ADS8688 or MCP3008) + a **10 kΩ potentiometer** + a thermistor — HS's analog
+   input and LC's limit source, on an interface with no write gap.
+3. **An external windowed watchdog** (TPS3813 / MAX6369) — HS's actions become consequences.
+4. **A second microSD card and a reader** — so DS's power-loss-during-write case is testable.
+5. **SX1262** from Tier 2, a **NUCLEO-H743ZI2** second node, an unmanaged switch and Cat-6.
+
+Items 1–4 are each under the price of a dev board and each one converts a *counter* in the
+transcript into a *device*. Everything else on the list stays where it is.
+
 ## What you cannot usefully buy
 
 **A radiation source.** The corruption experiment should stay in software: deliberately flip bytes
@@ -140,6 +263,13 @@ ground can patch through an interlock it has to open first**. Every one of them 
 interface this port already drives or nearly drives, and each replaces one simulated app without
 touching the others — which is the whole point of putting the software bus between them.
 
-The FRAM is the newest line and the cheapest: it is the part that makes Memory Manager — 3,976
-lines of translated NASA code, 100% gated, 2,803 differential transcript lines — do something to
-a device instead of to an array.
+The FRAM was the newest line when this was written and it is still the cheapest: it is the part
+that makes Memory Manager do something to a device instead of to an array — and, since the CDS and
+the reset area arrived with DS and HK, the only place two pieces of cFE state that **must** survive
+a reset can honestly live. See "What the eight apps after MM added" above for the revised order:
+FRAM, then an SPI ADC with a potentiometer, then the watchdog.
+
+The whole stack behind this list is now **ten cFS apps, the cFE core and OSAL**, translated 1:1
+from NASA's C into HolyC for RISC-V and held to a byte-identical differential transcript of 7,160
+lines across 21 static gates. Every part above replaces one simulated thing in it, and the
+software bus between them is what lets each land without touching the others.
