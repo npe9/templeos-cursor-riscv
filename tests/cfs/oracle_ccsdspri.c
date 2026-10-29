@@ -235,6 +235,7 @@ bool DS_VerifyLength(const CFE_SB_Buffer_t *BufPtr, size_t ExpectedLength, uint1
 #include "fm_perfids.h"
 #include "fm_table_utils.h"
 #include "fm_cmd_utils.h"
+#include "fm_cmds.h"
 
 /* FM_AppData lives in fm_app.c, which is five sources away from being gated, so the C half has
  * to define the instance itself. THIS IS A TENTATIVE DEFINITION AND IT WILL MERGE SILENTLY with
@@ -1822,7 +1823,12 @@ static MD_JamDwellCmd_t md_dcmd;
  * walks. File scope because the HolyC half needs them there (limit 22, and HolyC has no
  * file-scope aggregate initialiser inside a function), and the two halves stay one shape. */
 static unsigned char tbl_probe_mem[64];
-static unsigned char tbl_probe_mem2[64];
+/* 1024 AND NOT 64. tbl_mkfile fills this with `fill + k` for `datasize` bytes, and every caller
+ * before FM passed 32 or 40 -- so a 64-byte buffer was enough until FM's monitor table asked for
+ * 528 and the staging loop wrote 464 bytes past the end. The symptom was not a crash but
+ * CFE_TBL_Load returning -1, because the overrun landed in the neighbouring statics. A shared
+ * staging buffer has to be sized for the LARGEST table any exercise stages, not the first. */
+static unsigned char tbl_probe_mem2[1024];
 static uint16        tbl_actv_ids[4];
 static uint16        tbl_val_ids[5];
 static CFE_TBL_TxnEventContext_t tbl_txctx;
@@ -18882,6 +18888,490 @@ static void fsd_block(void)
  * either. The C half expands NASA's headers and the HolyC half expands the translation, so
  * printing a constant is what makes the two copies compared. The event ids matter most: they
  * are chains of up to eleven nested additions, and 279 is the one with a hole beneath it. */
+/* FM'S MONITOR TABLE, STAGED AS A REAL TABLE FILE.
+ *
+ * tbl_mkfile cannot do this job: it fills the content with `fill + k`, so entry 1's Type lands on
+ * byte 66 and FM_ValidateTable -- which cFE calls as part of the load, because FM_TableInit
+ * registered it as the validation callback -- rejects the whole file. The symptom was
+ * `CFE_TBL_Load rc=-1` with the event `Validation func reports table invalid`, which is the
+ * fixture being refused by the code under test and is correct of both.
+ *
+ * So the content is built as the TYPE and written as the type. The load then goes through cFE's
+ * real path and FM_ValidateTable runs on it for real, which is a second exercise of that function
+ * on top of fm_table_block's direct calls. */
+static FM_MonitorTable_t fm_tbl_src;
+
+static void fm_mktbl(const char *tblname)
+{
+    CFE_TBL_CombinedFileHdr_t hdr;
+    CFE_TBL_TxnState_t        txn;
+    osal_id_t                 fd = OS_OBJECT_ID_UNDEFINED;
+
+    memset(&txn, 0, sizeof(txn));
+    memset(&hdr, 0, sizeof(hdr));
+    CFE_FS_InitHeader(&hdr.Std, "FM Monitor Table", CFE_FS_SubType_TBL_IMG);
+    hdr.Std.ContentType    = CFE_FS_FILE_CONTENT_ID;
+    hdr.Std.TimeSeconds    = 0x11223344;
+    hdr.Std.TimeSubSeconds = 0x55667788;
+    hdr.Tbl.Reserved       = 0;
+    hdr.Tbl.Offset         = 0;
+    hdr.Tbl.NumBytes       = sizeof(FM_MonitorTable_t);
+    strncpy(hdr.Tbl.TableName, tblname, sizeof(hdr.Tbl.TableName) - 1);
+
+    fs_wr_left = -1;
+    OS_OpenCreate(&fd, "/ram/fm_monitor.tbl", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE,
+                  OS_WRITE_ONLY);
+    CFE_TBL_WriteHeaders(&txn, fd, &hdr);
+    OS_write(fd, &fm_tbl_src, sizeof(FM_MonitorTable_t));
+    OS_close(fd);
+}
+
+/* ---- fm_cmd_block: fm_cmds.c's NINETEEN GROUND COMMAND HANDLERS ---------------------------
+ *
+ * Thirteen of the nineteen only ENQUEUE: they verify, then copy paths into the child task's
+ * queue slot and bump a counter. So the discriminating report is the same for all of them --
+ * the two counters plus the SLOT the handler wrote -- and `fm_cmd_show` prints exactly that.
+ * A handler that verified correctly and then enqueued the wrong command code, or the right code
+ * with the paths swapped, is what this catches; a return value of CFE_SUCCESS catches nothing,
+ * because EVERY one of the nineteen returns CFE_SUCCESS whatever happens.
+ *
+ * fm_cmd_reset puts ChildWriteIndex back to 0 before each command, so the slot to inspect is
+ * always 0 and the report needs no bookkeeping. */
+static void fm_cmd_reset(void)
+{
+    FM_AppData.HkTlm.Payload.CommandCounter      = 0;
+    FM_AppData.HkTlm.Payload.CommandErrorCounter = 0;
+    FM_AppData.HkTlm.Payload.ChildQueueCount     = 0;
+    FM_AppData.ChildWriteIndex                   = 0;
+    FM_AppData.ChildReadIndex                    = 0;
+    FM_AppData.ChildSemaphore                    = OS_ObjectIdFromInteger(0x4321);
+    memset(FM_AppData.ChildQueue, 0, sizeof(FM_AppData.ChildQueue));
+}
+
+static void fm_cmd_show(const char *tag)
+{
+    const FM_ChildQueueEntry_t *q = &FM_AppData.ChildQueue[0];
+    printf("fmk_%s acc=%u err=%u cc=%u s1=[%s] s2=[%s] tgt=[%s] mode=%u off=%u gstm=%u\n", tag,
+           (unsigned)FM_AppData.HkTlm.Payload.CommandCounter,
+           (unsigned)FM_AppData.HkTlm.Payload.CommandErrorCounter, (unsigned)q->CommandCode,
+           q->Source1, q->Source2, q->Target, (unsigned)q->Mode, (unsigned)q->DirListOffset,
+           (unsigned)q->GetSizeTimeMode);
+}
+
+static void fm_cmd_block(void)
+{
+    FM_SendHkCmd_t                 hk;
+    FM_NoopCmd_t                   noop;
+    FM_ResetCountersCmd_t          rst;
+    FM_CopyFileCmd_t               cp;
+    FM_MoveFileCmd_t               mv;
+    FM_RenameFileCmd_t             rn;
+    FM_DeleteFileCmd_t             del;
+    FM_DeleteAllFilesCmd_t         dela;
+    FM_DecompressFileCmd_t         dec;
+    FM_ConcatFilesCmd_t            cat;
+    FM_GetFileInfoCmd_t            gfi;
+    FM_GetOpenFilesCmd_t           gof;
+    FM_CreateDirectoryCmd_t        mkd;
+    FM_DeleteDirectoryCmd_t        rmd;
+    FM_GetDirListFileCmd_t         gdf;
+    FM_GetDirListPktCmd_t          gdp;
+    FM_MonitorFilesystemSpaceCmd_t mon;
+    FM_SetTableStateCmd_t          sts;
+    FM_SetPermissionsCmd_t         sp;
+
+    CFE_TBL_AccessDescriptor_t *ad;
+    CFE_TBL_RegistryRec_t      *rr;
+    FM_MonitorTable_t          *tbl;
+    osal_id_t                   fh = OS_OBJECT_ID_UNDEFINED;
+    void                       *addr;
+    int                         keep_objs;
+    int32                       st;
+
+    fs_stat_bypath = 1;
+    fs_open_fail   = 0;
+    fs_noexist     = 0;
+    fs_wr_left     = -1;
+    fs_read_rc     = 0;
+
+    /* The filesystem these commands reason about: a directory, two closed files, one left open
+     * and registered with the OS so FM sees it as open, and /fmk/gone.dat which nobody makes. */
+    OS_mkdir("/fmk", 0);
+    OS_OpenCreate(&fh, "/fmk/a.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    OS_write(fh, "0123456789", 10);
+    OS_close(fh);
+    OS_OpenCreate(&fh, "/fmk/b.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    OS_write(fh, "abcde", 5);
+    OS_close(fh);
+    OS_OpenCreate(&fh, "/fmk/open.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    OS_write(fh, "xy", 2);
+    keep_objs = es_objs_n;
+    es_obj_add((uint32)OS_ObjectIdToInteger(fh), OS_OBJECT_TYPE_OS_STREAM);
+
+    /* ---- the three that answer immediately ---- */
+    fm_cmd_reset();
+    memset(&hk, 0, sizeof(hk));
+    FM_SendHkCmd(&hk);
+    /* SendHk does not touch the counters; what it DOES is refresh OpenFiles and transmit. */
+    printf("fmk_sendhk openfiles=%u acc=%u\n", (unsigned)FM_AppData.HkTlm.Payload.OpenFiles,
+           (unsigned)FM_AppData.HkTlm.Payload.CommandCounter);
+
+    fm_cmd_reset();
+    memset(&noop, 0, sizeof(noop));
+    FM_NoopCmd(&noop);
+    fm_cmd_show("noop");
+
+    /* ResetCounters zeroes all five, so they are poisoned first and the zeroing is the
+     * assertion -- a handler that reset only the two parent counters would still read acc=0. */
+    FM_AppData.HkTlm.Payload.CommandCounter             = 11;
+    FM_AppData.HkTlm.Payload.CommandErrorCounter        = 22;
+    FM_AppData.HkTlm.Payload.ChildCommandCounter        = 33;
+    FM_AppData.HkTlm.Payload.ChildCommandErrorCounter   = 44;
+    FM_AppData.HkTlm.Payload.ChildCommandWarningCounter = 55;
+    memset(&rst, 0, sizeof(rst));
+    FM_ResetCountersCmd(&rst);
+    printf("fmk_reset acc=%u err=%u cc=%u cerr=%u cwarn=%u\n",
+           (unsigned)FM_AppData.HkTlm.Payload.CommandCounter,
+           (unsigned)FM_AppData.HkTlm.Payload.CommandErrorCounter,
+           (unsigned)FM_AppData.HkTlm.Payload.ChildCommandCounter,
+           (unsigned)FM_AppData.HkTlm.Payload.ChildCommandErrorCounter,
+           (unsigned)FM_AppData.HkTlm.Payload.ChildCommandWarningCounter);
+
+    /* ---- Copy: the overwrite argument, both overwrite paths, and the reject ---- */
+    fm_cmd_reset();
+    memset(&cp, 0, sizeof(cp));
+    cp.Payload.Overwrite = 2; /* neither 0 nor 1 */
+    strncpy(cp.Payload.SourcePath, "/fmk/a.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    strncpy(cp.Payload.TargetPath, "/fmk/new.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_CopyFileCmd(&cp);
+    fm_cmd_show("copy_badovw");
+
+    fm_cmd_reset();
+    cp.Payload.Overwrite = 0; /* target must NOT exist */
+    FM_CopyFileCmd(&cp);
+    fm_cmd_show("copy_ovw0");
+
+    fm_cmd_reset();
+    cp.Payload.Overwrite = 1; /* target must merely not be OPEN */
+    strncpy(cp.Payload.TargetPath, "/fmk/b.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_CopyFileCmd(&cp);
+    fm_cmd_show("copy_ovw1");
+
+    /* and the source that does not exist */
+    fm_cmd_reset();
+    cp.Payload.Overwrite = 0;
+    strncpy(cp.Payload.SourcePath, "/fmk/gone.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    strncpy(cp.Payload.TargetPath, "/fmk/new.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_CopyFileCmd(&cp);
+    fm_cmd_show("copy_nosrc");
+
+    /* ---- Move ---- */
+    fm_cmd_reset();
+    memset(&mv, 0, sizeof(mv));
+    mv.Payload.Overwrite = 1;
+    strncpy(mv.Payload.SourcePath, "/fmk/a.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    strncpy(mv.Payload.TargetPath, "/fmk/moved.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_MoveFileCmd(&mv);
+    fm_cmd_show("move");
+
+    /* ---- Rename: no overwrite argument at all, so the target must not exist ---- */
+    fm_cmd_reset();
+    memset(&rn, 0, sizeof(rn));
+    strncpy(rn.Payload.SourcePath, "/fmk/a.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    strncpy(rn.Payload.TargetPath, "/fmk/renamed.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_RenameFileCmd(&rn);
+    fm_cmd_show("rename");
+    fm_cmd_reset();
+    strncpy(rn.Payload.TargetPath, "/fmk/b.dat", CFE_MISSION_MAX_PATH_LEN - 1); /* exists */
+    FM_RenameFileCmd(&rn);
+    fm_cmd_show("rename_tgtexists");
+
+    /* ---- Delete: must be CLOSED, so the open one is refused ---- */
+    fm_cmd_reset();
+    memset(&del, 0, sizeof(del));
+    strncpy(del.Payload.Path, "/fmk/a.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_DeleteFileCmd(&del);
+    fm_cmd_show("delete");
+    fm_cmd_reset();
+    strncpy(del.Payload.Path, "/fmk/open.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_DeleteFileCmd(&del);
+    fm_cmd_show("delete_open");
+
+    /* ---- DeleteAll: takes a DIRECTORY, and Source2 gets the separator appended ---- */
+    fm_cmd_reset();
+    memset(&dela, 0, sizeof(dela));
+    strncpy(dela.Payload.Path, "/fmk", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_DeleteAllFilesCmd(&dela);
+    fm_cmd_show("deleteall");
+    fm_cmd_reset();
+    strncpy(dela.Payload.Path, "/fmk/a.dat", CFE_MISSION_MAX_PATH_LEN - 1); /* a file, not a dir */
+    FM_DeleteAllFilesCmd(&dela);
+    fm_cmd_show("deleteall_notdir");
+
+    /* ---- Decompress: the one handler that uses snprintf rather than strncpy ---- */
+    fm_cmd_reset();
+    memset(&dec, 0, sizeof(dec));
+    strncpy(dec.Payload.SourcePath, "/fmk/a.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    strncpy(dec.Payload.TargetPath, "/fmk/out.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_DecompressFileCmd(&dec);
+    fm_cmd_show("decom");
+
+    /* ---- Concat: three paths, two of them sources ---- */
+    fm_cmd_reset();
+    memset(&cat, 0, sizeof(cat));
+    strncpy(cat.Payload.SourcePath1, "/fmk/a.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    strncpy(cat.Payload.SourcePath2, "/fmk/b.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    strncpy(cat.Payload.TargetPath, "/fmk/cat.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_ConcatFilesCmd(&cat);
+    fm_cmd_show("concat");
+    fm_cmd_reset();
+    strncpy(cat.Payload.SourcePath2, "/fmk/gone.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_ConcatFilesCmd(&cat);
+    fm_cmd_show("concat_nosrc2");
+
+    /* ---- GetFileInfo: carries the stat results into the queue entry ---- */
+    fm_cmd_reset();
+    memset(&gfi, 0, sizeof(gfi));
+    strncpy(gfi.Payload.Path, "/fmk/a.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    gfi.Payload.CRC_Method = 3;
+    FM_GetFileInfoCmd(&gfi);
+    printf("fmk_fileinfo acc=%u err=%u cc=%u state=%u size=%u crc=%u mode=%u\n",
+           (unsigned)FM_AppData.HkTlm.Payload.CommandCounter,
+           (unsigned)FM_AppData.HkTlm.Payload.CommandErrorCounter,
+           (unsigned)FM_AppData.ChildQueue[0].CommandCode,
+           (unsigned)FM_AppData.ChildQueue[0].FileInfoState,
+           (unsigned)FM_AppData.ChildQueue[0].FileInfoSize,
+           (unsigned)FM_AppData.ChildQueue[0].FileInfoCRC,
+           (unsigned)FM_AppData.ChildQueue[0].Mode);
+    fm_cmd_reset();
+    memset(gfi.Payload.Path, 0, CFE_MISSION_MAX_PATH_LEN); /* empty -> INVALID */
+    FM_GetFileInfoCmd(&gfi);
+    fm_cmd_show("fileinfo_badname");
+
+    /* ---- GetOpenFiles: transmits a packet and counts, with no child task involved ---- */
+    fm_cmd_reset();
+    memset(&gof, 0, sizeof(gof));
+    FM_GetOpenFilesCmd(&gof);
+    printf("fmk_openfiles acc=%u count=%u name=[%s] app=[%s]\n",
+           (unsigned)FM_AppData.HkTlm.Payload.CommandCounter,
+           (unsigned)FM_AppData.OpenFilesPkt.Payload.Count,
+           FM_AppData.OpenFilesPkt.Payload.OpenFilesList[0].LogicalName,
+           FM_AppData.OpenFilesPkt.Payload.OpenFilesList[0].App);
+
+    /* ---- CreateDirectory / DeleteDirectory ---- */
+    fm_cmd_reset();
+    memset(&mkd, 0, sizeof(mkd));
+    strncpy(mkd.Payload.Path, "/fmk/newdir", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_CreateDirectoryCmd(&mkd);
+    fm_cmd_show("mkdir");
+    fm_cmd_reset();
+    strncpy(mkd.Payload.Path, "/fmk", CFE_MISSION_MAX_PATH_LEN - 1); /* already exists */
+    FM_CreateDirectoryCmd(&mkd);
+    fm_cmd_show("mkdir_exists");
+
+    fm_cmd_reset();
+    memset(&rmd, 0, sizeof(rmd));
+    strncpy(rmd.Payload.Path, "/fmk", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_DeleteDirectoryCmd(&rmd);
+    fm_cmd_show("rmdir");
+    fm_cmd_reset();
+    strncpy(rmd.Payload.Path, "/fmk/gone", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_DeleteDirectoryCmd(&rmd);
+    fm_cmd_show("rmdir_absent");
+
+    /* ---- GetDirListFile: the DEFAULT output name when the command leaves it empty ---- */
+    fm_cmd_reset();
+    memset(&gdf, 0, sizeof(gdf));
+    strncpy(gdf.Payload.DirectoryPath, "/fmk", CFE_MISSION_MAX_PATH_LEN - 1);
+    gdf.Payload.GetSizeTimeMode = 1;
+    FM_GetDirListFileCmd(&gdf); /* OutputFilePath is "" -> FM_DIR_LIST_FILE_DEFNAME */
+    fm_cmd_show("dirfile_default");
+    fm_cmd_reset();
+    strncpy(gdf.Payload.OutputFilePath, "/fmk/list.out", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_GetDirListFileCmd(&gdf);
+    fm_cmd_show("dirfile_named");
+
+    /* ---- GetDirListPkt: the offset rides along ---- */
+    fm_cmd_reset();
+    memset(&gdp, 0, sizeof(gdp));
+    strncpy(gdp.Payload.Path, "/fmk", CFE_MISSION_MAX_PATH_LEN - 1);
+    gdp.Payload.Offset          = 5;
+    gdp.Payload.GetSizeTimeMode = 1;
+    FM_GetDirListPktCmd(&gdp);
+    fm_cmd_show("dirpkt");
+
+    /* ---- MonitorFilesystemSpace: the TABLE-UNAVAILABLE arm first ----
+     * The monitor table was registered by FM_TableInit and never loaded, so CFE_TBL_GetAddress
+     * refuses and this is the only arm reachable until the table has content. */
+    fm_cmd_reset();
+    memset(&mon, 0, sizeof(mon));
+    FM_MonitorFilesystemSpaceCmd(&mon);
+    printf("fmk_monitor_notbl acc=%u err=%u\n",
+           (unsigned)FM_AppData.HkTlm.Payload.CommandCounter,
+           (unsigned)FM_AppData.HkTlm.Payload.CommandErrorCounter);
+
+    /* ---- and SetTableState's two argument refusals, which happen BEFORE the table is read --- */
+    fm_cmd_reset();
+    memset(&sts, 0, sizeof(sts));
+    sts.Payload.Index = FM_TABLE_ENTRY_COUNT; /* one past the end */
+    sts.Payload.State = FM_TABLE_ENTRY_ENABLED;
+    FM_SetTableStateCmd(&sts);
+    printf("fmk_setstate_badidx err=%u\n",
+           (unsigned)FM_AppData.HkTlm.Payload.CommandErrorCounter);
+    fm_cmd_reset();
+    sts.Payload.Index = 1;
+    sts.Payload.State = 7; /* neither ENABLED nor DISABLED */
+    FM_SetTableStateCmd(&sts);
+    printf("fmk_setstate_badstate err=%u\n",
+           (unsigned)FM_AppData.HkTlm.Payload.CommandErrorCounter);
+    fm_cmd_reset();
+    sts.Payload.State = FM_TABLE_ENTRY_ENABLED;
+    FM_SetTableStateCmd(&sts); /* table still not loaded */
+    printf("fmk_setstate_notbl err=%u\n",
+           (unsigned)FM_AppData.HkTlm.Payload.CommandErrorCounter);
+
+    /* ---- LOAD THE MONITOR TABLE, so the success arms become reachable ----
+     * The table's FULL name and its OWNER are read out of cFE's registry rather than guessed:
+     * CFE_TBL_Register prepends the registering app's name, and which app that was depends on
+     * the context FM_TableInit happened to run under. Printing the name is also what makes it
+     * compared between the halves. CFE_TBL_Load requires the OWNER's context. */
+    ad = CFE_TBL_LocateAccDescByHandle(CFE_TBL_HandleToID(FM_AppData.MonitorTableHandle));
+    /* **RegIndex IS A RegId, NOT AN ARRAY INDEX.** `ad->RegIndex` is what
+     * CFE_TBL_RegRecGetID returns -- CFE_TBL_REGID_BASE plus the slot -- so
+     * `Registry[ad->RegIndex]` reads megabytes past the array and the first draft of this line
+     * SEGFAULTED on `rr->Config.Name`. The name says index and the type says id; cFE's own
+     * accessor is the only thing that knows which. */
+    rr = (ad == NULL) ? NULL : CFE_TBL_LocateRegRecByID(ad->RegIndex);
+    printf("fmk_tblname found=%d name=[%s]\n", (int)(rr != NULL),
+           rr == NULL ? "" : rr->Config.Name);
+    if (rr != NULL)
+    {
+        CFE_ES_Global.TaskTable[ES_CTX_TASK_SLOT].AppId = rr->OwnerAppId;
+
+        /* THE STAGED TABLE MUST PASS FM_ValidateTable, because cFE calls it during the load.
+         * So entries 0..2 are valid and 3..7 are UNUSED; the INVALID type the walk needs for its
+         * CFE_STATUS_NOT_IMPLEMENTED arm is poked in AFTER the load, below, which is what
+         * CFE_TBL_Modified exists for. */
+        memset(&fm_tbl_src, 0, sizeof(fm_tbl_src));
+        fm_tbl_src.Entries[0].Type    = FM_MonitorTableEntry_Type_VOLUME_FREE_SPACE;
+        fm_tbl_src.Entries[0].Enabled = FM_TABLE_ENTRY_ENABLED;
+        strncpy(fm_tbl_src.Entries[0].Name, "/ram", CFE_MISSION_MAX_PATH_LEN - 1);
+        fm_tbl_src.Entries[1].Type    = FM_MonitorTableEntry_Type_DIRECTORY_ESTIMATE;
+        fm_tbl_src.Entries[1].Enabled = FM_TABLE_ENTRY_ENABLED;
+        strncpy(fm_tbl_src.Entries[1].Name, "/fmk", CFE_MISSION_MAX_PATH_LEN - 1);
+        /* DISABLED: named and reported, but never measured. */
+        fm_tbl_src.Entries[2].Type    = FM_MonitorTableEntry_Type_VOLUME_FREE_SPACE;
+        fm_tbl_src.Entries[2].Enabled = FM_TABLE_ENTRY_DISABLED;
+        strncpy(fm_tbl_src.Entries[2].Name, "/cf", CFE_MISSION_MAX_PATH_LEN - 1);
+
+        fm_mktbl(rr->Config.Name);
+        st = CFE_TBL_Load(FM_AppData.MonitorTableHandle, CFE_TBL_SRC_FILE, "/ram/fm_monitor.tbl");
+        printf("fmk_tblload rc=0x%08X\n", (unsigned)st);
+
+        /* Write the entries the walk is meant to find, straight into the loaded buffer. Four
+         * kinds, so all four arms of the walk run: a volume, a directory estimate, an UNUSED
+         * entry (which the walk memsets), and an enabled entry with a type that is neither --
+         * the only way to reach CFE_STATUS_NOT_IMPLEMENTED. */
+        addr = NULL;
+        st   = CFE_TBL_GetAddress(&addr, FM_AppData.MonitorTableHandle);
+        printf("fmk_tbladdr rc=0x%08X nonnull=%d\n", (unsigned)st, (int)(addr != NULL));
+        if (addr != NULL)
+        {
+            tbl = addr;
+            /* THE ONE THING THE STAGED FILE COULD NOT CARRY: an ENABLED entry whose Type is
+             * neither of the two known ones. FM_ValidateTable would have refused the load, so it
+             * is poked in here -- which is a real scenario (CFE_TBL_Modified is cFE's own
+             * support for an app changing its table in place) and the only route to the walk's
+             * CFE_STATUS_NOT_IMPLEMENTED arm. */
+            tbl->Entries[3].Type    = 9;
+            tbl->Entries[3].Enabled = FM_TABLE_ENTRY_ENABLED;
+            strncpy(tbl->Entries[3].Name, "/weird", CFE_MISSION_MAX_PATH_LEN - 1);
+            /* Entries 4..7 stay UNUSED and the walk must clear their report slots, so the
+             * report is poisoned first. */
+            memset(FM_AppData.MonitorReportPkt.Payload.FileSys, 0xCD,
+                   sizeof(FM_AppData.MonitorReportPkt.Payload.FileSys));
+            CFE_TBL_ReleaseAddress(FM_AppData.MonitorTableHandle);
+
+            fm_cmd_reset();
+            FM_MonitorFilesystemSpaceCmd(&mon);
+            printf("fmk_monitor acc=%u err=%u\n",
+                   (unsigned)FM_AppData.HkTlm.Payload.CommandCounter,
+                   (unsigned)FM_AppData.HkTlm.Payload.CommandErrorCounter);
+            printf("fmk_monrep e0 t=%u p=[%s] b=%lu\n",
+                   (unsigned)FM_AppData.MonitorReportPkt.Payload.FileSys[0].ReportType,
+                   FM_AppData.MonitorReportPkt.Payload.FileSys[0].Path,
+                   (unsigned long)FM_AppData.MonitorReportPkt.Payload.FileSys[0].Bytes);
+            printf("fmk_monrep e1 t=%u p=[%s] b=%lu\n",
+                   (unsigned)FM_AppData.MonitorReportPkt.Payload.FileSys[1].ReportType,
+                   FM_AppData.MonitorReportPkt.Payload.FileSys[1].Path,
+                   (unsigned long)FM_AppData.MonitorReportPkt.Payload.FileSys[1].Bytes);
+            printf("fmk_monrep e2 t=%u p=[%s] b=%lu\n",
+                   (unsigned)FM_AppData.MonitorReportPkt.Payload.FileSys[2].ReportType,
+                   FM_AppData.MonitorReportPkt.Payload.FileSys[2].Path,
+                   (unsigned long)FM_AppData.MonitorReportPkt.Payload.FileSys[2].Bytes);
+            printf("fmk_monrep e3 t=%u p=[%s] b=%lu\n",
+                   (unsigned)FM_AppData.MonitorReportPkt.Payload.FileSys[3].ReportType,
+                   FM_AppData.MonitorReportPkt.Payload.FileSys[3].Path,
+                   (unsigned long)FM_AppData.MonitorReportPkt.Payload.FileSys[3].Bytes);
+            /* THE UNUSED SLOT IS THE DISCRIMINATING ONE: it was 0xCD before the walk. */
+            printf("fmk_monrep e7 t=%u pathlen=%u cleared=%d\n",
+                   (unsigned)FM_AppData.MonitorReportPkt.Payload.FileSys[7].ReportType,
+                   (unsigned)strlen(FM_AppData.MonitorReportPkt.Payload.FileSys[7].Path),
+                   (int)(FM_AppData.MonitorReportPkt.Payload.FileSys[7].Bytes == 0));
+
+            /* ---- SetTableState, now that the table is real ---- */
+            fm_cmd_reset();
+            sts.Payload.Index = 1;
+            sts.Payload.State = FM_TABLE_ENTRY_DISABLED;
+            FM_SetTableStateCmd(&sts);
+            addr = NULL;
+            CFE_TBL_GetAddress(&addr, FM_AppData.MonitorTableHandle);
+            tbl = addr;
+            /* entry0's NAME is the witness for the pointer arithmetic. NASA advances a
+             * FM_MonitorTableEntry_t* by Index, so entry 1's Enabled is at byte 67. A pointer
+             * that scaled by ONE instead of 66 would write byte 2 -- entry 0's Name[0] -- and
+             * leave entry 1 untouched, so `e0name` empties out and `entry1` stays 1. */
+            printf("fmk_setstate acc=%u err=%u entry1=%u e0name=[%s]\n",
+                   (unsigned)FM_AppData.HkTlm.Payload.CommandCounter,
+                   (unsigned)FM_AppData.HkTlm.Payload.CommandErrorCounter,
+                   tbl == NULL ? 255 : (unsigned)tbl->Entries[1].Enabled,
+                   tbl == NULL ? "" : tbl->Entries[0].Name);
+            CFE_TBL_ReleaseAddress(FM_AppData.MonitorTableHandle);
+            /* and the UNUSED entry, which cannot be modified */
+            fm_cmd_reset();
+            sts.Payload.Index = 7;
+            sts.Payload.State = FM_TABLE_ENTRY_ENABLED;
+            FM_SetTableStateCmd(&sts);
+            printf("fmk_setstate_unused err=%u\n",
+                   (unsigned)FM_AppData.HkTlm.Payload.CommandErrorCounter);
+        }
+        es_ctx_init();
+    }
+
+    /* ---- SetPermissions, the one that passes EventID 0 ---- */
+    fm_cmd_reset();
+    memset(&sp, 0, sizeof(sp));
+    strncpy(sp.Payload.Path, "/fmk/b.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    sp.Payload.Permissions = 0x1FF;
+    FM_SetPermissionsCmd(&sp);
+    fm_cmd_show("setperm");
+    fm_cmd_reset();
+    memset(sp.Payload.Path, 0, CFE_MISSION_MAX_PATH_LEN);
+    FM_SetPermissionsCmd(&sp);
+    fm_cmd_show("setperm_badname");
+
+    /* ---- and the CHILD-TASK refusal, which every enqueueing handler shares ---- */
+    fm_cmd_reset();
+    FM_AppData.ChildSemaphore = OS_OBJECT_ID_UNDEFINED;
+    strncpy(sp.Payload.Path, "/fmk/b.dat", CFE_MISSION_MAX_PATH_LEN - 1);
+    FM_SetPermissionsCmd(&sp);
+    fm_cmd_show("setperm_nochild");
+
+    OS_close(fh);
+    es_objs_n      = keep_objs;
+    fs_stat_bypath = 0;
+}
+
 /* ---- fm_cu_block: fm_cmd_utils.c's EIGHTEEN FUNCTIONS -------------------------------------
  *
  * THE FLAG IS SET HERE AND CLEARED AT THE END, AND BOTH HALVES OF THAT MATTER.
@@ -19226,6 +19716,7 @@ static void fm_block(void)
 
     fm_table_block();
     fm_cu_block();
+    fm_cmd_block();
 }
 
 static void str_block(void)
