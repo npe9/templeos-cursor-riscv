@@ -129,6 +129,20 @@
 #define DEFAULT_SC_INTERNAL_TIME_TO_USE           SC_TimeRef_USE_CFE_TIME
 #define DEFAULT_SC_INTERNAL_MISSION_REV           0
 
+// --- fsw/inc/sc_internal_cfg.h's TWO UNPREFIXED NAMES ------------------------------------------
+//
+// **THE ONLY TWO CONSTANTS IN ANY SC HEADER THAT DO NOT BEGIN `SC_`.** NASA declares them in
+// sc_internal_cfg.h alongside forty that do, and they are not passed through a
+// DEFAULT_SC_INTERNAL_* indirection the way every other value in this file is -- `sc_app.c` uses
+// the bare names directly. Nothing else in Kernel/Cfs defines either, which was checked rather
+// than assumed; in a tree with seven apps' configuration headers that is luck rather than design.
+//
+// Each is "the RTS to start automatically after this kind of reset, or 0 to disable", and
+// `SC_AppInit` picks between them on `CFE_ES_GetResetType`. They are RTS NUMBERS, so 1 and 2 mean
+// RTS 1 and RTS 2 -- indices 0 and 1 -- and with SC_NUMBER_OF_RTS = 4 both are valid here.
+#define RTS_ID_AUTO_POWER_ON  1
+#define RTS_ID_AUTO_PROCESSOR 2
+
 #define SC_PLATFORM_ENABLE_HEADER_UPDATE DEFAULT_SC_INTERNAL_PLATFORM_ENABLE_HEADER_UPDATE
 #define SC_MAX_CMDS_PER_WAKEUP           DEFAULT_SC_INTERNAL_MAX_CMDS_PER_WAKEUP
 #define SC_LAST_RTS_WITH_EVENTS          DEFAULT_SC_INTERNAL_LAST_RTS_WITH_EVENTS

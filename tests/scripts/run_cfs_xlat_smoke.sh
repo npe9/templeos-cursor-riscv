@@ -200,7 +200,8 @@ SRC_C="$CFE/modules/msg/fsw/src/cfe_msg_ccsdspri.c
        $SC/fsw/src/sc_loads.c
        $SC/fsw/src/sc_state.c
        $SC/fsw/src/sc_cmds.c
-       $SC/fsw/src/sc_dispatch.c"
+       $SC/fsw/src/sc_dispatch.c
+       $SC/fsw/src/sc_app.c"
 SRC_HC="$ROOT/tests/exec/cases/cfs_xlat_ccsdspri.hc"
 
 GCC="${RISCV_GCC:-riscv64-unknown-elf-gcc}"

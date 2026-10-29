@@ -49,15 +49,30 @@
 #define OS_EVENT_TASK_STARTUP       4
 #define OS_EVENT_MAX                5
 
-// TWO HOLYC LIMITS SHAPE THIS, both measured rather than worked around blindly:
+// A HOLYC LIMIT SHAPES THIS, and **the two claims that used to stand here are both FALSE as
+// measured on 2026-10-28** -- re-checked while translating sc_app.c, which needs the same shape.
+// They may have been true when written; the compiler has been fixed several times since, and a
+// workaround kept past its defect is a false claim about the language. What is actually true:
 //
-//   1. There is no array-of-function-pointers syntax. `I32 (*h[4])(...)` does not parse at any
-//      scope. A single function-pointer MEMBER is fine, so the array becomes an array of a
-//      one-member wrapper class -- same storage, same layout, one extra `.fn` at each use.
-//   2. A function pointer held in a class member cannot be CALLED in place. Both
-//      `g.h[0].fn(...)` and `sp->fn(...)` are parse errors; copying it to a local typed
-//      variable first and calling that works. So every indirect call below goes through a
-//      local, which is why they look more verbose than the C.
+//   | form                                              | today |
+//   |---|---|
+//   | `I32 (*M[2])(U8 *);` declared, global OR local    | **parses** |
+//   | `M[0](NULL)` -- call through a bare array subscript | **parse error**, at both scopes |
+//   | `f = M[0]; f(NULL)`                                | OK |
+//   | `w.fn(NULL)` and `p->fn(NULL)`                     | OK |
+//   | `h[0].fn(NULL)` -- subscript, member, call         | OK |
+//
+// So the ONLY form that fails is a call applied directly to an array subscript of function
+// pointers; copying it to a plain local first works. Claim 1 ("no array-of-function-pointers
+// syntax at any scope") is wrong, and `cs_init.HC:105` has been declaring exactly that array as a
+// local for several commits. Claim 2 ("`sp->fn(...)` is a parse error") is wrong too, and so is
+// its example `g.h[0].fn(...)`, which parses.
+//
+// **THE WRAPPER CLASS BELOW IS THEREFORE NOT REQUIRED ANY MORE.** It is kept because it is
+// correct, gated and exercised, and rewriting a working OSAL seam to save one `.fn` would be
+// churn for no behavioural gain -- but it is a historical workaround, not a current necessity,
+// and the next translator should not copy it on the strength of the old note.
+// docs/HOLYC_STRUCT_LIMITS.md #31 carries the measurement.
 class OS_EventHandlerSlot
 {
   I32 (*fn)(I64, U32, U8 *);

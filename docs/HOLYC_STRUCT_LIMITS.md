@@ -1839,3 +1839,52 @@ rather than introducing it.
 
 A violation does not compile, so the smoke is the gate. What a gate could not have told you is
 which rewrite is correct, and that is what the C twin is for.
+
+## 31. An indirect call through an ARRAY SUBSCRIPT does not parse — OPEN, and a parse error
+
+```
+I32 (*M[2])(U8 *);        // declaring the array is FINE, global or local
+M[0] = &FA;
+
+r = M[0](NULL);           // error: Expected ';' or ','
+f = M[0];  r = f(NULL);   // OK
+```
+
+A call cannot be applied directly to an array subscript of function pointers. Copying the element
+to a plain local first works. Measured at both global and local scope.
+
+### WHAT STILL WORKS, BECAUSE THE SURROUNDING CLAIMS WERE WRONG
+
+| form | result |
+|---|---|
+| `I32 (*M[2])(U8 *);` declared, global **or** local | parses |
+| `M[0](NULL)` | **parse error** |
+| `f = M[0]; f(NULL)` | OK |
+| `w.fn(NULL)`, `p->fn(NULL)` | OK |
+| `h[0].fn(NULL)` — subscript, then member, then call | OK |
+
+So only the one form fails. A function-pointer MEMBER can be called in place through either `.`
+or `->`, and even through a subscript of a wrapper-class array.
+
+### IT WAS FOUND BY TWO PLACES IN THE TREE CONTRADICTING EACH OTHER
+
+`Kernel/Cfs/osal/osapi_common.HC` asserted that `I32 (*h[4])(...)` "does not parse at any scope"
+and that `sp->fn(...)` is a parse error, and justified a one-member wrapper-class array on that
+basis. `Kernel/Cfs/cs/cs_init.HC:105` meanwhile declares `I32 (*TABLE_CALLBACK_MAP[...])(U8 *)`
+as a local and has been gated and exercised for several commits. **Both notes could not be
+right.** Bisecting eight forms showed the OSAL note wrong on both counts and produced the table
+above; the note is corrected in place and says that its wrapper class is now history rather than
+necessity.
+
+The general lesson is the one this file keeps relearning: **a workaround kept past its defect
+becomes a false claim about the language**, and the way it surfaces is two parts of the tree
+disagreeing. #29 is the same story with the opposite ending — a prohibition removed the day its
+defect was fixed.
+
+### WHERE IT BITES NEXT
+
+`sc_app.c`'s `SC_RegisterLoadableTables` has
+`CFE_TBL_CallbackFuncPtr_t TblValidationFuncPtr[2] = {SC_ValidateRts, SC_ValidateAts}` and only
+ever PASSES the elements to `CFE_TBL_Register`, never calls them — a subscript read with no
+following `(`, which parses. The limit only reaches code that calls through the subscript.
+

@@ -4330,3 +4330,63 @@ same C rule was the behaviour the HolyC half had to match:
 `S("... ok="); D(SC_VerifyCmdLength(...))` prints the tag first and then emits — the transcript
 diverged by exactly one line boundary. The rule holds in both directions: a call that EMITS must
 not be an argument to anything that prints.
+
+### SC IS DONE: 100% gated, 69/69 exercised — and all SEVEN apps are now complete
+
+```
+  MD 2115  MM 3739  CS 5765  LC 3882  HK 1239  HS 2700  SC 4157    all 100% gated
+```
+
+SC closed with `sc_app.c`, 617 lines and ten functions, at **5,777 byte-identical transcript
+lines** — 5,200 when SC had no exercise at all. The two oracle stand-ins (`SC_AppData`,
+`SC_OperData`) are deleted and `check_oracle_globals` enforces it; putting one back was poisoned
+and the gate names the file and the symbol.
+
+**THIRTEEN TABLES, NOT ELEVEN.** Two of this file's own comments said eleven, which was arithmetic
+rather than measurement: it is `4 + SC_NUMBER_OF_ATS + SC_NUMBER_OF_RTS + SC_NUMBER_OF_ATS + 1`,
+so 13 here and 73 with NASA's default 64 RTSs. The exercise prints `added=13` against cFE's own
+registry, which went from **22 to 35** of its 128 entries — six apps had already filled 22, and
+the number is printed so the app that eventually overflows it sees why.
+
+**THREE THINGS THE EXERCISE GOT WRONG FIRST, AND ALL THREE WERE MINE:**
+
+- **I measured the registry with a field that is never updated.** `HkPacket.Payload.NumTables`
+  reads 0 in a process with 22 tables registered — it is filled when TBL builds a housekeeping
+  packet. A metric reading 0 against a full registry is the "confident number from no data" shape
+  `docs/` records; the live records are counted instead.
+- **The fixture claimed a filesystem it does not have.** `SC_LoadDefaultTables` calls
+  `CFE_TBL_Load(..., CFE_TBL_SRC_FILE, ...)`; the simulated `OS_OpenCreate` succeeds by default
+  and returns a zero-length file, so cFE walked into `CFE_TBL_ValidateTableHeaderId` against an
+  unpopulated header and **SIGSEGV'd inside cFE** on a null accept list. The `fs_noexist` knob
+  says "a read-only open finds nothing", which is this process's truth, and all four RTS loads
+  then fail cleanly.
+- **I broke the printf-argument rule one commit after writing it down.** Five calls
+  (`SC_RegisterAllTables` and friends) went straight into `D(...)`, each spliced its own
+  registration event into the middle of its label, and the differential caught all five. Writing
+  a rule down is not the same as following it.
+
+**AND TWO POINTER FACTS WORTH HAVING.** After a clean `SC_AppInit` with nothing uploaded, **seven
+of the thirteen table pointers are NULL** — the two ATS buffers, the four RTS buffers and the
+append buffer. `CFE_TBL_GetAddress` nulls the pointer when it reports `NEVER_LOADED`, which is the
+opposite of what this pass was written expecting, and `sc_cmds.HC` already carried NASA's own
+comment saying so. SC is safe because the ATP starts IDLE and every RTS starts EMPTY, but
+`sc_global.HC`'s accessors do no null check and this is the only line in the port that says how SC
+actually starts.
+
+### TWO OPEN ITEMS THIS WORK UNCOVERED AND DID NOT FIX
+
+**`check_defines` only examines NASA headers whose BASENAME matches a translated file.** 137 app
+headers have no pair, so they contribute zero completeness demands — the translation consolidates
+many headers into fewer `.HC` files (`sc_cfg.HC` alone carries five), and the gate's
+"860 constants in 123 NASA headers are all defined" reads comprehensive while covering about half.
+Values are still checked: `check_constants` resolves through an explicit probe list that does
+include `sc_internal_cfg.h`, so what is missing is only "a NASA `#define` the translation never
+mentions". The fix is a declared mapping — a `// NASA-HEADERS:` line each translated file carries
+— so the gate can also refuse a NASA header no file claims. That closes the class rather than one
+instance, and it is the next piece of gate work.
+
+**The two unprefixed SC constants.** `RTS_ID_AUTO_POWER_ON` and `RTS_ID_AUTO_PROCESSOR` are the
+only names in any SC header that do not begin `SC_`, and they are used bare by `sc_app.c` rather
+than through the `DEFAULT_SC_INTERNAL_*` indirection every other value uses. Nothing else in
+`Kernel/Cfs` defines either — checked, not assumed — but in a tree with seven apps' configuration
+headers that is luck.

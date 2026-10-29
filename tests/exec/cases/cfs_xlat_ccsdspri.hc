@@ -1891,6 +1891,7 @@ I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
 #include "/Kernel/Cfs/sc/sc_state.HC"
 #include "/Kernel/Cfs/sc/sc_cmds.HC"
 #include "/Kernel/Cfs/sc/sc_dispatch.HC"
+#include "/Kernel/Cfs/sc/sc_app.HC"
 
 // ===================== CS, THE THIRD cFS APP -- STEP 1'S STATE =====================
 //
@@ -20463,6 +20464,311 @@ U0 sc_block_dispatch()
   S("\n");
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// SC BLOCK 9: sc_app.c -- the entry point, and SC's thirteen real table registrations.
+//
+// **THIS BLOCK RUNS LAST, AND IT HAS TO.** Every block before it calls sc_wire(), which aims
+// SC_OperData's pointers at static arrays instead of registering tables -- the arrangement that
+// let the other seven sources be driven while sc_app.c was ungated. SC_AppInit memsets both
+// globals and registers for real, so anything after it would be looking at cFE's buffers rather
+// than this file's.
+//
+// ### THE SHARED TABLE REGISTRY IS THE RISK, AND IT IS MEASURED RATHER THAN HOPED
+//
+// cFE's registry is CFE_PLATFORM_TBL_MAX_NUM_TABLES (128) entries and SIX APPS have already
+// filled part of it in this one process. SC wants THIRTEEN:
+// `4 + SC_NUMBER_OF_ATS + SC_NUMBER_OF_RTS + SC_NUMBER_OF_ATS + 1`.
+U16 sc_registry_count()
+{
+  U16 n = 0;
+  I64 i;
+
+  for (i = 0; i < CFE_PLATFORM_TBL_MAX_NUM_TABLES; i++) {
+    if (CFE_TBL_Global.Registry[i].Config.Name[0] != '\0') {
+      n++;
+    }
+  }
+  return n;
+}
+
+U0 sc_block_app()
+{
+  I32 rc;
+  U16 before;
+  U16 after;
+  I64 i;
+  I64 reg_ok;
+  I64 fs_noexist_save;
+  I64 x0;
+  U32 save_type;
+  U32 save_state;
+  U32 save_req;
+  I64 all_empty;
+  I64 all_dis;
+  I64 st_empty;
+  I64 bad;
+  I64 nulls;
+  SC_RtsInfoEntry_t *rip;
+  SC_AtsCmdStatusEntry_t *sep;
+
+  // ---- the registry's occupancy before SC touches it -----------------------------------------
+  //
+  // **COUNTED FROM THE REGISTRY, NOT FROM THE HOUSEKEEPING FIELD.** The first version read
+  // CFE_TBL_Global.HkPacket.Payload.NumTables and printed 0 after six apps had registered dozens
+  // of tables -- that field is filled when TBL builds its HK packet and is stale until something
+  // asks for one. A metric that reads 0 in a process with a full registry is the "confident
+  // number from no data" shape docs/ records.
+  before = sc_registry_count();
+  S("sci_registry_before n=");
+  D(before);
+  S(" cap=");
+  D(CFE_PLATFORM_TBL_MAX_NUM_TABLES);
+  S(" want=");
+  D(4 + SC_NUMBER_OF_ATS + SC_NUMBER_OF_RTS + SC_NUMBER_OF_ATS + 1);
+  S("\n");
+
+  // **THERE IS NO /cf FILESYSTEM, AND SC's STARTUP HAS TO BE TOLD SO.** SC_LoadDefaultTables calls
+  // CFE_TBL_Load(..., CFE_TBL_SRC_FILE, "/cf/sc_rts001.tbl") for every RTS. The simulated
+  // OS_OpenCreate SUCCEEDS by default and hands back a zero-length file, so cFE walked into
+  // CFE_TBL_ValidateTableHeaderId against an unpopulated header and SIGSEGV'd on a null accept
+  // list -- a crash inside cFE caused entirely by the fixture claiming a file exists.
+  //
+  // `fs_noexist` is the knob that says "a read-only open finds nothing", which is the truthful
+  // state of this process. Restored afterwards so nothing later inherits it.
+  fs_noexist_save = fs_noexist;
+  fs_noexist = 1;
+
+  // ---- SC_AppInit, the whole nominal chain ---------------------------------------------------
+  sb_forget_queue_name(SC_CMD_PIPE_NAME);
+  rc = SC_AppInit();
+  after = sc_registry_count();
+  reg_ok = rc == CFE_SUCCESS;
+  S("sci_appinit rc=");
+  D(rc);
+  S(" ok=");
+  D(reg_ok);
+  S(" registry_after=");
+  D(after);
+  S(" added=");
+  D(after - before);
+  S("\n");
+
+  // THE DEFAULTS SC_AppInit INSTALLS, each one read by a different later function.
+  S("sci_defaults hdrupd=");
+  D(SC_AppData.EnableHeaderUpdate != 0);
+  S(" cont=");
+  D(SC_OperData.HkPacket.Payload.ContinueAtsOnFailureFlag);
+  S(" atptime=");
+  D(SC_AppData.NextCmdTime[SC_Process_ATP]);
+  S(" rtpwake=");
+  D(SC_AppData.NextCmdTime[SC_Process_RTP]);
+  S(" autostart=");
+  D(SC_IDNUM_AS_UINT(SC_AppData.AutoStartRTS));
+  S(" timeref_set=");
+  D(SC_AppData.TimeRef.GetTime != NULL);
+  S("\n");
+
+  // THE CONTROL BLOCKS SC_InitTables writes THROUGH the dump-only pointers it just acquired --
+  // so these four values are also the proof that SC_GetDumpTablePointers succeeded.
+  S("sci_ctrlblk atp=");
+  D(SC_OperData.AtsCtrlBlckAddr->AtpState);
+  S(" curratsnum=");
+  D(SC_IDNUM_AS_UINT(SC_OperData.AtsCtrlBlckAddr->CurrAtsNum));
+  S(" cmdnum=");
+  D(SC_IDNUM_AS_UINT(SC_OperData.AtsCtrlBlckAddr->CmdNumber));
+  S(" numrtsactive=");
+  D(SC_OperData.RtsCtrlBlckAddr->NumRtsActive);
+  S(" currrtsnum=");
+  D(SC_IDNUM_AS_UINT(SC_OperData.RtsCtrlBlckAddr->CurrRtsNum));
+  S("\n");
+
+  // EVERY RTS INFO ENTRY IS EMPTY AND DISABLED, and every ATS command status is EMPTY.
+  all_empty = 1;
+  all_dis = 1;
+  st_empty = 1;
+  for (i = 0; i < SC_NUMBER_OF_RTS; i++) {
+    rip = SC_GetRtsInfoObject(SC_RTS_IDX_C(i));
+    if (rip->RtsStatus != SC_Status_EMPTY) {
+      all_empty = 0;
+    }
+    if (!rip->DisabledFlag) {
+      all_dis = 0;
+    }
+  }
+  for (i = 0; i < SC_MAX_ATS_CMDS; i++) {
+    sep = SC_GetAtsStatusEntryForCommand(SC_ATS_IDX_C(0), SC_COMMAND_IDX_C(i));
+    if (sep->Status != SC_Status_EMPTY) {
+      st_empty = 0;
+    }
+  }
+  S("sci_tables rts_empty=");
+  D(all_empty);
+  S(" rts_disabled=");
+  D(all_dis);
+  S(" ats_status_empty=");
+  D(st_empty);
+  S(" n_rts=");
+  D(SC_NUMBER_OF_RTS);
+  S(" n_ats_cmds=");
+  D(SC_MAX_ATS_CMDS);
+  S("\n");
+
+  // THE THIRTEEN HANDLES ARE ALL VALID. A handle is printed as "is it the bad-handle sentinel"
+  // rather than as its value, because a registry index depends on what six other apps registered.
+  bad = 0;
+  if (SC_OperData.RtsInfoHandle == CFE_TBL_BAD_TABLE_HANDLE) bad++;
+  if (SC_OperData.RtsCtrlBlckHandle == CFE_TBL_BAD_TABLE_HANDLE) bad++;
+  if (SC_OperData.AtsInfoHandle == CFE_TBL_BAD_TABLE_HANDLE) bad++;
+  if (SC_OperData.AtsCtrlBlckHandle == CFE_TBL_BAD_TABLE_HANDLE) bad++;
+  if (SC_OperData.AppendTblHandle == CFE_TBL_BAD_TABLE_HANDLE) bad++;
+  for (i = 0; i < SC_NUMBER_OF_ATS; i++) {
+    if (SC_OperData.AtsCmdStatusHandle[i] == CFE_TBL_BAD_TABLE_HANDLE) bad++;
+    if (SC_OperData.AtsTblHandle[i] == CFE_TBL_BAD_TABLE_HANDLE) bad++;
+  }
+  for (i = 0; i < SC_NUMBER_OF_RTS; i++) {
+    if (SC_OperData.RtsTblHandle[i] == CFE_TBL_BAD_TABLE_HANDLE) bad++;
+  }
+  S("sci_handles bad=");
+  D(bad);
+  S(" total=");
+  D(5 + 2 * SC_NUMBER_OF_ATS + SC_NUMBER_OF_RTS);
+  S("\n");
+
+  // **AND SEVEN OF THE THIRTEEN POINTERS ARE NULL AFTER A CLEAN STARTUP.** This pass was written
+  // expecting none to be, on the reasoning that CFE_TBL_GetAddress fills the pointer even when it
+  // reports NEVER_LOADED. It does the opposite, and sc_cmds.HC's SC_ManageTable already carries
+  // NASA's own comment saying so: "CFE_TBL_GetAddress() sets this to NULL if it fails".
+  //
+  // So after SC_AppInit with no table ever uploaded, the two ATS buffers, the four RTS buffers and
+  // the append buffer are all NULL, and the four dump-only pointers are not. SC is safe because
+  // the ATP starts IDLE and every RTS starts EMPTY, so nothing dereferences them until a load has
+  // happened -- but sc_global.HC's accessors do no null check.
+  nulls = 0;
+  if (SC_OperData.RtsInfoTblAddr == NULL) nulls++;
+  if (SC_OperData.RtsCtrlBlckAddr == NULL) nulls++;
+  if (SC_OperData.AtsInfoTblAddr == NULL) nulls++;
+  if (SC_OperData.AtsCtrlBlckAddr == NULL) nulls++;
+  for (i = 0; i < SC_NUMBER_OF_ATS; i++) {
+    if (SC_OperData.AtsCmdStatusTblAddr[i] == NULL) nulls++;
+    if (SC_OperData.AtsTblAddr[i] == NULL) nulls++;
+  }
+  for (i = 0; i < SC_NUMBER_OF_RTS; i++) {
+    if (SC_OperData.RtsTblAddr[i] == NULL) nulls++;
+  }
+  S("sci_pointers null=");
+  D(nulls);
+  S(" append_null=");
+  D(SC_OperData.AppendTblAddr == NULL);
+  S("\n");
+
+  // ---- SC_AppInit AGAIN: every table name is already taken -----------------------------------
+  //
+  // The second call re-registers the same thirteen names, and cFE answers
+  // CFE_TBL_INFO_DUPLICATE_WARNING -- which is NOT CFE_SUCCESS, so SC_RegisterDumpOnlyTables
+  // returns it and initialisation stops at the FIRST table. That is the error path through four
+  // nested functions, and the shape a restarted app really hits.
+  sb_forget_queue_name(SC_CMD_PIPE_NAME);
+  rc = SC_AppInit();
+  S("sci_appinit_again rc=");
+  D(rc);
+  S(" is_success=");
+  D(rc == CFE_SUCCESS);
+  S("\n");
+
+  // ---- the four registration/acquisition functions called DIRECTLY ----------------------------
+  //
+  // **EVERY ONE OF THESE FIVE CALLS IS HOISTED, AND THE FIRST DRAFT HOISTED NONE OF THEM.** The
+  // rule was written down one commit ago, in sc_dispatch.c's block and in the commit message: a
+  // call that EMITS must not be an argument to anything that prints, because C evaluates a
+  // printf's arguments before printing any of it and `S(tag); D(call())` does not. All five emit
+  // a table-registration event, so all five spliced an EVS line into the middle of their own
+  // label. Writing a rule down is not the same as following it; the differential is.
+  rc = SC_RegisterAllTables();
+  S("sci_regall rc=");
+  D(rc);
+  S("\n");
+  rc = SC_RegisterDumpOnlyTables();
+  S("sci_regdump rc=");
+  D(rc);
+  S("\n");
+  rc = SC_RegisterLoadableTables();
+  S("sci_regload rc=");
+  D(rc);
+  S("\n");
+  rc = SC_GetDumpTablePointers();
+  S("sci_getdump rc=");
+  D(rc);
+  S("\n");
+  rc = SC_GetLoadTablePointers();
+  S("sci_getload rc=");
+  D(rc);
+  S("\n");
+
+  // ---- SC_LoadDefaultTables and SC_RegisterManageCmds, both void ------------------------------
+  //
+  // Neither returns anything, so the witness is the EVENT each produces. With no /cf filesystem
+  // every one of the four RTS loads fails, so the count is SC_NUMBER_OF_RTS and the line proves
+  // the loop ran to the end.
+  SC_LoadDefaultTables();
+  S("sci_loaddefaults n_rts=");
+  D(SC_NUMBER_OF_RTS);
+  S("\n");
+  SC_RegisterManageCmds();
+  S("sci_managecmds registered=");
+  D(5 + 2 * SC_NUMBER_OF_ATS + SC_NUMBER_OF_RTS);
+  S("\n");
+
+
+  // ---- SC_AppMain, the task entry point -------------------------------------------------------
+  //
+  // **THE LOOP HAS TO BE MADE TO END, AND THE APP HAS TO BE MADE TO SURVIVE EXITING.** SC_AppMain
+  // is `while (CFE_ES_RunLoop(&RunStatus))` around a blocking receive, then CFE_ES_ExitApp. The
+  // arrangement every app in this port uses is HS's: set the control request to APP_EXIT so
+  // RunLoop returns false on its first test, and make the app CORE so CFE_ES_ExitApp logs
+  // "Cannot Exit CORE Application" and RETURNS. docs/ records "an EXTERNAL app's ExitApp does not
+  // return" as the hang that cost MD three steps.
+  //
+  // So the loop body never runs and what this covers is the PROLOGUE and the EPILOGUE.
+  //
+  // **`exits` IS PRINTED AND IS NOT THE WITNESS** -- ExitApp refuses for a CORE app without
+  // touching the counter, so 0 is also what "never called" looks like. The syslog and event lines
+  // above are what say the epilogue was reached.
+  save_type = CFE_ES_Global.AppTable[1].Type;
+  save_state = CFE_ES_Global.SystemState;
+  save_req = CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest;
+  CFE_ES_Global.SystemState = CFE_ES_SystemState_CORE_READY;
+  CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
+  CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_EXIT;
+
+  // THE INIT-FAILS PATH: every table name and the pipe name are still held, so SC_AppInit returns
+  // the duplicate warning, RunStatus becomes APP_ERROR and the terminating event fires.
+  x0 = es_taskexits;
+  SC_AppMain();
+  S("sci_main_initfail exits=");
+  D(es_taskexits - x0);
+  S("\n");
+
+  // AND AGAIN with the pipe name released. The tables stay registered -- they cannot be
+  // unregistered without the owning app -- so this still ends in the duplicate warning, which is
+  // the honest state of a second init in one process.
+  sb_forget_queue_name(SC_CMD_PIPE_NAME);
+  x0 = es_taskexits;
+  SC_AppMain();
+  S("sci_main_again exits=");
+  D(es_taskexits - x0);
+  S(" runstatus_is_error=");
+  D(CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest == CFE_ES_RunStatus_APP_EXIT);
+  S("\n");
+
+  // PUT THE APP TYPE BACK, which docs/ records MD's block forgetting.
+  CFE_ES_Global.AppTable[1].Type = save_type;
+  CFE_ES_Global.SystemState = save_state;
+  CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = save_req;
+
+  fs_noexist = fs_noexist_save;
+}
+
 I64 main()
 {
   CFE_MSG_Message msg;
@@ -32026,6 +32332,7 @@ I64 main()
     sc_block_ats_cmds();
     sc_block_engine();
     sc_block_dispatch();
+    sc_block_app();
 
     // PUT THE APP TYPE BACK, which MD's block does and this one did not. Nothing after it today
     // but tim_objtab, so both halves agreed and the transcript was green -- but the NEXT app's
