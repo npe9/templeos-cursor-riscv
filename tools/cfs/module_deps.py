@@ -173,6 +173,30 @@ def cmake_unconditional(src_dir):
     return out
 
 
+# A CONDITIONAL SET WITH **NO UNCONDITIONAL MEMBER**, resolved by what CMake DEFAULTS to.
+#
+# Preference (2) above -- "a definer CMake lists unconditionally" -- assumes a conditional set has
+# one plain member and one variant, which is true of every EDS pair and every _v1/_v2 pair. FM is
+# the first app where it is NOT: all THREE of its compression adapters live inside
+# FM_OPTION_SRC_FILES, so none is unconditional, and the tool fell through to alphabetical and
+# picked fm_compression_fslib.c -- which this configuration does not build.
+#
+# That is the same defect the comment above records for EDS pairs, with a new trigger, and it has
+# the same cost: a confident order you then plan against. It only shows BEFORE the app is gated,
+# because preference (1) resolves it once the driver compiles the real one -- which is exactly
+# when the order is needed.
+#
+# THE KEY IS THE FILE THIS CONFIGURATION BUILDS; the value is what it beats, listed so a reader
+# can see the set rather than infer it. Each entry cites the CMake that decides.
+CONDITIONAL_DEFAULT = {
+    # vendor/FM/CMakeLists.txt:9 sets FM_INCLUDE_COMPRESSION FALSE by default, so the else() arm
+    # at line 38 appends fm_compression_none.c and neither adapter is built. FM_INCLUDE_COMPRESSION
+    # is a CACHE STRING, so a mission can override it -- this records the DEFAULT, which is what
+    # the port builds.
+    "fm_compression_none.c": ("fm_compression_fslib.c", "fm_compression_zlib.c"),
+}
+
+
 def main(argv):
     if not argv:
         print(__doc__)
@@ -228,9 +252,11 @@ def main(argv):
                 multi.setdefault(n, []).append(b)
         built = gated()                      # what the drivers compile, --fresh or not
         uncond = set(cmake_unconditional(d))
+        chosen = set(CONDITIONAL_DEFAULT)
         ambiguous = []
         for n, fs in multi.items():
-            pick = [f for f in fs if f in built] or [f for f in fs if f in uncond]
+            pick = ([f for f in fs if f in built] or [f for f in fs if f in uncond]
+                    or [f for f in fs if f in chosen])
             if not pick:
                 pick = sorted(fs)
                 if len(fs) > 1:
@@ -370,6 +396,11 @@ def main(argv):
         if cond:
             print("    of those, CMake-conditional (EDS variants, not in this configuration --"
                   " check_manifest.py decides): %s" % ", ".join(cond))
+        beaten = sorted({v for vs in CONDITIONAL_DEFAULT.values() for v in vs}
+                        & {v for c in order for v in c})
+        if beaten:
+            print("    and CMake-conditional by DEFAULT (see CONDITIONAL_DEFAULT): %s"
+                  % ", ".join(beaten))
     return 0
 
 

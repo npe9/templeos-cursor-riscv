@@ -165,6 +165,79 @@ SC_SHA="8d6941096ae21be8f8be7f0977a31a244cadd236"
 # CS and LC follow. DS's dev branch is active -- it moved on 2026-10-27 -- so unlike SC this is a
 # date match rather than a branch HEAD.
 DS_SHA="9e5fb922f63e84d9a4507e36568f51fd90375bdb"
+
+# The NINTH cFS APP. FM (File Manager) is the ground's hands on the onboard filesystem: copy,
+# move, rename, delete, concatenate, list a directory, report free space, and write any of those
+# listings to a file. DS WROTE files; FM MANAGES them, and it is the first app that needs
+# DIRECTORIES rather than just paths.
+#
+# **CHOSEN BECAUSE DS BUILT MOST OF WHAT IT NEEDS.** The differential's file store went
+# path-keyed and per-handle for DS (tests/cfs/oracle_ccsdspri.c), which is the hard half of FM's
+# simulation; what FM adds is directory enumeration (OS_DirectoryOpen/Read/Close), a stat-like
+# query and OS_cp/OS_mv/OS_remove. Sockets -- CI_lab and TO_lab -- are a whole new device, so FM
+# is the cheaper ninth.
+#
+# PINNED 2026-09-24, the newest commit on or before the cFE pin's 2026-09-25, which is the rule
+# MD, CS, LC and DS follow. NOTE WHAT THAT EXCLUDES: FM's static-analysis cleanup c091c0c
+# ("removed assignments that are never used") is dated 2026-09-11 but was not MERGED until
+# bae2d5b on 2026-10-27, so it is NOT an ancestor of this pin -- `git log --date` order is not
+# ancestry, and `git merge-base --is-ancestor` is what settles it. The translation therefore
+# carries those useless assignments, which is correct: it matches the pin.
+#
+# **THE MEASURED SURFACE, because the table above was wrong about FM too.** Ten sources and 4,496
+# lines in the tree, but the BUILD compiles SEVEN of them for 4,263 lines -- not the nineteen and
+# ~4,256 the row claims. What CMakeLists.txt excludes:
+#
+#   fm_eds_dispatch.c        121    CFE_EDS_ENABLED is off
+#   fm_compression_zlib.c     46    } FM_INCLUDE_COMPRESSION defaults to FALSE, so the else()
+#   fm_compression_fslib.c    69    } arm picks fm_compression_none.c and neither adapter builds
+#
+# **THAT COMPRESSION SET IS A THREE-WAY CONDITIONAL AND IT BROKE module_deps.** The tool's
+# preference for an "unconditional" definer assumes one plain member and one variant, which every
+# EDS and _v1/_v2 pair satisfies; all THREE of FM's adapters live inside FM_OPTION_SRC_FILES, so
+# none is unconditional and it fell through to alphabetical and credited the symbols to
+# fm_compression_fslib.c -- a file this configuration does not build. Fixed by a
+# CONDITIONAL_DEFAULT table in module_deps.py; the order below is the corrected one.
+#
+# THE ORDER, with no call cycles at all -- simpler than DS's:
+#
+#   fm_compression_none.c   46     the compression seam, three functions
+#   fm_table_utils.c       193
+#   fm_cmd_utils.c         660
+#   fm_cmds.c             1115
+#   fm_child.c            1729     the largest single source in this port
+#   fm_dispatch.c          268
+#   fm_app.c               259
+#
+# Calibrated the same way DS's was: `--fresh DS` reproduces exactly the order DS was gated in.
+#
+# **ZERO MISSING SYMBOLS AND ALMOST NO HAZARDS.** All seven pass `cc -fsyntax-only` against the
+# pinned cFE on the smoke's own include path. Of 70 distinct CFE_*/OS_* calls, four are absent
+# from the translation and all four are OSAL MACROS -- OS_DIRENTRY_NAME, OS_FILESTAT_ISDIR,
+# OS_FILESTAT_MODE, OS_FILESTAT_TIME. Every live source has zero casts on members, zero
+# `fn(...)->m`, zero shifts, and the only `#if` in any of them is fm_child.c's
+# `#ifndef OS_DIRENTRY_NAME` fallback.
+#
+# **THAT FALLBACK IS A TRAP WORTH NAMING.** It is `#define OS_DIRENTRY_NAME(x) ((x).d_name)`,
+# while OSAL's real one (osapi-dir.h:38) is `((x).FileName)`. OSAL defines it, so in C the
+# fallback is never taken -- but if the TRANSLATION omits the macro, HolyC takes the fallback and
+# references a member that does not exist.
+#
+# CFE_ES_CalculateCRC looks like a cFE 6.x call and is not: it is in Draco's cfe_es.h:1003.
+#
+# WHAT FM ADDS TO SIMULATE, on top of the path-keyed file store DS built: DIRECTORIES
+# (OS_DirectoryOpen/Read/Close/Rewind, ten/five/five/one uses), OS_cp, OS_remove, OS_rmdir,
+# OS_mkdir, and the three OS_FILESTAT_* accessors over OS_stat, which the fixture already has.
+#
+# AND FM'S CHILD TASK IS CREATED BUT NEVER RUNS. cfe_es_api.c is gated so the real
+# CFE_ES_CreateChildTask executes, but the simulated OS_TaskCreate registers an id and prints a
+# line without invoking the entry point -- so fm_child.c, the largest source here, has to be
+# driven function by function rather than through the task.
+#
+# FM's perf ids are 39 (main) and 44 (child), and FM ships perfids ONLY in config -- no fsw/inc
+# duplicate, so none of SC's and DS's collision at 38. Measured across every app: HK 25, MD 26,
+# LC 28, CS 29, MM 30, SC 38, DS 38, FM 39, HS 40, FM_CHILD 44.
+FM_SHA="71386a5929368592f8e55009c5b60a9eb3e97206"
 mkdir -p "$V"
 fetch() {
   name="$1"; url="$2"; sha="$3"
@@ -189,4 +262,5 @@ fetch HK   https://github.com/nasa/HK.git   "$HK_SHA"
 fetch HS   https://github.com/nasa/HS.git   "$HS_SHA"
 fetch SC   https://github.com/nasa/SC.git   "$SC_SHA"
 fetch DS   https://github.com/nasa/DS.git   "$DS_SHA"
+fetch FM   https://github.com/nasa/FM.git   "$FM_SHA"
 echo "vendor/shim is committed in this repo: it stands in for the headers CMake would generate."
