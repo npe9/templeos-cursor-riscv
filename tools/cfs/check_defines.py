@@ -134,11 +134,13 @@ ALIASES = {
     "ds_global":  "ds_app",
     "fm_global":  "fm_app",
     "ci_lab_global": "ci_lab_app",
+    "to_lab_global":  "to_lab_app",
     # the event headers whose basenames do not match
     "hk_eventids":    "hk_events",
     "ds_events":      "ds_eventids",
     "fm_events":      "fm_eventids",
     "ci_lab_events":  "ci_lab_eventids",
+    "to_lab_events":  "to_lab_eventids",
     # one translated file, two NASA headers
     "md_app":    ["md_app", "md_eventids"],
 }

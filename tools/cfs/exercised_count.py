@@ -58,6 +58,47 @@ def gcov_counts(path):
 # line ending in `;`.
 DEF = re.compile(r"^[A-Za-z_][\w \t\*]*?\b(\w+)\s*\(")
 
+# **AND THE RETURN TYPE MAY BE ON ITS OWN LINE**, which is what clang-format does when the
+# signature would not otherwise fit. DEF needs at least one character of return type BEFORE the
+# name on the same line, so a definition written
+#
+#     CFE_Status_t
+#     TO_LAB_EncodeOutputMessage(const CFE_SB_Buffer_t *SourceBuffer, ...)
+#
+# matched NOTHING: the name starts at column 0, and the `\b` in DEF cannot sit inside an
+# identifier. to_lab_passthru_encode.c is written exactly that way, and this gate reported
+#
+#     OK   to_lab_passthru_encode.c  0/0
+#
+# **a vacuous PASS over a file whose one function it could not see** -- with six gcov line
+# records right there proving the file had been compiled and run. Numerator and denominator
+# vanished together, which is the same silent shape the DS note above records, and the same shape
+# check_coverage.py was taught to handle for the C side. The two gates share the blind spot and
+# neither covered the other, because both were written against the same assumption.
+#
+# TYPE_ONLY is the continuation test: a line that is nothing but an identifier (optionally with
+# stars or `static`/`const`) is a candidate return type, and the NEXT line is where the name is.
+# The loop below reports the definition at the TYPE's line, which is also where gcov puts the
+# function's first executable record -- so the forward scan for a line count still works.
+#
+# MEASURED, AND THE MEASUREMENT CONTRADICTED THE GUESS. The first version of this comment said
+# the fix "adds exactly one name and changes no other count". Running both patterns over all
+# eleven apps says otherwise -- it adds FOUR names in apps this gate had already called 100%:
+#
+#     MD  36 -> 37   MD_ReadDwellTable
+#     CS 120 -> 123  CS_RefreshTableHandleAndAddress, CS_ComputeEepromMemory, CS_TableInit
+#     TO_lab          TO_LAB_EncodeOutputMessage
+#
+# All four DO run -- MD now reports 37 of 37 and CS 123 of 123 -- so no behaviour was unverified.
+# But "36 of 36" and "120 of 120" were the wrong NUMBERS for months, counted over a denominator
+# four functions short, and **had any of those four never run, this gate could not have said so**.
+# A percentage is only as good as the denominator, and a denominator this tool computes from text
+# it cannot fully read is the thing to distrust.
+#
+# The other seven are unchanged to the function: MM 46, LC 56, HK 26, HS 52, SC 69, DS 84, FM 68
+# and CI_lab 14.
+TYPE_ONLY = re.compile(r"^(?:static\s+|const\s+)*[A-Za-z_]\w*\s*\**\s*$")
+
 # **WHICH SOURCES ARE GATED, READ FROM THE SMOKE'S OWN SRC_C.**
 #
 # The first six apps were gated and exercised in one commit each, so every source under
@@ -102,6 +143,11 @@ for src in sorted(glob.glob("%s/vendor/%s/fsw/src/*.c" % (ROOT, app))):
     names, miss = [], []
     for i, l in enumerate(lines):
         m = DEF.match(l)
+        if not m and TYPE_ONLY.match(l) and i + 1 < len(lines):
+            # a lone return type: the name is on the next line, so match the pair joined
+            nxt = lines[i + 1]
+            if not nxt.rstrip().endswith(";"):
+                m = DEF.match(l.rstrip() + " " + nxt.lstrip())
         if not m or l.rstrip().endswith(";"):
             continue
         names.append(m.group(1))

@@ -147,6 +147,48 @@ FIELD = re.compile(r'^\s*(?:const\s+|volatile\s+|unsigned\s+|signed\s+|long\s+|s
 # a function-pointer member: `void (*name)(args);`
 FIELD_FN = re.compile(r'^\s*[A-Za-z_][\w \t\*]*\(\s*\*+\s*([A-Za-z_]\w*)\s*\)\s*\([^;]*\)\s*;', re.M)
 
+# SEVERAL DECLARATORS ON ONE LINE, which is the FIFTH spelling this regex could not read -- and
+# the first that was SILENT in the dangerous direction. NASA's TO_LAB_DataTypes_Payload_t is
+#     uint16 synch;
+#     uint8  bl1, bl2;
+#     int8   b1, b2, b3, b4;
+#     int16  w1, w2;
+#     int32  dw1, dw2;
+#     float  f1, f2;
+#     double df1, df2;
+#     char   str[10];
+# and FIELD requires the captured name to sit immediately before the `;`, so EVERY comma line
+# matched nothing at all. NASA's side came back with two fields -- `synch` and `str` -- out of
+# sixteen.
+#
+# The four earlier misreadings (a wrapped array subscript, `long long int`, and two before that)
+# all showed up as this gate accusing the TRANSLATION of extra members it correctly had, which is
+# loud. This one is only loud because TO_lab's translation is complete. **Had the translation
+# omitted all fourteen, the gate would have compared `['synch','str']` against `['synch','str']`
+# and passed** -- it cannot demand a member it never read. That is the
+# "a checker passing on what it cannot SEE" family, and this is its first instance inside a
+# struct body rather than around one.
+#
+# MEASURED, so the fix is not taken on faith -- and the measurement was smaller than the guess.
+# Across every NASA header this gate scans, reading the comma form adds **14 fields, in exactly
+# ONE struct**: TO_LAB_DataTypes_Payload_t goes from 2 to 16 and nothing else moves. Six hundred
+# and ninety-five translated classes and the comma spelling occurs once, which is why four earlier
+# misreadings of this regex were found and this one waited for the eleventh app.
+#
+# Scanning for it was the point: the first number written here was a guess (32 members in 11
+# structs) and it was wrong. A comment about what a gate measures has to be measured.
+#
+# The leading type is matched exactly as FIELD matches it; what follows is a comma list of
+# declarators, each of which may carry stars and subscripts.
+_DECL_HEAD = (r'^\s*(?:const\s+|volatile\s+|unsigned\s+|signed\s+|long\s+|short\s+)*'
+              r'(?:struct\s+|union\s+|enum\s+)?'
+              r'[A-Za-z_]\w*(?:\s*\([^;()]*\))?'
+              r'(?:\s*\*+|\s*const\b|\s*volatile\b)*\s+')
+FIELD_MULTI = re.compile(_DECL_HEAD +
+                         r'((?:\s*\**\s*[A-Za-z_]\w*(?:\s*\[[^\]]*\])*\s*,)+'
+                         r'\s*\**\s*[A-Za-z_]\w*(?:\s*\[[^\]]*\])*)\s*;', re.M)
+_ONE_DECL = re.compile(r'^\s*\**\s*([A-Za-z_]\w*)\s*(?:\[[^\]]*\])*\s*$')
+
 
 # strip_comments LIVES IN cfs_text.py, because four gates each had their own and three of them
 # removed BLOCK comments first -- which makes a `/*` inside a `//` comment a real opener. See
@@ -159,7 +201,21 @@ def fields_of(body):
     out = []
     for line in body.split(';'):
         line = line + ';'
-        m = FIELD_FN.search(line) or FIELD.search(line)
+        m = FIELD_FN.search(line)
+        if m:
+            out.append(m.group(1))
+            continue
+        # SEVERAL DECLARATORS FIRST, because FIELD cannot match a comma list and a line that is
+        # one must not fall through to it silently. Function pointers are already gone above --
+        # their commas are inside parentheses and would otherwise split wrongly.
+        m = FIELD_MULTI.search(line)
+        if m:
+            for piece in m.group(1).split(','):
+                d = _ONE_DECL.match(piece)
+                if d:
+                    out.append(d.group(1))
+            continue
+        m = FIELD.search(line)
         if m:
             out.append(m.group(1))
     return out

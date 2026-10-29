@@ -2814,6 +2814,19 @@ I32 OS_TaskInstallDeleteHandler(U0 (*function_pointer)())
 #include "/Kernel/Cfs/ci_lab/ci_lab_cmds.HC"
 #include "/Kernel/Cfs/ci_lab/ci_lab_dispatch.HC"
 
+// ===================== TO_lab, THE ELEVENTH cFS APP =====================
+//
+// CI_lab's twin in the other direction, and the LAST app with a NASA repository to pin. The
+// socket types it needs came with CI_lab (os_shared_sockets.HC, included above); what is new is
+// a cFE subscription TABLE and, in to_lab_msg.HC, the first struct in this port with `float`
+// MEMBERS -- carried as U32 bits through Kernel/Cfs/CfsF32.HC.
+#include "/Kernel/Cfs/to_lab/to_lab_cfg.HC"
+#include "/Kernel/Cfs/to_lab/to_lab_events.HC"
+#include "/Kernel/Cfs/to_lab/to_lab_msg.HC"
+#include "/Kernel/Cfs/to_lab/to_lab_tbl.HC"
+#include "/Kernel/Cfs/to_lab/to_lab_global.HC"
+#include "/Kernel/Cfs/to_lab/to_lab_passthru_encode.HC"
+
 // ===================== CS, THE THIRD cFS APP -- STEP 1'S STATE =====================
 //
 // CS reads memory DIRECTLY -- CFE_ES_CalculateCRC takes a raw pointer -- so every address the
@@ -25566,6 +25579,288 @@ U0 ci_disp_block()
   S("\n");
 }
 
+// ---- to_block: TO_lab, the ELEVENTH app ---------------------------------------------------
+//
+// to_lab_passthru_encode.c is gated first -- one function, and the only one of TO_lab's four
+// sources that needs neither the socket nor the table. module_deps names it first for that
+// reason, and it is the cheapest way to prove TO_lab's header set before the three-source call
+// cycle (app -> dispatch -> cmds -> app) has to be cut at the same edge CI_lab's was.
+//
+// ### THE FOUR FLOAT VALUES ARE PINNED HERE, BEFORE THE HANDLER THAT USES THEM EXISTS
+//
+// TO_LAB_DataTypes_Payload_t is the first struct in this port with `float` MEMBERS, carried as
+// U32 bits through Kernel/Cfs/CfsF32.HC. The risk is not the storage -- check_padding pairs four
+// bytes with four bytes -- it is the ROUNDING: `(float)90.01` is a C compiler decision and
+// `F64ToF32Bits(90.01)` is a software implementation here, and the two have to agree bit for bit
+// or TO_LAB_SendDataTypesCmd sends a different packet.
+//
+// So the four values NASA assigns are converted and printed as HEX BITS now, while the only thing
+// that can be wrong is the conversion. Driving this through the handler instead would mean a
+// failure arriving with twenty other changes. `.0000045` is the interesting one: it is the
+// smallest, so it is where the two roundings are most likely to differ.
+U64 to_pkt_buf[8];
+TO_LAB_GlobalData_t to_glob_probe;
+TO_LAB_Subs_t to_subs_probe;
+
+// The F64 bit pattern, through CfsF32.HC's own union -- the same one F64ToF32Bits reads its input
+// with, so nothing new is being trusted here.
+U64 to_f64bits(F64 v)
+{
+  CfsFBits fb;
+  fb.d = v;
+  return fb.u;
+}
+
+// sixteen hex digits, which H8 alone cannot print
+U0 H16(U64 v)
+{
+  H8(v >> 32);
+  H8(v);
+}
+
+U0 to_block()
+{
+  CFE_SB_Buffer *bp = to_pkt_buf;
+  U8 *outp;
+  I64 outsz;
+  I32 rc;
+
+  // --- the configuration constants, every one of which reaches a literal through a paste ---
+  S("to_cfgv port=");
+  D(TO_LAB_MISSION_TLM_PORT);
+  S(" maxsub=");
+  D(TO_LAB_MISSION_MAX_SUBSCRIPTIONS);
+  S(" pipeto=");
+  D(TO_LAB_PLATFORM_TLM_PIPE_TIMEOUT);
+  S(" maxpkts=");
+  D(TO_LAB_PLATFORM_MAX_TLM_PKTS);
+  S(" cmddepth=");
+  D(TO_LAB_PLATFORM_CMD_PIPE_DEPTH);
+  S(" tlmdepth=");
+  D(TO_LAB_PLATFORM_TLM_PIPE_DEPTH);
+  S(" sync=");
+  D(TO_LAB_STARTUP_SYNC_TIMEOUT);
+  S("\n");
+
+  S("to_perf main=");
+  D(TO_LAB_MAIN_TASK_PERF_ID);
+  S(" send=");
+  D(TO_LAB_SOCKET_SEND_PERF_ID);
+  S("\n");
+
+  // FOUR TOPIC IDS, TWO VALUES. CMD and HK_TLM share 0x80; SEND_HK and DATA_TYPES share 0x81.
+  // CI_lab had one such pair, TO_lab has two, and both are separated only by which converter the
+  // message id goes through. `midsame` must be 0 twice.
+  S("to_topics cmd=0x");
+  H2(TO_LAB_MISSION_CMD_TOPICID);
+  S(" hk=0x");
+  H2(TO_LAB_MISSION_SEND_HK_TOPICID);
+  S(" hktlm=0x");
+  H2(TO_LAB_MISSION_HK_TLM_TOPICID);
+  S(" dt=0x");
+  H2(TO_LAB_MISSION_DATA_TYPES_TOPICID);
+  S(" tidsame=");
+  D(TO_LAB_MISSION_CMD_TOPICID == TO_LAB_MISSION_HK_TLM_TOPICID);
+  S("/");
+  D(TO_LAB_MISSION_SEND_HK_TOPICID == TO_LAB_MISSION_DATA_TYPES_TOPICID);
+  S("\n");
+
+  S("to_mids cmd=0x");
+  H4(TO_LAB_CMD_MID);
+  S(" hk=0x");
+  H4(TO_LAB_SEND_HK_MID);
+  S(" hktlm=0x");
+  H4(TO_LAB_HK_TLM_MID);
+  S(" dt=0x");
+  H4(TO_LAB_DATA_TYPES_MID);
+  S(" midsame=");
+  D(TO_LAB_CMD_MID == TO_LAB_HK_TLM_MID);
+  S("/");
+  D(TO_LAB_SEND_HK_MID == TO_LAB_DATA_TYPES_MID);
+  S("\n");
+
+  // The seven command codes, which are PLAIN #defines upstream -- TO_lab is the only app in this
+  // port whose codes check_constants can compare, because fsw/inc/to_lab_fcncodes.h writes
+  // literals and does not include the enum the EDS build uses.
+  S("to_codes noop=");
+  D(TO_LAB_NOOP_CC);
+  S(" reset=");
+  D(TO_LAB_RESET_STATUS_CC);
+  S(" add=");
+  D(TO_LAB_ADD_PKT_CC);
+  S(" dt=");
+  D(TO_LAB_SEND_DATA_TYPES_CC);
+  S(" rm=");
+  D(TO_LAB_REMOVE_PKT_CC);
+  S(" rmall=");
+  D(TO_LAB_REMOVE_ALL_PKT_CC);
+  S(" outena=");
+  D(TO_LAB_OUTPUT_ENABLE_CC);
+  S("\n");
+
+  // 28 event ids, 0..27, DENSE -- no gap, unlike CI_lab's missing 15. The first and last pin the
+  // ends and `span` is what a renumbering would move.
+  S("to_eids res=");
+  D(TO_LAB_EVM_RESERVED);
+  S(" init=");
+  D(TO_LAB_INIT_INF_EID);
+  S(" crpipe=");
+  D(TO_LAB_CR_PIPE_ERR_EID);
+  S(" encode=");
+  D(TO_LAB_ENCODE_ERR_EID);
+  S(" subdbg=");
+  D(TO_LAB_SUBSCRIBE_DBG_EID);
+  S(" span=");
+  D(TO_LAB_SUBSCRIBE_DBG_EID - TO_LAB_EVM_RESERVED);
+  S("\n");
+
+  S("to_vers ");
+  D(TO_LAB_MAJOR_VERSION);
+  S(".");
+  D(TO_LAB_MINOR_VERSION);
+  S(".");
+  D(TO_LAB_REVISION);
+  S(".");
+  D(TO_LAB_MISSION_REV);
+  S(" str=[");
+  S(TO_LAB_VERSION);
+  S("] code=[");
+  S(TO_LAB_BUILD_CODENAME);
+  S("] last=[");
+  S(TO_LAB_LAST_OFFICIAL);
+  S("] slen=");
+  D(TO_LAB_CFG_MAX_VERSION_STR_LEN);
+  S("\n");
+
+  // Every message and table type. The five empty commands are distinct types with identical
+  // layouts, and the dispatcher passes each one's own sizeof to the length check.
+  S("to_sizes hk=");
+  D(sizeof(TO_LAB_HkTlm_t));
+  S(" hkpay=");
+  D(sizeof(TO_LAB_HkTlm_Payload_t));
+  S(" dt=");
+  D(sizeof(TO_LAB_DataTypesTlm_t));
+  S(" dtpay=");
+  D(sizeof(TO_LAB_DataTypes_Payload_t));
+  S(" add=");
+  D(sizeof(TO_LAB_AddPacketCmd_t));
+  S(" rm=");
+  D(sizeof(TO_LAB_RemovePacketCmd_t));
+  S(" ena=");
+  D(sizeof(TO_LAB_EnableOutputCmd_t));
+  S(" sub=");
+  D(sizeof(TO_LAB_Sub_t));
+  S(" subs=");
+  D(sizeof(TO_LAB_Subs_t));
+  S(" glob=");
+  D(sizeof(TO_LAB_GlobalData_t));
+  S("\n");
+
+  // THE REACHABILITY WITNESS, through a probe instance because to_lab_app.c -- which defines
+  // TO_LAB_Global in the C half -- is not gated yet. check_padding proves the two halves DESCRIBE
+  // the same object; these are addresses the compiler computed. `dt` is the one that matters: the
+  // data-types packet sits behind six bytes of padding C inserts because its payload holds a
+  // double.
+  S("to_glob tlmpipe=");
+  D ((U8 *) & to_glob_probe.Tlm_pipe - (U8 *) & to_glob_probe);
+  S(" cmdpipe=");
+  D ((U8 *) & to_glob_probe.Cmd_pipe - (U8 *) & to_glob_probe);
+  S(" sock=");
+  D ((U8 *) & to_glob_probe.TLMsockid - (U8 *) & to_glob_probe);
+  S(" ip=");
+  D ((U8 *) & to_glob_probe.tlm_dest_IP[0] - (U8 *) & to_glob_probe);
+  S(" hk=");
+  D ((U8 *) & to_glob_probe.HkTlm - (U8 *) & to_glob_probe);
+  S(" dt=");
+  D ((U8 *) & to_glob_probe.DataTypesTlm - (U8 *) & to_glob_probe);
+  S(" dtpay=");
+  D ((U8 *) & to_glob_probe.DataTypesTlm.Payload - (U8 *) & to_glob_probe);
+  S(" tbl=");
+  D ((U8 *) & to_glob_probe.SubsTblPtr - (U8 *) & to_glob_probe);
+  S(" hdl=");
+  D ((U8 *) & to_glob_probe.SubsTblHandle - (U8 *) & to_glob_probe);
+  S(" subs=");
+  D ((U8 *) & to_glob_probe.ActiveSubs[0] - (U8 *) & to_glob_probe);
+  S(" cnt=");
+  D ((U8 *) & to_glob_probe.ActiveSubCount - (U8 *) & to_glob_probe);
+  S("\n");
+
+  // and the deepest reach: the last subscription slot and the last table entry
+  S("to_glob_end lastsub=");
+  D ((U8 *) & to_glob_probe.ActiveSubs[TO_LAB_MISSION_MAX_SUBSCRIPTIONS - 1] - (U8 *) & to_glob_probe);
+  S(" lasttbl=");
+  D ((U8 *) & to_subs_probe.Subs[TO_LAB_MISSION_MAX_SUBSCRIPTIONS - 1] - (U8 *) & to_subs_probe);
+  S("\n");
+
+  // ---- THE FOUR FLOAT VALUES TO_LAB_SendDataTypesCmd ASSIGNS ----
+  // Printed as bits, because that is the only form the two halves can compare: the C half stores
+  // a `float` member and prints the bytes back out of it; this half stores F64ToF32Bits of the
+  // same literal. The doubles are F64 on both sides and go through nothing, so they are printed
+  // as bits too -- equal by construction, which makes them the control for the two that are not.
+  S("to_f32 f1=0x");
+  H8(F64ToF32Bits(90.01));
+  S(" f2=0x");
+  H8(F64ToF32Bits(.0000045));
+  S("\n");
+  S("to_f64 df1=0x");
+  H16(to_f64bits(99.9));
+  S(" df2=0x");
+  H16(to_f64bits(.4444));
+  S("\n");
+
+  // ---- TO_LAB_EncodeOutputMessage: the whole of to_lab_passthru_encode.c ----
+  //
+  // It returns the pointer it was handed and the size out of the CFE message header. The message
+  // is initialised to 40 bytes and the buffer is 64, so `size=40` is what says the size came from
+  // the HEADER and not from the buffer -- a translation that returned sizeof(*SourceBuffer), or
+  // the SB buffer's own capacity, would pass a same-pointer check.
+  MemSet(to_pkt_buf, 0, 8 * 8);
+  CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(TO_LAB_DATA_TYPES_MID), 40);
+  outp = NULL;
+  outsz = 12345; // poison: a correct encoder overwrites it
+  rc = TO_LAB_EncodeOutputMessage(bp, &outp, &outsz);
+  S("to_enc rc=");
+  D(rc);
+  S(" same=");
+  D(outp == bp(U8 *));
+  S(" size=");
+  D(outsz);
+  S(" bufsz=");
+  D(8 * 8);
+  S("\n");
+
+  // a DIFFERENT declared size, so `size` is read out of the header every call and not cached
+  MemSet(to_pkt_buf, 0, 8 * 8);
+  CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(TO_LAB_DATA_TYPES_MID), 16);
+  outp = NULL;
+  outsz = 0;
+  rc = TO_LAB_EncodeOutputMessage(bp, &outp, &outsz);
+  S("to_enc_short rc=");
+  D(rc);
+  S(" same=");
+  D(outp == bp(U8 *));
+  S(" size=");
+  D(outsz);
+  S("\n");
+
+  // THE ARM WITH NO CHECK ON IT. `&SourceBuffer->Msg` on a NULL buffer is NULL plus zero -- no
+  // dereference -- so CFE_MSG_GetSize refuses the pointer and hands back a bad-argument status.
+  // The encoder passes that status on AND still writes both out-parameters: a NULL pointer and a
+  // size of ZERO, which it got from its own initialiser and not from the header. Nothing in
+  // to_lab_passthru_encode.c tests the status; TO_LAB_forward_telemetry does, and raises
+  // TO_LAB_ENCODE_ERR_EID. Naming the arm is better than assuming it cannot happen.
+  outp = bp(U8 *);
+  outsz = 12345;
+  rc = TO_LAB_EncodeOutputMessage(NULL, &outp, &outsz);
+  S("to_enc_null rc=");
+  D(rc);
+  S(" null=");
+  D(outp == NULL);
+  S(" size=");
+  D(outsz);
+  S("\n");
+}
+
 U0 ci_block()
 {
   U8 *bufp;
@@ -39157,6 +39452,7 @@ I64 main()
     CFE_ES_Global.SystemState = CFE_ES_SystemState_OPERATIONAL;
 
     ci_block();
+    to_block();
 
     S("tim_objtab ");
     S(CFE_TIME_ModuleEntry.Name);

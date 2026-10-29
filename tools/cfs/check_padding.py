@@ -212,6 +212,22 @@ HDRS = [
     # not a conflict: CI_LAB_MAIN_TASK_PERF_ID is 32 and defined exactly once, with no fsw/inc
     # copy to shadow it. CI_lab does not reproduce the SC bug.
     "ci_lab_msgdefs.h", "ci_lab_msgstruct.h", "ci_lab_app.h",
+    # TO_lab, the eleventh app. Five headers declare a type, and to_lab_app.h is LAST because
+    # TO_LAB_GlobalData_t embeds both telemetry packets AND the subscription table. The table
+    # headers come before the message ones only because tblstruct.h sizes its array from
+    # TO_LAB_MISSION_MAX_SUBSCRIPTIONS and nothing else depends on them.
+    #
+    # **to_lab_msgdefs.h IS THE FIRST HEADER IN THIS LIST WITH float AND double MEMBERS.**
+    # TO_LAB_DataTypes_Payload_t carries `float f1, f2` and `double df1, df2`; the translation
+    # declares the floats as U32 (IEEE-754 single BITS -- HolyC has no F32) and the doubles as
+    # F64, and the doubles are what force the four bytes of padding before df1 and the six at the
+    # end. That the probe sizes a `float` member at 4 and a U32 at 4 is the whole reason the
+    # substitution is sound, and this is what measures it.
+    #
+    # **to_lab_perfids.h IS ABSENT for the no-types reason FM's and CI_lab's are**, and like
+    # theirs it is not a conflict: TO_LAB_MAIN_TASK_PERF_ID is 34, defined exactly once.
+    "to_lab_tbldefs.h", "to_lab_tblstruct.h", "to_lab_msgdefs.h", "to_lab_msgstruct.h",
+    "to_lab_app.h",
     # THE PSP'S I/O DRIVER MODULE HEADERS, which HS's system monitor is the first thing in this
     # port to reach. CFE_PSP_IODriver_Location_t, _Arg_t and _AnalogRdWr_t live in a PSP MODULE
     # (PSP/fsw/modules/iodriver/inc) rather than in fsw/inc, so neither this list nor
