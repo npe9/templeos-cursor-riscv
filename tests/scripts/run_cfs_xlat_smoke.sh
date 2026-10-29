@@ -513,6 +513,12 @@ python3 "$ROOT/tools/cfs/check_variadic.py" || exit 1
 # neither sees what the other sees.
 # shellcheck disable=SC2086
 python3 "$ROOT/tools/cfs/check_formats.py" $SRC_C || exit 1
+# cfs-linelits: TO_lab is the first app whose error events print __LINE__, and HolyC has none --
+# so each is a literal, and the number is the line the TOKEN sits on rather than the line the call
+# starts on (four to six lines apart at every TO_lab site). check_strings compares the format
+# string and not the arguments, and check_lock_sites only covers shared-data lock calls, so
+# nothing else looks at these numbers.
+python3 "$ROOT/tools/cfs/check_line_literals.py" $SRC_C || exit 1
 
 # --- the MEMBERS each function touches -----------------------------------------------------------
 # Members are the one part of this translation that is never renamed, which makes a per-FUNCTION
