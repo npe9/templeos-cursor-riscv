@@ -111,6 +111,7 @@ ALIASES = {
     "sc_global":  "sc_app",
     "ds_global":  "ds_app",
     "fm_global":  "fm_app",
+    "ci_lab_global": "ci_lab_app",
 }
 
 # Pairs where a translated file deliberately carries only part of NASA's header, each with the

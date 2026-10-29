@@ -203,6 +203,15 @@ HDRS = [
     # to shadow it -- FM does not reproduce the SC bug. Left off purely for the no-types reason.
     "fm_extern_typedefs.h", "fm_tbldefs.h", "fm_tblstruct.h", "fm_msgdefs.h", "fm_msgstruct.h",
     "fm_child.h", "fm_app.h",
+    # CI_lab, the tenth app. Three headers declare a type: msgdefs.h has the housekeeping
+    # payload, msgstruct.h the five messages, and ci_lab_app.h CI_LAB_GlobalData_t -- LAST,
+    # because the global embeds CI_LAB_HkTlm_t and OS_SockAddr_t. ci_lab_decode.h,
+    # ci_lab_dispatch.h and ci_lab_cmds.h declare only functions and buy nothing here.
+    #
+    # **ci_lab_perfids.h IS ABSENT for the same no-types reason as FM's**, and like FM's it is
+    # not a conflict: CI_LAB_MAIN_TASK_PERF_ID is 32 and defined exactly once, with no fsw/inc
+    # copy to shadow it. CI_lab does not reproduce the SC bug.
+    "ci_lab_msgdefs.h", "ci_lab_msgstruct.h", "ci_lab_app.h",
     # THE PSP'S I/O DRIVER MODULE HEADERS, which HS's system monitor is the first thing in this
     # port to reach. CFE_PSP_IODriver_Location_t, _Arg_t and _AnalogRdWr_t live in a PSP MODULE
     # (PSP/fsw/modules/iodriver/inc) rather than in fsw/inc, so neither this list nor

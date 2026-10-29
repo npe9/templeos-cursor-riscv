@@ -2613,6 +2613,19 @@ I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
 #include "/Kernel/Cfs/fm/fm_dispatch.HC"
 #include "/Kernel/Cfs/fm/fm_app.HC"
 
+// ===================== CI_lab, THE TENTH cFS APP =====================
+//
+// os_shared_sockets.HC comes first and is NOT one of CI_lab's files: it is OSAL's, and
+// ci_lab_global.HC needs OS_SockAddr_t out of it. The C half reaches the same type through
+// osapi.h, which ci_lab_app.h includes. Nothing in it is gated -- the sockets module's five
+// functions are simulated in both driver halves, the way the rest of OSAL is.
+#include "/Kernel/Cfs/osal/os_shared_sockets.HC"
+#include "/Kernel/Cfs/ci_lab/ci_lab_cfg.HC"
+#include "/Kernel/Cfs/ci_lab/ci_lab_events.HC"
+#include "/Kernel/Cfs/ci_lab/ci_lab_msg.HC"
+#include "/Kernel/Cfs/ci_lab/ci_lab_global.HC"
+#include "/Kernel/Cfs/ci_lab/ci_lab_passthru_decode.HC"
+
 // ===================== CS, THE THIRD cFS APP -- STEP 1'S STATE =====================
 //
 // CS reads memory DIRECTLY -- CFE_ES_CalculateCRC takes a raw pointer -- so every address the
@@ -24480,6 +24493,286 @@ U0 fm_block()
   fm_disp_block();
 }
 
+// ---- ci_block: CI_lab, the TENTH app ------------------------------------------------------
+//
+// ci_lab_passthru_decode.c is gated first, and it is the only one of CI_lab's four sources that
+// needs no network socket at all -- which is why module_deps names it first, and why it is the
+// cheapest way to prove CI_lab's header set before the three-source call cycle
+// (app -> dispatch -> cmds -> app) has to be cut.
+//
+// ### THE LAYOUT WITNESS IS A POINTER DIFFERENCE, NOT A sizeof
+//
+// check_padding already proves the two halves DESCRIBE the same CI_LAB_GlobalData_t. It cannot
+// prove the compiler can REACH the members it describes -- that distinction cost a debugging
+// session once already. The seven differences below are real addresses the code computed, so
+// `cil_glob` moves if a field is placed correctly and addressed wrongly.
+//
+// They are taken through a PROBE INSTANCE and not through CI_LAB_Global, which exists in this
+// half (ci_lab_global.HC defines it, because HolyC is single pass) and does NOT exist in the C
+// half yet -- ci_lab_app.c defines it there and is not gated. Defining a stand-in in the oracle
+// instead is the shape check_oracle_globals.py exists to name: a tentative definition MERGES
+// with NASA's silently, and two earlier promises to remove one had already rotted. A probe
+// instance proves the same layout facts and cannot merge with anything.
+//
+// ### THE ALLOCATION-FAILURE ARM IS DRIVEN, NOT ASSUMED
+//
+// CI_LAB_GetInputBuffer's only error arm needs CFE_SB_AllocateMessageBuffer to return NULL, and
+// MAX_INGEST is a fixed 768 so the "larger than allowed" route is unreachable. es_pool_exhaust
+// moves NASA's own pool tail to its end; the two poison values written into bufp and bufsz
+// BEFORE the call are what make the arm's two stores observable, because "it returned
+// CFE_SB_BUF_ALOC_ERR" says nothing about whether it cleared the caller's out-parameters.
+//
+// Exhausting the tail is not the same as an empty pool -- a block of the right bucket already on
+// the free stack is still recycled, and `held=1` in the transcript is that block -- so the loop
+// drains the bucket first and gives every block back afterwards. The fixture is shared with nine
+// other apps' exercises and a pool left exhausted, or 680 buffers left held, is the kind of thing
+// that fails a DIFFERENT subsystem's line hundreds of lines later.
+#define CI_HELD_MAX 1024
+U64 ci_pkt_buf[8];
+U8 *ci_held[CI_HELD_MAX];
+CI_LAB_GlobalData_t ci_glob_probe;
+
+U0 ci_block()
+{
+  U8 *bufp;
+  I64 bufsz;
+  CFE_SB_Buffer *outp;
+  CFE_SB_Buffer *bp = ci_pkt_buf;
+  I32 rc;
+  I64 held = 0;
+  I64 i;
+
+  // --- the configuration constants, all of which reach a literal through a token paste ---
+  S("cil_cfgv ingest=");
+  D(CI_LAB_PLATFORM_MAX_INGEST);
+  S(" pkts=");
+  D(CI_LAB_PLATFORM_MAX_INGEST_PKTS);
+  S(" sbto=");
+  D(CI_LAB_PLATFORM_SB_RECEIVE_TIMEOUT);
+  S(" ulto=");
+  D(CI_LAB_PLATFORM_UPLINK_RECEIVE_TIMEOUT);
+  S(" depth=");
+  D(CI_LAB_PLATFORM_PIPE_DEPTH);
+  S(" port=");
+  D(CI_LAB_MISSION_BASE_UDP_PORT);
+  S("\n");
+
+  S("cil_perf main=");
+  D(CI_LAB_MAIN_TASK_PERF_ID);
+  S(" rcv=");
+  D(CI_LAB_SOCKET_RCV_PERF_ID);
+  S("\n");
+
+  // THE TWO 0x84s. CMD and HK_TLM share a topic id and MUST NOT share a message id: the command
+  // converter ORs 0x1800 and the telemetry one ORs 0x0800. If `midsame` were 1, CI_LAB_TaskInit
+  // would subscribe CI_lab's own housekeeping telemetry to its command pipe.
+  S("cil_topics cmd=0x");
+  H2(CI_LAB_MISSION_CMD_TOPICID);
+  S(" hk=0x");
+  H2(CI_LAB_MISSION_SEND_HK_TOPICID);
+  S(" ul=0x");
+  H2(CI_LAB_MISSION_READ_UPLINK_TOPICID);
+  S(" hktlm=0x");
+  H2(CI_LAB_MISSION_HK_TLM_TOPICID);
+  S(" tidsame=");
+  D(CI_LAB_MISSION_CMD_TOPICID == CI_LAB_MISSION_HK_TLM_TOPICID);
+  S("\n");
+
+  S("cil_mids cmd=0x");
+  H4(CI_LAB_CMD_MID);
+  S(" hk=0x");
+  H4(CI_LAB_SEND_HK_MID);
+  S(" ul=0x");
+  H4(CI_LAB_READ_UPLINK_MID);
+  S(" hktlm=0x");
+  H4(CI_LAB_HK_TLM_MID);
+  S(" midsame=");
+  D(CI_LAB_CMD_MID == CI_LAB_HK_TLM_MID);
+  S("\n");
+
+  // The event ids, with the gap stated: 14 then 16, and 15 does not exist.
+  S("cil_eids res=");
+  D(CI_LAB_RESERVED_EID);
+  S(" sockcr=");
+  D(CI_LAB_SOCKETCREATE_ERR_EID);
+  S(" init=");
+  D(CI_LAB_INIT_INF_EID);
+  S(" ingmiss=");
+  D(CI_LAB_INGEST_INF_EID);
+  S(" alloc=");
+  D(CI_LAB_INGEST_ALLOC_ERR_EID);
+  S(" ulsub=");
+  D(CI_LAB_SB_SUBSCRIBE_UL_ERR_EID);
+  S(" len=");
+  D(CI_LAB_CMD_LEN_ERR_EID);
+  S(" cc=");
+  D(CI_LAB_CC_ERR_EID);
+  S(" gap=");
+  D(CI_LAB_CMD_LEN_ERR_EID - CI_LAB_SB_SUBSCRIBE_UL_ERR_EID);
+  S("\n");
+
+  // The command codes, which are enum members upstream and so invisible to check_constants.
+  S("cil_codes noop=");
+  D(CI_LAB_NOOP_CC);
+  S(" reset=");
+  D(CI_LAB_RESET_COUNTERS_CC);
+  S("\n");
+
+  // CI_LAB_MISSION_REV is 0xFF and CI_LAB_NoopCmd prints it through a %d, so it must read 255.
+  S("cil_vers ");
+  D(CI_LAB_MAJOR_VERSION);
+  S(".");
+  D(CI_LAB_MINOR_VERSION);
+  S(".");
+  D(CI_LAB_REVISION);
+  S(".");
+  D(CI_LAB_MISSION_REV);
+  S(" str=[");
+  S(CI_LAB_VERSION);
+  S("] code=[");
+  S(CI_LAB_BUILD_CODENAME);
+  S("] last=[");
+  S(CI_LAB_LAST_OFFICIAL);
+  S("] slen=");
+  D(CI_LAB_CFG_MAX_VERSION_STR_LEN);
+  S("\n");
+
+  // The five message types. The four empty commands are distinct types with identical layouts;
+  // CI_LAB_ProcessGroundCommand passes two of these sizeofs to the length check, so they are
+  // wire values and not bookkeeping.
+  S("cil_sizes noop=");
+  D(sizeof(CI_LAB_NoopCmd_t));
+  S(" reset=");
+  D(sizeof(CI_LAB_ResetCountersCmd_t));
+  S(" hk=");
+  D(sizeof(CI_LAB_SendHkCmd_t));
+  S(" ul=");
+  D(sizeof(CI_LAB_ReadUplinkCmd_t));
+  S(" hktlm=");
+  D(sizeof(CI_LAB_HkTlm_t));
+  S(" pay=");
+  D(sizeof(CI_LAB_HkTlm_Payload_t));
+  S(" glob=");
+  D(sizeof(CI_LAB_GlobalData_t));
+  S("\n");
+
+  // THE REACHABILITY WITNESS. Seven addresses computed through the probe instance.
+  S("cil_glob pipe=");
+  D ((U8 *) & ci_glob_probe.CommandPipe - (U8 *) & ci_glob_probe);
+  S(" sock=");
+  D ((U8 *) & ci_glob_probe.SocketID - (U8 *) & ci_glob_probe);
+  S(" addr=");
+  D ((U8 *) & ci_glob_probe.SocketAddress - (U8 *) & ci_glob_probe);
+  S(" hk=");
+  D ((U8 *) & ci_glob_probe.HkTlm - (U8 *) & ci_glob_probe);
+  S(" pay=");
+  D ((U8 *) & ci_glob_probe.HkTlm.Payload - (U8 *) & ci_glob_probe);
+  S(" nbuf=");
+  D ((U8 *) & ci_glob_probe.NetBufPtr - (U8 *) & ci_glob_probe);
+  S(" nsz=");
+  D ((U8 *) & ci_glob_probe.NetBufSize - (U8 *) & ci_glob_probe);
+  S("\n");
+
+  // ---- CI_LAB_GetInputBuffer: the ALLOCATION FAILURE arm ----
+  es_pool_exhaust(CFE_SB_Global.Mem.PoolHdl);
+  while (held < CI_HELD_MAX) {
+    ci_held[held] = CFE_SB_AllocateMessageBuffer(CI_LAB_PLATFORM_MAX_INGEST)(U8 *);
+    if (ci_held[held] == NULL) {
+      break;
+    }
+    ++held;
+  }
+
+  bufp = ci_pkt_buf(U8 *); // poison: the failure arm must store NULL over this
+  bufsz = 12345;           // poison: and 0 over this
+  rc = CI_LAB_GetInputBuffer(&bufp, &bufsz);
+  S("cil_getbuf_fail rc=");
+  D(rc);
+  S(" null=");
+  D(bufp == NULL);
+  S(" size=");
+  D(bufsz);
+  S(" held=");
+  D(held);
+  S("\n");
+
+  i = 0;
+  while (i < held) {
+    CFE_SB_ReleaseMessageBuffer(ci_held[i](CFE_SB_Buffer *));
+    ci_held[i] = NULL;
+    ++i;
+  }
+  es_pool_restore(CFE_SB_Global.Mem.PoolHdl);
+
+  // ---- and the success arm: a real SB buffer, MAX_INGEST bytes of it ----
+  bufp = NULL;
+  bufsz = 0;
+  rc = CI_LAB_GetInputBuffer(&bufp, &bufsz);
+  S("cil_getbuf rc=");
+  D(rc);
+  S(" nonnull=");
+  D(bufp != NULL);
+  S(" size=");
+  D(bufsz);
+  S("\n");
+
+  // ---- CI_LAB_DecodeInputMessage: all three arms ----
+  //
+  // ARM 1, the byte count below a command header. The out-parameter is poisoned with a
+  // non-NULL first, because this is the ONLY arm that stores NULL into it.
+  outp = bp;
+  rc = CI_LAB_DecodeInputMessage(ci_pkt_buf(U8 *), sizeof(CFE_MSG_CommandHeader) - 1, &outp);
+  S("cil_dec_short rc=");
+  D(rc);
+  S(" null=");
+  D(outp == NULL);
+  S("\n");
+
+  // ARM 2, the size INSIDE the header larger than the bytes that arrived. NASA hands the buffer
+  // pointer back anyway -- the error does not null the out-parameter -- and asserting `same=1`
+  // here is what separates this arm from arm 1.
+  MemSet(ci_pkt_buf, 0, 8 * 8);
+  CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(CI_LAB_CMD_MID), 2 * sizeof(CI_LAB_NoopCmd_t));
+  outp = NULL;
+  rc = CI_LAB_DecodeInputMessage(ci_pkt_buf(U8 *), sizeof(CI_LAB_NoopCmd_t), &outp);
+  S("cil_dec_long rc=");
+  D(rc);
+  S(" same=");
+  D(outp == bp);
+  S("\n");
+
+  // ARM 3, accepted. The header declares exactly what arrived, and the SAME address comes back
+  // -- that is what "passthrough" means and the one fact a copying decoder would fail.
+  MemSet(ci_pkt_buf, 0, 8 * 8);
+  CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(CI_LAB_CMD_MID), sizeof(CI_LAB_NoopCmd_t));
+  outp = NULL;
+  rc = CI_LAB_DecodeInputMessage(ci_pkt_buf(U8 *), sizeof(CI_LAB_NoopCmd_t), &outp);
+  S("cil_dec_ok rc=");
+  D(rc);
+  S(" same=");
+  D(outp == bp);
+  S("\n");
+
+  // ARM 3 again with the header declaring LESS than arrived, which is explicitly allowed: the
+  // test is `>`, not `!=`. A translation that wrote `!=` would pass every arm above.
+  MemSet(ci_pkt_buf, 0, 8 * 8);
+  CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(CI_LAB_CMD_MID), sizeof(CI_LAB_NoopCmd_t));
+  outp = NULL;
+  rc = CI_LAB_DecodeInputMessage(ci_pkt_buf(U8 *), 2 * sizeof(CI_LAB_NoopCmd_t), &outp);
+  S("cil_dec_under rc=");
+  D(rc);
+  S(" same=");
+  D(outp == bp);
+  S("\n");
+
+  // give the ingest buffer back; the fixture is shared with nine other apps
+  if (bufp != NULL) {
+    S("cil_release rc=");
+    D(CFE_SB_ReleaseMessageBuffer(bufp(CFE_SB_Buffer *)));
+    S("\n");
+  }
+}
+
 U0 str_block()
 {
   U8 b[32];
@@ -37824,6 +38117,8 @@ I64 main()
     // is the point.
     CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_EXTERNAL;
     CFE_ES_Global.SystemState = CFE_ES_SystemState_OPERATIONAL;
+
+    ci_block();
 
     S("tim_objtab ");
     S(CFE_TIME_ModuleEntry.Name);

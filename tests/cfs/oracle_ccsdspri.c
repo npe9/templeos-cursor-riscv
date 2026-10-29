@@ -218,10 +218,8 @@ bool DS_VerifyLength(const CFE_SB_Buffer_t *BufPtr, size_t ExpectedLength, uint1
 #include "ds_msgids.h"
 #include "ds_eventids.h"
 
-/* FM, the ninth app. Only fm_compression_none.c is gated so far, so this is the one header its
- * three functions are declared in -- fm_compression.h pulls in cfe.h and fm_internal_cfg.h
- * itself. FM_AppData is NOT defined here: nothing gated references it yet, and a stand-in that
- * outlives the translation is what check_oracle_globals.py exists to name. */
+/* FM, the ninth app -- all seven sources gated. fm_compression.h pulls in cfe.h and
+ * fm_internal_cfg.h itself. */
 #include "fm_compression.h"
 #include "fm_app.h"
 #include "fm_child.h"
@@ -238,6 +236,20 @@ bool DS_VerifyLength(const CFE_SB_Buffer_t *BufPtr, size_t ExpectedLength, uint1
 #include "fm_cmds.h"
 #include "fm_child.h"
 #include "fm_dispatch.h"
+
+/* CI_lab, the TENTH app -- the first that needs a network socket. ci_lab_passthru_decode.c is
+ * gated so far, and ci_lab_decode.h is where its two functions are declared; ci_lab_app.h pulls
+ * in cfe.h, the config headers, the event ids and the message types itself.
+ *
+ * CI_LAB_Global is NOT defined here. Nothing gated references it yet -- passthru_decode.c touches
+ * only CI_LAB_PLATFORM_MAX_INGEST and two event ids -- and a stand-in that outlives the
+ * translation is what check_oracle_globals.py exists to name. ci_lab_app.c will define it, as
+ * NASA wrote it, when it is gated. */
+#include "ci_lab_app.h"
+#include "ci_lab_decode.h"
+#include "ci_lab_perfids.h"
+#include "ci_lab_msgids.h"
+#include "ci_lab_version.h"
 
 /* FM_AppData's STAND-IN IS GONE: fm_app.c is gated and defines the instance, as NASA wrote it.
  * The comment that used to sit here promised exactly that, and check_oracle_globals.py is what
@@ -20437,6 +20449,183 @@ static void fm_block(void)
     fm_disp_block();
 }
 
+/* ---- ci_block: CI_lab, the TENTH app ------------------------------------------------------
+ *
+ * ci_lab_passthru_decode.c is gated first, and it is the only one of CI_lab's four sources that
+ * needs no network socket at all -- which is why module_deps names it first, and why it is the
+ * cheapest way to prove CI_lab's header set before the three-source call cycle
+ * (app -> dispatch -> cmds -> app) has to be cut.
+ *
+ * ### THE LAYOUT WITNESS IS A POINTER DIFFERENCE, NOT A sizeof
+ *
+ * check_padding already proves the two halves DESCRIBE the same CI_LAB_GlobalData_t. It cannot
+ * prove the compiler can REACH the members it describes -- that distinction cost a debugging
+ * session once already. The seven differences below are real addresses the code computed, so
+ * `ci_glob` moves if a field is placed correctly and addressed wrongly.
+ *
+ * They are taken through a PROBE INSTANCE and not through CI_LAB_Global, which exists in the
+ * HolyC half (ci_lab_global.HC defines it, because HolyC is single pass) and does NOT exist in
+ * the C half yet -- ci_lab_app.c defines it there and is not gated. Defining a stand-in here
+ * instead is the shape check_oracle_globals.py exists to name: a tentative definition MERGES
+ * with NASA's silently, and two earlier promises to remove one had already rotted. A probe
+ * instance proves the same layout facts and cannot merge with anything.
+ *
+ * ### THE ALLOCATION-FAILURE ARM IS DRIVEN, NOT ASSUMED
+ *
+ * CI_LAB_GetInputBuffer's only error arm needs CFE_SB_AllocateMessageBuffer to return NULL, and
+ * MAX_INGEST is a fixed 768 so the "larger than allowed" route is unreachable. es_pool_exhaust
+ * moves NASA's own pool tail to its end; the two poison values written into bufp and bufsz
+ * BEFORE the call are what make the arm's two stores observable, because "it returned
+ * CFE_SB_BUF_ALOC_ERR" says nothing about whether it cleared the caller's out-parameters.
+ *
+ * Exhausting the tail is not the same as an empty pool -- a block of the right bucket already on
+ * the free stack is still recycled -- so the loop drains that bucket first and gives every block
+ * back afterwards. The fixture is shared with nine other apps' exercises and a pool left
+ * exhausted, or 680 buffers left held, is the kind of thing that fails a DIFFERENT subsystem's
+ * line hundreds of lines later.
+ */
+#define CI_HELD_MAX 1024
+static uint64             ci_pkt_buf[8];
+static CI_LAB_GlobalData_t ci_glob_probe;
+static void  *ci_held[CI_HELD_MAX];
+
+static void ci_block(void)
+{
+    void            *bufp;
+    size_t           bufsz;
+    CFE_SB_Buffer_t *outp;
+    CFE_SB_Buffer_t *bp = (CFE_SB_Buffer_t *)ci_pkt_buf;
+    const uint8     *gb = (const uint8 *)&ci_glob_probe;
+    int32            rc;
+    int              held = 0;
+    int              i;
+
+    /* --- the configuration constants, all of which reach a literal through a token paste --- */
+    printf("cil_cfgv ingest=%d pkts=%d sbto=%d ulto=%d depth=%d port=%d\n", CI_LAB_PLATFORM_MAX_INGEST,
+           CI_LAB_PLATFORM_MAX_INGEST_PKTS, CI_LAB_PLATFORM_SB_RECEIVE_TIMEOUT,
+           CI_LAB_PLATFORM_UPLINK_RECEIVE_TIMEOUT, CI_LAB_PLATFORM_PIPE_DEPTH,
+           CI_LAB_MISSION_BASE_UDP_PORT);
+
+    printf("cil_perf main=%d rcv=%d\n", CI_LAB_MAIN_TASK_PERF_ID, CI_LAB_SOCKET_RCV_PERF_ID);
+
+    /* THE TWO 0x84s. CMD and HK_TLM share a topic id and MUST NOT share a message id: the
+     * command converter ORs 0x1800 and the telemetry one ORs 0x0800. If `midsame` were 1,
+     * CI_LAB_TaskInit would subscribe CI_lab's own housekeeping telemetry to its command pipe. */
+    printf("cil_topics cmd=0x%02X hk=0x%02X ul=0x%02X hktlm=0x%02X tidsame=%d\n",
+           CI_LAB_MISSION_CMD_TOPICID, CI_LAB_MISSION_SEND_HK_TOPICID,
+           CI_LAB_MISSION_READ_UPLINK_TOPICID, CI_LAB_MISSION_HK_TLM_TOPICID,
+           (int)(CI_LAB_MISSION_CMD_TOPICID == CI_LAB_MISSION_HK_TLM_TOPICID));
+    printf("cil_mids cmd=0x%04X hk=0x%04X ul=0x%04X hktlm=0x%04X midsame=%d\n", CI_LAB_CMD_MID,
+           CI_LAB_SEND_HK_MID, CI_LAB_READ_UPLINK_MID, CI_LAB_HK_TLM_MID,
+           (int)(CI_LAB_CMD_MID == CI_LAB_HK_TLM_MID));
+
+    /* The event ids, with the gap stated: 14 then 16, and 15 does not exist. */
+    printf("cil_eids res=%d sockcr=%d init=%d ingmiss=%d alloc=%d ulsub=%d len=%d cc=%d gap=%d\n",
+           CI_LAB_RESERVED_EID, CI_LAB_SOCKETCREATE_ERR_EID, CI_LAB_INIT_INF_EID,
+           CI_LAB_INGEST_INF_EID, CI_LAB_INGEST_ALLOC_ERR_EID, CI_LAB_SB_SUBSCRIBE_UL_ERR_EID,
+           CI_LAB_CMD_LEN_ERR_EID, CI_LAB_CC_ERR_EID,
+           (int)(CI_LAB_CMD_LEN_ERR_EID - CI_LAB_SB_SUBSCRIBE_UL_ERR_EID));
+
+    /* The command codes, which are enum members upstream and so invisible to check_constants. */
+    printf("cil_codes noop=%d reset=%d\n", CI_LAB_NOOP_CC, CI_LAB_RESET_COUNTERS_CC);
+
+    /* CI_LAB_MISSION_REV is 0xFF and CI_LAB_NoopCmd prints it through a %d, so it must read 255. */
+    printf("cil_vers %d.%d.%d.%d str=[%s] code=[%s] last=[%s] slen=%d\n", CI_LAB_MAJOR_VERSION,
+           CI_LAB_MINOR_VERSION, CI_LAB_REVISION, CI_LAB_MISSION_REV, CI_LAB_VERSION,
+           CI_LAB_BUILD_CODENAME, CI_LAB_LAST_OFFICIAL, CI_LAB_CFG_MAX_VERSION_STR_LEN);
+
+    /* The five message types. The four empty commands are distinct types with identical layouts;
+     * CI_LAB_ProcessGroundCommand passes two of these sizeofs to the length check, so they are
+     * wire values and not bookkeeping. */
+    printf("cil_sizes noop=%d reset=%d hk=%d ul=%d hktlm=%d pay=%d glob=%d\n",
+           (int)sizeof(CI_LAB_NoopCmd_t), (int)sizeof(CI_LAB_ResetCountersCmd_t),
+           (int)sizeof(CI_LAB_SendHkCmd_t), (int)sizeof(CI_LAB_ReadUplinkCmd_t),
+           (int)sizeof(CI_LAB_HkTlm_t), (int)sizeof(CI_LAB_HkTlm_Payload_t),
+           (int)sizeof(CI_LAB_GlobalData_t));
+
+    /* THE REACHABILITY WITNESS. Four addresses computed through the real global. */
+    printf("cil_glob pipe=%d sock=%d addr=%d hk=%d pay=%d nbuf=%d nsz=%d\n",
+           (int)((const uint8 *)&ci_glob_probe.CommandPipe - gb),
+           (int)((const uint8 *)&ci_glob_probe.SocketID - gb),
+           (int)((const uint8 *)&ci_glob_probe.SocketAddress - gb),
+           (int)((const uint8 *)&ci_glob_probe.HkTlm - gb),
+           (int)((const uint8 *)&ci_glob_probe.HkTlm.Payload - gb),
+           (int)((const uint8 *)&ci_glob_probe.NetBufPtr - gb),
+           (int)((const uint8 *)&ci_glob_probe.NetBufSize - gb));
+
+    /* ---- CI_LAB_GetInputBuffer: the ALLOCATION FAILURE arm ---- */
+    es_pool_exhaust(CFE_SB_Global.Mem.PoolHdl);
+    while (held < CI_HELD_MAX)
+    {
+        ci_held[held] = CFE_SB_AllocateMessageBuffer(CI_LAB_PLATFORM_MAX_INGEST);
+        if (ci_held[held] == NULL)
+        {
+            break;
+        }
+        ++held;
+    }
+
+    bufp  = &ci_pkt_buf[0]; /* poison: the failure arm must store NULL over this */
+    bufsz = 12345;          /* poison: and 0 over this */
+    rc    = CI_LAB_GetInputBuffer(&bufp, &bufsz);
+    printf("cil_getbuf_fail rc=%ld null=%d size=%lu held=%d\n", (long)rc, (int)(bufp == NULL),
+           (unsigned long)bufsz, held);
+
+    for (i = 0; i < held; i++)
+    {
+        CFE_SB_ReleaseMessageBuffer((CFE_SB_Buffer_t *)ci_held[i]);
+        ci_held[i] = NULL;
+    }
+    es_pool_restore(CFE_SB_Global.Mem.PoolHdl);
+
+    /* ---- and the success arm: a real SB buffer, MAX_INGEST bytes of it ---- */
+    bufp  = NULL;
+    bufsz = 0;
+    rc    = CI_LAB_GetInputBuffer(&bufp, &bufsz);
+    printf("cil_getbuf rc=%ld nonnull=%d size=%lu\n", (long)rc, (int)(bufp != NULL),
+           (unsigned long)bufsz);
+
+    /* ---- CI_LAB_DecodeInputMessage: all three arms ----
+     *
+     * ARM 1, the byte count below a command header. The out-parameter is poisoned with a
+     * non-NULL first, because this is the ONLY arm that stores NULL into it. */
+    outp = bp;
+    rc   = CI_LAB_DecodeInputMessage(ci_pkt_buf, sizeof(CFE_MSG_CommandHeader_t) - 1, &outp);
+    printf("cil_dec_short rc=%ld null=%d\n", (long)rc, (int)(outp == NULL));
+
+    /* ARM 2, the size INSIDE the header larger than the bytes that arrived. NASA hands the
+     * buffer pointer back anyway -- the error does not null the out-parameter -- and asserting
+     * `same=1` here is what separates this arm from arm 1. */
+    memset(ci_pkt_buf, 0, sizeof(ci_pkt_buf));
+    CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(CI_LAB_CMD_MID), 2 * sizeof(CI_LAB_NoopCmd_t));
+    outp = NULL;
+    rc   = CI_LAB_DecodeInputMessage(ci_pkt_buf, sizeof(CI_LAB_NoopCmd_t), &outp);
+    printf("cil_dec_long rc=%ld same=%d\n", (long)rc,
+           (int)(outp == (CFE_SB_Buffer_t *)ci_pkt_buf));
+
+    /* ARM 3, accepted. The header declares exactly what arrived, and the SAME address comes back
+     * -- that is what "passthrough" means and the one fact a copying decoder would fail. */
+    memset(ci_pkt_buf, 0, sizeof(ci_pkt_buf));
+    CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(CI_LAB_CMD_MID), sizeof(CI_LAB_NoopCmd_t));
+    outp = NULL;
+    rc   = CI_LAB_DecodeInputMessage(ci_pkt_buf, sizeof(CI_LAB_NoopCmd_t), &outp);
+    printf("cil_dec_ok rc=%ld same=%d\n", (long)rc, (int)(outp == (CFE_SB_Buffer_t *)ci_pkt_buf));
+
+    /* ARM 3 again with the header declaring LESS than arrived, which is explicitly allowed:
+     * the test is `>`, not `!=`. A translation that wrote `!=` would pass every arm above. */
+    memset(ci_pkt_buf, 0, sizeof(ci_pkt_buf));
+    CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(CI_LAB_CMD_MID), sizeof(CI_LAB_NoopCmd_t));
+    outp = NULL;
+    rc   = CI_LAB_DecodeInputMessage(ci_pkt_buf, 2 * sizeof(CI_LAB_NoopCmd_t), &outp);
+    printf("cil_dec_under rc=%ld same=%d\n", (long)rc, (int)(outp == (CFE_SB_Buffer_t *)ci_pkt_buf));
+
+    /* give the ingest buffer back; the fixture is shared with nine other apps */
+    if (bufp != NULL)
+    {
+        printf("cil_release rc=%ld\n", (long)CFE_SB_ReleaseMessageBuffer((CFE_SB_Buffer_t *)bufp));
+    }
+}
+
 static void str_block(void)
 {
     char  b[32];
@@ -30537,6 +30726,8 @@ int main(void)
             CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_EXTERNAL;
             CFE_ES_Global.SystemState      = CFE_ES_SystemState_OPERATIONAL;
         }
+
+        ci_block();
 
         printf("tim_objtab %s %d %d %d %lu %lu\n", CFE_TIME_ModuleEntry.Name,
                (int)(CFE_TIME_ModuleEntry.EarlyInit == NULL),
