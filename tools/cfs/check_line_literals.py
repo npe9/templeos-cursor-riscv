@@ -139,7 +139,8 @@ def main(argv):
         print(__doc__)
         return 2
 
-    # every translated call, keyed by format string
+    # The translated calls, PER FILE and IN FILE ORDER. Both of those matter -- see the comparison
+    # below for why a format-string-only key cannot catch a swap.
     xlat = {}
     for d in HCDIRS:
         if not os.path.isdir(d):
@@ -148,44 +149,62 @@ def main(argv):
             if not f.endswith(".HC"):
                 continue
             p = os.path.join(d, f)
-            for fmt, args, _ in collect(p, False):
-                xlat.setdefault(fmt, []).append((os.path.relpath(p, ROOT), args))
+            xlat[f[:-3]] = (os.path.relpath(p, ROOT), collect(p, False))
 
-    # ONE FORMAT STRING CAN BE USED MORE THAN ONCE, and comparing site by site got that wrong on
-    # the gate's first run. to_lab_app.c sends "L%d TO Can't subscribe to stream 0x%x status %i"
-    # from BOTH TO_LAB_CmdSubscribe (line 268) and TO_LAB_UpdateSubscriptionsFromTable (line 510),
-    # so a format-string key maps to two calls on each side and every NASA site was compared
-    # against every translated one -- two correct translations reported as two failures.
+    # ONE FORMAT STRING CAN BE USED MORE THAN ONCE, AND SORTING THE TWO SIDES IS NOT ENOUGH.
     #
-    # So the comparison is between MULTISETS: for a given format string and argument position, the
-    # line numbers NASA passes must be exactly the literals the translation passes, with
-    # multiplicity. That is the strongest claim the format string can support as a key, and it
-    # still catches a swap (two sites whose numbers are exchanged) only as a set -- which is why
-    # the FAILURE message prints both sides rather than a verdict.
-    nasa = {}
+    # to_lab_app.c sends "L%d TO Can't subscribe to stream 0x%x status %i" from BOTH
+    # TO_LAB_CmdSubscribe (line 268) and TO_LAB_UpdateSubscriptionsFromTable (line 510). The
+    # gate's first version compared each NASA site against every translated call carrying that
+    # string, and reported two correct translations as two failures. Its second version compared
+    # sorted MULTISETS, which fixed that -- and introduced a false negative on **exactly the case
+    # this gate exists for**: a translation with 510 at the first site and 268 at the second sorts
+    # to the same list and passes. Two numbers, 240 lines apart, swapped, reported green.
+    #
+    # So the comparison is POSITION FOR POSITION, within one file, in source order. Both sides are
+    # collected in file order already. The pairing is NASA source stem to translated file stem --
+    # to_lab_app.c against to_lab_app.HC -- which is the same join check_strings uses, and a NASA
+    # source with no translated file of that name is a FAILURE rather than a skip.
+    bad = []
+    checked = 0
     for c in argv:
         if not c.endswith(".c"):
             continue
-        for fmt, args, lines in collect(c, True):
-            for n, a in enumerate(args):
-                if "__LINE__" in a:
-                    nasa.setdefault((fmt, n, len(args)), []).append((lines[n], c))
-
-    bad = []
-    checked = 0
-    for (fmt, n, nargs), sites in sorted(nasa.items()):
-        want = sorted(l for l, _ in sites)
-        cands = [(p, a) for p, a in xlat.get(fmt, []) if len(a) == nargs]
-        if not cands:
-            bad.append((sites[0][1], want[0], fmt,
-                        "no translated call carries this format string with %d arguments" % nargs))
+        stem = os.path.basename(c)[:-2]
+        nasa_calls = collect(c, True)
+        want = [(fmt, n, len(args), lines[n])
+                for fmt, args, lines in nasa_calls
+                for n, a in enumerate(args) if "__LINE__" in a]
+        if not want:
             continue
-        got = sorted(a[n].strip() for _, a in cands)
-        checked += len(want)
-        if got != [str(w) for w in want]:
-            bad.append((sites[0][1], want[0], fmt,
-                        "%s passes %s where NASA's __LINE__ values are %s"
-                        % (cands[0][0], got, [str(w) for w in want])))
+        if stem not in xlat:
+            bad.append((c, want[0][3], want[0][0],
+                        "no translated file named %s.HC, so %d __LINE__ site(s) are unchecked"
+                        % (stem, len(want))))
+            continue
+        hcpath, hc_calls = xlat[stem]
+        # the translated calls that could be each NASA call, in file order
+        for fmt, n, nargs, line in want:
+            cands = [a for f2, a, _ in hc_calls if f2 == fmt and len(a) == nargs]
+            nasa_seq = [l for f2, args2, ls2 in nasa_calls
+                        if f2 == fmt and len(args2) == nargs and "__LINE__" in args2[n]
+                        for l in [ls2[n]]]
+            if len(cands) != len(nasa_seq):
+                bad.append((c, line, fmt, "%s has %d call(s) with this string where NASA has %d"
+                            % (hcpath, len(cands), len(nasa_seq))))
+                continue
+            k = nasa_seq.index(line) if line in nasa_seq else -1
+            # index() picks the FIRST match, which is wrong when NASA repeats a line number -- it
+            # cannot, two calls cannot share a line here, so the position is unambiguous.
+            if k < 0:
+                bad.append((c, line, fmt, "internal: NASA line %d not in its own sequence" % line))
+                continue
+            got = cands[k][n].strip()
+            checked += 1
+            if got != str(line):
+                bad.append((c, line, fmt,
+                            "%s call %d of %d passes %r where NASA's __LINE__ is %d"
+                            % (hcpath, k + 1, len(cands), got, line)))
 
     if bad:
         print("FAIL cfs-linelits — a translated event prints the wrong line number.", file=sys.stderr)
