@@ -643,7 +643,10 @@ I32 OS_mv(U8 *src, U8 *dest)
 // LOOKUP IS SEPARATE FROM CREATION, which is why fs_find exists next to fs_slot_for: the latter
 // creates on first sight, right for an open and fatal for a stat. See the C half for the full
 // argument and for what fsd_phantom asserts about it.
-#define FS_DIRS         8
+// == OS_MAX_NUM_OPEN_DIRS. A fixture MORE permissive than the real thing moves the failure
+// to the caller (trap #1), so this matches OSAL rather than giving itself headroom. FM opens
+// one directory at a time and fsd_block at most two.
+#define FS_DIRS         4
 #define FS_DIR_BASE     0x500 // clear of the file handles, which start at FS_FD_BASE = 7
 #define FS_DIR_READ_MAX 512   // per open handle; a rewind loop that will not terminate
 
@@ -2481,6 +2484,7 @@ I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
 #include "/Kernel/Cfs/fm/fm_global.HC"
 #include "/Kernel/Cfs/fm/fm_events.HC"
 #include "/Kernel/Cfs/fm/fm_compression_none.HC"
+#include "/Kernel/Cfs/fm/fm_table_utils.HC"
 
 // ===================== CS, THE THIRD cFS APP -- STEP 1'S STATE =====================
 //
@@ -22503,6 +22507,83 @@ U0 fsd_block()
   fs_cur = keep;
 }
 
+// ---- fm_table_block: fm_table_utils.c's TWO FUNCTIONS, AND ALL FIVE OF ITS ARMS -----------
+//
+// FM_ValidateTable sends an event for the FIRST error only, so one table cannot show more than
+// one error event. Hence three tables: each makes a different arm the first failure.
+//
+// THE BAD-TYPE TABLE IS A LIMIT #28 TRAP, DELIBERATELY. NASA writes
+// `(unsigned int)EntryPtr->Type` on a one-byte field; in HolyC a widening cast of a narrow
+// LVALUE reads FOUR bytes. Entry 1's neighbours are therefore set to recognisable values --
+// Enabled = 0xAA, Name[0] = 0xBB, Name[1] = 0xCC -- so a widened read would print 0xCCBBAA07
+// (3434319879) and not 7. A ZEROED TABLE WOULD HAVE MADE THE WRONG ANSWER LOOK EXACTLY LIKE THE
+// RIGHT ONE, which is how 83 such sites in SC stayed invisible to every static gate.
+U0 fm_table_block()
+{
+  FM_MonitorTable_t t;
+  I32 rc;
+  I64 handle; // hoisted: MonitorTableHandle is an I16 member, and the widening belongs here
+
+  rc = FM_TableInit();
+  handle = FM_AppData.MonitorTableHandle;
+  S("fmt_init rc=0x");
+  H8(rc);
+  S(" handle=");
+  D(handle);
+  S("\n");
+
+  rc = FM_ValidateTable(NULL);
+  S("fmt_null rc=");
+  D(rc);
+  S("\n");
+
+  // A good entry, then one of the OTHER in-use type with an empty name -> the EMPTY arm. Both
+  // in-use types are exercised here, which is the only place the OR in NASA's first condition
+  // is shown to have two live sides.
+  MemSet(&t, 0, sizeof(FM_MonitorTable_t));
+  t.Entries[0].Type = FM_MonitorTableEntry_Type_VOLUME_FREE_SPACE;
+  StrNCpy(t.Entries[0].Name, "/ram", CFE_MISSION_MAX_PATH_LEN - 1);
+  t.Entries[1].Type = FM_MonitorTableEntry_Type_DIRECTORY_ESTIMATE;
+  rc = FM_ValidateTable(&t);
+  S("fmt_empty rc=");
+  D(rc);
+  S("\n");
+
+  // An UNTERMINATED name: all 64 bytes non-zero, so the scan reaches OS_MAX_PATH_LEN. This is
+  // the arm that depends on the loop bound equalling the field size.
+  MemSet(&t, 0, sizeof(FM_MonitorTable_t));
+  t.Entries[0].Type = FM_MonitorTableEntry_Type_VOLUME_FREE_SPACE;
+  StrNCpy(t.Entries[0].Name, "/cf", CFE_MISSION_MAX_PATH_LEN - 1);
+  t.Entries[1].Type = FM_MonitorTableEntry_Type_VOLUME_FREE_SPACE;
+  MemSet(t.Entries[1].Name, 'x', CFE_MISSION_MAX_PATH_LEN);
+  rc = FM_ValidateTable(&t);
+  S("fmt_toolong rc=");
+  D(rc);
+  S("\n");
+
+  // THE LIMIT #28 SITE. Type 7 is not one of the three defined values.
+  MemSet(&t, 0, sizeof(FM_MonitorTable_t));
+  t.Entries[0].Type = FM_MonitorTableEntry_Type_DIRECTORY_ESTIMATE;
+  StrNCpy(t.Entries[0].Name, "/ram/fm", CFE_MISSION_MAX_PATH_LEN - 1);
+  t.Entries[1].Type = 7;
+  t.Entries[1].Enabled = 0xAA;
+  t.Entries[1].Name[0] = 0xBB;
+  t.Entries[1].Name[1] = 0xCC;
+  rc = FM_ValidateTable(&t);
+  S("fmt_badtype rc=");
+  D(rc);
+  S("\n");
+
+  // Every entry UNUSED: no error event at all, and the summary reports eight unused. A zeroed
+  // table is what cFE hands an app before the first load, so this is the common case.
+  MemSet(&t, 0, sizeof(FM_MonitorTable_t));
+  rc = FM_ValidateTable(&t);
+  S("fmt_unused rc=");
+  D(rc);
+  S("\n");
+}
+
+
 
 // ---- fm_block: FM'S FIRST SOURCE, AND THE PROOF OF ITS HEADER SET -------------------------
 //
@@ -22623,6 +22704,8 @@ U0 fm_block()
   S("/");
   D(FM_FileStates_DIR_NOEXIST);
   S("\n");
+
+  fm_table_block();
 }
 
 U0 str_block()

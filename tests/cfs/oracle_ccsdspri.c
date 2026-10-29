@@ -233,6 +233,14 @@ bool DS_VerifyLength(const CFE_SB_Buffer_t *BufPtr, size_t ExpectedLength, uint1
 #include "fm_tblstruct.h"
 #include "fm_extern_typedefs.h"
 #include "fm_perfids.h"
+#include "fm_table_utils.h"
+
+/* FM_AppData lives in fm_app.c, which is five sources away from being gated, so the C half has
+ * to define the instance itself. THIS IS A TENTATIVE DEFINITION AND IT WILL MERGE SILENTLY with
+ * NASA's once fm_app.c is in SRC_C -- check_oracle_globals.py is what fails then, by name, which
+ * is the whole reason that gate exists. Nothing but that gate enforces this; a comment did not,
+ * twice before. */
+FM_AppData_t FM_AppData;
 #include "ds_tbldefs.h"
 #include "ds_tblstruct.h"
 #include "iodriver_base.h"
@@ -777,7 +785,10 @@ int32 OS_mv(const char *src, const char *dest)
  * it ever is not, the rewind re-emits the same entry forever, IDENTICALLY IN BOTH HALVES, and
  * the differential sees a four-minute timeout instead of a diff. The bound turns that into a
  * named line, the same way FS_SLOTS EXHAUSTED does. */
-#define FS_DIRS         8
+#define FS_DIRS         4 /* == OS_MAX_NUM_OPEN_DIRS. A fixture MORE permissive than the
+                           * real thing moves the failure to the caller (trap #1), so this
+                           * matches OSAL rather than giving itself headroom. FM opens one
+                           * directory at a time and fsd_block at most two. */
 #define FS_DIR_BASE     0x500 /* clear of the file handles, which start at FS_FD_BASE = 7 */
 #define FS_DIR_READ_MAX 512   /* per open handle; see the rewind note above */
 
@@ -18797,6 +18808,68 @@ static void fsd_block(void)
  * either. The C half expands NASA's headers and the HolyC half expands the translation, so
  * printing a constant is what makes the two copies compared. The event ids matter most: they
  * are chains of up to eleven nested additions, and 279 is the one with a hole beneath it. */
+/* ---- fm_table_block: fm_table_utils.c's TWO FUNCTIONS, AND ALL FIVE OF ITS ARMS -----------
+ *
+ * FM_ValidateTable sends an event for the FIRST error only, so one table cannot show more than
+ * one error event. Hence three tables: each makes a different arm the first failure.
+ *
+ * THE BAD-TYPE TABLE IS A LIMIT #28 TRAP, DELIBERATELY. NASA writes
+ * `(unsigned int)EntryPtr->Type` on a one-byte field; in HolyC a widening cast of a narrow
+ * LVALUE reads FOUR bytes. Entry 1's neighbours are therefore set to recognisable values --
+ * Enabled = 0xAA, Name[0] = 0xBB, Name[1] = 0xCC -- so a widened read would print 0xCCBBAA07
+ * (3434319879) and not 7. A zeroed table would have made the wrong answer look exactly like the
+ * right one, which is how 83 such sites in SC stayed invisible to every static gate. */
+static void fm_table_block(void)
+{
+    FM_MonitorTable_t t;
+    int32             rc;
+
+    /* HOISTED: printf evaluates every argument before printing, so reading MonitorTableHandle
+     * as a later argument could precede the call that sets it. */
+    rc = FM_TableInit();
+    printf("fmt_init rc=0x%08X handle=%d\n", (unsigned)rc, (int)FM_AppData.MonitorTableHandle);
+
+    rc = FM_ValidateTable(NULL);
+    printf("fmt_null rc=%d\n", (int)rc);
+
+    /* A good entry, then one of the OTHER in-use type with an empty name -> the EMPTY arm.
+     * Both in-use types are exercised here, which is the only place the OR in NASA's first
+     * condition is shown to have two live sides. */
+    memset(&t, 0, sizeof(t));
+    t.Entries[0].Type = FM_MonitorTableEntry_Type_VOLUME_FREE_SPACE;
+    strncpy(t.Entries[0].Name, "/ram", CFE_MISSION_MAX_PATH_LEN - 1);
+    t.Entries[1].Type = FM_MonitorTableEntry_Type_DIRECTORY_ESTIMATE;
+    rc                = FM_ValidateTable(&t);
+    printf("fmt_empty rc=%d\n", (int)rc);
+
+    /* An UNTERMINATED name: all 64 bytes non-zero, so the scan reaches OS_MAX_PATH_LEN. This is
+     * the arm that depends on the loop bound equalling the field size. */
+    memset(&t, 0, sizeof(t));
+    t.Entries[0].Type = FM_MonitorTableEntry_Type_VOLUME_FREE_SPACE;
+    strncpy(t.Entries[0].Name, "/cf", CFE_MISSION_MAX_PATH_LEN - 1);
+    t.Entries[1].Type = FM_MonitorTableEntry_Type_VOLUME_FREE_SPACE;
+    memset(t.Entries[1].Name, 'x', CFE_MISSION_MAX_PATH_LEN);
+    rc = FM_ValidateTable(&t);
+    printf("fmt_toolong rc=%d\n", (int)rc);
+
+    /* THE LIMIT #28 SITE. Type 7 is not one of the three defined values. */
+    memset(&t, 0, sizeof(t));
+    t.Entries[0].Type = FM_MonitorTableEntry_Type_DIRECTORY_ESTIMATE;
+    strncpy(t.Entries[0].Name, "/ram/fm", CFE_MISSION_MAX_PATH_LEN - 1);
+    t.Entries[1].Type    = 7;
+    t.Entries[1].Enabled = 0xAA;
+    t.Entries[1].Name[0] = 0xBB;
+    t.Entries[1].Name[1] = 0xCC;
+    rc                   = FM_ValidateTable(&t);
+    printf("fmt_badtype rc=%d\n", (int)rc);
+
+    /* Every entry UNUSED: no error event at all, and the summary reports eight unused. A zeroed
+     * table is what cFE hands an app before the first load, so this is the common case. */
+    memset(&t, 0, sizeof(t));
+    rc = FM_ValidateTable(&t);
+    printf("fmt_unused rc=%d\n", (int)rc);
+}
+
 static void fm_block(void)
 {
     printf("fmc_init rc=0x%08X\n", (unsigned)FM_CompressionService_Init());
@@ -18838,6 +18911,8 @@ static void fm_block(void)
            FM_DIR_LIST_PKT_ENTRIES, FM_TABLE_ENTRY_COUNT, FM_CHILD_QUEUE_DEPTH,
            FM_CHILD_FILE_BLOCK_SIZE, FM_APPMAIN_PERF_ID, FM_TABLE_VALIDATION_ERR,
            FM_FileNameStates_DIRECTORY, FM_FileStates_DIR_NOEXIST);
+
+    fm_table_block();
 }
 
 static void str_block(void)
