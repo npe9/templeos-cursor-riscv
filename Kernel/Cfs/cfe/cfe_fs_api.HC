@@ -60,6 +60,10 @@
 // OSAL's file API. In a built port these are the translated functions in Kernel/Cfs/osal; the
 // differential driver supplies an in-memory file instead, so that this gate stays about fs.
 #define OS_SEEK_SET 0
+// THE OTHER TWO, from OSAL's osapi-file.h. FM is the first thing in the port to seek anywhere
+// but the start: FM_ChildConcatFilesCmd seeks to the END of the target and appends source 2.
+#define OS_SEEK_CUR 1
+#define OS_SEEK_END 2
 #define OS_FILE_FLAG_CREATE   0x01
 #define OS_FILE_FLAG_TRUNCATE 0x02
 #define OS_WRITE_ONLY 1

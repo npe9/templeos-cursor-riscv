@@ -236,6 +236,7 @@ bool DS_VerifyLength(const CFE_SB_Buffer_t *BufPtr, size_t ExpectedLength, uint1
 #include "fm_table_utils.h"
 #include "fm_cmd_utils.h"
 #include "fm_cmds.h"
+#include "fm_child.h"
 
 /* FM_AppData lives in fm_app.c, which is five sources away from being gated, so the C half has
  * to define the instance itself. THIS IS A TENTATIVE DEFINITION AND IT WILL MERGE SILENTLY with
@@ -507,6 +508,7 @@ typedef struct
     unsigned int  fd;  /* 0 = not open; the slot and its content outlive the handle */
     int           inuse;
     int           isdir; /* a slot made by OS_mkdir holds no bytes and lists as a directory */
+    long          mode;  /* OS_FILESTAT_MODE_* bits; set on create, changed by OS_chmod */
     long          mtime; /* a monotonic stamp, in seconds, so OS_FILESTAT_TIME is not vacuous */
 } fs_slot_t;
 
@@ -554,6 +556,9 @@ static int fs_slot_for(const char *path, int *created)
         return fs_cur;
     }
     snprintf(fs_slot[freeslot].path, sizeof(fs_slot[freeslot].path), "%s", p);
+    /* THE MODE IS SET WHERE THE SLOT IS BORN, so every path has one without each creator
+     * remembering to. OS_mkdir overrides it and OS_chmod replaces it. */
+    fs_slot[freeslot].mode = OS_FILESTAT_MODE_READ | OS_FILESTAT_MODE_WRITE;
     fs_slot[freeslot].inuse = 1;
     fs_slot[freeslot].len   = 0;
     fs_slot[freeslot].pos   = 0;
@@ -650,7 +655,6 @@ int32 OS_OpenCreate(osal_id_t *filedes, const char *path, int32 flags, int32 acc
 {
     int s;
     int created = 0;
-    (void)flags;
     if (fs_open_fail)
     {
         return OS_ERROR;
@@ -695,12 +699,21 @@ int32 OS_OpenCreate(osal_id_t *filedes, const char *path, int32 flags, int32 acc
     fs_slot[s].fd = fs_next_fd++;
     fs_fd        = fs_slot[s].fd;
     *filedes     = fs_slot[s].fd;
-    /* A READ-ONLY OPEN MUST NOT TRUNCATE, which this stub used to do unconditionally -- it never
-     * mattered until cfe_es_startupscript.c became the first thing in the port to OPEN A FILE
-     * AND READ IT. Every other caller writes, so resetting the length was indistinguishable
-     * from correct. The startup script is staged into fs_data before the call and would have
-     * been erased by it. */
-    if (access_mode != OS_READ_ONLY)
+    /* **TRUNCATION FOLLOWS THE FLAG, NOT THE ACCESS MODE, AND THAT IS THE THIRD TIME THIS STUB
+     * HAS BEEN WRONG IN THE SAME WAY.** It first truncated unconditionally, which cost
+     * cfe_es_startupscript.c its staged script. The repair keyed truncation off `access_mode !=
+     * OS_READ_ONLY`, which is right for every caller that opens with CREATE|TRUNCATE -- and that
+     * was all of them until FM.
+     *
+     * FM_ChildConcatFilesCmd opens its target `OS_FILE_FLAG_NONE` with `OS_READ_WRITE`,
+     * deliberately, so it can seek to the end and APPEND. Truncating on the access mode emptied
+     * it first, so the concatenation produced source 2 alone -- `n=3 [BBB]` where
+     * `n=8 [AAAAABBB]` was correct -- IDENTICALLY IN BOTH HALVES. The `(void)flags;` that used to
+     * sit at the top of this function is what should have been read as a question.
+     *
+     * OS_FILE_FLAG_TRUNCATE is what OSAL actually defines for this, and every existing caller
+     * that wanted truncation already passes it, so no pre-FM transcript line moves. */
+    if ((flags & OS_FILE_FLAG_TRUNCATE) != 0)
     {
         fs_len = 0;
     }
@@ -1046,6 +1059,7 @@ int32 OS_mkdir(const char *path, uint32 access)
     }
     s                = fs_slot_for(path, NULL);
     fs_slot[s].isdir = 1;
+    fs_slot[s].mode  = OS_FILESTAT_MODE_DIR | OS_FILESTAT_MODE_READ;
     fs_slot[s].len   = 0;
     fs_slot[s].mtime = ++fs_wrclock;
     return OS_SUCCESS;
@@ -1155,6 +1169,31 @@ int32 OS_FDGetInfo(osal_id_t filedes, OS_file_prop_t *fd_prop)
         }
     }
     return OS_ERROR;
+}
+
+/* OS_chmod and OS_rename -- NEW with fm_child.c, and the last two OSAL calls FM needs.
+ *
+ * OS_chmod is why the slot carries a MODE at all: FM_ChildSetPermissionsCmd's only effect is the
+ * mode a later OS_stat reports, so without storing it the command would be unobservable and the
+ * exercise would be asserting that it returned SUCCESS -- which it does either way.
+ *
+ * OS_rename RE-KEYS exactly as OS_mv does. OSAL distinguishes them (mv may copy across
+ * filesystems where rename cannot), but in a single path-keyed store both are the same
+ * operation, and FM calls them for different commands so both names must exist. */
+int32 OS_chmod(const char *path, uint32 access)
+{
+    int s = fs_find(path);
+    if (s < 0)
+    {
+        return OS_ERROR;
+    }
+    fs_slot[s].mode = (long)access;
+    return OS_SUCCESS;
+}
+
+int32 OS_rename(const char *old_filename, const char *new_filename)
+{
+    return OS_mv(old_filename, new_filename);
 }
 
 /* OS_TaskGetInfo -- NEW with FM. Only FM_GetOpenFilesData's callback calls it, to turn the owner
@@ -1282,14 +1321,30 @@ int32 OS_lseek(osal_id_t filedes, osal_offset_t offset, uint32 whence)
 {
     int        s = fs_by_fd(filedes);
     fs_slot_t *f;
-    (void)whence;
     if (s < 0)
     {
         return OS_ERROR;
     }
     f = &fs_slot[s];
-    f->pos = offset;
-    return (int32)offset;
+    /* **WHENCE WAS IGNORED UNTIL FM, AND THE `(void)whence` SAID SO OUT LOUD.** Every caller
+     * before it passed OS_SEEK_SET, so assigning the offset was indistinguishable from seeking.
+     * FM_ChildConcatFilesCmd seeks to the END of the target and appends source 2 -- with whence
+     * ignored that seek lands at 0 and the append OVERWRITES, IDENTICALLY IN BOTH HALVES, so the
+     * differential would have agreed about a concatenation that truncated its own output. The
+     * cast that silences an unused parameter is worth reading as a question, not as an answer. */
+    if (whence == OS_SEEK_CUR)
+    {
+        f->pos += offset;
+    }
+    else if (whence == OS_SEEK_END)
+    {
+        f->pos = f->len + offset;
+    }
+    else
+    {
+        f->pos = offset;
+    }
+    return (int32)f->pos;
 }
 
 /* ES's shared-data lock, counted. See the note beside the removed stub pair further down: the
@@ -1990,14 +2045,10 @@ int32 OS_stat(const char *path, os_fstat_t *filestats)
              * OS_TimeFromTotalSeconds, so the stamp does not depend on a second header inline
              * being translated the same way. OS_TIME_TICKS_PER_SECOND is 1e7 in both. */
             filestats->FileTime.ticks = (int64)fs_slot[s].mtime * OS_TIME_TICKS_PER_SECOND;
-            if (fs_slot[s].isdir)
-            {
-                filestats->FileModeBits = OS_FILESTAT_MODE_DIR | OS_FILESTAT_MODE_READ;
-            }
-            else
-            {
-                filestats->FileModeBits = OS_FILESTAT_MODE_READ | OS_FILESTAT_MODE_WRITE;
-            }
+            /* THE STORED MODE, not one derived from isdir -- which is what makes OS_chmod
+             * observable. The values a slot is born with are the ones this used to derive, so
+             * no existing transcript line moves. */
+            filestats->FileModeBits = (uint32)fs_slot[s].mode;
         }
         printf("os_stat %s rc=%ld\n", path, (long)OS_SUCCESS);
         return OS_SUCCESS;
@@ -19372,6 +19423,421 @@ static void fm_cmd_block(void)
     fs_stat_bypath = 0;
 }
 
+/* ---- fm_child_block: fm_child.c's TWENTY-ONE FUNCTIONS -------------------------------------
+ *
+ * THE THIRTEEN HANDLERS ARE DRIVEN THROUGH FM_ChildProcess, NOT CALLED DIRECTLY. That is the
+ * real dispatcher -- a 13-case switch plus a `default:` -- and calling the handlers directly
+ * would leave all fourteen of its arms unexercised while every handler still reported as run.
+ * Each pass fills queue slot 0, sets ChildQueueCount to 1 so FM_ChildProcess's decrement lands
+ * on zero, and reports the three counters plus ChildCurrentCC/ChildPreviousCC.
+ *
+ * ChildCurrentCC AND ChildPreviousCC ARE THE WITNESS FOR AN UPSTREAM ASYMMETRY: twelve handlers
+ * set Current on entry and move it to Previous on exit, and FM_ChildSetPermissionsCmd never
+ * sets Current at all. Printing both after every command is what makes that visible rather than
+ * a thing the reader has to notice in the source. */
+static void fm_ch_reset(void)
+{
+    FM_AppData.HkTlm.Payload.ChildCommandCounter        = 0;
+    FM_AppData.HkTlm.Payload.ChildCommandErrorCounter   = 0;
+    FM_AppData.HkTlm.Payload.ChildCommandWarningCounter = 0;
+    FM_AppData.HkTlm.Payload.ChildQueueCount            = 1;
+    FM_AppData.HkTlm.Payload.ChildCurrentCC             = 0;
+    FM_AppData.HkTlm.Payload.ChildPreviousCC            = 0;
+    FM_AppData.ChildReadIndex                           = 0;
+    FM_AppData.ChildWriteIndex                          = 0;
+    FM_AppData.ChildQueueCountSem                       = OS_ObjectIdFromInteger(0x3001);
+    FM_AppData.ChildSemaphore                           = OS_ObjectIdFromInteger(0x4001);
+    memset(FM_AppData.ChildQueue, 0, sizeof(FM_AppData.ChildQueue));
+}
+
+static void fm_ch_fill(uint16 cc, const char *s1, const char *s2, const char *tgt)
+{
+    FM_ChildQueueEntry_t *q = &FM_AppData.ChildQueue[0];
+    fm_ch_reset();
+    q->CommandCode = cc;
+    if (s1 != NULL)
+    {
+        strncpy(q->Source1, s1, CFE_MISSION_MAX_PATH_LEN - 1);
+    }
+    if (s2 != NULL)
+    {
+        strncpy(q->Source2, s2, CFE_MISSION_MAX_PATH_LEN - 1);
+    }
+    if (tgt != NULL)
+    {
+        strncpy(q->Target, tgt, CFE_MISSION_MAX_PATH_LEN - 1);
+    }
+}
+
+static void fm_ch_go(const char *tag)
+{
+    FM_ChildProcess();
+    printf("fmh_%s ok=%u err=%u warn=%u cur=%u prev=%u ridx=%u qcnt=%u\n", tag,
+           (unsigned)FM_AppData.HkTlm.Payload.ChildCommandCounter,
+           (unsigned)FM_AppData.HkTlm.Payload.ChildCommandErrorCounter,
+           (unsigned)FM_AppData.HkTlm.Payload.ChildCommandWarningCounter,
+           (unsigned)FM_AppData.HkTlm.Payload.ChildCurrentCC,
+           (unsigned)FM_AppData.HkTlm.Payload.ChildPreviousCC,
+           (unsigned)FM_AppData.ChildReadIndex,
+           (unsigned)FM_AppData.HkTlm.Payload.ChildQueueCount);
+}
+
+/* Read a file's whole content back, so a copy or a concat can be asserted by its BYTES rather
+ * than by the status the handler returned. */
+static void fm_ch_dump(const char *tag, const char *path)
+{
+    osal_id_t     fd = OS_OBJECT_ID_UNDEFINED;
+    unsigned char buf[40];
+    int32         n;
+    memset(buf, 0, sizeof(buf));
+    if (OS_OpenCreate(&fd, path, OS_FILE_FLAG_NONE, OS_READ_ONLY) != OS_SUCCESS)
+    {
+        printf("fmh_%s OPENFAIL\n", tag);
+        return;
+    }
+    n = OS_read(fd, buf, 32);
+    OS_close(fd);
+    buf[32] = '\0';
+    printf("fmh_%s n=%ld [%s]\n", tag, (long)n, (const char *)buf);
+}
+
+/* ABSENCE IS ASSERTED BY STAT, NOT BY OPENING. A read-only OS_OpenCreate of a path with no slot
+ * SUCCEEDS in this fixture -- adoption on first bind is load-bearing for about a dozen pre-DS
+ * exercises that stage content into the current slot and then open a new name -- so "the file is
+ * gone" cannot be shown by a failed open. OS_stat under fs_stat_bypath is path-keyed and says so
+ * directly. */
+static void fm_ch_exists(const char *tag, const char *path)
+{
+    os_fstat_t st;
+    memset(&st, 0, sizeof(st));
+    printf("fmh_%s rc=%ld size=%ld\n", tag, (long)OS_stat(path, &st), (long)OS_FILESTAT_SIZE(st));
+}
+
+static void fm_child_block(void)
+{
+    FM_DirListEntry_t entry;
+    osal_id_t         fd = OS_OBJECT_ID_UNDEFINED;
+    osal_id_t         dirfd;
+    uint32            sz, tm, md;
+    int32             till;
+    int32             st;
+    int               keep_objs;
+    CFE_ES_ComputeCRC_Params_t *cp0;
+    CFE_ES_ComputeCRC_Params_t *cp1;
+    CFE_ES_ComputeCRC_Params_t *cp2;
+    CFE_ES_ComputeCRC_Params_t *cp3;
+
+    fs_stat_bypath = 1;
+    fs_open_fail   = 0;
+    fs_noexist     = 0;
+    fs_wr_left     = -1;
+    fs_read_rc     = 0;
+
+    /* ---- FM_ChildInit: all four arms, each dialled one layer down ----
+     * The three failures are made to happen in OSAL and cFE rather than injected into FM:
+     * fs_csem_create_rc, fs_mut_create_rc and es_taskcreate_rc. That is strictly better, because
+     * FM's own classification of the failure is then what runs. */
+    fs_csem_create_rc = OS_ERROR;
+    printf("fmh_init nosem=0x%08X\n", (unsigned)FM_ChildInit());
+    fs_csem_create_rc = OS_SUCCESS;
+    fs_mut_create_rc  = OS_ERROR;
+    printf("fmh_init noqsem=0x%08X\n", (unsigned)FM_ChildInit());
+    fs_mut_create_rc  = OS_SUCCESS;
+    es_taskcreate_rc  = OS_ERROR;
+    printf("fmh_init notask=0x%08X\n", (unsigned)FM_ChildInit());
+    es_taskcreate_rc  = OS_SUCCESS;
+    st = FM_ChildInit();
+    printf("fmh_init ok=0x%08X semdef=%d qsemdef=%d\n", (unsigned)st,
+           (int)OS_ObjectIdDefined(FM_AppData.ChildSemaphore),
+           (int)OS_ObjectIdDefined(FM_AppData.ChildQueueCountSem));
+
+    /* ---- the filesystem these commands act on ---- */
+    OS_mkdir("/fmh", 0);
+    OS_OpenCreate(&fd, "/fmh/src.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    OS_write(fd, "AAAAA", 5);
+    OS_close(fd);
+    OS_OpenCreate(&fd, "/fmh/tail.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    OS_write(fd, "BBB", 3);
+    OS_close(fd);
+    OS_OpenCreate(&fd, "/fmh/held.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    OS_write(fd, "C", 1);
+    keep_objs = es_objs_n;
+    es_obj_add((uint32)OS_ObjectIdToInteger(fd), OS_OBJECT_TYPE_OS_STREAM);
+
+    /* ---- the four simple handlers, through the dispatcher ---- */
+    fm_ch_fill(FM_COPY_FILE_CC, "/fmh/src.dat", NULL, "/fmh/copy.dat");
+    fm_ch_go("copy");
+    fm_ch_dump("copy_bytes", "/fmh/copy.dat");
+    fm_ch_fill(FM_COPY_FILE_CC, "/fmh/gone.dat", NULL, "/fmh/x.dat");
+    fm_ch_go("copy_err");
+
+    fm_ch_fill(FM_MOVE_FILE_CC, "/fmh/copy.dat", NULL, "/fmh/moved.dat");
+    fm_ch_go("move");
+    fm_ch_fill(FM_MOVE_FILE_CC, "/fmh/gone.dat", NULL, "/fmh/x.dat");
+    fm_ch_go("move_err");
+
+    fm_ch_fill(FM_RENAME_FILE_CC, "/fmh/moved.dat", NULL, "/fmh/renamed.dat");
+    fm_ch_go("rename");
+    fm_ch_fill(FM_RENAME_FILE_CC, "/fmh/gone.dat", NULL, "/fmh/x.dat");
+    fm_ch_go("rename_err");
+
+    fm_ch_fill(FM_DELETE_FILE_CC, "/fmh/renamed.dat", NULL, NULL);
+    fm_ch_go("delete");
+    fm_ch_fill(FM_DELETE_FILE_CC, "/fmh/gone.dat", NULL, NULL);
+    fm_ch_go("delete_err");
+
+    /* ---- Decompress: ALWAYS fails in this build, and that is the shipping behaviour ---- */
+    fm_ch_fill(FM_DECOMPRESS_FILE_CC, "/fmh/src.dat", NULL, "/fmh/out.dat");
+    fm_ch_go("decom");
+
+    /* ---- Concat: the SEEK TO END is what this asserts. src(AAAAA) + tail(BBB) = AAAAABBB,
+     * and a seek that ignored `whence` would land at 0 and produce BBBAA. ---- */
+    fm_ch_fill(FM_CONCAT_FILES_CC, "/fmh/src.dat", "/fmh/tail.dat", "/fmh/cat.dat");
+    fm_ch_go("concat");
+    fm_ch_dump("concat_bytes", "/fmh/cat.dat");
+    /* source 1 missing -> the OS_cp arm */
+    fm_ch_fill(FM_CONCAT_FILES_CC, "/fmh/gone.dat", "/fmh/tail.dat", "/fmh/cat2.dat");
+    fm_ch_go("concat_nosrc1");
+    /* SOURCE 2 MISSING -> the open arm, and the partial target is REMOVED.
+     * `fs_noexist` is what makes a read-only open fail, because an absent PATH does not: see
+     * fm_ch_exists above. It applies only to OS_READ_ONLY, so the target's READ_WRITE open still
+     * succeeds and the arm under test is the one reached. */
+    fs_noexist = 1;
+    fm_ch_fill(FM_CONCAT_FILES_CC, "/fmh/src.dat", "/fmh/gone.dat", "/fmh/cat3.dat");
+    fm_ch_go("concat_nosrc2");
+    fs_noexist = 0;
+    fm_ch_exists("concat3_gone", "/fmh/cat3.dat");
+
+    /* ---- CreateDirectory / DeleteDirectory ---- */
+    fm_ch_fill(FM_CREATE_DIRECTORY_CC, "/fmh/newdir", NULL, NULL);
+    fm_ch_go("mkdir");
+    fm_ch_fill(FM_CREATE_DIRECTORY_CC, "/fmh/newdir", NULL, NULL); /* already there */
+    fm_ch_go("mkdir_err");
+
+    /* an EMPTY directory is removable; /fmh is not, and the not-empty arm depends on the
+     * simulated reader emitting "." and ".." and FM skipping exactly those. */
+    fm_ch_fill(FM_DELETE_DIRECTORY_CC, "/fmh/newdir", NULL, NULL);
+    fm_ch_go("rmdir_empty");
+    fm_ch_fill(FM_DELETE_DIRECTORY_CC, "/fmh", NULL, NULL);
+    fm_ch_go("rmdir_notempty");
+    fm_ch_fill(FM_DELETE_DIRECTORY_CC, "/fmh/absent", NULL, NULL);
+    fm_ch_go("rmdir_noopen");
+
+    /* ---- DeleteAllFiles: counts deleted, skipped directories and not-deleted files ----
+     * /fmh holds src.dat, tail.dat, cat.dat, HELD.dat (open) and the sub-directory, so one pass
+     * exercises the closed-file, open-file and directory arms of the same switch. */
+    OS_mkdir("/fmh/keep", 0);
+    fm_ch_fill(FM_DELETE_ALL_FILES_CC, "/fmh", "/fmh/", NULL);
+    fm_ch_go("deleteall");
+    fm_ch_fill(FM_DELETE_ALL_FILES_CC, "/fmh/absent", "/fmh/absent/", NULL);
+    fm_ch_go("deleteall_noopen");
+
+    /* **THE CATCH-ALL CRC PARAMETER BLOCK HAS NEVER BEEN READ BEFORE.** Every caller in the port
+     * so far asks for CFE_MISSION_ES_DEFAULT_CRC, which is CFE_ES_CrcType_16_ARC = 1, and that
+     * takes CRC_PARAM_TABLE[1]. Type 0 and anything >= CFE_ES_CrcType_MAX both fall through to
+     * CRC_PARAM_NONE instead -- a separate file-scope aggregate initialiser holding a FUNCTION
+     * POINTER -- and FM is the first thing to go down that path, because FM_ChildFileInfoCmd
+     * accepts CFE_ES_CrcType_CRC_8 (3) by name and hands it straight to CFE_ES_CalculateCRC.
+     *
+     * So the pointer is checked before it is called. A file-scope initialiser that did not take
+     * would leave this reading 0 and the call below would jump to whatever was there.
+     * **AND EACH LOOKUP IS HOISTED, BECAUSE `fn(x)->m` IS HOLYC LIMIT #25.** Written inline the
+     * arrow resolves against the FIRST ARGUMENT's class, and the argument here is a SCALAR -- so
+     * there is no class to resolve against and it LOADS THROUGH ZERO. The first draft of this
+     * probe did exactly that and trapped on its own first line, which is a useful reminder that
+     * the limit applies to driver code and not only to the translation. */
+    cp0 = CFE_ES_ComputeCRC_GetParams(CFE_ES_CrcType_MAX + 1);
+    cp1 = CFE_ES_ComputeCRC_GetParams(CFE_ES_CrcType_NONE);
+    cp2 = CFE_ES_ComputeCRC_GetParams(CFE_ES_CrcType_CRC_8);
+    cp3 = CFE_ES_ComputeCRC_GetParams(CFE_ES_CrcType_16_ARC);
+    printf("fmh_crcparams none_ok=%d t0_ok=%d t3_ok=%d t1_real=%d\n",
+           (int)(cp0->Algorithm == CFE_ES_ComputeCRC_Algo_NONE),
+           (int)(cp1->Algorithm == CFE_ES_ComputeCRC_Algo_NONE),
+           (int)(cp2->Algorithm == CFE_ES_ComputeCRC_Algo_NONE),
+           (int)(cp3->Algorithm == CFE_ES_ComputeCRC_Algo_16_ARC));
+
+    /* ---- GetFileInfo: the CRC validation arms, then a real CRC ---- */
+    OS_OpenCreate(&fd, "/fmh/crc.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    OS_write(fd, "0123456789", 10);
+    OS_close(fd);
+    /* CRC asked for on a name that is not a closed file -> the STATE warning */
+    fm_ch_fill(FM_GET_FILE_INFO_CC, "/fmh", NULL, NULL);
+    FM_AppData.ChildQueue[0].FileInfoState = FM_FileNameStates_DIRECTORY;
+    FM_AppData.ChildQueue[0].FileInfoCRC   = CFE_ES_CrcType_CRC_16;
+    fm_ch_go("info_state");
+    /* an UNKNOWN crc type on a closed file -> the TYPE warning. 7 is not one of the three. */
+    fm_ch_fill(FM_GET_FILE_INFO_CC, "/fmh/crc.dat", NULL, NULL);
+    FM_AppData.ChildQueue[0].FileInfoState = FM_FileNameStates_FILE_CLOSED;
+    FM_AppData.ChildQueue[0].FileInfoCRC   = 7;
+    fm_ch_go("info_type");
+    /* CRC-8 and CRC-32 are ACCEPTED NAMES whose algorithms do not exist; they must pass the
+     * validation and reach CFE_ES_CalculateCRC, which is what distinguishes them from 7. */
+    fm_ch_fill(FM_GET_FILE_INFO_CC, "/fmh/crc.dat", NULL, NULL);
+    FM_AppData.ChildQueue[0].FileInfoState = FM_FileNameStates_FILE_CLOSED;
+    FM_AppData.ChildQueue[0].FileInfoCRC   = CFE_ES_CrcType_CRC_8;
+    fm_ch_go("info_crc8");
+    /* the real one: CRC-16 over ten bytes */
+    fm_ch_fill(FM_GET_FILE_INFO_CC, "/fmh/crc.dat", NULL, NULL);
+    FM_AppData.ChildQueue[0].FileInfoState = FM_FileNameStates_FILE_CLOSED;
+    FM_AppData.ChildQueue[0].FileInfoCRC   = CFE_ES_CrcType_CRC_16;
+    FM_AppData.ChildQueue[0].FileInfoSize  = 10;
+    FM_AppData.ChildQueue[0].FileInfoTime  = 0x1234;
+    FM_AppData.ChildQueue[0].Mode          = 0x1A4;
+    fm_ch_go("info_crc16");
+    printf("fmh_info_pkt st=%u crcdone=%u crc=0x%08X size=%u time=%u perm=%u name=[%s]\n",
+           (unsigned)FM_AppData.FileInfoPkt.Payload.Status,
+           (unsigned)FM_AppData.FileInfoPkt.Payload.CRC_Computed,
+           (unsigned)FM_AppData.FileInfoPkt.Payload.CRC,
+           (unsigned)FM_AppData.FileInfoPkt.Payload.Size,
+           (unsigned)FM_AppData.FileInfoPkt.Payload.LastModifiedTime,
+           (unsigned)FM_AppData.FileInfoPkt.Payload.Permissions,
+           FM_AppData.FileInfoPkt.Payload.Name);
+    /* the OPEN failure arm of the CRC block */
+    fs_noexist = 1;
+    fm_ch_fill(FM_GET_FILE_INFO_CC, "/fmh/crc.dat", NULL, NULL);
+    FM_AppData.ChildQueue[0].FileInfoState = FM_FileNameStates_FILE_CLOSED;
+    FM_AppData.ChildQueue[0].FileInfoCRC   = CFE_ES_CrcType_CRC_16;
+    fm_ch_go("info_openerr");
+    fs_noexist = 0;
+    /* and a READ failure part-way through */
+    fs_read_rc = -7;
+    fm_ch_fill(FM_GET_FILE_INFO_CC, "/fmh/crc.dat", NULL, NULL);
+    FM_AppData.ChildQueue[0].FileInfoState = FM_FileNameStates_FILE_CLOSED;
+    FM_AppData.ChildQueue[0].FileInfoCRC   = CFE_ES_CrcType_CRC_16;
+    fm_ch_go("info_readerr");
+    fs_read_rc = 0;
+
+    /* ---- SetPermissions: and the CurrentCC asymmetry is visible in fmh_setperm's `cur` ---- */
+    fm_ch_fill(FM_SET_PERMISSIONS_CC, "/fmh/crc.dat", NULL, NULL);
+    FM_AppData.ChildQueue[0].Mode = 0x1FF;
+    fm_ch_go("setperm");
+    memset(&entry, 0, sizeof(entry));
+    till = 0;
+    FM_ChildSleepStat("/fmh/crc.dat", &entry, &till, true);
+    printf("fmh_setperm_check mode=%u\n", (unsigned)entry.Permissions);
+    fm_ch_fill(FM_SET_PERMISSIONS_CC, "/fmh/gone.dat", NULL, NULL);
+    fm_ch_go("setperm_err");
+
+    /* ---- DirListPkt: the offset, the packet cap, and the too-long warning ---- */
+    fm_ch_fill(FM_GET_DIR_LIST_PKT_CC, "/fmh", "/fmh/", NULL);
+    FM_AppData.ChildQueue[0].GetSizeTimeMode = 1;
+    fm_ch_go("dirpkt");
+    printf("fmh_dirpkt_pkt dir=[%s] total=%u inpkt=%u first=%u e0=[%s] e0sz=%u\n",
+           FM_AppData.DirListPkt.Payload.DirectoryName,
+           (unsigned)FM_AppData.DirListPkt.Payload.TotalFiles,
+           (unsigned)FM_AppData.DirListPkt.Payload.FilesInPacket,
+           (unsigned)FM_AppData.DirListPkt.Payload.FirstFileIndex,
+           FM_AppData.DirListPkt.Payload.FileList[0].EntryName,
+           (unsigned)FM_AppData.DirListPkt.Payload.FileList[0].Size);
+    /* an OFFSET past the first entries, and GetSizeTimeMode 0 so the sizes are zeroed */
+    fm_ch_fill(FM_GET_DIR_LIST_PKT_CC, "/fmh", "/fmh/", NULL);
+    FM_AppData.ChildQueue[0].DirListOffset   = 2;
+    FM_AppData.ChildQueue[0].GetSizeTimeMode = 0;
+    fm_ch_go("dirpkt_off");
+    printf("fmh_dirpkt_off2 total=%u inpkt=%u first=%u e0sz=%u\n",
+           (unsigned)FM_AppData.DirListPkt.Payload.TotalFiles,
+           (unsigned)FM_AppData.DirListPkt.Payload.FilesInPacket,
+           (unsigned)FM_AppData.DirListPkt.Payload.FirstFileIndex,
+           (unsigned)FM_AppData.DirListPkt.Payload.FileList[0].Size);
+    fm_ch_fill(FM_GET_DIR_LIST_PKT_CC, "/fmh/absent", "/fmh/absent/", NULL);
+    fm_ch_go("dirpkt_noopen");
+
+    /* ---- DirListFile: the whole FM_ChildDirListFileInit / Loop pair ---- */
+    fm_ch_fill(FM_GET_DIR_LIST_FILE_CC, "/fmh", "/fmh/", "/fmh/list.out");
+    FM_AppData.ChildQueue[0].GetSizeTimeMode = 1;
+    fm_ch_go("dirfile");
+    printf("fmh_dirfile_stats dir=[%s] dirent=%u fileent=%u\n", FM_AppData.DirListFileStats.DirName,
+           (unsigned)FM_AppData.DirListFileStats.DirEntries,
+           (unsigned)FM_AppData.DirListFileStats.FileEntries);
+    fm_ch_fill(FM_GET_DIR_LIST_FILE_CC, "/fmh/absent", "/fmh/absent/", "/fmh/list.out");
+    fm_ch_go("dirfile_noopen");
+    /* the output file cannot be created */
+    fs_open_fail = 1;
+    fm_ch_fill(FM_GET_DIR_LIST_FILE_CC, "/fmh", "/fmh/", "/fmh/list2.out");
+    fm_ch_go("dirfile_nocreate");
+    fs_open_fail = 0;
+    /* THE HEADER WRITE COMES UP SHORT. fs_wr_left is a whole-file budget, so 4 bytes lets the
+     * open succeed and makes CFE_FS_WriteHeader return less than sizeof(CFE_FS_Header_t). */
+    fs_wr_left = 4;
+    fm_ch_fill(FM_GET_DIR_LIST_FILE_CC, "/fmh", "/fmh/", "/fmh/list3.out");
+    fm_ch_go("dirfile_shorthdr");
+    /* and the BLANK STATS write comes up short: enough budget for the header, not for the stats */
+    fs_wr_left = (long)sizeof(CFE_FS_Header_t) + 4;
+    fm_ch_fill(FM_GET_DIR_LIST_FILE_CC, "/fmh", "/fmh/", "/fmh/list4.out");
+    fm_ch_go("dirfile_shortstats");
+    /* and an ENTRY write that comes up short, which is the Loop's own error arm */
+    fs_wr_left = (long)sizeof(CFE_FS_Header_t) + (long)sizeof(FM_DirListFileStats_t) + 4;
+    fm_ch_fill(FM_GET_DIR_LIST_FILE_CC, "/fmh", "/fmh/", "/fmh/list5.out");
+    fm_ch_go("dirfile_shortentry");
+    fs_wr_left = -1;
+
+    /* ---- the dispatcher's own arms: an UNASSIGNED command code ----
+     * 6 and 18 exist as holes precisely because FM's enum is sparse, so 6 is the honest way to
+     * reach `default:` -- no translated constant names it. */
+    fm_ch_fill(6, NULL, NULL, NULL);
+    fm_ch_go("badcc");
+
+    /* ---- FM_ChildSizeTimeMode and FM_ChildSleepStat, directly ---- */
+    sz = tm = md = 0xAA;
+    st = FM_ChildSizeTimeMode("/fmh/crc.dat", &sz, &tm, &md);
+    printf("fmh_stm rc=0x%08X size=%u time=%u mode=%u\n", (unsigned)st, (unsigned)sz, (unsigned)tm,
+           (unsigned)md);
+    sz = tm = md = 0xAA;
+    st = FM_ChildSizeTimeMode("/fmh/gone.dat", &sz, &tm, &md);
+    printf("fmh_stm_absent rc=0x%08X size=%u time=%u mode=%u\n", (unsigned)st, (unsigned)sz,
+           (unsigned)tm, (unsigned)md);
+    /* GetSizeTimeMode FALSE zeroes the three fields rather than stat'ing; poison them first. */
+    memset(&entry, 0xBB, sizeof(entry));
+    till = 5;
+    FM_ChildSleepStat("/fmh/crc.dat", &entry, &till, false);
+    printf("fmh_sleepstat off size=%u time=%u perm=%u till=%ld\n", (unsigned)entry.Size,
+           (unsigned)entry.ModifyTime, (unsigned)entry.Permissions, (long)till);
+    /* and with the counter already at zero, which is the arm that SLEEPS and reloads it */
+    memset(&entry, 0, sizeof(entry));
+    till = 0;
+    FM_ChildSleepStat("/fmh/crc.dat", &entry, &till, true);
+    printf("fmh_sleepstat slept size=%u till=%ld\n", (unsigned)entry.Size, (long)till);
+
+    /* ---- FM_ChildDirListFileInit called DIRECTLY, for the handle it returns ---- */
+    dirfd = OS_OBJECT_ID_UNDEFINED;
+    printf("fmh_dlfinit rc=%d handle_set=%d\n",
+           (int)FM_ChildDirListFileInit(&dirfd, "/fmh", "/fmh/direct.out"),
+           (int)OS_ObjectIdDefined(dirfd));
+    OS_close(dirfd);
+
+    /* ---- FM_ChildLoop and FM_ChildTask: the three loop arms, then the task wrapper ----
+     * The loop ends when ChildQueueCount reaches zero, so with one command queued it runs that
+     * command and then reports the empty queue. Nothing in the fixture blocks, so this is the
+     * only thing that bounds it. */
+    fm_ch_fill(FM_CREATE_DIRECTORY_CC, "/fmh/loopdir", NULL, NULL);
+    FM_ChildLoop();
+    printf("fmh_loop ok=%u err=%u ridx=%u\n",
+           (unsigned)FM_AppData.HkTlm.Payload.ChildCommandCounter,
+           (unsigned)FM_AppData.HkTlm.Payload.ChildCommandErrorCounter,
+           (unsigned)FM_AppData.ChildReadIndex);
+    /* a READ INDEX past the end is fatal to the task */
+    fm_ch_reset();
+    FM_AppData.ChildReadIndex = FM_CHILD_QUEUE_DEPTH;
+    FM_ChildLoop();
+    printf("fmh_loop_badidx err=%u\n", (unsigned)FM_AppData.HkTlm.Payload.ChildCommandErrorCounter);
+    /* and a SEMAPHORE TAKE failure, which is the only arm the fixture has to dial */
+    fm_ch_reset();
+    fs_csem_take_rc = OS_ERROR;
+    FM_ChildLoop();
+    fs_csem_take_rc = OS_SUCCESS;
+    printf("fmh_loop_semerr err=%u\n", (unsigned)FM_AppData.HkTlm.Payload.ChildCommandErrorCounter);
+    /* FM_ChildTask wraps the loop: the init event, the loop, the semaphore CLEARED, and the
+     * child-task exit. It returns only because the fixture's OS_TaskExit returns. */
+    fm_ch_reset();
+    FM_ChildTask();
+    printf("fmh_task semcleared=%d exits=%ld\n", (int)!OS_ObjectIdDefined(FM_AppData.ChildSemaphore),
+           (long)es_taskexits);
+
+    OS_close(fd);
+    es_objs_n      = keep_objs;
+    fs_stat_bypath = 0;
+}
+
 /* ---- fm_cu_block: fm_cmd_utils.c's EIGHTEEN FUNCTIONS -------------------------------------
  *
  * THE FLAG IS SET HERE AND CLEARED AT THE END, AND BOTH HALVES OF THAT MATTER.
@@ -19717,6 +20183,7 @@ static void fm_block(void)
     fm_table_block();
     fm_cu_block();
     fm_cmd_block();
+    fm_child_block();
 }
 
 static void str_block(void)

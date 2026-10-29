@@ -74,6 +74,12 @@
 #define FM_DIR_LIST_FILE_ENTRIES      3000   // Max Directory List output file entries (100..10000)
 #define FM_DIR_LIST_FILE_SUBTYPE      12345  // cFE File Header sub-type for Directory List files
 #define FM_IGNORE_CRC                 0      // "do not calculate CRC" in Get File Info
+// **AND THE DEFAULT_ SPELLING, BECAUSE fm_child.c USES THAT ONE AND NEVER THE PUBLIC NAME.**
+// Four comparisons in FM_ChildFileInfoCmd are written `DEFAULT_FM_INTERFACE_IGNORE_CRC`,
+// reaching past FM's own public constant to the value backing it; `FM_IGNORE_CRC` appears
+// nowhere in fm_child.c. Both are carried, because a translation that defined only the public
+// name would not compile -- and the duplication is upstream's, not this port's.
+#define DEFAULT_FM_INTERFACE_IGNORE_CRC 0
 #define FM_TABLE_ENTRY_COUNT          8      // Monitor table entries, and monitor TLM entries (1..32)
 
 // --- fsw/inc/fm_internal_cfg.h ----------------------------------------------------------------

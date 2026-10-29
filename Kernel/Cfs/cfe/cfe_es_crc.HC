@@ -34,6 +34,21 @@
 #define CFE_ES_CrcType_NONE   0
 #define CFE_ES_CrcType_16_ARC 1
 #define CFE_ES_CrcType_MAX    2
+
+// THE THREE DEPRECATED ALIASES, from cfe_es_api_typedefs.h, and FM is the first thing in the
+// port to use them: fm_child.c validates a ground-supplied CRC method against all three.
+//
+//     CFE_ES_CrcType_CRC_16 = CFE_ES_CrcType_16_ARC  = 1
+//     CFE_ES_CrcType_CRC_8  = CFE_ES_CrcType_MAX + 1 = 3
+//     CFE_ES_CrcType_CRC_32 = CFE_ES_CrcType_MAX + 2 = 4
+//
+// NASA defines them as expressions over the two real values rather than as literals, and they
+// are carried that way: 3 and 4 are NOT implemented algorithms -- they exist so that a ground
+// system asking for CRC-8 or CRC-32 is REFUSED by name instead of silently getting CRC-16.
+// FM_GET_FILE_INFO_TYPE_WARNING_EID is the event that refusal raises.
+#define CFE_ES_CrcType_CRC_16 CFE_ES_CrcType_16_ARC
+#define CFE_ES_CrcType_CRC_8  (CFE_ES_CrcType_MAX + 1)
+#define CFE_ES_CrcType_CRC_32 (CFE_ES_CrcType_MAX + 2)
 // The algorithm is reached through a function pointer so that CFE_ES_CalculateCRC does not
 // have to know which one it is calling. `const struct` in the C -- the table below is read
 // only, and nothing writes to it.
@@ -92,7 +107,27 @@ U32 CFE_ES_ComputeCRC_Algo_16_ARC(U8 *DataPtr, I64 DataLength, U32 InputCRC)
 // comment says so. CFE_ES_CrcType_NONE does have a defined algorithm (the one above, which
 // returns 0), but the table entry leaves it NULL so that the catch-all below is reachable from
 // a type that IS in range. Testing coverage, in NASA's words.
-CFE_ES_ComputeCRC_Params_t CFE_ES_ComputeCRC_GetParams_CRC_PARAM_NONE = {0, 0, &CFE_ES_ComputeCRC_Algo_NONE};
+// **THIS IS CALLED CFE_ES_CrcParamNone AND NOT CFE_ES_ComputeCRC_GetParams_CRC_PARAM_NONE
+// BECAUSE THE LONGER NAME DOES NOT WORK. DO NOT RENAME IT BACK.**
+//
+// Under the long name the whole struct read back as poison -- InitialValue 0xE3E2E1E0, FinalXOR
+// 0xE7E6E5E4, Algorithm 0xEBEAE9E8 -- so CFE_ES_CalculateCRC jumped to 0xefeeedecebeae9e8 and
+// trapped. The initialiser's bytes went somewhere the reader does not look. Renaming it,
+// changing NOTHING else, fixed it: the plain struct with `&fn` in a file-scope aggregate
+// initialiser is correct, and so was the shape.
+//
+// **SECOND INSTANCE OF THE SAME COMPILER BUG**, after `fs_stamp` in
+// tests/exec/cases/cfs_xlat_ccsdspri.hc, which read -1157726452361532940 while an identical
+// global on the adjacent line read 0. Two unrelated globals, two different files, same symptom:
+// a NAME that resolves to the wrong storage. A one-element-array form was tried first and did
+// NOT help, which is what ruled the shape out and pointed at the name.
+//
+// IT WENT UNNOTICED FOR THE WHOLE PORT because nothing ever reached this block: every caller
+// before FM asks for CFE_MISSION_ES_DEFAULT_CRC, which is CFE_ES_CrcType_16_ARC and takes
+// CRC_PARAM_TABLE[1] -- whose own `&fn` initialiser is fine. FM_ChildFileInfoCmd accepts
+// CFE_ES_CrcType_CRC_8 (3) by name and hands it straight to CFE_ES_CalculateCRC, and 3 is out of
+// the table's range, so FM is the first thing in the port to take the catch-all.
+CFE_ES_ComputeCRC_Params_t CFE_ES_CrcParamNone = {0, 0, &CFE_ES_ComputeCRC_Algo_NONE};
 CFE_ES_ComputeCRC_Params_t CFE_ES_ComputeCRC_GetParams_CRC_PARAM_TABLE[CFE_ES_CrcType_MAX] = {{0, 0, NULL}, {0, 0, &CFE_ES_ComputeCRC_Algo_16_ARC}};
 CFE_ES_ComputeCRC_Params_t *CFE_ES_ComputeCRC_GetParams(U32 CrcType)
 {
@@ -104,7 +139,7 @@ CFE_ES_ComputeCRC_Params_t *CFE_ES_ComputeCRC_GetParams(U32 CrcType)
   }
   /* Catch-all: Fall back to NONE if not implemented */
   if (ParamPtr == NULL || ParamPtr->Algorithm == NULL) {
-    ParamPtr = &CFE_ES_ComputeCRC_GetParams_CRC_PARAM_NONE;
+    ParamPtr = &CFE_ES_CrcParamNone;
   }
   return ParamPtr;
 }
