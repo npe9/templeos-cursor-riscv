@@ -205,6 +205,15 @@ bool CFE_EVS_VerifyCmdLength(const CFE_MSG_Message_t *MsgPtr, size_t ExpectedLen
 #include "ds_table.h"
 #include "ds_file.h"
 #include "ds_cmds.h"
+#include "ds_dispatch.h"
+/* **ds_dispatch.h DECLARES ONLY TWO OF ITS TWENTY-THREE FUNCTIONS.** DS_AppPipe and
+ * DS_AppProcessCmd are public; DS_VerifyLength and the twenty *VerifyDispatch wrappers are
+ * non-static -- they have external linkage -- but appear in no header, the same shape
+ * ds_table.c's TableDestFileUpdate and TableFilterUpdate have. The exercise reaches
+ * DS_VerifyLength directly to drive both of its arms without a command, so the declaration is
+ * repeated here, copied from the definition. */
+bool DS_VerifyLength(const CFE_SB_Buffer_t *BufPtr, size_t ExpectedLength, uint16 FailEventID,
+                     const char *CommandName);
 #include "ds_msg.h"
 #include "ds_msgids.h"
 #include "ds_eventids.h"
@@ -2155,7 +2164,18 @@ void CFE_PSP_Get_Timebase(uint32 *Tbu, uint32 *Tbl)
  * machinery: what cfe_sb_priv.c does is decide WHICH pipes to write to and how to undo the
  * accounting when a write fails, so the queue only has to be able to succeed, be full, and be
  * empty on demand. */
-#define SBQ_MAX 32
+/* 64, RAISED FROM 32 WHEN DS's AppInitialize COULD NOT GET A PIPE. The simulated OS_QueueCreate
+ * never returns an id to the pool -- deliberately, because a reused id would make a stale pipe
+ * descriptor look valid -- so the ceiling is a budget for the WHOLE run, not a concurrent limit.
+ * DS is the ninth subsystem to create pipes here and the run had used them all up:
+ * DS_AppInitialize returned CFE_SB_PIPE_CR_ERR (0xCA000005) from OS_ERR_NO_FREE_IDS, invisibly,
+ * because the EVS port is closed around that call for its %p event.
+ *
+ * NOTHING IN THE SUITE DRIVES OS_ERR_NO_FREE_IDS ON PURPOSE -- grepped, not assumed -- so
+ * raising the ceiling cannot remove a tested path. What it CAN do is let a create that was
+ * silently failing start succeeding, which is why the change was made and the whole transcript
+ * diffed rather than just DS's lines. */
+#define SBQ_MAX 64
 static struct
 {
     unsigned char Data[64];
@@ -11418,22 +11438,11 @@ static void lc_block_app(void)
  * SILENTLY: two definitions of the same global in one link are one object, and the stand-in would
  * have quietly shadowed nothing while looking like it did. */
 
-/* **DS_AppData IS A STAND-IN, AND ds_app.c IS THE DEADLINE.**
- *
- * NASA declares `extern DS_AppData_t DS_AppData;` in ds_app.h and defines it in ds_app.c, which
- * is the LAST of DS's five live sources to be gated -- module_deps puts it in a call cycle with
- * ds_dispatch.c at the top of the order. Until then the C half has to define the object itself,
- * exactly as MD, MM, CS, LC, HK, HS and SC each did in turn.
- *
- * `check_oracle_globals.py` is the deadline, not this comment. The moment $DS/fsw/src/ds_app.c
- * joins SRC_C, NASA's definition and this one become two tentative definitions of the same
- * global -- which C MERGES SILENTLY -- and that gate is what refuses the file rather than
- * letting the exercise read an object nothing checks against NASA. Seven apps in a row it has
- * been the thing that retired the temporary; this is the eighth.
- *
- * ONE object, not two: DS keeps all of its state here, unlike SC, which splits cFE-owned from
- * app-owned and therefore needed a pair. */
-DS_AppData_t DS_AppData;
+/* **DS_AppData'S STAND-IN IS GONE, AND THE DEADLINE WAS KEPT.** ds_app.c is in SRC_C as of this
+ * commit, so NASA defines the object and `check_oracle_globals.py` would fail if this file still
+ * did -- two tentative definitions of one global MERGE SILENTLY in C, which is the whole reason
+ * that gate exists. The EIGHTH app in a row where the gate, rather than a memory of having
+ * written a comment, is what retired the temporary. */
 
 /* **THE sc_atsrq/sc_loads CYCLE IS CLOSED AS OF THIS COMMIT.**
  *
@@ -19079,6 +19088,371 @@ static void ds_block_chk(void)
     ds_mark();
     DS_SendHkCmd(hk);
     printf("dsc_hk_nocounters a=%d r=%d\n", ds_acc(), ds_rej());
+}
+
+
+/* ============== DS, ds_dispatch.c + ds_app.c -- THE CYCLE THAT CLOSES THE APP ===============
+ *
+ * Twenty-six functions across two files that call each other: DS_AppPipe (dispatch) calls
+ * DS_AppStorePacket (app), and DS_AppMain (app) calls DS_AppPipe. module_deps names them a
+ * two-source cycle, so they are gated together.
+ *
+ * ### THE SWITCH BLOCK IS TABLE-DRIVEN HERE AND NOT IN THE TRANSLATION, DELIBERATELY
+ *
+ * ds_dispatch.c is twenty near-identical wrappers and a nineteen-case switch, and the
+ * translation reproduces every one of them longhand -- collapsing them would make a length
+ * mismatch a table-lookup bug instead of the twenty separate decisions NASA wrote. The EXERCISE
+ * has no such obligation, so it drives all nineteen codes from a table, twice each: once at the
+ * command's own length and once one byte short. That reaches all twenty wrappers, both arms of
+ * DS_VerifyLength, and the default arm -- forty dispatches from one loop. */
+static const struct
+{
+    uint16      cc;
+    size_t      len;
+    const char *name;
+} ds_cc_tbl[] = {
+    {DS_NOOP_CC, sizeof(DS_NoopCmd_t), "noop"},
+    {DS_RESET_COUNTERS_CC, sizeof(DS_ResetCountersCmd_t), "reset"},
+    {DS_SET_APP_STATE_CC, sizeof(DS_SetAppStateCmd_t), "appstate"},
+    {DS_SET_FILTER_FILE_CC, sizeof(DS_SetFilterFileCmd_t), "ffile"},
+    {DS_SET_FILTER_TYPE_CC, sizeof(DS_SetFilterTypeCmd_t), "ftype"},
+    {DS_SET_FILTER_PARMS_CC, sizeof(DS_SetFilterParmsCmd_t), "fparms"},
+    {DS_SET_DEST_TYPE_CC, sizeof(DS_SetDestTypeCmd_t), "dtype"},
+    {DS_SET_DEST_STATE_CC, sizeof(DS_SetDestStateCmd_t), "dstate"},
+    {DS_SET_DEST_PATH_CC, sizeof(DS_SetDestPathCmd_t), "dpath"},
+    {DS_SET_DEST_BASE_CC, sizeof(DS_SetDestBaseCmd_t), "dbase"},
+    {DS_SET_DEST_EXT_CC, sizeof(DS_SetDestExtCmd_t), "dext"},
+    {DS_SET_DEST_SIZE_CC, sizeof(DS_SetDestSizeCmd_t), "dsize"},
+    {DS_SET_DEST_AGE_CC, sizeof(DS_SetDestAgeCmd_t), "dage"},
+    {DS_SET_DEST_COUNT_CC, sizeof(DS_SetDestCountCmd_t), "dcount"},
+    {DS_CLOSE_FILE_CC, sizeof(DS_CloseFileCmd_t), "close"},
+    {DS_GET_FILE_INFO_CC, sizeof(DS_GetFileInfoCmd_t), "getinfo"},
+    {DS_ADD_MID_CC, sizeof(DS_AddMidCmd_t), "addmid"},
+    {DS_REMOVE_MID_CC, sizeof(DS_RemoveMidCmd_t), "rmmid"},
+    {DS_CLOSE_ALL_CC, sizeof(DS_CloseAllCmd_t), "closeall"},
+};
+
+/* Build a command on the shared buffer with a given code and declared length. */
+static CFE_SB_Buffer_t *ds_cmdpkt(uint32 mid, uint16 cc, size_t len)
+{
+    CFE_SB_Buffer_t *buf = (CFE_SB_Buffer_t *)ds_cmdbuf;
+    memset(ds_cmdbuf, 0, sizeof(ds_cmdbuf));
+    CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(mid), len);
+    CFE_MSG_SetFcnCode(&buf->Msg, cc);
+    return buf;
+}
+
+/* ---- DS_VerifyLength ON ITS OWN -------------------------------------------------------------
+ *
+ * IT DOES TWO JOBS: returns the comparison AND counts the rejection. The counter moves inside
+ * the failure arm, so a wrapper that ignored the return would under-count rather than
+ * over-count -- which is why both the return and the counter are printed. */
+static void ds_block_dverify(void)
+{
+    CFE_SB_Buffer_t *buf;
+
+    ds_setup();
+
+    buf = ds_cmdpkt(DS_CMD_MID, DS_NOOP_CC, sizeof(DS_NoopCmd_t));
+    ds_mark();
+    printf("dsd_verify_ok rc=%d r=%d\n",
+           (int)DS_VerifyLength(buf, sizeof(DS_NoopCmd_t), DS_NOOP_CMD_ERR_EID, "NOOP"), ds_rej());
+
+    buf = ds_cmdpkt(DS_CMD_MID, DS_NOOP_CC, sizeof(DS_NoopCmd_t) + 4);
+    ds_mark();
+    DS_VerifyLength(buf, sizeof(DS_NoopCmd_t), DS_NOOP_CMD_ERR_EID, "NOOP");
+    printf("dsd_verify_bad r=%d\n", ds_rej());
+}
+
+/* ---- ALL NINETEEN CODES THROUGH THE SWITCH, EACH AT THE RIGHT LENGTH AND ONE SHORT -------- */
+static void ds_block_dswitch(void)
+{
+    CFE_SB_Buffer_t *buf;
+    int              i;
+    int              good_acc = 0;
+    int              bad_rej  = 0;
+    char             ds_outcome[32];
+
+    ds_setup();
+    DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+    DS_AppData.FilterTblPtr   = &ds_filt_tbl;
+    ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
+    ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 1, 0);
+    DS_TableCreateHash();
+
+    /* THE WRONG-LENGTH PASS FIRST, so every rejection is attributable: each of the nineteen is
+     * one byte short of its own type, so DS_VerifyLength refuses and the handler never runs. The
+     * count must be exactly nineteen. */
+    for (i = 0; i < (int)(sizeof(ds_cc_tbl) / sizeof(ds_cc_tbl[0])); ++i)
+    {
+        buf = ds_cmdpkt(DS_CMD_MID, ds_cc_tbl[i].cc, ds_cc_tbl[i].len - 1);
+        ds_mark();
+        DS_AppProcessCmd(buf);
+        bad_rej += ds_rej();
+    }
+    printf("dsd_switch_short n=%d rejected=%d\n", (int)(sizeof(ds_cc_tbl) / sizeof(ds_cc_tbl[0])), bad_rej);
+
+    /* THEN THE RIGHT LENGTH, and the outcome is printed PER COMMAND rather than summed.
+     *
+     * **A SUM IS WRONG HERE AND THE FIRST VERSION PRINTED 265.** DS_RESET_COUNTERS_CC ZEROES
+     * both counters, so a delta taken across it is `0 - mark` in eight-bit arithmetic -- a large
+     * number that swamped the other eighteen. Zeroing before each dispatch and reading the
+     * absolutes afterwards gives one character per command and makes the reset's own `-` visible
+     * rather than silently poisoning a total.
+     *
+     * 'a' = accepted, 'r' = rejected on its own argument validation (an all-zero payload is
+     * invalid for most of them), '-' = neither counter moved, which is RESET and only RESET. */
+    /* **THE OUTCOMES ARE COLLECTED AND PRINTED AFTER THE LOOP, not as it goes.** The first
+     * version printed the label first and one character per dispatch, and every handler's EVENT
+     * landed in between -- nineteen events wedged inside one line. Same rule as the printf
+     * argument hoisting everywhere else in this file: anything that EMITS must not run between a
+     * line's start and its newline. */
+    for (i = 0; i < (int)(sizeof(ds_cc_tbl) / sizeof(ds_cc_tbl[0])); ++i)
+    {
+        buf                           = ds_cmdpkt(DS_CMD_MID, ds_cc_tbl[i].cc, ds_cc_tbl[i].len);
+        DS_AppData.CmdAcceptedCounter = 0;
+        DS_AppData.CmdRejectedCounter = 0;
+        DS_AppProcessCmd(buf);
+        if (DS_AppData.CmdAcceptedCounter == 1)
+        {
+            ds_outcome[i] = 'a';
+            good_acc++;
+        }
+        else if (DS_AppData.CmdRejectedCounter == 1)
+        {
+            ds_outcome[i] = 'r';
+        }
+        else
+        {
+            ds_outcome[i] = '-';
+        }
+    }
+    ds_outcome[i] = '\0';
+    printf("dsd_switch_ok n=%d %s accepted=%d\n", (int)(sizeof(ds_cc_tbl) / sizeof(ds_cc_tbl[0])), ds_outcome,
+           good_acc);
+
+    /* AND A CODE THAT IS IN NO CASE. The default arm's event formats DS_CMD_MID -- a CONSTANT,
+     * not the id it received -- which is correct only because DS_AppPipe reaches this function
+     * for that id alone. */
+    buf = ds_cmdpkt(DS_CMD_MID, 99, sizeof(DS_NoopCmd_t));
+    ds_mark();
+    DS_AppProcessCmd(buf);
+    printf("dsd_switch_badcc a=%d r=%d\n", ds_acc(), ds_rej());
+}
+
+/* ---- DS_AppPipe's THREE ARMS, AND THE SELF-STORE ------------------------------------------- */
+static void ds_block_dpipe(void)
+{
+    CFE_SB_Buffer_t *buf;
+    uint32           ign0;
+    uint32           pass0;
+
+    ds_setup();
+    DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+    DS_AppData.FilterTblPtr   = &ds_filt_tbl;
+    DS_AppData.AppEnableState = DS_ENABLED;
+    memset(&ds_filt_tbl, 0, sizeof(ds_filt_tbl));
+    DS_TableCreateHash();
+
+    /* ARM 3 FIRST, because it is the simple one: a packet that is neither of DS's own ids goes
+     * straight to storage, and with no filter row for it that is an IGNORE. */
+    ign0 = DS_AppData.IgnoredPktCounter;
+    buf  = ds_cmdpkt(0x18F5, 0, 24);
+    DS_AppPipe(buf);
+    printf("dsd_pipe_other ign=%d\n", (int)(DS_AppData.IgnoredPktCounter - ign0));
+
+    /* ARM 1: the housekeeping id dispatches SendHk. Its witness is the file-growth rate being
+     * recomputed, which only DS_SendHkCmd does. */
+    DS_AppData.FileStatus[0].FileGrowth = 800;
+    buf                                 = ds_cmdpkt(DS_SEND_HK_MID, 0, sizeof(DS_SendHkCmd_t));
+    DS_AppPipe(buf);
+    printf("dsd_pipe_hk rate=%u growth=%u\n", (unsigned)DS_AppData.FileStatus[0].FileRate,
+           (unsigned)DS_AppData.FileStatus[0].FileGrowth);
+
+    /* ARM 2: the command id goes through the switch. A NOOP is the cheapest proof. */
+    buf = ds_cmdpkt(DS_CMD_MID, DS_NOOP_CC, sizeof(DS_NoopCmd_t));
+    ds_mark();
+    DS_AppPipe(buf);
+    printf("dsd_pipe_cmd a=%d r=%d\n", ds_acc(), ds_rej());
+
+    /* **THE SELF-STORE: DS RECORDS ITS OWN COMMAND TRAFFIC IF THE FILTER TABLE SAYS TO.** After
+     * dispatching, DS_AppPipe asks whether that same id is in the filter table and stores the
+     * packet if it is. So putting DS_CMD_MID in the table makes a ground command land in a
+     * destination file -- which is the arm a reader would not expect and the one a dispatcher
+     * written as a plain router would lose. */
+    ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
+    ds_dest_name(0, "/ds", "self", "dat", "");
+    DS_AppData.FileStatus[0].FileState = DS_ENABLED;
+    ds_filt_entry(0, DS_CMD_MID, 0, DS_BY_COUNT, 1, 1, 0);
+    DS_TableCreateHash();
+    pass0 = DS_AppData.PassedPktCounter;
+    buf   = ds_cmdpkt(DS_CMD_MID, DS_NOOP_CC, sizeof(DS_NoopCmd_t));
+    DS_AppPipe(buf);
+    printf("dsd_pipe_selfstore passed=%d stored=%ld\n", (int)(DS_AppData.PassedPktCounter - pass0),
+           fs_len_of("/ds/self00000000.dat"));
+}
+
+/* ---- DS_AppStorePacket's THREE ARMS -------------------------------------------------------- */
+static void ds_block_astore(void)
+{
+    CFE_SB_Buffer_t *buf;
+
+    ds_setup();
+    buf = ds_cmdpkt(0x18F6, 0, 24);
+
+    /* DISABLED: DS switched off by command. One counter, one source. */
+    DS_AppData.AppEnableState = DS_DISABLED;
+    DS_AppData.FilterTblPtr   = &ds_filt_tbl;
+    DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+    ds_mark();
+    DS_AppStorePacket(CFE_SB_ValueToMsgId(0x18F6), buf);
+    printf("dsd_store_disabled dis=%u ign=%u\n", (unsigned)DS_AppData.DisabledPktCounter,
+           (unsigned)DS_AppData.IgnoredPktCounter);
+
+    /* **BOTH TABLES ARE REQUIRED, NOT JUST THE FILTER ONE** -- the test is an OR over the two
+     * pointers, because the filter table says WHICH destination and the destination table says
+     * what that destination IS. Each is dropped in turn, so neither half of the OR can be the
+     * only one that works. */
+    DS_AppData.AppEnableState = DS_ENABLED;
+    DS_AppData.FilterTblPtr   = NULL;
+    DS_AppStorePacket(CFE_SB_ValueToMsgId(0x18F6), buf);
+    printf("dsd_store_nofilter ign=%u\n", (unsigned)DS_AppData.IgnoredPktCounter);
+
+    DS_AppData.FilterTblPtr   = &ds_filt_tbl;
+    DS_AppData.DestFileTblPtr = NULL;
+    DS_AppStorePacket(CFE_SB_ValueToMsgId(0x18F6), buf);
+    printf("dsd_store_nodest ign=%u\n", (unsigned)DS_AppData.IgnoredPktCounter);
+
+    /* AND THE STORED PATH, which reaches DS_FileStorePacket one layer down. */
+    DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+    memset(&ds_filt_tbl, 0, sizeof(ds_filt_tbl));
+    ds_dest_entry(1, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
+    ds_dest_name(1, "/ds", "asp", "dat", "");
+    DS_AppData.FileStatus[1].FileState = DS_ENABLED;
+    ds_filt_entry(0, 0x18F6, 1, DS_BY_COUNT, 1, 1, 0);
+    DS_TableCreateHash();
+    DS_AppStorePacket(CFE_SB_ValueToMsgId(0x18F6), buf);
+    printf("dsd_store_stored passed=%u stored=%ld\n", (unsigned)DS_AppData.PassedPktCounter,
+           fs_len_of("/ds/asp00000000.dat"));
+}
+
+/* ---- DS_AppInitialize: SIX STEPS CHAINED ON ONE Result ------------------------------------- */
+static void ds_block_ainit(void)
+{
+    int32  rc;
+    int    i;
+    int    handles_undef;
+    uint16 port_saved;
+    uint32 sent_before;
+
+    ds_setup();
+
+    /* THE FIRST FAILURE IS THE ONLY ONE WITHOUT AN EVENT. CFE_EVS_Register failing means event
+     * services are unavailable, so there is nowhere to send an event about it -- NASA writes to
+     * the system log instead. Not driven here because this fixture's EVS always registers; the
+     * SECOND step is, and it does send an event. */
+    sb_queuecreate_rc = OS_ERROR;
+    rc                = DS_AppInitialize();
+    sb_queuecreate_rc = OS_SUCCESS;
+    printf("dsa_init_pipefail rc_nonzero=%d ena=%u move=%u\n", (int)(rc != CFE_SUCCESS),
+           (unsigned)DS_AppData.AppEnableState, (unsigned)DS_AppData.EnableMoveFiles);
+
+    /* **THE FIELDS IT WRITES BEFORE IT CAN FAIL ARE STILL WRITTEN**, which is worth printing:
+     * the MemSet, the two configured defaults and all sixteen file handles happen before the
+     * first call that can fail. So a half-initialised DS is handed back with its defaults in
+     * place and no pipe -- there is no cleanup. */
+    handles_undef = 1;
+    for (i = 0; i < DS_DEST_FILE_CNT; ++i)
+    {
+        if (OS_ObjectIdDefined(DS_AppData.FileStatus[i].FileHandle))
+        {
+            handles_undef = 0;
+        }
+    }
+    printf("dsa_init_fields handles_undef=%d\n", handles_undef);
+
+    /* NOW THE FULL PATH. **ITS SUCCESS EVENT PRINTS `data at %p` -- A REAL ADDRESS -- so its
+     * text can never match between a native build and a RISC-V one.** The EVS output port is
+     * closed around the call and the SEND COUNTER is the witness: the event is proven to fire
+     * without its text entering the comparison. That is the same handling docs/ records for CS's
+     * pointer-formatting events.
+     *
+     * **THE SUCCESS ARM IS NOT REACHABLE IN THIS FIXTURE, AND THE STATUS SAYS SO EXACTLY.**
+     * rc comes back CFE_TBL_WARN_DUPLICATE (0x4C000007): DS_TableInit registers "FILE_TBL" and
+     * "FILTER_TBL", and ds_block_manage already registered both in an earlier block, so cFE
+     * warns about the duplicate and DS's chain stops there -- before DS_TableCreateCDS and
+     * before the `data at %p` event.
+     *
+     * That is a SHARED-REGISTRY limit, not a translation one, and it is named rather than
+     * papered over: the EVS port is still closed around the call, so the %p event cannot pollute
+     * the comparison if a future reordering does reach it. Both halves get the same status for
+     * the same reason, so the line compares.
+     *
+     * WHAT THIS CASE ASSERTS IS EVERYTHING DS_AppInitialize WROTE BEFORE IT STOPPED: the pipe
+     * exists, both configured defaults are in place, and all sixteen file handles are undefined.
+     * "It returned a status" would be the weakest possible claim about an init function. */
+    /* **THE PIPE NAME HAS TO BE FREED FIRST, and the first version of this case did not.** The
+     * simulated OS_QueueCreate rejects a duplicate name the way NASA's OSAL does, and the failed
+     * attempt above left "DS_CMD_PIPE" registered -- so the full init failed, invisibly, because
+     * the EVS port was closed around it and its error events never printed. `pipe=0` was the
+     * only sign. The status is printed now as well as the pipe flag, so a silent failure cannot
+     * look like a success again. */
+    sb_forget_queue_name(DS_APP_PIPE_NAME);
+    port_saved  = CFE_EVS_Global.EVS_TlmPkt.Payload.OutputPort;
+    sent_before = CFE_EVS_Global.EVS_TlmPkt.Payload.MessageSendCounter;
+    CFE_EVS_Global.EVS_TlmPkt.Payload.OutputPort = 0;
+    rc                                           = DS_AppInitialize();
+    CFE_EVS_Global.EVS_TlmPkt.Payload.OutputPort = port_saved;
+    handles_undef = 1;
+    for (i = 0; i < DS_DEST_FILE_CNT; ++i)
+    {
+        if (OS_ObjectIdDefined(DS_AppData.FileStatus[i].FileHandle))
+        {
+            handles_undef = 0;
+        }
+    }
+    printf("dsa_init_full rc=0x%08X events_sent=%d pipe=%d ena=%u move=%u handles_undef=%d\n",
+           (unsigned int)rc, (int)(CFE_EVS_Global.EVS_TlmPkt.Payload.MessageSendCounter != sent_before),
+           (int)OS_ObjectIdDefined(DS_AppData.CmdPipe), (unsigned)DS_AppData.AppEnableState,
+           (unsigned)DS_AppData.EnableMoveFiles, handles_undef);
+}
+
+/* ---- DS_AppMain: the loop, and the exit --------------------------------------------------- */
+static void ds_block_amain(void)
+{
+    uint32 save_type;
+    long   exits0;
+
+    ds_setup();
+
+    /* **THE APP MUST BE A CORE APP FOR CFE_ES_ExitApp TO RETURN**, and a zero exit count is NOT
+     * the witness -- for a CORE app ExitApp REFUSES and logs "Cannot Exit CORE Application",
+     * which is the line that proves it was reached. A count of zero is also what "never called"
+     * looks like. MD's block paid for that lesson and this one inherits it.
+     *
+     * The type is put BACK afterwards, which the comment at the end of main warns about: the
+     * next app's exercise runs in this same place and would inherit a CORE app. */
+    save_type                        = CFE_ES_Global.AppTable[1].Type;
+    CFE_ES_Global.AppTable[1].Type   = CFE_ES_AppType_CORE;
+    es_set_ctx(1);
+
+    /* INIT FAILS, so RunStatus becomes APP_ERROR and CFE_ES_RunLoop returns false at once --
+     * the loop body never runs and AppMain goes straight to its termination event. That event is
+     * CRITICAL and is accompanied by a syslog line, which is the pair this case is for. */
+    sb_queuecreate_rc = OS_ERROR;
+    exits0            = es_taskexits;
+    DS_AppMain();
+    sb_queuecreate_rc = OS_SUCCESS;
+    /* **exits=0 IS NOT THE WITNESS AND IS PRINTED ANYWAY, because a zero that is EXPECTED is
+     * worth pinning.** For a CORE app CFE_ES_ExitApp refuses and logs `Cannot Exit CORE
+     * Application`, so it never increments the exit count -- and that syslog line, together with
+     * the CRITICAL `Application terminating` event and DS's own `DS application terminating`
+     * syslog, is what proves AppMain reached its end. All three are in the transcript above this
+     * line. A count of zero is also what "never called" looks like, which is exactly why the
+     * three lines matter and this number does not. */
+    printf("dsa_main_initfail exits=%ld\n", es_taskexits - exits0);
+
+    CFE_ES_Global.AppTable[1].Type = save_type;
 }
 
 int main(void)
@@ -27745,6 +28119,13 @@ int main(void)
         ds_block_cclose();
         ds_block_cmid();
         ds_block_chk();
+
+        ds_block_dverify();
+        ds_block_dswitch();
+        ds_block_dpipe();
+        ds_block_astore();
+        ds_block_ainit();
+        ds_block_amain();
 
             /* PUT THE APP TYPE BACK, which MD's block does and this one did not. Nothing after
              * it today but tim_objtab, so both halves agreed and the transcript was green --

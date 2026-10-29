@@ -2098,6 +2098,8 @@ I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
 #include "/Kernel/Cfs/ds/ds_table.HC"
 #include "/Kernel/Cfs/ds/ds_file.HC"
 #include "/Kernel/Cfs/ds/ds_cmds.HC"
+#include "/Kernel/Cfs/ds/ds_dispatch.HC"
+#include "/Kernel/Cfs/ds/ds_app.HC"
 
 // ===================== CS, THE THIRD cFS APP -- STEP 1'S STATE =====================
 //
@@ -6680,7 +6682,16 @@ I32 OS_TimerSet(U32 timer_id, U32 start_time, U32 interval_time)
 // machinery: what cfe_sb_priv.c does is decide WHICH pipes to write to and how to undo the
 // accounting when a write fails, so the queue only has to be able to succeed, be full, and be
 // empty on demand.
-#define SBQ_MAX 32
+// 64, RAISED FROM 32 WHEN DS's AppInitialize COULD NOT GET A PIPE. The simulated OS_QueueCreate
+// never returns an id to the pool -- deliberately, because a reused id would make a stale pipe
+// descriptor look valid -- so the ceiling is a budget for the WHOLE run, not a concurrent limit.
+// DS is the ninth subsystem to create pipes here and the run had used them all up.
+//
+// **THE C HALF WAS RAISED FIRST AND THIS ONE WAS FORGOTTEN, AND THE DIFFERENTIAL CAUGHT IT.**
+// One line moved -- `dsa_init_full rc=0x4C000007 pipe=1` against `rc=0xCA000005 pipe=0` -- which
+// is exactly the drift this gate exists for: a FIXTURE constant has to change in both halves in
+// the same commit, because neither half's gates can see the other's value.
+#define SBQ_MAX 64
 class SbQueue
 {
   U8 Data[64];
@@ -23096,6 +23107,381 @@ U0 ds_block_chk()
   S("\n");
 }
 
+
+// ============== DS, ds_dispatch.c + ds_app.c -- THE CYCLE THAT CLOSES THE APP ===============
+//
+// Twenty-six functions across two files that call each other: DS_AppPipe (dispatch) calls
+// DS_AppStorePacket (app), and DS_AppMain (app) calls DS_AppPipe. Line for line with the
+// ds_block_d* and ds_block_a* blocks in tests/cfs/oracle_ccsdspri.c.
+//
+// THE SWITCH BLOCK IS TABLE-DRIVEN IN THE EXERCISE AND NOT IN THE TRANSLATION. ds_dispatch.HC
+// reproduces all twenty wrappers and the nineteen-case switch longhand; the exercise has no such
+// obligation and drives all nineteen codes from a table, twice each -- once at the command's own
+// length and once one byte short. That reaches every wrapper, both arms of DS_VerifyLength and
+// the default arm, from one loop.
+//
+// **THE TABLE IS FILLED AT RUN TIME.** A C file-scope aggregate initialiser becomes a runtime
+// fill in HolyC (limit #27 and the generated-table-init-order note in docs/), so ds_cc_fill must
+// run before the loop reads it -- which is the failure mode that note exists for.
+I64 ds_cc_code[19];
+I64 ds_cc_len[19];
+
+U0 ds_cc_fill()
+{
+  ds_cc_code[0] = DS_NOOP_CC;              ds_cc_len[0] = sizeof(DS_NoopCmd_t);
+  ds_cc_code[1] = DS_RESET_COUNTERS_CC;    ds_cc_len[1] = sizeof(DS_ResetCountersCmd_t);
+  ds_cc_code[2] = DS_SET_APP_STATE_CC;     ds_cc_len[2] = sizeof(DS_SetAppStateCmd_t);
+  ds_cc_code[3] = DS_SET_FILTER_FILE_CC;   ds_cc_len[3] = sizeof(DS_SetFilterFileCmd_t);
+  ds_cc_code[4] = DS_SET_FILTER_TYPE_CC;   ds_cc_len[4] = sizeof(DS_SetFilterTypeCmd_t);
+  ds_cc_code[5] = DS_SET_FILTER_PARMS_CC;  ds_cc_len[5] = sizeof(DS_SetFilterParmsCmd_t);
+  ds_cc_code[6] = DS_SET_DEST_TYPE_CC;     ds_cc_len[6] = sizeof(DS_SetDestTypeCmd_t);
+  ds_cc_code[7] = DS_SET_DEST_STATE_CC;    ds_cc_len[7] = sizeof(DS_SetDestStateCmd_t);
+  ds_cc_code[8] = DS_SET_DEST_PATH_CC;     ds_cc_len[8] = sizeof(DS_SetDestPathCmd_t);
+  ds_cc_code[9] = DS_SET_DEST_BASE_CC;     ds_cc_len[9] = sizeof(DS_SetDestBaseCmd_t);
+  ds_cc_code[10] = DS_SET_DEST_EXT_CC;     ds_cc_len[10] = sizeof(DS_SetDestExtCmd_t);
+  ds_cc_code[11] = DS_SET_DEST_SIZE_CC;    ds_cc_len[11] = sizeof(DS_SetDestSizeCmd_t);
+  ds_cc_code[12] = DS_SET_DEST_AGE_CC;     ds_cc_len[12] = sizeof(DS_SetDestAgeCmd_t);
+  ds_cc_code[13] = DS_SET_DEST_COUNT_CC;   ds_cc_len[13] = sizeof(DS_SetDestCountCmd_t);
+  ds_cc_code[14] = DS_CLOSE_FILE_CC;       ds_cc_len[14] = sizeof(DS_CloseFileCmd_t);
+  ds_cc_code[15] = DS_GET_FILE_INFO_CC;    ds_cc_len[15] = sizeof(DS_GetFileInfoCmd_t);
+  ds_cc_code[16] = DS_ADD_MID_CC;          ds_cc_len[16] = sizeof(DS_AddMidCmd_t);
+  ds_cc_code[17] = DS_REMOVE_MID_CC;       ds_cc_len[17] = sizeof(DS_RemoveMidCmd_t);
+  ds_cc_code[18] = DS_CLOSE_ALL_CC;        ds_cc_len[18] = sizeof(DS_CloseAllCmd_t);
+}
+
+// Build a command on the shared buffer with a given code and declared length.
+CFE_SB_Buffer *ds_cmdpkt(U32 mid, U16 cc, I64 len)
+{
+  CFE_SB_Buffer *buf = ds_cmdbuf(CFE_SB_Buffer *);
+
+  MemSet(ds_cmdbuf, 0, 48 * 8);
+  CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(mid), len);
+  CFE_MSG_SetFcnCode(&buf->Msg, cc);
+  return buf;
+}
+
+// ---- DS_VerifyLength ON ITS OWN --------------------------------------------------------------
+//
+// IT DOES TWO JOBS: returns the comparison AND counts the rejection. The counter moves inside the
+// failure arm, so a wrapper that ignored the return would under-count rather than over-count.
+U0 ds_block_dverify()
+{
+  CFE_SB_Buffer *buf;
+  Bool rc;
+
+  ds_setup();
+
+  buf = ds_cmdpkt(DS_CMD_MID, DS_NOOP_CC, sizeof(DS_NoopCmd_t));
+  ds_mark();
+  rc = DS_VerifyLength(buf, sizeof(DS_NoopCmd_t), DS_NOOP_CMD_ERR_EID, "NOOP");
+  S("dsd_verify_ok rc=");
+  D(rc);
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  buf = ds_cmdpkt(DS_CMD_MID, DS_NOOP_CC, sizeof(DS_NoopCmd_t) + 4);
+  ds_mark();
+  DS_VerifyLength(buf, sizeof(DS_NoopCmd_t), DS_NOOP_CMD_ERR_EID, "NOOP");
+  S("dsd_verify_bad r=");
+  D(ds_rej());
+  S("\n");
+}
+
+// ---- ALL NINETEEN CODES THROUGH THE SWITCH, EACH AT THE RIGHT LENGTH AND ONE SHORT ----------
+U0 ds_block_dswitch()
+{
+  CFE_SB_Buffer *buf;
+  I64 i;
+  I64 good_acc = 0;
+  I64 bad_rej = 0;
+  U8 ds_outcome[32];
+
+  ds_setup();
+  ds_cc_fill();
+  DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+  DS_AppData.FilterTblPtr = &ds_filt_tbl;
+  ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
+  ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 1, 0);
+  DS_TableCreateHash();
+
+  // THE WRONG-LENGTH PASS FIRST, so every rejection is attributable: each of the nineteen is one
+  // byte short of its own type, so DS_VerifyLength refuses and the handler never runs. The count
+  // must be exactly nineteen.
+  for (i = 0; i < 19; i++) {
+    buf = ds_cmdpkt(DS_CMD_MID, ds_cc_code[i], ds_cc_len[i] - 1);
+    ds_mark();
+    DS_AppProcessCmd(buf);
+    bad_rej += ds_rej();
+  }
+  S("dsd_switch_short n=19 rejected=");
+  D(bad_rej);
+  S("\n");
+
+  // THEN THE RIGHT LENGTH, and the outcome is COLLECTED and printed after the loop -- printing
+  // as it goes wedges nineteen handler events inside one line, which is the same rule as the
+  // printf argument hoisting everywhere else. A SUM is also wrong here: DS_RESET_COUNTERS_CC
+  // ZEROES both counters, so a delta taken across it is garbage in eight-bit arithmetic.
+  //
+  // 'a' = accepted, 'r' = rejected on its own argument validation, '-' = neither counter moved,
+  // which is RESET and only RESET.
+  for (i = 0; i < 19; i++) {
+    buf = ds_cmdpkt(DS_CMD_MID, ds_cc_code[i], ds_cc_len[i]);
+    DS_AppData.CmdAcceptedCounter = 0;
+    DS_AppData.CmdRejectedCounter = 0;
+    DS_AppProcessCmd(buf);
+    if (DS_AppData.CmdAcceptedCounter == 1) {
+      ds_outcome[i] = 'a';
+      good_acc++;
+    } else if (DS_AppData.CmdRejectedCounter == 1) {
+      ds_outcome[i] = 'r';
+    } else {
+      ds_outcome[i] = '-';
+    }
+  }
+  ds_outcome[19] = 0;
+  S("dsd_switch_ok n=19 ");
+  S(ds_outcome);
+  S(" accepted=");
+  D(good_acc);
+  S("\n");
+
+  // AND A CODE THAT IS IN NO CASE. The default arm's event formats DS_CMD_MID -- a CONSTANT, not
+  // the id it received -- which is correct only because DS_AppPipe reaches this function for that
+  // id alone.
+  buf = ds_cmdpkt(DS_CMD_MID, 99, sizeof(DS_NoopCmd_t));
+  ds_mark();
+  DS_AppProcessCmd(buf);
+  S("dsd_switch_badcc a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+}
+
+// ---- DS_AppPipe's THREE ARMS, AND THE SELF-STORE --------------------------------------------
+U0 ds_block_dpipe()
+{
+  CFE_SB_Buffer *buf;
+  U32 ign0;
+  U32 pass0;
+
+  ds_setup();
+  DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+  DS_AppData.FilterTblPtr = &ds_filt_tbl;
+  DS_AppData.AppEnableState = DS_ENABLED;
+  MemSet(&ds_filt_tbl, 0, sizeof(DS_FilterTable_t));
+  DS_TableCreateHash();
+
+  // ARM 3 FIRST: a packet that is neither of DS's own ids goes straight to storage, and with no
+  // filter row for it that is an IGNORE.
+  ign0 = DS_AppData.IgnoredPktCounter;
+  buf = ds_cmdpkt(0x18F5, 0, 24);
+  DS_AppPipe(buf);
+  S("dsd_pipe_other ign=");
+  D(DS_AppData.IgnoredPktCounter - ign0);
+  S("\n");
+
+  // ARM 1: the housekeeping id dispatches SendHk. Its witness is the file-growth rate being
+  // recomputed, which only DS_SendHkCmd does.
+  DS_AppData.FileStatus[0].FileGrowth = 800;
+  buf = ds_cmdpkt(DS_SEND_HK_MID, 0, sizeof(DS_SendHkCmd_t));
+  DS_AppPipe(buf);
+  S("dsd_pipe_hk rate=");
+  D(DS_AppData.FileStatus[0].FileRate);
+  S(" growth=");
+  D(DS_AppData.FileStatus[0].FileGrowth);
+  S("\n");
+
+  // ARM 2: the command id goes through the switch. A NOOP is the cheapest proof.
+  buf = ds_cmdpkt(DS_CMD_MID, DS_NOOP_CC, sizeof(DS_NoopCmd_t));
+  ds_mark();
+  DS_AppPipe(buf);
+  S("dsd_pipe_cmd a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  // **THE SELF-STORE: DS RECORDS ITS OWN COMMAND TRAFFIC IF THE FILTER TABLE SAYS TO.** After
+  // dispatching, DS_AppPipe asks whether that same id is in the filter table and stores the
+  // packet if it is -- so putting DS_CMD_MID in the table makes a ground command land in a
+  // destination file. That is the arm a dispatcher written as a plain router would lose.
+  ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
+  ds_dest_name(0, "/ds", "self", "dat", "");
+  DS_AppData.FileStatus[0].FileState = DS_ENABLED;
+  ds_filt_entry(0, DS_CMD_MID, 0, DS_BY_COUNT, 1, 1, 0);
+  DS_TableCreateHash();
+  pass0 = DS_AppData.PassedPktCounter;
+  buf = ds_cmdpkt(DS_CMD_MID, DS_NOOP_CC, sizeof(DS_NoopCmd_t));
+  DS_AppPipe(buf);
+  S("dsd_pipe_selfstore passed=");
+  D(DS_AppData.PassedPktCounter - pass0);
+  S(" stored=");
+  D(fs_len_of("/ds/self00000000.dat"));
+  S("\n");
+}
+
+// ---- DS_AppStorePacket's THREE ARMS ---------------------------------------------------------
+U0 ds_block_astore()
+{
+  CFE_SB_Buffer *buf;
+
+  ds_setup();
+  buf = ds_cmdpkt(0x18F6, 0, 24);
+
+  // DISABLED: DS switched off by command. One counter, one source.
+  DS_AppData.AppEnableState = DS_DISABLED;
+  DS_AppData.FilterTblPtr = &ds_filt_tbl;
+  DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+  ds_mark();
+  DS_AppStorePacket(CFE_SB_ValueToMsgId(0x18F6), buf);
+  S("dsd_store_disabled dis=");
+  D(DS_AppData.DisabledPktCounter);
+  S(" ign=");
+  D(DS_AppData.IgnoredPktCounter);
+  S("\n");
+
+  // **BOTH TABLES ARE REQUIRED, NOT JUST THE FILTER ONE** -- the test is an OR over the two
+  // pointers, because the filter table says WHICH destination and the destination table says
+  // what that destination IS. Each is dropped in turn, so neither half of the OR can be the only
+  // one that works.
+  DS_AppData.AppEnableState = DS_ENABLED;
+  DS_AppData.FilterTblPtr = NULL;
+  DS_AppStorePacket(CFE_SB_ValueToMsgId(0x18F6), buf);
+  S("dsd_store_nofilter ign=");
+  D(DS_AppData.IgnoredPktCounter);
+  S("\n");
+
+  DS_AppData.FilterTblPtr = &ds_filt_tbl;
+  DS_AppData.DestFileTblPtr = NULL;
+  DS_AppStorePacket(CFE_SB_ValueToMsgId(0x18F6), buf);
+  S("dsd_store_nodest ign=");
+  D(DS_AppData.IgnoredPktCounter);
+  S("\n");
+
+  // AND THE STORED PATH, which reaches DS_FileStorePacket one layer down.
+  DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+  MemSet(&ds_filt_tbl, 0, sizeof(DS_FilterTable_t));
+  ds_dest_entry(1, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
+  ds_dest_name(1, "/ds", "asp", "dat", "");
+  DS_AppData.FileStatus[1].FileState = DS_ENABLED;
+  ds_filt_entry(0, 0x18F6, 1, DS_BY_COUNT, 1, 1, 0);
+  DS_TableCreateHash();
+  DS_AppStorePacket(CFE_SB_ValueToMsgId(0x18F6), buf);
+  S("dsd_store_stored passed=");
+  D(DS_AppData.PassedPktCounter);
+  S(" stored=");
+  D(fs_len_of("/ds/asp00000000.dat"));
+  S("\n");
+}
+
+// ---- DS_AppInitialize: SIX STEPS CHAINED ON ONE Result --------------------------------------
+U0 ds_block_ainit()
+{
+  I32 rc;
+  I64 i;
+  I64 handles_undef;
+  U16 port_saved;
+  U32 sent_before;
+
+  ds_setup();
+
+  // THE FIRST FAILURE IS THE ONLY ONE WITHOUT AN EVENT -- CFE_EVS_Register failing means there is
+  // nowhere to send an event about it, so NASA writes the system log. Not driven here; the SECOND
+  // step is, and it does send an event.
+  sb_queuecreate_rc = -1;
+  rc = DS_AppInitialize();
+  sb_queuecreate_rc = OS_SUCCESS;
+  S("dsa_init_pipefail rc_nonzero=");
+  D(rc != CFE_SUCCESS);
+  S(" ena=");
+  D(DS_AppData.AppEnableState);
+  S(" move=");
+  D(DS_AppData.EnableMoveFiles);
+  S("\n");
+
+  // THE FIELDS IT WRITES BEFORE IT CAN FAIL ARE STILL WRITTEN: the MemSet, the two configured
+  // defaults and all sixteen file handles happen before the first call that can fail. So a
+  // half-initialised DS is handed back with its defaults in place and no pipe -- no cleanup.
+  handles_undef = 1;
+  for (i = 0; i < DS_DEST_FILE_CNT; i++) {
+    if (OS_ObjectIdDefined(DS_AppData.FileStatus[i].FileHandle))
+      handles_undef = 0;
+  }
+  S("dsa_init_fields handles_undef=");
+  D(handles_undef);
+  S("\n");
+
+  // NOW THE FULL PATH. **ITS SUCCESS EVENT PRINTS `data at %p` -- A REAL ADDRESS -- so its text
+  // can never match between a native build and a RISC-V one.** The EVS output port is closed
+  // around the call and the SEND COUNTER is the witness.
+  //
+  // **THE SUCCESS ARM IS NOT REACHABLE IN THIS FIXTURE AND THE STATUS SAYS SO EXACTLY.** rc comes
+  // back CFE_TBL_WARN_DUPLICATE (0x4C000007): DS_TableInit registers "FILE_TBL" and "FILTER_TBL"
+  // and an earlier block already registered both, so the chain stops before DS_TableCreateCDS
+  // and before the %p event. A SHARED-REGISTRY limit, not a translation one -- both halves get
+  // the same status for the same reason, so the line compares.
+  //
+  // The pipe NAME has to be freed first: the simulated OS_QueueCreate rejects a duplicate the way
+  // OSAL does, and the failed attempt above left "DS_CMD_PIPE" registered. Without that the full
+  // init failed INVISIBLY, because the EVS port is closed around it.
+  sb_forget_queue_name(DS_APP_PIPE_NAME);
+  port_saved = CFE_EVS_Global.EVS_TlmPkt.Payload.OutputPort;
+  sent_before = CFE_EVS_Global.EVS_TlmPkt.Payload.MessageSendCounter;
+  CFE_EVS_Global.EVS_TlmPkt.Payload.OutputPort = 0;
+  rc = DS_AppInitialize();
+  CFE_EVS_Global.EVS_TlmPkt.Payload.OutputPort = port_saved;
+  handles_undef = 1;
+  for (i = 0; i < DS_DEST_FILE_CNT; i++) {
+    if (OS_ObjectIdDefined(DS_AppData.FileStatus[i].FileHandle))
+      handles_undef = 0;
+  }
+  S("dsa_init_full rc=0x");
+  H8(rc);
+  S(" events_sent=");
+  D(CFE_EVS_Global.EVS_TlmPkt.Payload.MessageSendCounter != sent_before);
+  S(" pipe=");
+  D(OS_ObjectIdDefined(DS_AppData.CmdPipe));
+  S(" ena=");
+  D(DS_AppData.AppEnableState);
+  S(" move=");
+  D(DS_AppData.EnableMoveFiles);
+  S(" handles_undef=");
+  D(handles_undef);
+  S("\n");
+}
+
+// ---- DS_AppMain: the loop, and the exit -----------------------------------------------------
+U0 ds_block_amain()
+{
+  U32 save_type;
+  I64 exits0;
+
+  ds_setup();
+
+  // **THE APP MUST BE A CORE APP FOR CFE_ES_ExitApp TO RETURN**, and a zero exit count is NOT the
+  // witness -- for a CORE app ExitApp REFUSES and logs "Cannot Exit CORE Application", which is
+  // the line that proves it was reached. The type is put BACK afterwards, because the next app's
+  // exercise runs in this same place and would inherit a CORE app.
+  save_type = CFE_ES_Global.AppTable[1].Type;
+  CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
+  es_set_ctx(1);
+
+  // INIT FAILS, so RunStatus becomes APP_ERROR and CFE_ES_RunLoop returns false at once -- the
+  // loop body never runs and AppMain goes straight to its termination event, which is CRITICAL
+  // and is accompanied by a syslog line.
+  sb_queuecreate_rc = -1;
+  exits0 = es_taskexits;
+  DS_AppMain();
+  sb_queuecreate_rc = OS_SUCCESS;
+  S("dsa_main_initfail exits=");
+  D(es_taskexits - exits0);
+  S("\n");
+
+  CFE_ES_Global.AppTable[1].Type = save_type;
+}
+
 I64 main()
 {
   CFE_MSG_Message msg;
@@ -34699,6 +35085,13 @@ I64 main()
     ds_block_cclose();
     ds_block_cmid();
     ds_block_chk();
+
+    ds_block_dverify();
+    ds_block_dswitch();
+    ds_block_dpipe();
+    ds_block_astore();
+    ds_block_ainit();
+    ds_block_amain();
 
     // PUT THE APP TYPE BACK, which MD's block does and this one did not. Nothing after it today
     // but tim_objtab, so both halves agreed and the transcript was green -- but the NEXT app's

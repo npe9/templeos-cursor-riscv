@@ -158,6 +158,38 @@
 #define DS_DIAG_TLM_MID 0x08B9
 #define DS_COMP_TLM_MID 0x08BA
 
+// --- fsw/inc/ds_fcncodes.h: the nineteen command codes ---------------------------------------
+//
+// NASA spells each as `DS_CCVAL(NAME)`, which in the non-EDS build is the ENUMERATOR
+// `DS_FunctionCode_NAME` in config/default_ds_fcncode_values.h -- so these are the one group of
+// DS constants that are not #defines at all upstream. HolyC has no enum, and the values are what
+// the dispatcher's switch needs, so they become #defines here with the numbers read out of that
+// enum.
+//
+// **THE DECLARATION ORDER IN ds_fcncodes.h IS NOT NUMERIC ORDER, and the dispatcher follows the
+// NUMBERS.** The header declares CLOSE_ALL before REMOVE_MID while CLOSE_ALL is 18 and
+// REMOVE_MID is 17. ds_dispatch.c's switch is in numeric order; it is reproduced from the
+// switch, because that is what runs.
+#define DS_NOOP_CC             0
+#define DS_RESET_COUNTERS_CC   1
+#define DS_SET_APP_STATE_CC    2
+#define DS_SET_FILTER_FILE_CC  3
+#define DS_SET_FILTER_TYPE_CC  4
+#define DS_SET_FILTER_PARMS_CC 5
+#define DS_SET_DEST_TYPE_CC    6
+#define DS_SET_DEST_STATE_CC   7
+#define DS_SET_DEST_PATH_CC    8
+#define DS_SET_DEST_BASE_CC    9
+#define DS_SET_DEST_EXT_CC     10
+#define DS_SET_DEST_SIZE_CC    11
+#define DS_SET_DEST_AGE_CC     12
+#define DS_SET_DEST_COUNT_CC   13
+#define DS_CLOSE_FILE_CC       14
+#define DS_GET_FILE_INFO_CC    15
+#define DS_ADD_MID_CC          16
+#define DS_REMOVE_MID_CC       17
+#define DS_CLOSE_ALL_CC        18
+
 // --- fsw/src/ds_appdefs.h ---------------------------------------------------------------------
 //
 // THE FOUR BOOLEANS ARE TWO PAIRS OF ARGUMENT NAMES, not state. DS_STRING_REQUIRED/OPTIONAL and
