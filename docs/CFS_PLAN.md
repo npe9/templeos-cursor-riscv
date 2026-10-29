@@ -4487,10 +4487,19 @@ stubs:
 | writes, reads or seeks to a non-latest live fd | **0** | the 29 are dead — so keying slots by PATH and aiming the legacy names at the most recently opened slot preserves every existing line |
 | distinct paths | 38 | sizes the table from data |
 
-**And the fd value turned out not to be observable.** Handing out 7, 8, 9, … instead of a constant
-7 left the transcript byte-identical at 5,777 lines. That was not obvious — `OS_close` feeds its
-descriptor to `es_obj_mark`, which compares it against recorded ids — and had it moved, slot 0
-would have had to stay pinned to fd 7.
+**And the fd value turned out not to be observable — which was WRONG, and building the store is
+what proved it.** Handing out 7, 8, 9, … instead of a constant 7 left the transcript
+byte-identical at 5,777 lines, and that was recorded as "the value is not observable". With
+handles based at `0x201`, `fs_run0 … fd=7` became `fd=513`: the fs module's own exercise *prints*
+the handle it was given, and the probe had agreed only because the FIRST file opened still got 7.
+
+The true statement is narrower and still useful: **a sequence starting at 7 is invisible; an
+arbitrary base is not.** So the store hands out 7, 8, 9, … and the literal-handle exercises
+survive for a different reason — `OS_close` clears its slot's handle, so a `7` belonging to a
+closed file matches nothing and falls through to the current slot. Varying the BASE rather than
+only the increment is what would have caught this the first time, which is the same lesson the
+port already records about a rendering that agrees while the values cannot tell two answers
+apart.
 
 ### `ds_extern_typedefs.h` is empty on purpose, and the generator says so
 

@@ -139,11 +139,23 @@ SC_SHA="8d6941096ae21be8f8be7f0977a31a244cadd236"
 # so keying slots BY PATH and pointing the legacy names at the most recently opened slot keeps
 # every existing line. The third sizes the table from data rather than from a guess.
 #
-# **AND THE fd VALUE IS NOT OBSERVABLE.** The same probe handed out 7, 8, 9, ... instead of a
-# constant 7 and the transcript stayed byte-identical at 5,777 lines. That was NOT obvious --
-# OS_close feeds its descriptor to es_obj_mark, which compares it against recorded ids -- and it
-# is what frees the store to number descriptors per slot. Had it moved, slot 0 would have had to
-# stay pinned to fd 7.
+# **AND THE fd VALUE IS OBSERVABLE AFTER ALL -- THIS PARAGRAPH SAID OTHERWISE AND WAS WRONG.**
+# The probe handed out 7, 8, 9, ... instead of a constant 7 and the transcript stayed
+# byte-identical at 5,777 lines, which was recorded here as "the fd value is not observable".
+# Building the store proved that too strong: with handles based at 0x201 the line
+#
+#     fs_run0 more=1 fd=7 ...  ->  fs_run0 more=1 fd=513 ...
+#
+# moved, because the fs module's own exercise PRINTS the handle it was given. The probe agreed
+# only because the FIRST file opened still got 7. The true statement is narrower and still
+# useful: a SEQUENCE STARTING AT 7 is invisible, an arbitrary base is not. So the store hands out
+# 7, 8, 9, ... and the literal-handle exercises survive for a different reason -- OS_close clears
+# its slot's handle, so a 7 belonging to a closed file matches nothing and falls through to the
+# current slot.
+#
+# The lesson is the one docs/ already records about renderings: a probe agrees only while the
+# values cannot tell two answers apart. Varying the base, not just the increment, is what would
+# have caught it the first time.
 #
 # **ds_table.c NEEDS NONE OF IT.** The file I/O is in ds_file.c alone (7 calls); ds_table.c,
 # ds_cmds.c, ds_app.c and ds_dispatch.c have ZERO between them. So the store grows between the
