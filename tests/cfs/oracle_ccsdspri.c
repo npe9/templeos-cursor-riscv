@@ -411,10 +411,164 @@ void CFE_Config_GetMissionRevString(char *Buf, size_t Size, uint8 MissionRev, co
  * transcript ever saw from that command was its short-write error. Same for the EVS log dump,
  * twenty event packets. The size is part of the comparison: the HolyC half declares the same
  * number, and fs_len appears in the transcript. */
-static unsigned char fs_data[4096];
-static long          fs_len;           /* bytes written so far */
-static long          fs_pos;           /* current position */
-static unsigned int  fs_fd;            /* 0 is OS_OBJECT_ID_UNDEFINED */
+/* ---- THE STORE IS PATH-KEYED AND PER-HANDLE, because DS needs it to be -------------------
+ *
+ * It used to be ONE buffer with one position and `(void)filedes` in every accessor, so every
+ * open file was the same file. That held for seven apps. DS is Data Storage: it keeps up to
+ * DS_DEST_FILE_CNT destination files open at once, writes interleaved packets into them, and
+ * DS_FileUpdateHeader SEEKS BACKWARDS in one of them to rewrite a timestamp -- which with a
+ * shared position silently moves a different destination's write point. Both halves would have
+ * agreed about the corruption; see docs/ on a differential agreeing about nonsense.
+ *
+ * ### THE DESIGN WAS MEASURED, AND THE MEASUREMENTS KILLED TWO SIMPLER RULES
+ *
+ * An instrumented copy of this file counted what the EXISTING suite does to these stubs:
+ * 114 opens, max 30 concurrent, 29 NEVER CLOSED, 38 distinct paths, and ZERO writes, reads or
+ * seeks to anything but the most recently opened live handle.
+ *
+ *   - The 29 leaks kill any free-list or "is slot 0 free" rule: it would decay permanently
+ *     after the first unclosed descriptor and the legacy path would silently migrate.
+ *   - The zero non-latest accesses are what make `fs_cur` sound: the legacy names below are
+ *     macros over the MOST RECENTLY OPENED slot, which for every pre-DS exercise is the only
+ *     slot in play.
+ *
+ * SLOTS ARE KEYED BY PATH AND NEVER FREED, so a leaked handle costs nothing -- the bound is the
+ * number of distinct paths, not the number of opens.
+ *
+ * ### HANDLES STILL START AT 7, AND A CORRECTION TO WHAT THE PROBE PROVED
+ *
+ * The probe handed out 7, 8, 9, ... instead of a constant 7 and the transcript was byte
+ * identical, which was recorded as "the handle value is not observable". **THAT WAS TOO STRONG,
+ * and the store's first version proved it:** with a base of 0x201 the line
+ *
+ *     fs_run0 more=1 fd=7 ... -> fs_run0 more=1 fd=513 ...
+ *
+ * moved. The fs module's own exercise PRINTS the handle it was given. The probe agreed only
+ * because the first file opened still got 7 -- a sequence starting at 7 is invisible, an
+ * arbitrary base is not. So the base stays 7.
+ *
+ * THAT LEAVES THE LITERAL-HANDLE EXERCISES, and what makes them keep working is the CLOSE.
+ * The whole `CFE_FS_ReadHeader`/`SetTimestamp` block stages `fs_len` and passes a LITERAL 7
+ * without ever opening anything. Because OS_close clears its slot's handle, a 7 belonging to a
+ * file that has since been closed matches NOTHING and falls through to fs_cur -- which is
+ * exactly the single-buffer behaviour those lines were written against. A 7 that is still open
+ * routes to its own slot, which is also right. */
+#define FS_SLOTS      64   /* 38 paths the suite already uses + DS's 16 destinations + headroom */
+#define FS_SLOT_BYTES 4096 /* per slot, and see the note below on why 4096 and not 256 */
+#define FS_FD_BASE    7 /* see the note above: the fs module's exercise PRINTS this value */
+
+typedef struct
+{
+    char          path[80];
+    unsigned char data[FS_SLOT_BYTES];
+    long          len; /* bytes written so far */
+    long          pos; /* current position */
+    unsigned int  fd;  /* 0 = not open; the slot and its content outlive the handle */
+    int           inuse;
+} fs_slot_t;
+
+static fs_slot_t    fs_slot[FS_SLOTS];
+static int          fs_cur;                 /* the slot the legacy names refer to */
+static unsigned int fs_next_fd = FS_FD_BASE;
+static unsigned int fs_fd;                  /* 0 is OS_OBJECT_ID_UNDEFINED */
+
+/* THE LEGACY NAMES, unchanged for ~180 call sites in this file. Each is the CURRENT slot's
+ * field, so `sizeof(fs_data)` is still FS_SLOT_BYTES and `fs_len = 0` still means what it did. */
+#define fs_data (fs_slot[fs_cur].data)
+#define fs_len  (fs_slot[fs_cur].len)
+#define fs_pos  (fs_slot[fs_cur].pos)
+
+/* Bind a path to a slot, creating it on first sight. EXHAUSTION IS LOUD: a silent wrap would
+ * present as the new app's bug, which is the shape docs/ records for every shared fixture. */
+static int fs_slot_for(const char *path, int *created)
+{
+    const char *p = path ? path : "(null)";
+    int         i, freeslot = -1;
+    if (created != NULL)
+    {
+        *created = 0;
+    }
+    for (i = 0; i < FS_SLOTS; ++i)
+    {
+        if (fs_slot[i].inuse && strcmp(fs_slot[i].path, p) == 0)
+        {
+            return i;
+        }
+        if (!fs_slot[i].inuse && freeslot < 0)
+        {
+            freeslot = i;
+        }
+    }
+    if (freeslot < 0)
+    {
+        printf("FS_SLOTS EXHAUSTED at '%s' -- raise FS_SLOTS\n", p);
+        return fs_cur;
+    }
+    snprintf(fs_slot[freeslot].path, sizeof(fs_slot[freeslot].path), "%s", p);
+    fs_slot[freeslot].inuse = 1;
+    fs_slot[freeslot].len   = 0;
+    fs_slot[freeslot].pos   = 0;
+    if (created != NULL)
+    {
+        *created = 1;
+    }
+    return freeslot;
+}
+
+/* Route an accessor by handle. AN UNKNOWN HANDLE FALLS THROUGH TO fs_cur deliberately -- that is
+ * the legacy behaviour, and it is what keeps the one exercise that passes a literal handle
+ * working. See the 0x201 note above for why a literal cannot be mistaken for a real one. */
+static int fs_by_fd(osal_id_t filedes)
+{
+    unsigned int f = (unsigned int)OS_ObjectIdToInteger(filedes);
+    int          i;
+    if (f != 0)
+    {
+        for (i = 0; i < FS_SLOTS; ++i)
+        {
+            if (fs_slot[i].inuse && fs_slot[i].fd == f)
+            {
+                return i;
+            }
+        }
+    }
+    return fs_cur;
+}
+
+/* ---- THE TWO ESCAPES FROM ADOPTION, for the sites adoption cannot reach -------------------
+ *
+ * Adoption (see OS_OpenCreate) covers a staged file whose path is being bound for the FIRST
+ * time. Two kinds of site are left, and both were found by the transcript moving rather than by
+ * reading:
+ *
+ *   - a path that has ALREADY been opened once, so binding it is not a first bind and nothing is
+ *     adopted. The MM load exercises reuse "/ram/mmw.ld" across several cases with a fresh
+ *     staging before each. `fs_bind` aims the legacy names at that path's slot BEFORE the
+ *     staging, so the existing `fs_data[k] = ...; fs_len = N;` lines land in the file the open
+ *     will actually use -- one added line per site and no change to the staging itself.
+ *
+ *   - content that must be visible at MORE THAN ONE path. CFE_ES_StartApplications tries the
+ *     volatile script first on a processor reset and the nonvolatile one otherwise, so the same
+ *     bytes have to exist at both. `fs_stage` writes a named path directly and is called twice.
+ *
+ * Both set fs_cur, so a later read of fs_data/fs_len still inspects what was staged. */
+static void fs_bind(const char *path)
+{
+    fs_cur = fs_slot_for(path, NULL);
+}
+
+static void fs_stage(const char *path, const void *bytes, long len)
+{
+    int s = fs_slot_for(path, NULL);
+    if (len > FS_SLOT_BYTES)
+    {
+        len = FS_SLOT_BYTES;
+    }
+    memcpy(fs_slot[s].data, bytes, (size_t)len);
+    fs_slot[s].len = len;
+    fs_slot[s].pos = 0;
+    fs_cur         = s;
+}
 static int           fs_open_fail;     /* make OS_OpenCreate fail */
 static int           fs_noexist;       /* make a READ-ONLY open fail: the file is not there */
 /* fs_wr_left is the number of bytes the file will still accept, not a per-call cap. A per-call
@@ -437,7 +591,9 @@ static int           fs_mut_create_rc, fs_mut_take_rc, fs_mut_give_rc;
  * access_mode so it cannot affect any existing line: every other caller of this stub writes. */
 int32 OS_OpenCreate(osal_id_t *filedes, const char *path, int32 flags, int32 access_mode)
 {
-    (void)path; (void)flags;
+    int s;
+    int created = 0;
+    (void)flags;
     if (fs_open_fail)
     {
         return OS_ERROR;
@@ -446,8 +602,42 @@ int32 OS_OpenCreate(osal_id_t *filedes, const char *path, int32 flags, int32 acc
     {
         return OS_ERROR;
     }
-    fs_fd    = 7;
-    *filedes = 7;
+    /* THE PATH NOW CHOOSES THE SLOT, and the slot becomes the one the legacy names see. */
+    s = fs_slot_for(path, &created);
+
+    /* **ADOPTION ON FIRST BIND, WHICH IS WHAT MAKES ~180 UNCHANGED CALL SITES STILL CORRECT.**
+     *
+     * About a dozen exercises STAGE a file's content before opening it -- `memcpy(fs_data, ...);
+     * fs_len = 45;` and then let the code under test open the path. With one buffer that worked
+     * by construction. With per-path slots the staged bytes sit in whatever slot was current and
+     * the newly bound slot reads EMPTY, and the first thing that found out was a SEGFAULT: the
+     * ES startup-script exercise parsed a stale line and called a deliberately poisoned module
+     * address (0xE0000000). A silently empty file is indistinguishable from a translation bug,
+     * which is why this rule exists rather than a dozen hand-attributed `fs_stage(path, ...)`
+     * calls, each with a path inferred from its surroundings and each a chance to repeat that
+     * crash somewhere quieter.
+     *
+     * THE RULE: binding a path for the FIRST time inherits the current slot's content. Nothing
+     * else does. It is exactly right in both directions --
+     *
+     *   - a WRITE open truncates immediately afterwards, so adoption cannot affect it;
+     *   - a READ open of a path never seen before is, in this fixture, always a staged file --
+     *     there is no other way for content to exist before the first open;
+     *   - a RE-open of a known path does NOT adopt, which is where real per-file behaviour
+     *     begins, and is the case DS lives in: each destination is opened, written, closed and
+     *     reopened under its own name.
+     *
+     * So the legacy single-buffer semantics survive for every pre-DS exercise, and DS gets
+     * sixteen genuinely independent files. */
+    if (created && s != fs_cur && fs_slot[fs_cur].len > 0)
+    {
+        memcpy(fs_slot[s].data, fs_slot[fs_cur].data, (size_t)FS_SLOT_BYTES);
+        fs_slot[s].len = fs_slot[fs_cur].len;
+    }
+    fs_cur       = s;
+    fs_slot[s].fd = fs_next_fd++;
+    fs_fd        = fs_slot[s].fd;
+    *filedes     = fs_slot[s].fd;
     /* A READ-ONLY OPEN MUST NOT TRUNCATE, which this stub used to do unconditionally -- it never
      * mattered until cfe_es_startupscript.c became the first thing in the port to OPEN A FILE
      * AND READ IT. Every other caller writes, so resetting the length was indistinguishable
@@ -461,10 +651,49 @@ int32 OS_OpenCreate(osal_id_t *filedes, const char *path, int32 flags, int32 acc
     return OS_SUCCESS;
 }
 
+/* THE HANDLE GOES, THE SLOT AND ITS BYTES STAY. That is what the single-buffer store did too
+ * -- a close never cleared the buffer -- and several exercises rely on it: they close a file and
+ * then read fs_data to see what was written. */
 int32 OS_close(osal_id_t filedes)
 {
-    fs_fd = 0;
+    int s = fs_by_fd(filedes);
+    fs_slot[s].fd = 0;
+    fs_fd         = 0;
     es_obj_mark(filedes); /* also an OSAL object a dying task may own -- see es_obj_mark */
+    return OS_SUCCESS;
+}
+
+/* OS_mv -- NEW, and DS is the only thing in the port that calls it. DS_FileCloseDest moves a
+ * finished file into a downlink directory, so the simulation RE-KEYS the slot: same bytes, new
+ * path. If the destination path already has a slot it is overwritten, which is what a real mv
+ * does. A source path nothing ever opened is an error rather than a silent success. */
+int32 OS_mv(const char *src, const char *dest)
+{
+    int i, from = -1;
+    if (src == NULL || dest == NULL)
+    {
+        return OS_ERROR;
+    }
+    for (i = 0; i < FS_SLOTS; ++i)
+    {
+        if (fs_slot[i].inuse && strcmp(fs_slot[i].path, src) == 0)
+        {
+            from = i;
+            break;
+        }
+    }
+    if (from < 0)
+    {
+        return OS_ERROR;
+    }
+    for (i = 0; i < FS_SLOTS; ++i)
+    {
+        if (i != from && fs_slot[i].inuse && strcmp(fs_slot[i].path, dest) == 0)
+        {
+            fs_slot[i].inuse = 0; /* the destination is replaced */
+        }
+    }
+    snprintf(fs_slot[from].path, sizeof(fs_slot[from].path), "%s", dest);
     return OS_SUCCESS;
 }
 
@@ -476,29 +705,32 @@ static int32 fs_read_rc;
 
 int32 OS_read(osal_id_t filedes, void *buffer, size_t nbytes)
 {
-    long n = (long)nbytes;
-    (void)filedes;
+    fs_slot_t *f = &fs_slot[fs_by_fd(filedes)];
+    long       n = (long)nbytes;
     if (fs_read_rc != 0)
     {
         return fs_read_rc;
     }
-    if (n > fs_len - fs_pos)
+    if (n > f->len - f->pos)
     {
-        n = fs_len - fs_pos;
+        n = f->len - f->pos;
     }
     if (n < 0)
     {
         n = 0;
     }
-    memcpy(buffer, &fs_data[fs_pos], (size_t)n);
-    fs_pos += n;
+    memcpy(buffer, &f->data[f->pos], (size_t)n);
+    f->pos += n;
     return (int32)n;
 }
 
+/* fs_wr_left STAYS GLOBAL, not per slot. It is a short-write injector -- "the file will accept
+ * this many more bytes in total" -- and every exercise that uses it drives one file. Making it
+ * per-slot would change what those exercises mean. */
 int32 OS_write(osal_id_t filedes, const void *buffer, size_t nbytes)
 {
-    long n = (long)nbytes;
-    (void)filedes;
+    fs_slot_t *f = &fs_slot[fs_by_fd(filedes)];
+    long       n = (long)nbytes;
     if (fs_wr_left >= 0)
     {
         if (n > fs_wr_left)
@@ -507,23 +739,27 @@ int32 OS_write(osal_id_t filedes, const void *buffer, size_t nbytes)
         }
         fs_wr_left -= n;
     }
-    if (fs_pos + n > (long)sizeof(fs_data))
+    if (f->pos + n > (long)FS_SLOT_BYTES)
     {
-        n = (long)sizeof(fs_data) - fs_pos;
+        n = (long)FS_SLOT_BYTES - f->pos;
     }
-    memcpy(&fs_data[fs_pos], buffer, (size_t)n);
-    fs_pos += n;
-    if (fs_pos > fs_len)
+    memcpy(&f->data[f->pos], buffer, (size_t)n);
+    f->pos += n;
+    if (f->pos > f->len)
     {
-        fs_len = fs_pos;
+        f->len = f->pos;
     }
     return (int32)n;
 }
 
+/* THE SEEK IS PER FILE, which is the whole reason this store had to change: DS_FileUpdateHeader
+ * seeks back to sizeof(CFE_FS_Header_t) in ONE destination to rewrite its close timestamp, while
+ * other destinations are open and being appended to. */
 int32 OS_lseek(osal_id_t filedes, osal_offset_t offset, uint32 whence)
 {
-    (void)filedes; (void)whence;
-    fs_pos = offset;
+    fs_slot_t *f = &fs_slot[fs_by_fd(filedes)];
+    (void)whence;
+    f->pos = offset;
     return (int32)offset;
 }
 
@@ -17678,6 +17914,104 @@ static void ds_block_cds(void)
            (int)CFE_RESOURCEID_TEST_EQUAL(DS_AppData.DataStoreHandle, CFE_ES_CDS_BAD_HANDLE));
 }
 
+
+/* ---- THE STORE'S OWN WITNESS, and it FAILS LOUDLY against a shared buffer ------------------
+ *
+ * The file store went from one buffer to per-path slots so DS could keep sixteen destination
+ * files open at once. A store that models per-file state in the C half and not in the HolyC half
+ * is a disagreement the transcript catches; a store wrong IDENTICALLY on both sides is GREEN and
+ * wrong, which is the shape docs/ records as a differential agreeing about corruption.
+ *
+ * So this block asserts the properties that distinguish the two designs, and every one of them
+ * would print a different number against the old single buffer:
+ *
+ *   - two files open at once hold DIFFERENT lengths (shared: both equal, the larger one)
+ *   - a SEEK in one does not move the other's position (shared: it does)
+ *   - a write after that seek lands in the file that was sought (shared: in whichever)
+ *   - closing one leaves the other readable (shared: indistinguishable)
+ *   - reopening a path finds its OWN bytes, not the last file written anywhere
+ *   - OS_mv re-keys a path: the bytes follow the new name and the old name is gone
+ *
+ * This is the only block in the suite that tests the FIXTURE rather than NASA's code, and it is
+ * here because the fixture is now complicated enough to be wrong on its own.
+ *
+ * ### POISONED, AND ONLY HALF OF IT DISCRIMINATES
+ *
+ * Collapsing fs_slot_for to return 0 for every path -- the old shared buffer exactly -- moves
+ * THREE of these six lines:
+ *
+ *     fsm_rdb    n=8  b0=B0 b4=B4 b7=A2  ->  n=12 b0=A0 b4=B0 b7=B3   (B reads back as A)
+ *     fsm_mv     rc=0                    ->  rc=-1                     (the path is not there)
+ *     fsm_mvread n=8  b0=B0 b7=A2        ->  n=12 b0=A0 b7=B3
+ *
+ * `fsm_two` and `fsm_seek` DO NOT MOVE. Both report what a WRITE returned, and a shared buffer
+ * accepts the same byte counts a per-file store does -- so the two lines that look like the
+ * assertion are the two that are not. THE READBACKS ARE THE ASSERTION: a store is only shown to
+ * be per-file by reading a file back and finding its OWN bytes. That is the same shape docs/
+ * records for a rendering that agrees while the values cannot tell two renderings apart. */
+static void fs_block_multifile(void)
+{
+    osal_id_t     fa = OS_OBJECT_ID_UNDEFINED;
+    osal_id_t     fb = OS_OBJECT_ID_UNDEFINED;
+    unsigned char bufa[16];
+    unsigned char bufb[16];
+    unsigned char back[16];
+    int           i;
+    int32         ra, rb;
+
+    for (i = 0; i < 16; ++i)
+    {
+        bufa[i] = (unsigned char)(0xA0 + i);
+        bufb[i] = (unsigned char)(0xB0 + i);
+    }
+
+    fs_open_fail = 0;
+    fs_noexist   = 0;
+    fs_wr_left   = -1;
+    fs_read_rc   = 0;
+
+    /* TWO FILES, OPEN AT THE SAME TIME, different lengths. */
+    OS_OpenCreate(&fa, "/fsw/a.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    OS_OpenCreate(&fb, "/fsw/b.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
+    ra = OS_write(fa, bufa, 12);
+    rb = OS_write(fb, bufb, 5);
+    printf("fsm_two wa=%ld wb=%ld distinct=%d\n", (long)ra, (long)rb, (int)(fa != fb));
+
+    /* THE SEEK THAT MADE THIS NECESSARY: DS_FileUpdateHeader seeks back in ONE destination while
+     * others are open. Seek A to 4 and overwrite; B's position must not budge. */
+    OS_lseek(fa, 4, OS_SEEK_SET);
+    OS_write(fa, bufb, 4); /* B's PATTERN into A, so a mix-up is visible in the bytes */
+    ra = OS_write(fb, bufa, 3);
+    printf("fsm_seek wb2=%ld\n", (long)ra);
+
+    OS_close(fa);
+    OS_close(fb);
+
+    /* REOPEN EACH AND READ IT BACK. A shared buffer gives both the same bytes. */
+    OS_OpenCreate(&fa, "/fsw/a.dat", OS_FILE_FLAG_NONE, OS_READ_ONLY);
+    memset(back, 0, sizeof(back));
+    ra = OS_read(fa, back, 12);
+    printf("fsm_rda n=%ld b0=%02X b4=%02X b7=%02X b11=%02X\n", (long)ra, back[0], back[4], back[7],
+           back[11]);
+    OS_close(fa);
+
+    OS_OpenCreate(&fb, "/fsw/b.dat", OS_FILE_FLAG_NONE, OS_READ_ONLY);
+    memset(back, 0, sizeof(back));
+    rb = OS_read(fb, back, 12);
+    printf("fsm_rdb n=%ld b0=%02X b4=%02X b7=%02X\n", (long)rb, back[0], back[4], back[7]);
+    OS_close(fb);
+
+    /* OS_mv RE-KEYS: b.dat's bytes answer to its new name, and the old name is gone. DS's
+     * DS_FileCloseDest is the only caller, moving a finished file to a downlink directory. */
+    printf("fsm_mv rc=%ld missing=%ld\n", (long)OS_mv("/fsw/b.dat", "/dn/b.dat"),
+           (long)OS_mv("/fsw/nope.dat", "/dn/x.dat"));
+    OS_OpenCreate(&fb, "/dn/b.dat", OS_FILE_FLAG_NONE, OS_READ_ONLY);
+    memset(back, 0, sizeof(back));
+    rb = OS_read(fb, back, 12);
+    printf("fsm_mvread n=%ld b0=%02X b7=%02X\n", (long)rb, back[0], back[7]);
+    OS_close(fb);
+}
+
 int main(void)
 {
     CFE_MSG_Message_t msg;
@@ -22120,21 +22454,21 @@ int main(void)
             /* --- CFE_ES_StartApplications, end to end --------------------------------- */
             /* A power-on reset reads the nonvolatile script only; a processor reset tries the
              * volatile copy first. Both go through the same simulated file. */
-            memcpy(fs_data, "CFE_LIB, /cf/a.so, A_Init, A, 0, 0, 0x0, 0;\n!", 45);
-            fs_len            = 45;
+            fs_stage("/cf/cfe_es_startup.scr", "CFE_LIB, /cf/a.so, A_Init, A, 0, 0, 0x0, 0;\n!", 45);
+            fs_stage("/ram/cfe_es_startup.scr", "CFE_LIB, /cf/a.so, A_Init, A, 0, 0, 0x0, 0;\n!", 45);
             es_modlookup_addr = (cpuaddr)es_lib_init;
             printf("ess_start_poweron\n");
             CFE_ES_StartApplications(CFE_PSP_RST_TYPE_POWERON, "/cf/cfe_es_startup.scr");
-            memcpy(fs_data, "CFE_LIB, /cf/c.so, C_Init, C, 0, 0, 0x0, 0;\n!", 45);
-            fs_len = 45;
+            fs_stage("/cf/cfe_es_startup.scr", "CFE_LIB, /cf/c.so, C_Init, C, 0, 0, 0x0, 0;\n!", 45);
+            fs_stage("/ram/cfe_es_startup.scr", "CFE_LIB, /cf/c.so, C_Init, C, 0, 0, 0x0, 0;\n!", 45);
             printf("ess_start_proc\n");
             CFE_ES_StartApplications(CFE_PSP_RST_TYPE_PROCESSOR, "/cf/cfe_es_startup.scr");
             es_modlookup_addr = (cpuaddr)0xE0000000;
             /* A MALFORMED LINE IS LOGGED AND SKIPPED, never fatal, and the detector is that
              * both buffers are one larger than the maximum: filling one IS overrunning it.
              * This line has nine fields. */
-            memcpy(fs_data, "A,B,C,D,E,F,G,H,I;\n!", 21);
-            fs_len = 21;
+            fs_stage("/cf/cfe_es_startup.scr", "A,B,C,D,E,F,G,H,I;\n!", 21);
+            fs_stage("/ram/cfe_es_startup.scr", "A,B,C,D,E,F,G,H,I;\n!", 21);
             printf("ess_start_toomany\n");
             CFE_ES_StartApplications(CFE_PSP_RST_TYPE_POWERON, "/cf/cfe_es_startup.scr");
             /* A script that will not open at all: two log lines and no parsing. */
@@ -25108,6 +25442,13 @@ int main(void)
              * "m0=40" would be satisfied equally by the load working and by it not running at
              * all. It was written that way first and the mem32 lines said 0x40 where they
              * should have said 0x80. */
+            /* BIND BEFORE STAGING. "/ram/mmw.ld" is opened by all four of these cases, so only
+             * the FIRST of them is a first bind -- the store's adoption rule fires once and the
+             * later three would stage into whatever slot was last opened. The failure is loud
+             * (`OS_read error ... RC = 0x00000000 ... File = '/ram/mmw.ld'`), which is how the
+             * one case that actually needed it was found; the bind is applied to all four so the
+             * next reader does not have to know which. */
+            fs_bind("/ram/mmw.ld");
             for (kw = 0; kw < 250; kw++)
             {
                 fs_data[kw] = (unsigned char)(0x80 + kw);
@@ -25134,6 +25475,13 @@ int main(void)
              * "m0=40" would be satisfied equally by the load working and by it not running at
              * all. It was written that way first and the mem32 lines said 0x40 where they
              * should have said 0x80. */
+            /* BIND BEFORE STAGING. "/ram/mmw.ld" is opened by all four of these cases, so only
+             * the FIRST of them is a first bind -- the store's adoption rule fires once and the
+             * later three would stage into whatever slot was last opened. The failure is loud
+             * (`OS_read error ... RC = 0x00000000 ... File = '/ram/mmw.ld'`), which is how the
+             * one case that actually needed it was found; the bind is applied to all four so the
+             * next reader does not have to know which. */
+            fs_bind("/ram/mmw.ld");
             for (kw = 0; kw < 250; kw++)
             {
                 fs_data[kw] = (unsigned char)(0x80 + kw);
@@ -25188,6 +25536,13 @@ int main(void)
              * "m0=40" would be satisfied equally by the load working and by it not running at
              * all. It was written that way first and the mem32 lines said 0x40 where they
              * should have said 0x80. */
+            /* BIND BEFORE STAGING. "/ram/mmw.ld" is opened by all four of these cases, so only
+             * the FIRST of them is a first bind -- the store's adoption rule fires once and the
+             * later three would stage into whatever slot was last opened. The failure is loud
+             * (`OS_read error ... RC = 0x00000000 ... File = '/ram/mmw.ld'`), which is how the
+             * one case that actually needed it was found; the bind is applied to all four so the
+             * next reader does not have to know which. */
+            fs_bind("/ram/mmw.ld");
             for (kw = 0; kw < 250; kw++)
             {
                 fs_data[kw] = (unsigned char)(0x80 + kw);
@@ -25210,6 +25565,13 @@ int main(void)
              * "m0=40" would be satisfied equally by the load working and by it not running at
              * all. It was written that way first and the mem32 lines said 0x40 where they
              * should have said 0x80. */
+            /* BIND BEFORE STAGING. "/ram/mmw.ld" is opened by all four of these cases, so only
+             * the FIRST of them is a first bind -- the store's adoption rule fires once and the
+             * later three would stage into whatever slot was last opened. The failure is loud
+             * (`OS_read error ... RC = 0x00000000 ... File = '/ram/mmw.ld'`), which is how the
+             * one case that actually needed it was found; the bind is applied to all four so the
+             * next reader does not have to know which. */
+            fs_bind("/ram/mmw.ld");
             for (kw = 0; kw < 250; kw++)
             {
                 fs_data[kw] = (unsigned char)(0x80 + kw);
@@ -26292,6 +26654,7 @@ int main(void)
         sc_block_dispatch();
         sc_block_app();
 
+        fs_block_multifile();
         ds_block_leaf();
         ds_block_entry();
         ds_block_tbl();
