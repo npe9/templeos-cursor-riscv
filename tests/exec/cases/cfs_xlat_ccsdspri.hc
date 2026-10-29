@@ -2097,6 +2097,7 @@ I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
 #include "/Kernel/Cfs/ds/ds_events.HC"
 #include "/Kernel/Cfs/ds/ds_table.HC"
 #include "/Kernel/Cfs/ds/ds_file.HC"
+#include "/Kernel/Cfs/ds/ds_cmds.HC"
 
 // ===================== CS, THE THIRD cFS APP -- STEP 1'S STATE =====================
 //
@@ -22298,6 +22299,803 @@ U0 ds_block_fclose()
   DS_AppData.EnableMoveFiles = DS_DISABLED;
 }
 
+
+// ======================= DS, ds_cmds.c -- THE GROUND COMMANDS ==============================
+//
+// Twenty handlers, almost all one shape: validate each argument in turn, reject with a counter
+// and an event, or apply and tell cFE the table changed. Line for line with the ds_block_c*
+// blocks in tests/cfs/oracle_ccsdspri.c.
+//
+// EVERY HANDLER RETURNS CFE_SUCCESS, SO THE RETURN VALUE IS NOT THE WITNESS. A rejected command
+// increments CmdRejectedCounter, sends an ERROR event and returns CFE_SUCCESS. So each case
+// prints the DELTA of both counters, and the accept cases also print the field that changed.
+//
+// The deltas are masked to 8 bits because the counters are U8 and C's `(uint8)` cast does the
+// same -- these blocks run after ds_block_f* has already moved them.
+U64 ds_cmdbuf[48];
+U8 ds_ca_mark;
+U8 ds_cr_mark;
+
+U0 ds_mark()
+{
+  ds_ca_mark = DS_AppData.CmdAcceptedCounter;
+  ds_cr_mark = DS_AppData.CmdRejectedCounter;
+}
+
+I64 ds_acc()
+{
+  return (DS_AppData.CmdAcceptedCounter - ds_ca_mark) & 0xFF;
+}
+
+I64 ds_rej()
+{
+  return (DS_AppData.CmdRejectedCounter - ds_cr_mark) & 0xFF;
+}
+
+U8 *ds_cmd()
+{
+  MemSet(ds_cmdbuf, 0, 48 * 8);
+  return ds_cmdbuf;
+}
+
+// ---- NOOP AND RESET: the two that cannot be rejected ----------------------------------------
+U0 ds_block_cnoop()
+{
+  DS_NoopCmd_t *noop;
+  DS_ResetCountersCmd_t *reset;
+  I64 cleared;
+
+  ds_setup();
+
+  noop = ds_cmd()(DS_NoopCmd_t *);
+  ds_mark();
+  DS_NoopCmd(noop);
+  S("dsc_noop a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  // RESET CLEARS SIXTEEN COUNTERS AND MUST LEAVE THE REST ALONE. Every one is set to a distinct
+  // non-zero value first, and the three things it must NOT touch -- the app enable state, a
+  // destination's sequence count and a destination's file state -- are set too.
+  DS_AppData.CmdAcceptedCounter = 11;
+  DS_AppData.CmdRejectedCounter = 12;
+  DS_AppData.DisabledPktCounter = 21;
+  DS_AppData.IgnoredPktCounter = 22;
+  DS_AppData.FilteredPktCounter = 23;
+  DS_AppData.PassedPktCounter = 24;
+  DS_AppData.FileWriteCounter = 31;
+  DS_AppData.FileWriteErrCounter = 32;
+  DS_AppData.FileUpdateCounter = 33;
+  DS_AppData.FileUpdateErrCounter = 34;
+  DS_AppData.DestTblLoadCounter = 41;
+  DS_AppData.DestTblErrCounter = 42;
+  DS_AppData.FilterTblLoadCounter = 43;
+  DS_AppData.FilterTblErrCounter = 44;
+  DS_AppData.AppEnableState = 1;
+  DS_AppData.FileStatus[0].FileCount = 777;
+  DS_AppData.FileStatus[0].FileState = DS_ENABLED;
+
+  reset = ds_cmd()(DS_ResetCountersCmd_t *);
+  DS_ResetCountersCmd(reset);
+  cleared = DS_AppData.CmdAcceptedCounter == 0 && DS_AppData.CmdRejectedCounter == 0
+            && DS_AppData.DisabledPktCounter == 0 && DS_AppData.IgnoredPktCounter == 0
+            && DS_AppData.FilteredPktCounter == 0 && DS_AppData.PassedPktCounter == 0
+            && DS_AppData.FileWriteCounter == 0 && DS_AppData.FileWriteErrCounter == 0
+            && DS_AppData.FileUpdateCounter == 0 && DS_AppData.FileUpdateErrCounter == 0
+            && DS_AppData.DestTblLoadCounter == 0 && DS_AppData.DestTblErrCounter == 0
+            && DS_AppData.FilterTblLoadCounter == 0 && DS_AppData.FilterTblErrCounter == 0;
+  S("dsc_reset cleared=");
+  D(cleared);
+  S(" kept_ena=");
+  D(DS_AppData.AppEnableState);
+  S(" kept_count=");
+  D(DS_AppData.FileStatus[0].FileCount);
+  S(" kept_state=");
+  D(DS_AppData.FileStatus[0].FileState);
+  S("\n");
+}
+
+// ---- THE APP STATE AND THE THREE FILTER COMMANDS --------------------------------------------
+U0 ds_block_cfilter()
+{
+  DS_SetAppStateCmd_t *st;
+  DS_SetFilterFileCmd_t *ff;
+  DS_SetFilterTypeCmd_t *ft;
+  DS_SetFilterParmsCmd_t *fp;
+
+  ds_setup();
+  DS_AppData.FilterTblPtr = &ds_filt_tbl;
+  ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
+  DS_TableCreateHash();
+
+  st = ds_cmd()(DS_SetAppStateCmd_t *);
+  st->Payload.EnableState = 7;
+  ds_mark();
+  DS_SetAppStateCmd(st);
+  S("dsc_appstate_bad a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" state=");
+  D(DS_AppData.AppEnableState);
+  S("\n");
+
+  st = ds_cmd()(DS_SetAppStateCmd_t *);
+  st->Payload.EnableState = DS_ENABLED;
+  ds_mark();
+  DS_SetAppStateCmd(st);
+  S("dsc_appstate_ok a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" state=");
+  D(DS_AppData.AppEnableState);
+  S("\n");
+
+  // FILTER FILE: five reject arms in NASA's order, then the accept.
+  ff = ds_cmd()(DS_SetFilterFileCmd_t *);
+  ff->Payload.MessageID = CFE_SB_ValueToMsgId(0);
+  ds_mark();
+  DS_SetFilterFileCmd(ff);
+  S("dsc_ffile_badmid a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  ff = ds_cmd()(DS_SetFilterFileCmd_t *);
+  ff->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
+  ff->Payload.FilterParmsIndex = DS_FILTERS_PER_PACKET;
+  ds_mark();
+  DS_SetFilterFileCmd(ff);
+  S("dsc_ffile_badparm a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  ff = ds_cmd()(DS_SetFilterFileCmd_t *);
+  ff->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
+  ff->Payload.FileTableIndex = DS_DEST_FILE_CNT;
+  ds_mark();
+  DS_SetFilterFileCmd(ff);
+  S("dsc_ffile_badfile a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  DS_AppData.FilterTblPtr = NULL;
+  ff = ds_cmd()(DS_SetFilterFileCmd_t *);
+  ff->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
+  ds_mark();
+  DS_SetFilterFileCmd(ff);
+  S("dsc_ffile_notbl a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+  DS_AppData.FilterTblPtr = &ds_filt_tbl;
+
+  // A MESSAGE ID NOT IN THE TABLE IS REFUSED -- this command may only MODIFY.
+  ff = ds_cmd()(DS_SetFilterFileCmd_t *);
+  ff->Payload.MessageID = CFE_SB_ValueToMsgId(0x18AA);
+  ds_mark();
+  DS_SetFilterFileCmd(ff);
+  S("dsc_ffile_notfound a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  ff = ds_cmd()(DS_SetFilterFileCmd_t *);
+  ff->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
+  ff->Payload.FilterParmsIndex = 2;
+  ff->Payload.FileTableIndex = 5;
+  ds_mark();
+  DS_SetFilterFileCmd(ff);
+  S("dsc_ffile_ok a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" applied=");
+  D(ds_filt_tbl.Packet[0].Filter[2].FileTableIndex);
+  S("\n");
+
+  // FILTER TYPE: the arm the file command does not have is the TYPE check.
+  ft = ds_cmd()(DS_SetFilterTypeCmd_t *);
+  ft->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
+  ft->Payload.FilterType = 9;
+  ds_mark();
+  DS_SetFilterTypeCmd(ft);
+  S("dsc_ftype_badtype a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  ft = ds_cmd()(DS_SetFilterTypeCmd_t *);
+  ft->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
+  ft->Payload.FilterType = DS_BY_TIME;
+  ds_mark();
+  DS_SetFilterTypeCmd(ft);
+  S("dsc_ftype_ok a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" applied=");
+  D(ds_filt_tbl.Packet[0].Filter[0].FilterType);
+  S("\n");
+
+  // FILTER PARMS: all three at once, and the success event prints the STORED values.
+  fp = ds_cmd()(DS_SetFilterParmsCmd_t *);
+  fp->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
+  fp->Payload.Algorithm_N = 9;
+  fp->Payload.Algorithm_X = 2;
+  ds_mark();
+  DS_SetFilterParmsCmd(fp);
+  S("dsc_fparms_bad a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  fp = ds_cmd()(DS_SetFilterParmsCmd_t *);
+  fp->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
+  fp->Payload.Algorithm_N = 3;
+  fp->Payload.Algorithm_X = 7;
+  fp->Payload.Algorithm_O = 2;
+  ds_mark();
+  DS_SetFilterParmsCmd(fp);
+  S("dsc_fparms_ok a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" n=");
+  D(ds_filt_tbl.Packet[0].Filter[0].Algorithm_N);
+  S(" x=");
+  D(ds_filt_tbl.Packet[0].Filter[0].Algorithm_X);
+  S(" o=");
+  D(ds_filt_tbl.Packet[0].Filter[0].Algorithm_O);
+  S("\n");
+}
+
+// ---- THE EIGHT DESTINATION COMMANDS ---------------------------------------------------------
+U0 ds_block_cdest()
+{
+  DS_SetDestTypeCmd_t *dt;
+  DS_SetDestStateCmd_t *ds;
+  DS_SetDestPathCmd_t *dp;
+  DS_SetDestBaseCmd_t *db;
+  DS_SetDestExtCmd_t *de;
+  DS_SetDestSizeCmd_t *dz;
+  DS_SetDestAgeCmd_t *da;
+  DS_SetDestCountCmd_t *dc;
+
+  ds_setup();
+  DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+  ds_dest_entry(2, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
+
+  // EVERY ONE OF THE EIGHT REJECTS A BAD INDEX, so that arm is driven once.
+  dt = ds_cmd()(DS_SetDestTypeCmd_t *);
+  dt->Payload.FileTableIndex = DS_DEST_FILE_CNT;
+  ds_mark();
+  DS_SetDestTypeCmd(dt);
+  S("dsc_dtype_badidx a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  dt = ds_cmd()(DS_SetDestTypeCmd_t *);
+  dt->Payload.FileTableIndex = 2;
+  dt->Payload.FileNameType = 9;
+  ds_mark();
+  DS_SetDestTypeCmd(dt);
+  S("dsc_dtype_badtype a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  DS_AppData.DestFileTblPtr = NULL;
+  dt = ds_cmd()(DS_SetDestTypeCmd_t *);
+  dt->Payload.FileTableIndex = 2;
+  dt->Payload.FileNameType = DS_BY_TIME;
+  ds_mark();
+  DS_SetDestTypeCmd(dt);
+  S("dsc_dtype_notbl a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+  DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+
+  dt = ds_cmd()(DS_SetDestTypeCmd_t *);
+  dt->Payload.FileTableIndex = 2;
+  dt->Payload.FileNameType = DS_BY_TIME;
+  ds_mark();
+  DS_SetDestTypeCmd(dt);
+  S("dsc_dtype_ok a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" applied=");
+  D(ds_dest_tbl.File[2].FileNameType);
+  S("\n");
+
+  // DEST STATE WRITES TWO PLACES, and both are printed.
+  ds = ds_cmd()(DS_SetDestStateCmd_t *);
+  ds->Payload.FileTableIndex = 2;
+  ds->Payload.EnableState = 7;
+  ds_mark();
+  DS_SetDestStateCmd(ds);
+  S("dsc_dstate_bad a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  ds = ds_cmd()(DS_SetDestStateCmd_t *);
+  ds->Payload.FileTableIndex = 2;
+  ds->Payload.EnableState = DS_DISABLED;
+  ds_mark();
+  DS_SetDestStateCmd(ds);
+  S("dsc_dstate_ok a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" tbl=");
+  D(ds_dest_tbl.File[2].EnableState);
+  S(" run=");
+  D(DS_AppData.FileStatus[2].FileState);
+  S(" same=");
+  D(ds_dest_tbl.File[2].EnableState == DS_AppData.FileStatus[2].FileState);
+  S("\n");
+
+  // THE THREE STRING SETTERS.
+  dp = ds_cmd()(DS_SetDestPathCmd_t *);
+  dp->Payload.FileTableIndex = 2;
+  StrPrintN(dp->Payload.Pathname, CFE_MISSION_MAX_PATH_LEN, "%s", "/newpath");
+  ds_mark();
+  DS_SetDestPathCmd(dp);
+  S("dsc_dpath a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" applied='");
+  S(ds_dest_tbl.File[2].Pathname);
+  S("'\n");
+
+  db = ds_cmd()(DS_SetDestBaseCmd_t *);
+  db->Payload.FileTableIndex = 2;
+  StrPrintN(db->Payload.Basename, CFE_MISSION_MAX_FILE_LEN, "%s", "newbase");
+  ds_mark();
+  DS_SetDestBaseCmd(db);
+  S("dsc_dbase a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" applied='");
+  S(ds_dest_tbl.File[2].Basename);
+  S("'\n");
+
+  // AN UNTERMINATED, FULL-WIDTH EXTENSION: all eight bytes non-zero. The copy must stop at the
+  // destination's width and terminate, so the stored name is seven characters.
+  de = ds_cmd()(DS_SetDestExtCmd_t *);
+  de->Payload.FileTableIndex = 2;
+  MemSet(de->Payload.Extension, 'X', DS_EXTENSION_BUFSIZE);
+  ds_mark();
+  DS_SetDestExtCmd(de);
+  S("dsc_dext a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" len=");
+  D(StrLen(ds_dest_tbl.File[2].Extension));
+  S(" applied='");
+  S(ds_dest_tbl.File[2].Extension);
+  S("'\n");
+
+  // SIZE AND AGE each reject below their configured floor.
+  dz = ds_cmd()(DS_SetDestSizeCmd_t *);
+  dz->Payload.FileTableIndex = 2;
+  dz->Payload.MaxFileSize = DS_FILE_MIN_SIZE_LIMIT - 1;
+  ds_mark();
+  DS_SetDestSizeCmd(dz);
+  S("dsc_dsize_bad a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  dz = ds_cmd()(DS_SetDestSizeCmd_t *);
+  dz->Payload.FileTableIndex = 2;
+  dz->Payload.MaxFileSize = 4096;
+  ds_mark();
+  DS_SetDestSizeCmd(dz);
+  S("dsc_dsize_ok a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" applied=");
+  D(ds_dest_tbl.File[2].MaxFileSize);
+  S("\n");
+
+  da = ds_cmd()(DS_SetDestAgeCmd_t *);
+  da->Payload.FileTableIndex = 2;
+  da->Payload.MaxFileAge = DS_FILE_MIN_AGE_LIMIT - 1;
+  ds_mark();
+  DS_SetDestAgeCmd(da);
+  S("dsc_dage_bad a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  da = ds_cmd()(DS_SetDestAgeCmd_t *);
+  da->Payload.FileTableIndex = 2;
+  da->Payload.MaxFileAge = 1200;
+  ds_mark();
+  DS_SetDestAgeCmd(da);
+  S("dsc_dage_ok a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" applied=");
+  D(ds_dest_tbl.File[2].MaxFileAge);
+  S("\n");
+
+  // DEST COUNT writes the table, the runtime count AND the CDS.
+  dc = ds_cmd()(DS_SetDestCountCmd_t *);
+  dc->Payload.FileTableIndex = 2;
+  dc->Payload.SequenceCount = DS_MAX_SEQUENCE_COUNT + 1;
+  ds_mark();
+  DS_SetDestCountCmd(dc);
+  S("dsc_dcount_bad a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  dc = ds_cmd()(DS_SetDestCountCmd_t *);
+  dc->Payload.FileTableIndex = 2;
+  dc->Payload.SequenceCount = 4242;
+  ds_mark();
+  DS_SetDestCountCmd(dc);
+  S("dsc_dcount_ok a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" tbl=");
+  D(ds_dest_tbl.File[2].SequenceCount);
+  S(" run=");
+  D(DS_AppData.FileStatus[2].FileCount);
+  S("\n");
+}
+
+// ---- CLOSE, CLOSE ALL AND GET FILE INFO -----------------------------------------------------
+U0 ds_block_cclose()
+{
+  DS_CloseFileCmd_t *cf;
+  DS_CloseAllCmd_t *ca;
+  DS_GetFileInfoCmd_t *gi;
+
+  ds_setup();
+  DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+  DS_AppData.FilterTblPtr = &ds_filt_tbl;
+
+  cf = ds_cmd()(DS_CloseFileCmd_t *);
+  cf->Payload.FileTableIndex = DS_DEST_FILE_CNT;
+  ds_mark();
+  DS_CloseFileCmd(cf);
+  S("dsc_close_badidx a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  // CLOSING AN ALREADY-CLOSED DESTINATION IS ACCEPTED -- the handler checks only the index.
+  cf = ds_cmd()(DS_CloseFileCmd_t *);
+  cf->Payload.FileTableIndex = 3;
+  ds_mark();
+  DS_CloseFileCmd(cf);
+  S("dsc_close_notopen a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  // now with a real open file
+  ds_dest_entry(4, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
+  ds_dest_name(4, "/ds", "cls", "dat", "");
+  DS_AppData.FileStatus[4].FileState = DS_ENABLED;
+  ds_filt_entry(0, 0x18F0, 4, DS_BY_COUNT, 1, 1, 0);
+  DS_TableCreateHash();
+  ds_make_pkt(0x18F0, 32, 0);
+  DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
+
+  cf = ds_cmd()(DS_CloseFileCmd_t *);
+  cf->Payload.FileTableIndex = 4;
+  ds_mark();
+  DS_CloseFileCmd(cf);
+  S("dsc_close_open a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" open=");
+  D(OS_ObjectIdDefined(DS_AppData.FileStatus[4].FileHandle));
+  S(" upd=");
+  D(DS_AppData.FileUpdateCounter);
+  S("\n");
+
+  // CLOSE ALL over two open destinations at once.
+  DS_AppData.FileStatus[4].FileState = DS_ENABLED;
+  ds_dest_entry(5, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
+  ds_dest_name(5, "/ds", "cls2", "dat", "");
+  DS_AppData.FileStatus[5].FileState = DS_ENABLED;
+  ds_filt_entry(0, 0x18F0, 4, DS_BY_COUNT, 1, 1, 0);
+  ds_filt_tbl.Packet[0].Filter[1].FileTableIndex = 5;
+  ds_filt_tbl.Packet[0].Filter[1].FilterType = DS_BY_COUNT;
+  ds_filt_tbl.Packet[0].Filter[1].Algorithm_N = 1;
+  ds_filt_tbl.Packet[0].Filter[1].Algorithm_X = 1;
+  DS_TableCreateHash();
+  ds_make_pkt(0x18F0, 32, 1);
+  DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
+  S("dsc_closeall_before o4=");
+  D(OS_ObjectIdDefined(DS_AppData.FileStatus[4].FileHandle));
+  S(" o5=");
+  D(OS_ObjectIdDefined(DS_AppData.FileStatus[5].FileHandle));
+  S("\n");
+
+  ca = ds_cmd()(DS_CloseAllCmd_t *);
+  ds_mark();
+  DS_CloseAllCmd(ca);
+  S("dsc_closeall a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" o4=");
+  D(OS_ObjectIdDefined(DS_AppData.FileStatus[4].FileHandle));
+  S(" o5=");
+  D(OS_ObjectIdDefined(DS_AppData.FileStatus[5].FileHandle));
+  S("\n");
+
+  // GET FILE INFO builds a 1,360-byte packet on the stack. The ENABLE STATE arm is driven twice:
+  // with no destination table every entry reports DISABLED rather than the stale runtime copy.
+  DS_AppData.FileStatus[6].FileState = DS_ENABLED;
+  gi = ds_cmd()(DS_GetFileInfoCmd_t *);
+  ds_mark();
+  DS_GetFileInfoCmd(gi);
+  S("dsc_getinfo_tbl a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  DS_AppData.DestFileTblPtr = NULL;
+  gi = ds_cmd()(DS_GetFileInfoCmd_t *);
+  ds_mark();
+  DS_GetFileInfoCmd(gi);
+  S("dsc_getinfo_notbl a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+  DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+}
+
+// ---- ADD AND REMOVE MESSAGE ID --------------------------------------------------------------
+U0 ds_block_cmid()
+{
+  DS_AddMidCmd_t *am;
+  DS_RemoveMidCmd_t *rm;
+  U32 pipe = CFE_SB_INVALID_PIPE;
+  I64 i;
+
+  ds_setup();
+  CFE_SB_CreatePipe(&pipe, 8, "DS_MID_PIPE");
+  DS_AppData.CmdPipe = pipe;
+  DS_AppData.FilterTblPtr = &ds_filt_tbl;
+
+  // ONE used row and the rest unused, so there is somewhere for an add to go.
+  MemSet(&ds_filt_tbl, 0, sizeof(DS_FilterTable_t));
+  ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
+  DS_TableCreateHash();
+
+  am = ds_cmd()(DS_AddMidCmd_t *);
+  am->Payload.MessageID = CFE_SB_ValueToMsgId(0);
+  ds_mark();
+  DS_AddMidCmd(am);
+  S("dsc_addmid_badmid a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  DS_AppData.FilterTblPtr = NULL;
+  am = ds_cmd()(DS_AddMidCmd_t *);
+  am->Payload.MessageID = CFE_SB_ValueToMsgId(0x18B1);
+  ds_mark();
+  DS_AddMidCmd(am);
+  S("dsc_addmid_notbl a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+  DS_AppData.FilterTblPtr = &ds_filt_tbl;
+
+  // ALREADY PRESENT is refused, and the event names the index it was found at.
+  am = ds_cmd()(DS_AddMidCmd_t *);
+  am->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
+  ds_mark();
+  DS_AddMidCmd(am);
+  S("dsc_addmid_dup a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  // THE ACCEPT: a free row is found, the filters are zeroed, DS subscribes and the hash is
+  // REBUILT. The new id must then be findable, which is the assertion a missing rebuild fails.
+  am = ds_cmd()(DS_AddMidCmd_t *);
+  am->Payload.MessageID = CFE_SB_ValueToMsgId(0x18B1);
+  ds_mark();
+  DS_AddMidCmd(am);
+  S("dsc_addmid_ok a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" found=");
+  D(DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x18B1)));
+  S(" filt0=");
+  D(ds_filt_tbl.Packet[1].Filter[0].FilterType);
+  S("\n");
+
+  // A FULL TABLE: every row used, so there is no free one left.
+  for (i = 0; i < DS_PACKETS_IN_FILTER_TABLE; i++) {
+    ds_filt_tbl.Packet[i].MessageID = CFE_SB_ValueToMsgId(0x1900 + i);
+  }
+  DS_TableCreateHash();
+  am = ds_cmd()(DS_AddMidCmd_t *);
+  am->Payload.MessageID = CFE_SB_ValueToMsgId(0x18CC);
+  ds_mark();
+  DS_AddMidCmd(am);
+  S("dsc_addmid_full a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  // REMOVE: a bad id, an id that is not there, then the accept.
+  rm = ds_cmd()(DS_RemoveMidCmd_t *);
+  rm->Payload.MessageID = CFE_SB_ValueToMsgId(0);
+  ds_mark();
+  DS_RemoveMidCmd(rm);
+  S("dsc_rmmid_badmid a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  rm = ds_cmd()(DS_RemoveMidCmd_t *);
+  rm->Payload.MessageID = CFE_SB_ValueToMsgId(0x18DD);
+  ds_mark();
+  DS_RemoveMidCmd(rm);
+  S("dsc_rmmid_notfound a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+
+  rm = ds_cmd()(DS_RemoveMidCmd_t *);
+  rm->Payload.MessageID = CFE_SB_ValueToMsgId(0x1905);
+  ds_mark();
+  DS_RemoveMidCmd(rm);
+  S("dsc_rmmid_ok a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S(" gone=");
+  D(DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x1905)));
+  S("\n");
+
+  CFE_SB_DeletePipe(pipe);
+}
+
+// ---- THE HOUSEKEEPING REQUEST, which is DS's whole periodic cycle ---------------------------
+U0 ds_block_chk()
+{
+  DS_SendHkCmd_t *hk;
+
+  ds_setup();
+  DS_AppData.DestFileTblPtr = &ds_dest_tbl;
+  DS_AppData.FilterTblPtr = &ds_filt_tbl;
+
+  // THE RATE IS BYTES-SINCE-LAST-REQUEST OVER A CONSTANT PERIOD, and FileGrowth is zeroed
+  // afterwards. 400 over DS_SECS_PER_HK_CYCLE (4) is 100, and the SECOND request must report
+  // ZERO because the growth was consumed -- which is the half a single call cannot show.
+  DS_AppData.FileStatus[0].FileGrowth = 400;
+  DS_AppData.FileStatus[1].FileGrowth = 36;
+  DS_AppData.CmdAcceptedCounter = 5;
+  DS_AppData.PassedPktCounter = 99;
+
+  hk = ds_cmd()(DS_SendHkCmd_t *);
+  DS_SendHkCmd(hk);
+  S("dsc_hk_rate r0=");
+  D(DS_AppData.FileStatus[0].FileRate);
+  S(" r1=");
+  D(DS_AppData.FileStatus[1].FileRate);
+  S(" g0=");
+  D(DS_AppData.FileStatus[0].FileGrowth);
+  S(" g1=");
+  D(DS_AppData.FileStatus[1].FileGrowth);
+  S("\n");
+
+  hk = ds_cmd()(DS_SendHkCmd_t *);
+  DS_SendHkCmd(hk);
+  S("dsc_hk_rate2 r0=");
+  D(DS_AppData.FileStatus[0].FileRate);
+  S(" r1=");
+  D(DS_AppData.FileStatus[1].FileRate);
+  S("\n");
+
+  // **THE HK REQUEST IS ALSO THE CLOCK, and nothing else in DS ages a file.** One request adds
+  // exactly DS_SECS_PER_HK_CYCLE (4) to every OPEN file's age, so the first case shows the age
+  // moving 0 -> 4 while the file stays open (MaxFileAge is 60). The second drops MaxFileAge to 4
+  // and requests again: the file CLOSES. Driving only the first would show the clock ticking and
+  // never show it causing anything.
+  ds_dest_entry(7, DS_BY_COUNT, DS_ENABLED, 2048, DS_FILE_MIN_AGE_LIMIT, 0);
+  ds_dest_name(7, "/ds", "hk", "dat", "");
+  DS_AppData.FileStatus[7].FileState = DS_ENABLED;
+  ds_filt_entry(0, 0x18F0, 7, DS_BY_COUNT, 1, 1, 0);
+  DS_TableCreateHash();
+  ds_make_pkt(0x18F0, 32, 0);
+  DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
+  S("dsc_hk_age_before open=");
+  D(OS_ObjectIdDefined(DS_AppData.FileStatus[7].FileHandle));
+  S(" age=");
+  D(DS_AppData.FileStatus[7].FileAge);
+  S("\n");
+
+  hk = ds_cmd()(DS_SendHkCmd_t *);
+  DS_SendHkCmd(hk);
+  S("dsc_hk_age_tick open=");
+  D(OS_ObjectIdDefined(DS_AppData.FileStatus[7].FileHandle));
+  S(" age=");
+  D(DS_AppData.FileStatus[7].FileAge);
+  S("\n");
+
+  ds_dest_tbl.File[7].MaxFileAge = 4;
+  hk = ds_cmd()(DS_SendHkCmd_t *);
+  DS_SendHkCmd(hk);
+  S("dsc_hk_age_closed open=");
+  D(OS_ObjectIdDefined(DS_AppData.FileStatus[7].FileHandle));
+  S(" age=");
+  D(DS_AppData.FileStatus[7].FileAge);
+  S(" size=");
+  D(DS_AppData.FileStatus[7].FileSize);
+  S("\n");
+
+  // AND THE FILTER TABLE'S FILENAME COMES OUT OF cFE. With no such table registered,
+  // CFE_TBL_GetInfo fails and DS erases the field rather than leaving a stale name -- that arm
+  // fires on every request here, and its EVENT TEXT in the transcript is the comparison.
+  //
+  // **THE ZEROES BELOW ARE THE ASSERTION, NOT A MISSING ONE.** DS_SendHkCmd NEVER TOUCHES THE
+  // COMMAND COUNTERS -- it is the only one of the twenty handlers that does not, because a
+  // housekeeping request is the scheduler's, not the ground's.
+  hk = ds_cmd()(DS_SendHkCmd_t *);
+  ds_mark();
+  DS_SendHkCmd(hk);
+  S("dsc_hk_nocounters a=");
+  D(ds_acc());
+  S(" r=");
+  D(ds_rej());
+  S("\n");
+}
+
 I64 main()
 {
   CFE_MSG_Message msg;
@@ -33894,6 +34692,13 @@ I64 main()
     ds_block_fstore();
     ds_block_froll();
     ds_block_fclose();
+
+    ds_block_cnoop();
+    ds_block_cfilter();
+    ds_block_cdest();
+    ds_block_cclose();
+    ds_block_cmid();
+    ds_block_chk();
 
     // PUT THE APP TYPE BACK, which MD's block does and this one did not. Nothing after it today
     // but tim_objtab, so both halves agreed and the transcript was green -- but the NEXT app's
