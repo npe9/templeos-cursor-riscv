@@ -4628,3 +4628,55 @@ being added. `ds_hash_chain len=3`, `ds_hash_regrow len=255` and `ds_hash_find 0
 byte-identically through DS's *real* structure across a 255-link walk, which exercises the same
 code path with the same stride and the same arrow, and a synthetic case that duplicates it would
 be a second copy of an assertion the differential already makes.
+
+### The file store, and `ds_file.c`
+
+DS's second source is the one that does the app's job, and it is the first thing in the port that
+needs a filesystem. `DS_FileUpdateHeader` is the function that forced the fixture's rewrite: it
+seeks back to `sizeof(CFE_FS_Header_t)` in **one** destination to overwrite that file's close
+timestamp while the other fifteen may be open and being appended to. With a single shared position
+— which the store had for seven apps — that seek moves whichever file was written last, and
+**both halves would have agreed about the corruption.**
+
+**The store is now path-keyed with a position per handle, and it is invisible.** All 5,874 lines
+that existed before it are byte-identical through a rewrite every one of them runs across. Two
+design facts came from measuring rather than guessing (see the recon section above), and one of
+them corrected a claim this document had already made about fd observability.
+
+**Staging was the hard part, and it announced itself as a segfault.** About a dozen exercises
+stage a file's content *before* opening it; under per-path slots those bytes land in the wrong
+slot and the file reads empty. The ES startup-script exercise parsed a stale line and called a
+deliberately poisoned module address (`0xE0000000`). The rule that fixed it is **adoption on
+first bind** — binding a path for the first time inherits the current slot's content, nothing
+else does — which is right in both directions and needed no change at the staging sites. Only two
+sites needed explicit help, both found by the transcript moving rather than by reading:
+`/ram/mmw.ld` is reopened across four MM cases so only the first is a first bind, and the startup
+script must exist at both `/cf` and `/ram`.
+
+**`fs_block_multifile` tests the fixture rather than NASA's code**, because the fixture is now
+complicated enough to be wrong on its own. Poisoning it to one slot moves three of its six lines —
+and *not* `fsm_two` or `fsm_seek`, which report what a write returned, and a shared buffer accepts
+the same byte counts. The two lines that look like the assertion are the two that are not.
+
+**Three C string functions had to be written**, because DS builds every filename out of them and
+TempleOS has no `strcat`, no `strncat` and nothing that finds a *last* occurrence (`StrOcc` counts
+them). `str_block`'s C half calls **libc** and its HolyC half calls `CfsStr.HC`, so the two are
+measured against the library they are copies of rather than against each other.
+
+### Two gates earned their keep on this source
+
+**`cfs-inblob` caught a silent truncation.** All thirteen of `ds_file.HC`'s functions were absent
+from the blob: it re-included five headers the driver had already read, and limit #13 discards
+everything after such a line — the include guard does not help, because the truncation is about
+text *volume*. The source compiled and every other gate passed. The discipline it broke is
+visible in every finished app and is easy to mistake for a style accident: **a header names its
+dependencies, a source includes nothing.** All eight of SC's sources have zero `#include`s.
+
+**And the exercise caught a fixture defect.** `dsf_updhdr_closed err_moved=0` — seeking through a
+*closed* handle succeeded, because an unknown handle fell through to the current slot and handle 0
+is `OS_OBJECT_ID_UNDEFINED`. So `DS_FileUpdateHeader`'s error arm was unreachable, and a
+translation that lost a handle would have gone on writing into another file. Making 0 invalid
+moved exactly one line of 5,945.
+
+**Result: `ds_file.c` 13/13, DS 38/38 exercised, 2,295 of 4,187 lines gated (55%), transcript
+5,890 → 5,945.**
