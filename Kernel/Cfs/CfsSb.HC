@@ -121,6 +121,16 @@ U16 cfs_seq_ctr;
 I64 cfs_evs_count[4];
 I64 cfs_evs_quiet;
 // --- time ---------------------------------------------------------------------------------
+// AUDITED 2026-10-30, after MET seconds turned out to be platform-dependent: of the 81
+// CONFIG_* symbols Kernel/RVAutoConf.HH emits, the whole cFS flight tree references exactly
+// TWO -- CONFIG_PLATFORM_NAME (printed by the demo, and asserted per board) and
+// CONFIG_TIMEBASE_FREQ (here). So this file is the entire surface on which a board can change
+// what the flight software computes, which is why the time code carries the long comments
+// below. A third symbol appearing in Kernel/Cfs is a reason to check whether the value it
+// controls is PRINTED: an unprinted one cannot be caught by cfs-plat-agree, which compares
+// transcripts and therefore only ever sees what a run chose to say.
+//   re-run:  grep -oE '^#define (CONFIG_[A-Z0-9_]+)' Kernel/RVAutoConf.HH | awk '{print $2}' |
+//            sort -u | while read -r s; do grep -rl "\b$s\b" Kernel/Cfs/ && echo "  ^ $s"; done
 // Mission elapsed time. CLINT mtime is 1 MHz on the FU740 -- measured, not assumed -- so there a
 // tick IS a microsecond. That is NOT true of every board this tree builds for: virt is 10 MHz,
 // opentitan 10 kHz, amd_microblaze_v 100 MHz. The comment here used to say "on a platform with a
