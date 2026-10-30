@@ -99,7 +99,9 @@ def main() -> int:
         have = sorted(n for n in group if n in defined)
         print(f"== {label}: {len(group)} called, {len(have)} defined in Kernel/, "
               f"{len(missing)} MISSING ==")
-        if have:
+        # The full defined list is the WORK LIST's useful half when something is missing; in
+        # --gate mode with nothing missing it is 125 names of noise in every ci run.
+        if have and not args.gate:
             print("   defined : " + ", ".join(have))
         for n in missing:
             where = sorted(group[n])[0]
@@ -119,7 +121,10 @@ def main() -> int:
             print("  a stub returning an honest error -- before linking a cFS kernel image.",
                   file=sys.stderr)
         else:
-            print("psp-osal-wired: OK (every called backend symbol has a definition)")
+            n_psp = len(called)
+            n_osl = len(called_impl)
+            print(f"psp-osal-wired: OK ({n_psp} CFE_PSP_* and {n_osl} OS_*_Impl called by the "
+                  f"portable layers, every one defined -- so no call reaches address 0)")
         return rc
     return 0
 
