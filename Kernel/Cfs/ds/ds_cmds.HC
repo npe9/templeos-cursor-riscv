@@ -58,7 +58,8 @@
 // call sites away from NASA's text for no gain, and because a reader comparing the two files
 // should see the same oddity in both.
 //
-// A HolyC function-like macro body must be an EXPRESSION (limit #30), and this one is.
+// A HolyC macro body cannot subscript a PARAMETER inside an `if` (limit #30), and this one has
+//     no `if` at all.
 #define DS_GET_CMD_PAYLOAD(ptr, type) (&(ptr)->Payload)
 
 // --- FORWARD DECLARATIONS: ds_cmds.h's prototypes -------------------------------------------

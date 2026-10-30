@@ -324,15 +324,26 @@ The remaining thirteen are padding, written as `U8 _pad0[4];` members. `check_st
 a member matching `_pad\d*` so the two gates do not fight: one owns field membership and order,
 the other owns the bytes.
 
-## 8. An array member cannot appear in an aggregate initializer — OPEN
+## 8. An array member in an aggregate initializer SWALLOWS THE NEXT VALUE — OPEN, and SILENT
+
+**THE CODE BLOCK HERE SAID "parse error" AND IT WAS WRONG, which the prose below already
+contradicted.** Measured 2026-10-29: the shape COMPILES and misplaces a value.
 
 ```
 class E { I32 Number; U8 _pad0[4]; U8 *Name; };
-E T[1] = {{-15, 0, "abc"}};        // parse error
+E T[1] = {{-15, 0, "abc"}};        // COMPILES. Number = -15 correctly; Name is NULL
 ```
 
+The `0` is taken as the whole of `_pad0`, and then `"abc"` lands in the padding rather than in
+`Name` — so the first member reads correctly and the one after the array member is LOST. A probe
+reading both as integers returns 85 for `Number + 100` and 0 for `Name != NULL`.
+
+**The array member CAN appear if it gets its OWN braces**, which the old heading denied:
+`class S { U8 n[4]; I64 v; }; S s = {{1,2,3,4}, 7};` compiles and both members land. So the defect
+is the array member initialised POSITIONALLY by a bare scalar, not its presence.
+
 With `U32 _pad0;` instead of the array, the same initializer compiles and the values land
-correctly. So it is the array MEMBER in the initializer that does not parse, not the count of
+correctly. So it is the array MEMBER initialised without braces that misparses, not the count of
 elements or the zero.
 
 Found while padding `OS_ErrorTable_Entry` for limit #7: OSAL's error-name table is 42 rows of
@@ -1774,17 +1785,48 @@ defect is fixed is a false claim** — but it still COUNTS the sites, so the sum
 depend on this fix (three today, all in `Kernel/Cfs/sc/sc_global.HC`, where NASA's
 one-expression bodies are restored).
 
-## 30. A function-like macro body cannot contain a STATEMENT — OPEN, and a parse error
+## 30. A macro PARAMETER used as an ARRAY BASE inside an `if` does not parse — OPEN, and a parse error
+
+**THIS ENTRY SAID SOMETHING BROADER AND WRONG UNTIL 2026-10-29.** It claimed "a macro body must be
+an **expression**" and "there is no `do { ... } while (0)` either — the same parse error, from the
+`do`". Both halves are false, and believing them makes a translator avoid three shapes that work.
+What follows was measured one spelling at a time with the standalone compiler.
+
+### WHAT A MACRO BODY REALLY ACCEPTS
 
 ```
-#define M(f,s,v) f[s] = v;                            OK
-#define M(f,s,v) if (v) f[s] = 1;                      error: Expected ';' or ','
-#define M(f,s,v) if (v) f[s] = 1; else f[s] = 0;       error: Expected ';' or ','
-#define M(f,s,v) { if (v) f[s] = 1; else f[s] = 0; }   error: Expected ';' or ','
+#define M(f,s,v) f[s] = v;                            compiles          a parameter subscript, no `if`
+#define M(x)     if (x) { g = 7; }                    compiles          an `if` over a scalar parameter
+#define M(x)     if (x) g = 1;                        compiles          unbraced, same
+#define M(s,v)   if (v) arr[s] = 1;                   compiles          GLOBAL array, parameter INDEX
+#define M(x)     if (x) *pp = 3;                      compiles          an `if` writing through a pointer
+#define M(x)     if (x) g = arr[1];                   compiles          an `if` READING a global subscript
+#define M(f,s,v) while (v) { f[s] = 9; v = 0; }       compiles          a `while`, parameter subscript
+#define M(f,s,v) do { f[s] = v; } while (0)           compiles          do/while(0), parameter subscript
+#define M(x)     { g = x; }                           compiles          a bare block
+#define M(f,s,v) f[s] = (v) ? 5 : 0                   compiles          the workaround's own shape
 ```
 
-A macro body must be an **expression**. There is no `do { ... } while (0)` either — the same parse
-error, from the `do`.
+So statements are fine: `if`, `while`, `do`/`while(0)` and a bare block all compile AND run.
+`tests/exec/cases/e_macro_body_statements.hc` pins every one of those ten shapes.
+
+### AND WHAT DOES NOT
+
+```
+#define M(f,s,v) if (v) f[s] = 1;                     error: Expected ';' or ','
+#define M(f,s,v) if (v) { f[s] = 1; }                 error
+#define M(f,s,v) if (v) (f)[s] = 1;                   error      parenthesising does not help
+#define M(f,s,v) if (v) { ; f[s] = 1; }               error      nor does a leading `;`
+#define M(f,s,v) if (v) g = 1; else f[s] = 1;         error      the `else` arm too
+#define M(f,s,v) if (1) f[1] = 1;                     error      a LITERAL index still fails
+#define M(f,s,v) if (v) { g = f[s]; }                 error      even READING through the parameter
+#define M(f,s,v) do { if (v) f[s] = 1; } while (0)    error      the `if` triggers it inside a `do`
+```
+
+**The trigger is a MACRO PARAMETER followed by `[` inside an `if`.** Not statements, not `do`, not
+the subscript on its own — `f[s] = v;` compiles as a whole body and `arr[s]` compiles inside an
+`if`. It is the combination, and the `if` is what carries it: replacing the `if` with a `while` or
+a `do` makes the identical body parse.
 
 This one is loud, which puts it in a different class from #26 through #29: the compiler refuses the
 file rather than miscompiling it. It is recorded because the *workaround* is a judgement call and
@@ -1799,6 +1841,9 @@ mask.
 
 ### THE WORKAROUND, AND HOW TO CHECK IT
 
+**Still the right workaround, and the narrowed defect is why.** NASA's `SC_SET_HKTLM_RTS_MASK` has
+exactly the failing shape — a parameter subscripted inside an `if` — so wrapping it in
+`do { ... } while (0)`, which does now compile, would not help: the `if` inside it is the trigger.
 Re-express the body as a single assignment. For a set/clear pair:
 
 ```

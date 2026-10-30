@@ -60,7 +60,13 @@ SIGNATURES = [
     (r"call-arrow-member|fn\(args\)->member|fn\(\.\.\.\)->member|fn\(a\)->m\b", 17, "the arrow against the first argument"),
     (r"re-includ|includes nothing", 13, "the re-include truncation"),
     (r"widening cast of a narrow lvalue|WIDENING cast of a narrow LVALUE", 28, "the widened load"),
-    (r"macro body (?:must be|has to be) an expression|macro body cannot contain a STATEMENT", 30, "no statements in a macro body"),
+    # #30's SUBJECT CHANGED when it was re-measured: the old wording ("a macro body must be an
+    # expression") was disproved, so the phrase that identifies the section is the narrowed one.
+    # The old wording is kept in the pattern on purpose -- a comment still carrying it is citing a
+    # claim this doc no longer makes, and matching it here is how the citation gets read at all.
+    (r"macro body (?:must be|has to be) an expression|macro body cannot contain a STATEMENT"
+     r"|macro body cannot subscript a PARAMETER|macro body in HolyC cannot subscript", 30,
+     "what a macro body accepts"),
     (r"class PARAMETER passed by value|by-value class param", 26, "the 8-byte by-value parameter"),
     (r"DECLARATION INITIALISER|local array initialiser over eight|declaration initialiser", 27, "the 8-byte declaration initialiser"),
     (r"ARRAY SUBSCRIPT|call through an array\s*//?\s*subscript|call through its subscript", 31, "no indirect call through a subscript"),

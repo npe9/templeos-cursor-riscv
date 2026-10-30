@@ -404,7 +404,7 @@ U0 Rcv2(U8 *label, I32 rc, U8 *k1, I64 v1, U8 *k2, I64 v2)
 // is not. The literal-handle exercises keep working because OS_close clears its slot's handle,
 // so a 7 belonging to a closed file matches nothing and falls through to fs_cur.
 //
-// THE MACROS ARE NOT PARENTHESISED. A HolyC macro body has to be an expression (limit #30), and
+// THE MACROS ARE NOT PARENTHESISED. A HolyC macro body cannot subscript a PARAMETER inside an `if` (limit #30), and
 // `fs_len = 0` has to keep working, so the bodies are bare member accesses rather than
 // `(fs_slot[fs_cur].len)`.
 // FS_PATH_BYTES rather than sizeof(fs_slot[i].path): HolyC does not parse `sizeof` applied to a
@@ -690,7 +690,8 @@ I32 OS_mv(U8 *src, U8 *dest)
 
 // The accessor macros from OSAL's osapi-dir.h and osapi-file.h. They live here rather than in
 // the OSAL translation because every other simulated OS_* in this driver does, and because a
-// macro body in HolyC must be an EXPRESSION (limit #30) -- each of these is one.
+// macro body in HolyC cannot subscript a PARAMETER inside an `if` (limit #30) -- none of these
+// has an `if`, so none is near it.
 #define OS_DIRENTRY_NAME(x)  (x).FileName
 #define OS_FILESTAT_MODE(x)  (x).FileModeBits
 #define OS_FILESTAT_ISDIR(x) ((x).FileModeBits & OS_FILESTAT_MODE_DIR)
