@@ -1,8 +1,17 @@
 # Benchtop satellite: what to buy, and what each part unblocks
 
-A shopping list for turning the HiFive Unmatched cFS work into a real benchtop spacecraft. Ordered
-by **what this port can already talk to**, because a part you cannot reach is not a part, it is a
-project. Every line says which board interface it lands on and what driver work it implies.
+A shopping list for turning the cFS work into a real benchtop spacecraft. Ordered by **what this
+port can already talk to**, because a part you cannot reach is not a part, it is a project. Every
+line says which board interface it lands on and what driver work it implies.
+
+The target platform is **`qb50`** (`templeos-riscv/configs/qb50_defconfig`, `make
+kernel-cfs-qb50-smoke`), which is the HiFive Unmatched **rev B** — the same FU740-C000, so every
+interface and address below is unchanged from the `hifive_unmatched` profile these parts were
+first chosen against. Two honest caveats before spending anything: the **FU740 is not a flight
+part and the Unmatched is a development board** — no radiation tolerance, no thermal-vacuum
+rating, and a 16 GiB SO-DIMM no spacecraft would carry; and **no qb50 image has run on hardware
+yet** (`PLATFORM_EXPERIMENTAL=y`). This is a benchtop article for making the software honest, not
+a flight design.
 
 Rough magnitudes only — prices move. Everything here is the kind of part Mouser stocks; where a
 bare chip would mean QFN soldering, buy the breakout.
@@ -84,15 +93,16 @@ Buy these when the address-translation milestone is done, not before.
 
 ## What the cFS translation simulates today, and the part that replaces each one
 
-This list is the other half of a bill of materials: the port now carries **41 simulated
-`CFE_PSP_*` functions and 75 simulated `OS_*` functions** behind the differential driver, and
+This list is the other half of a bill of materials: the port now carries **42 simulated
+`CFE_PSP_*` functions and 80 simulated `OS_*` functions** behind the differential driver, and
 every one of them is a place where real hardware or a real OS has to appear eventually. Most are
 not parts at all — they are driver work on silicon the board already has — and saying which is
 which is the useful distinction.
 
-> Counts as of 2026-10-29, with **all ten cFS apps translated** (MD, MM, CS, LC, HK, HS, SC, DS,
-> FM, CI_lab) plus the cFE core and OSAL. The section after this one is what the eight apps
-> *after* MM added to the list, and it moves two Tier-1 lines and adds two.
+> Counts measured 2026-10-30, with **all eleven cFS apps translated** (MD, MM, CS, LC, HK, HS,
+> SC, DS, FM, CI_lab, TO_lab) plus the cFE core and OSAL — the queue is empty; SCH is cFE 6.x only
+> and cannot be built against the Draco pin. The section after this one is what the apps *after*
+> MM added to the list, and it moves two Tier-1 lines and adds two.
 
 **MM, the Memory Manager, is what made this concrete.** It is the app whose whole job is to touch
 memory the ground names, so it is the first thing in the port whose simulation is a *device*
@@ -138,7 +148,7 @@ HS, SC, DS, FM and CI_lab), and between them they turned three things from *nice
 
 `CFE_PSP_ReadFromCDS`, `CFE_PSP_WriteToCDS` and `CFE_PSP_GetCDSSize` are simulated as a plain
 array. The CDS is the part of cFE whose **entire contract is that it survives a processor reset**,
-and four of the ten apps now call `CFE_ES_RegisterCDS` — measured, not assumed:
+and four of the eleven apps now call `CFE_ES_RegisterCDS` — measured, not assumed:
 
 | app | what it keeps in the CDS | what a lost CDS costs |
 |---|---|---|
@@ -188,9 +198,12 @@ Health and Safety is the app that *acts*: it services the watchdog, counts misse
 check-ins, and reads an analog channel through the PSP's I/O driver module
 (`CFE_PSP_IODriver_Command`, `CFE_PSP_IODriver_FindByName`) — simulated as a settable number.
 
-- **The external watchdog moves from "underrated" to required.** `CFE_PSP_WatchdogService` is one
-  of six simulated watchdog calls, and with all six stubbed HS's whole FDIR chain ends in a log
-  line. The TPS3813 / MAX6369 line in Tier 1 is what makes it end in a reset.
+- **The external watchdog moves from "underrated" to required.** The driver simulates six
+  watchdog calls, of which the apps reach exactly **three** — `WatchdogSet`, `WatchdogService`
+  and `WatchdogEnable` (measured; `Init`, `Disable` and `Get` are implemented and called by
+  nothing). All three are counters, and the driver says plainly that **the expiry is deliberately
+  not simulated**, so HS's whole FDIR chain ends in a log line: nothing in this port can reset the
+  board. The TPS3813 / MAX6369 line in Tier 1 is what makes it end in a reset.
 - **Add an ADC.** The FU740 has no usable analog input, so this is a part:
 
 | part | interface | why this one |
@@ -211,7 +224,12 @@ already own running NASA's `cFS-GroundSystem` (Python/Qt, in the cFS bundle) —
 Cat-6 cable and a small unmanaged switch so the board, the ground laptop and the STM32 second node
 share a segment.
 
-TO_lab, the downlink twin, is the one app still untranslated; it needs nothing new.
+**TO_lab has since landed, and the prediction above held: it needed nothing new.** The downlink
+twin opens its own UDP datagram socket (`OS_SocketSendTo`, port 2234, with the destination IP set
+by a ground command), so it wants the same UDP/IP stack as the uplink and no additional part. What
+it does change is that the **ground station is now load-bearing in both directions** — commands up
+through CI_lab and telemetry down through TO_lab — so the Cat-6 cable and the switch stop being
+convenience items.
 
 ### 5. Four things the new apps need that are not parts at all
 
@@ -231,6 +249,16 @@ TO_lab, the downlink twin, is the one app still untranslated; it needs nothing n
   arrives*; with cFE TIME running off an undisciplined local clock, a stored sequence drifts. The
   SAM-M10Q's pulse-per-second pin into a free GPIO was already in Tier 1 for `GNSS_TIME`; SC is
   what makes it the difference between a sequencer and a timer.
+
+  And the time path has now been shown to be the fragile one. Building for qb50 surfaced a real
+  defect: `CfsTimeSec` divided MICROSECONDS by `CONFIG_TIMEBASE_FREQ`, so the same two seconds of
+  simulated mission time reported **`met_sec=0` on virt (10 MHz timebase) and `met_sec=2` on the
+  FU740 (1 MHz)** — and the value is telemetry, not a diagnostic: it is the MET-seconds field of
+  `GNSS_TIME` and `NAV_STATE`. It survived because nothing printed it; the cross-platform
+  agreement gate compares the transcript, and this lived only in a packet payload. Fixed, and the
+  demo now prints `met_sec` so the gate can see it. The lesson for this list is that **the one
+  number a ground station would key everything off was wrong on the platform the port is best
+  tested on**, which is an argument for a disciplined external time source and not against it.
 
 ### Revised first order
 
@@ -269,7 +297,10 @@ the reset area arrived with DS and HK, the only place two pieces of cFE state th
 a reset can honestly live. See "What the eight apps after MM added" above for the revised order:
 FRAM, then an SPI ADC with a potentiometer, then the watchdog.
 
-The whole stack behind this list is now **ten cFS apps, the cFE core and OSAL**, translated 1:1
-from NASA's C into HolyC for RISC-V and held to a byte-identical differential transcript of 7,160
-lines across 21 static gates. Every part above replaces one simulated thing in it, and the
-software bus between them is what lets each land without touching the others.
+The whole stack behind this list is now **all eleven cFS apps, the cFE core and OSAL**,
+translated 1:1 from NASA's C into HolyC for RISC-V and held to a byte-identical differential
+transcript of **7,358 lines across 24 static gates**. It also now *runs on the target*: the
+simulated spacecraft builds for qb50 and produces a transcript identical to virt's and to the
+Unmatched's on all 52 mission lines (`make cfs-plat-agree`), so nothing on this list is being
+chosen against software that has only ever run on a host. Every part above replaces one simulated
+thing in it, and the software bus between them is what lets each land without touching the others.

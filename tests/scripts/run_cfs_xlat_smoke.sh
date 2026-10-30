@@ -527,6 +527,16 @@ python3 "$ROOT/tools/cfs/check_line_literals.py" $SRC_C || exit 1
 # something else. Takes no arguments: it reads the doc and the tree.
 python3 "$ROOT/tools/cfs/check_limit_refs.py" || exit 1
 
+# cfs-doccounts: docs/BENCHTOP_SAT_BOM.md is a PROCUREMENT document -- somebody spends money
+# against it -- and it quotes six numbers about this tree. All six were stale at once on
+# 2026-10-30: ten apps when eleven were done, "TO_lab is the one app still untranslated" after
+# it landed, 41/75 simulated PSP/OSAL calls against a measured 42/80, and 7,160 lines across 21
+# gates against 7,358 and 24. Every one had been true when written, and a stale count reads
+# exactly like a fresh one. Derived from the tree, never from a second copy of the number; a
+# claim the gate cannot FIND fails, because a reworded sentence is how this would go quiet.
+# Takes no arguments.
+python3 "$ROOT/tools/cfs/check_doc_counts.py" || exit 1
+
 # --- the MEMBERS each function touches -----------------------------------------------------------
 # Members are the one part of this translation that is never renamed, which makes a per-FUNCTION
 # comparison against NASA's own body possible -- and it is the gate that was missing when a

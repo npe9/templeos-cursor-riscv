@@ -55,10 +55,18 @@ CFS_NEEDLES_TIMING=(
 #                   cfs_cs_ref on detection, so a second cycle does not count it again.
 #   ccsds_terr_us=0 the packet timestamp must match the publish time EXACTLY; any nonzero
 #                   value is a real defect, not drift.
+#   met_sec=2       400 scheduler cycles at 5 ms of simulated MET each IS 2 seconds, so this is
+#                   arithmetic and not an observation. It is pinned because it was WRONG and
+#                   platform-dependent until 2026-10-30: CfsTimeSec divided microseconds by
+#                   CONFIG_TIMEBASE_FREQ, printing 0 on virt (10 MHz) and 2 on the FU740 (1 MHz).
+#                   It is the MET-seconds field of GNSS_TIME and NAV_STATE, so it is telemetry.
+#                   A value that is right on one board and wrong on another must be asserted on
+#                   every board, which is why it is here rather than in the platform smoke only.
 CFS_NEEDLES_DERIVED=(
   "cfs-sim: hs_deaths=1"
   "cfs-sim: cs_faults=1"
   "cfs-sim: ccsds_terr_us=0"
+  "cfs-sim: met_sec=2"
 )
 
 # --- CAPTURED: drift detectors, NOT independently derived ----------------------------

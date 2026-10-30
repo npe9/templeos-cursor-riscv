@@ -121,9 +121,11 @@ U16 cfs_seq_ctr;
 I64 cfs_evs_count[4];
 I64 cfs_evs_quiet;
 // --- time ---------------------------------------------------------------------------------
-// Mission elapsed time. CLINT mtime is 1 MHz on this board -- measured, not assumed -- so the
-// tick IS microseconds and MET needs no scaling. On a platform with a different timebase this is
-// the one place that has to change.
+// Mission elapsed time. CLINT mtime is 1 MHz on the FU740 -- measured, not assumed -- so there a
+// tick IS a microsecond. That is NOT true of every board this tree builds for: virt is 10 MHz,
+// opentitan 10 kHz, amd_microblaze_v 100 MHz. The comment here used to say "on a platform with a
+// different timebase this is the one place that has to change", and it was wrong about WHICH
+// place -- CfsTimeSec below was doing the scaling, and doing it to the wrong units. See there.
 I64 cfs_met_epoch;
 // Simulated time, and it is not a shortcut. A scheduler driven by the wall clock makes every test
 // depend on how fast the host happens to be: run 400 cycles in a tight loop and only a couple of
@@ -141,6 +143,14 @@ I64 CfsTimeUs()
 {
   if (cfs_vtime_en)
     return cfs_vtime_us;
+  // KNOWN GAP, stated rather than hidden: on the real-time path this returns TICKS, not
+  // microseconds, so the name is only true where the timebase happens to be 1 MHz -- which is
+  // the FU740 and qb50, and is NOT virt (10 MHz) or opentitan (10 kHz). Scaling it would need
+  // `ticks * 1000000 / CONFIG_TIMEBASE_FREQ`, whose multiply overflows I64 after about a day at
+  // 100 MHz. It is left alone because NO gate exercises this branch: every smoke runs on virtual
+  // time, so a change here would be unverifiable, and an unverified fix to a time source is
+  // worse than a documented gap. The first thing to run on hardware with real time must fix it,
+  // and CfsMsgTimeUs plus the ccsds_terr_us assertion are its callers.
   return GetTSC - cfs_met_epoch;
 }
 
@@ -160,7 +170,24 @@ U0 CfsTimeAdvance()
 
 I64 CfsTimeSec()
 {
-  return CfsTimeUs / CONFIG_TIMEBASE_FREQ;
+  // MET in seconds. The divisor depends on WHICH CLOCK is running, and getting that wrong was a
+  // real platform-dependent defect: this used to be `CfsTimeUs / CONFIG_TIMEBASE_FREQ`, which
+  // divided MICROSECONDS by a TICK RATE. Measured on 2026-10-30, the same 2 s of simulated
+  // mission time printed `met_sec=0` on virt (10 MHz timebase) and `met_sec=2` on the FU740
+  // (1 MHz) -- and the value is not cosmetic: CfsAppGnss puts it in GNSS_TIME and CfsAppNav in
+  // NAV_STATE, so it reaches telemetry the ground reads. It survived because nothing printed it;
+  // the cross-platform agreement gate compares the transcript and this lived only in a packet
+  // payload. kernel_cfs_demo.hc now prints `met_sec` for exactly that reason.
+  //
+  // Virtual time is in microseconds BY DEFINITION (CfsTimeSimulate takes step_us), so its
+  // divisor is the constant 1e6 and no platform can change it.
+  if (cfs_vtime_en)
+    return cfs_vtime_us / 1000000;
+  // Real time is in TICKS of the platform timebase, so here the rate is the right divisor.
+  // Dividing first means no overflow and no reliance on the rate being a multiple of 1e6 --
+  // across this tree's boards CONFIG_TIMEBASE_FREQ ranges from 10 kHz (opentitan) to 100 MHz
+  // (amd_microblaze_v), so `FREQ / 1000000` would be a divide by zero on the slowest of them.
+  return (GetTSC - cfs_met_epoch) / CONFIG_TIMEBASE_FREQ;
 }
 
 U0 CfsTimeInit()

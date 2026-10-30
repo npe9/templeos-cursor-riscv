@@ -239,6 +239,14 @@ I64 main()
       if (terr > 16)
         ok = 0;
       SayNum("cfs-sim: ccsds_terr_us=", terr);
+      // MET in SECONDS, printed because nothing else in this transcript depended on it. The
+      // microsecond timeline above is platform-independent by construction (virtual time), but
+      // CfsTimeSec divides by CONFIG_TIMEBASE_FREQ -- 10 MHz on virt, 1 MHz on the FU740 -- so
+      // this is the one mission value that genuinely differed across boards. It reaches real
+      // telemetry: CfsAppGnss puts it in GNSS_TIME and CfsAppNav in NAV_STATE. The
+      // cross-platform agreement gate could not see it while it was only ever in a packet
+      // payload, which is why it is a printed line now and not a comment.
+      SayNum("cfs-sim: met_sec=", CfsTimeSec);
       if (CfsMsgLen(&probe) != 12 || probe.data[0] != 0x11 || probe.data[11] != 0xCC)
         ok = 0;
       if (ok)
