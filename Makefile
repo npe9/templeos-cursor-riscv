@@ -1296,9 +1296,12 @@ kernel-cfs-unmatched-smoke:
 # Mission output must be byte-identical across board profiles: the demo runs on simulated
 # time, so nothing may change because the image was linked for another board. Stronger than
 # two passing needle sets -- it catches a counter nobody pinned.
+# Three machines, not two: fu740-siblings-check proves qb50 and hifive_unmatched agree about
+# their .config, and nothing proved their BEHAVIOUR agrees. One invocation of three smokes
+# costs less than two pairwise targets of two.
 cfs-plat-agree:
 	@chmod +x tests/scripts/run_cfs_plat_agree.sh
-	@tests/scripts/run_cfs_plat_agree.sh virt qb50
+	@tests/scripts/run_cfs_plat_agree.sh virt qb50 hifive_unmatched
 
 # hifive_unmatched and qb50 are the same FU740 die: assert every per-chip symbol is
 # present and correct in BOTH .configs, and that the two differ only in the lines that

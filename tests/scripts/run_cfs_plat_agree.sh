@@ -10,13 +10,21 @@
 # the flight code -- which is exactly what a 1 MHz rtcclk vs virt's 10 MHz would introduce if
 # anything in the scheduler ever read the timer instead of the tick.
 #
-# Usage: run_cfs_plat_agree.sh [machine_a] [machine_b]   (default virt qb50)
+# Usage: run_cfs_plat_agree.sh <machine> <machine> [machine ...]   (two or more)
+#
+# Takes N machines, not two, because the interesting third comparison is qb50 against
+# hifive_unmatched: fu740-siblings-check proves those two platforms' .configs agree, and
+# nothing proved their BEHAVIOUR does. Running all three in one invocation costs three smokes
+# instead of the four that two separate pairwise targets would.
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SMOKE="$SCRIPT_DIR/run_kernel_cfs_plat_smoke.sh"
-A="${1:-virt}"
-B="${2:-qb50}"
+if [ "$#" -lt 2 ]; then
+  echo "usage: $0 <machine> <machine> [machine ...]   (two or more)" >&2
+  exit 2
+fi
+MACHINES=("$@")
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -29,7 +37,7 @@ if [ "${CFS_AGREE_NO_BUILD:-0}" = 1 ]; then
   echo "(CFS_AGREE_NO_BUILD=1 — comparing existing transcripts, NOT rebuilding)"
 else
   chmod +x "$SMOKE"
-  for m in "$A" "$B"; do
+  for m in "${MACHINES[@]}"; do
     echo "--- $m ---"
     "$SMOKE" "$m" || { echo "FAIL cfs plat agree — $m did not pass its own smoke" >&2; exit 1; }
   done
@@ -52,51 +60,58 @@ norm() {
   grep -vE '^\[import unresolved: |terminating on signal |^cfs-sim: platform=' "$1"
 }
 
-TA="$ROOT/build/kernels-cfs/$A/transcript.txt"
-TB="$ROOT/build/kernels-cfs/$B/transcript.txt"
-for f in "$TA" "$TB"; do
-  [ -f "$f" ] || { echo "FAIL cfs plat agree — missing transcript $f" >&2; exit 1; }
-done
-norm "$TA" > "$WORK/a.txt"
-norm "$TB" > "$WORK/b.txt"
-
+REF=""
+REF_M=""
 rc=0
+n_lines=0
+seen_platforms=""
 
-# The platform line must be PRESENT and DIFFERENT. Without this the normalisation above would
-# let two transcripts that both forgot to print it agree perfectly.
-pa="$(grep -F 'cfs-sim: platform=' "$TA" | head -1)"
-pb="$(grep -F 'cfs-sim: platform=' "$TB" | head -1)"
-if [ -z "$pa" ] || [ -z "$pb" ]; then
-  echo "FAIL cfs plat agree — a transcript has no platform line ($A='$pa' $B='$pb')" >&2
-  rc=1
-elif [ "$pa" = "$pb" ]; then
-  echo "FAIL cfs plat agree — both transcripts claim the same platform ($pa)." >&2
-  echo "  One of the two builds did not get the defconfig it asked for, so this is" >&2
-  echo "  comparing a platform against itself and proves nothing." >&2
-  rc=1
-fi
+for m in "${MACHINES[@]}"; do
+  T="$ROOT/build/kernels-cfs/$m/transcript.txt"
+  [ -f "$T" ] || { echo "FAIL cfs plat agree — missing transcript $T" >&2; exit 1; }
 
-# The normalised transcript must still CONTAIN the mission. A normaliser that stripped
-# everything would make any two runs agree; require the end-to-end chain and a real line count.
-n_lines="$(wc -l < "$WORK/a.txt" | tr -d ' ')"
-if [ "$n_lines" -lt 40 ]; then
-  echo "FAIL cfs plat agree — only $n_lines lines survived normalisation (expected 40+);" >&2
-  echo "  the filter is eating mission output, so an agreement here would be vacuous." >&2
-  rc=1
-fi
-for n in "cfs-sim: done" "cfs-sim: safe_mode_ok" "cfs-sim: imu_runs=200"; do
-  grep -qF "$n" "$WORK/a.txt" || { echo "FAIL cfs plat agree — '$n' not in the normalised $A transcript" >&2; rc=1; }
+  # The platform line must be PRESENT, and DISTINCT from every other machine's. Without this
+  # the normalisation would let transcripts that all forgot to print it agree perfectly, and
+  # two builds that both silently got the same defconfig would compare a platform to itself.
+  pl="$(grep -F 'cfs-sim: platform=' "$T" | head -1)"
+  if [ -z "$pl" ]; then
+    echo "FAIL cfs plat agree — $m's transcript has no platform line" >&2
+    rc=1
+  else
+    if printf '%s\n' "$seen_platforms" | grep -qxF "$pl"; then
+      echo "FAIL cfs plat agree — '$pl' claimed by two different machines; one build did" >&2
+      echo "  not get the defconfig it asked for, so this compares a platform to itself." >&2
+      rc=1
+    fi
+    seen_platforms="$seen_platforms
+$pl"
+    echo "  $m: $pl"
+  fi
+
+  norm "$T" > "$WORK/$m.txt"
+
+  if [ -z "$REF" ]; then
+    REF="$WORK/$m.txt"; REF_M="$m"
+    # The normalised transcript must still CONTAIN the mission. A normaliser that stripped
+    # everything would make any set of runs agree, so require the chain and a real line count.
+    n_lines="$(wc -l < "$REF" | tr -d ' ')"
+    if [ "$n_lines" -lt 40 ]; then
+      echo "FAIL cfs plat agree — only $n_lines lines survived normalisation (expected 40+);" >&2
+      echo "  the filter is eating mission output, so an agreement here would be vacuous." >&2
+      rc=1
+    fi
+    for n in "cfs-sim: done" "cfs-sim: safe_mode_ok" "cfs-sim: imu_runs=200"; do
+      grep -qF "$n" "$REF" || { echo "FAIL cfs plat agree — '$n' not in the normalised $m transcript" >&2; rc=1; }
+    done
+  elif ! diff -u "$REF" "$WORK/$m.txt" > "$WORK/d.$m.txt"; then
+    echo "FAIL cfs plat agree — $REF_M and $m disagree about the mission transcript:" >&2
+    sed 's/^/  /' "$WORK/d.$m.txt" >&2
+    echo "  Every line above is platform-dependent behaviour in code that runs on simulated" >&2
+    echo "  time and must not be. Suspect anything reading the CLINT instead of the tick." >&2
+    rc=1
+  fi
 done
-
-if ! diff -u "$WORK/a.txt" "$WORK/b.txt" > "$WORK/d.txt"; then
-  echo "FAIL cfs plat agree — $A and $B disagree about the mission transcript:" >&2
-  sed 's/^/  /' "$WORK/d.txt" >&2
-  echo "  Every line above is platform-dependent behaviour in code that runs on simulated" >&2
-  echo "  time and must not be. Suspect anything reading the CLINT instead of the tick." >&2
-  rc=1
-fi
 
 [ "$rc" = 0 ] || exit 1
-echo "cfs plat agree: OK — $A and $B agree on all $n_lines mission lines"
-echo "  $A: $pa"
-echo "  $B: $pb"
+echo "cfs plat agree: OK — ${#MACHINES[@]} platforms agree on all $n_lines mission lines"
+echo "  (${MACHINES[*]}); each named itself distinctly"

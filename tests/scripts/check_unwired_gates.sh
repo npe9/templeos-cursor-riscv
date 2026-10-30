@@ -24,17 +24,34 @@ rc=0
 #                       purpose, so running them inside a normal suite would report failures
 #                       as the suite's own. Invoked by the matching gate's documentation.
 #   *-interactive/-run/-demo/-repl   human-driven, need a terminal or a person.
-#   *unmatched*         needs the physical FU740 board on JTAG.
 #   menuconfig-rv       interactive Kconfig UI.
-ALLOW_RE='(-controls|-interactive|-demo|-run|-repl|-rebuild|-pty|unmatched|menuconfig)'
+#
+# `unmatched` was in this regex, for "needs the physical FU740 board on JTAG". It is gone,
+# because a SUBSTRING cannot tell a target that needs the board from one merely named after
+# it: it also matched kernel-cfs-unmatched-smoke and kernel-plat-hifive-unmatched-smoke,
+# which run entirely under QEMU. The damage was not that they were skipped -- it was that
+# removing hifive_unmatched from the cfs-plat-agree recipe then FAILED TO FAIL this check,
+# because the target fell through to a regex that welcomed it. The board-only targets are
+# named individually below instead; there are four and they do not change often.
+ALLOW_RE='(-controls|-interactive|-demo|-run|-repl|-rebuild|-pty|menuconfig)'
 
 # Extra per-name exemptions with their reason, for cases the regex above should not widen to.
 declare -a EXEMPT_NAMES=()
 declare -a EXEMPT_WHY=()
 exempt() { EXEMPT_NAMES+=("$1"); EXEMPT_WHY+=("$2"); }
-exempt "kernel-cfs-unmatched-smoke" "same payload as kernel-cfs-qb50-smoke on the board profile; qb50 is the gated twin and this one is for the physical board"
 exempt "kernel-sifive-e-full-smoke" "the slim XIP matrix build is what kernel-plat-matrix gates; this is the full-image variant run by hand"
-exempt "kernel-cfs-qb50-smoke" "run by run_cfs_plat_agree.sh, which cfs-plat-agree invokes from qemu-integration -- covered by a script, verified below"
+# Board-only: these drive the physical FU740 over JTAG/serial and cannot run in CI. Named
+# individually rather than by an `unmatched` substring -- see the ALLOW_RE note above.
+exempt "repl-unmatched-smoke"        "drives the physical FU740 REPL over serial"
+exempt "repl-unmatched-cpr-smoke"    "physical FU740: cursor-position report over the board's UART"
+exempt "repl-unmatched-ctrlc-smoke"  "physical FU740: needs the board's UART0 IRQ 39 to deliver the break"
+exempt "unmatched-takeover-smoke"    "physical FU740: OpenOCD/JTAG takeover of a running hart"
+exempt "hello-unmatched-smoke"       "physical FU740: minimal image loaded over JTAG"
+# kernel-cfs-<machine>-smoke is NOT exempted by name: it is VERIFIED below against the
+# machine list cfs-plat-agree actually passes. An earlier version of this file exempted
+# kernel-cfs-unmatched-smoke as "for the physical board", which was simply false -- that
+# target takes the same QEMU -device loader path as qb50 and touches no hardware. A wrong
+# reason rots worse than no reason, so neither of these is taken on trust.
 
 # Candidate gate targets: a rule whose name looks like a gate.
 # read_list <varname-unused> -- populated via a while-read loop, NOT mapfile: `make` runs this
@@ -57,24 +74,48 @@ covered_by_matrix() {
   sed -n '/^MACHINES=(/,/^)/p' "$MATRIX" | grep -qE "^[[:space:]]*${m}[[:space:]]*$"
 }
 
+# A kernel-cfs-<machine>-smoke target is covered when the cfs-plat-agree recipe actually
+# passes that machine to run_cfs_plat_agree.sh. Verified, not asserted, for the same reason
+# covered_by_matrix exists: the agree script defaults to its own machine list, the Makefile
+# passes one explicitly, and either can change without the other noticing.
+covered_by_agree() {
+  local m="${1#kernel-cfs-}"; m="${m%-smoke}"
+  # unmatched -> hifive_unmatched, as the smoke's own case statement spells it
+  [ "$m" = unmatched ] && m=hifive_unmatched
+  sed -n '/^cfs-plat-agree:/,/^$/p' "$MK" \
+    | grep -E 'run_cfs_plat_agree\.sh' \
+    | grep -qE "(^|[[:space:]])${m}([[:space:]]|$)"
+}
+
 unwired=()
 covered=0
+# ORDER MATTERS. Verified coverage is tested BEFORE the hand-run allowlist, because
+# ALLOW_RE contains `unmatched` -- meant for targets that need the physical FU740 on JTAG --
+# and that substring also matches kernel-cfs-unmatched-smoke and
+# kernel-plat-hifive-unmatched-smoke, which run entirely under QEMU and ARE covered by a
+# script. Checking the allowlist first silently re-created the exact false exemption this
+# file was just corrected for, and the only visible symptom was a covered-count of 6 where
+# 7 was expected. A skip is not a pass: prove coverage first, and let the allowlist handle
+# only what nothing covers.
 for t in "${targets[@]}"; do
+  # 1. Wired = invoked from a recipe line as $(MAKE) <t>.
+  if grep -qE '^[[:space:]]*@?\$\(MAKE\)([[:space:]]+--[a-z-]+)*[[:space:]]+'"$t"'([[:space:]]|$)' "$MK"; then
+    continue
+  fi
+  # 2. Or covered by a script that demonstrably runs this machine.
+  case "$t" in
+    kernel-plat-*-smoke)
+      if covered_by_matrix "$t"; then covered=$((covered + 1)); continue; fi ;;
+    kernel-cfs-*-smoke)
+      if covered_by_agree "$t"; then covered=$((covered + 1)); continue; fi ;;
+  esac
+  # 3. Or legitimately hand-run.
   printf '%s\n' "$t" | grep -qE "$ALLOW_RE" && continue
   skip=0
   for i in "${!EXEMPT_NAMES[@]}"; do
     [ "$t" = "${EXEMPT_NAMES[$i]}" ] && skip=1
   done
   [ "$skip" -eq 1 ] && continue
-  # Wired = invoked from a recipe line as $(MAKE) <t>.
-  if grep -qE '^[[:space:]]*@?\$\(MAKE\)([[:space:]]+--[a-z-]+)*[[:space:]]+'"$t"'([[:space:]]|$)' "$MK"; then
-    continue
-  fi
-  # Or covered by the matrix script, for a per-machine plat smoke.
-  case "$t" in
-    kernel-plat-*-smoke)
-      if covered_by_matrix "$t"; then covered=$((covered + 1)); continue; fi ;;
-  esac
   unwired+=("$t")
 done
 
@@ -127,6 +168,7 @@ if grep -qE '^[[:space:]]*@?\$\(MAKE\)[[:space:]]+__no_such_target__([[:space:]]
 fi
 
 [ "$rc" = 0 ] || exit 1
-echo "unwired-gates: OK (${#targets[@]} gate targets; $covered per-machine smoke(s) verified"
-echo "  present in the matrix script's own MACHINES list; ${#known[@]} pre-existing unwired"
-echo "  targets recorded as DEBT in ${BASELINE#"$ROOT"/} -- no new ones, none stale)"
+echo "unwired-gates: OK (${#targets[@]} gate targets; $covered per-machine smoke(s) whose"
+echo "  machine was found in the list the covering script is actually given; ${#known[@]}"
+echo "  pre-existing unwired targets recorded as DEBT in ${BASELINE#"$ROOT"/} --"
+echo "  no new ones, none stale)"
