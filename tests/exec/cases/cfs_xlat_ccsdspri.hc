@@ -2912,6 +2912,7 @@ U0 TO_LAB_TaskPipe(CFE_SB_Buffer *SBBufPtr)
 #include "/Kernel/Cfs/to_lab/to_lab_global.HC"
 #include "/Kernel/Cfs/to_lab/to_lab_passthru_encode.HC"
 #include "/Kernel/Cfs/to_lab/to_lab_app.HC"
+#include "/Kernel/Cfs/to_lab/to_lab_cmds.HC"
 
 // ===================== CS, THE THIRD cFS APP -- STEP 1'S STATE =====================
 //
@@ -26280,6 +26281,325 @@ U0 conv_block()
   S("]\n");
 }
 
+// ---- to_cmd_block: to_lab_cmds.c's EIGHT ground-command handlers ---------------------------
+//
+// ### EVERY ONE OF THEM RETURNS CFE_SUCCESS, SO THE RETURN IS NOT THE VERDICT
+//
+// All eight end in `return CFE_SUCCESS` no matter which arm they took -- TO_LAB_AddPacketCmd
+// returns it from its max-subscriptions refusal exactly as it does from a successful subscribe.
+// The counters are what distinguish an accept from a refusal, so every line below reports the
+// pair and the one that did not move is as much of the claim as the one that did.
+//
+// Two handlers move NEITHER: TO_LAB_ResetCountersCmd clears both and does not increment
+// afterwards, and TO_LAB_SendHkCmd touches neither (NASA's comment on it says so). A dispatcher
+// that counted accepted commands for its handlers would hide both facts; TO_lab's does not count,
+// which is why these are driven directly.
+//
+// ### THE FLOAT STORES ARE READ BACK AS BITS, WHICH CLOSES THE LOOP conv_block OPENED
+//
+// conv_block pinned `F64ToF32Bits(90.01)` against the C compiler's `(float)90.01` before
+// to_lab_cmds.c existed. This reads the four payload words back out of the packet the handler
+// built -- the C half out of a `float` member and this half out of a U32 one -- so the chain
+// literal -> conversion -> struct member -> wire is pinned end to end. A store that wrote the
+// right bits to the wrong offset would pass check_padding and fail here.
+
+// the accept/error pair, which is the verdict for every handler in this file
+U0 to_counts(U8 *tag)
+{
+  S("toc_");
+  S(tag);
+  S(" acc=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
+  S(" err=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
+  S("\n");
+}
+
+U0 to_cmd_block()
+{
+  TO_LAB_EnableOutputCmd_t ena;
+  TO_LAB_AddPacketCmd_t add;
+  TO_LAB_RemovePacketCmd_t rem;
+  U32 save_pipe;
+  U8 ch[2];
+  I64 opens0;
+  I64 tx0;
+  I64 i;
+
+  // ---- TO_LAB_EnableOutputCmd ----
+  //
+  // THE SEVENTEENTH BYTE IS THE POINT. The command carries `char dest_IP[16]` and the global keeps
+  // `char tlm_dest_IP[17]`, and CFE_SB_MessageStringGet is handed both sizes -- the second of
+  // which is the one HolyC limit #9 could not express. A SIXTEEN-character address fills the
+  // command's field with no terminator in it, and only the extra byte in the global keeps the
+  // string whole. `len=16` is that claim; a destination sized 16 would report 15.
+  MemSet(&ena, 0, sizeof(TO_LAB_EnableOutputCmd_t));
+  MemCpy(ena.Payload.dest_IP, "1234567890123456", 16);
+  TO_LAB_Global.downlink_on = FALSE;
+  TO_LAB_Global.suppress_sendto = TRUE;
+  TO_LAB_Global.HkTlm.Payload.CommandCounter = 0;
+  TO_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0;
+  opens0 = ci_sock_opens;
+  TO_LAB_EnableOutputCmd(&ena);
+  S("toc_ena ip=[");
+  S(TO_LAB_Global.tlm_dest_IP);
+  S("] len=");
+  D(StrLen(TO_LAB_Global.tlm_dest_IP));
+  S(" dl=");
+  D(TO_LAB_Global.downlink_on);
+  S(" sup=");
+  D(TO_LAB_Global.suppress_sendto);
+  S(" opens=");
+  D(ci_sock_opens - opens0);
+  S(" acc=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
+  S("\n");
+
+  // AND AGAIN WITH THE DOWNLINK ALREADY ON: NASA's comment says it "will just switch destination
+  // addresses", so the address changes and NO new socket is opened. `opens=0` is the whole
+  // difference between the two arms of that `if`.
+  MemSet(&ena, 0, sizeof(TO_LAB_EnableOutputCmd_t));
+  StrNCpy(ena.Payload.dest_IP, "10.0.0.7", TO_LAB_DEST_IP_CMD_LEN - 1);
+  opens0 = ci_sock_opens;
+  TO_LAB_EnableOutputCmd(&ena);
+  S("toc_ena_again ip=[");
+  S(TO_LAB_Global.tlm_dest_IP);
+  S("] dl=");
+  D(TO_LAB_Global.downlink_on);
+  S(" opens=");
+  D(ci_sock_opens - opens0);
+  S(" acc=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
+  S("\n");
+
+  // ---- TO_LAB_NoopCmd and TO_LAB_ResetCountersCmd ----
+  //
+  // The reset is poisoned first, and it must end at ZERO rather than one: it clears both counters
+  // and does not count itself, and TO_lab's dispatcher does not count for it.
+  TO_LAB_NoopCmd(NULL);
+  to_counts("noop");
+
+  TO_LAB_Global.HkTlm.Payload.CommandCounter = 0x33;
+  TO_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0x44;
+  TO_LAB_ResetCountersCmd(NULL);
+  to_counts("reset");
+
+  // ---- TO_LAB_SendHkCmd: a transmit, and NEITHER counter ----
+  sb_tx_reset();
+  TO_LAB_SendHkCmd(NULL);
+  S("toc_hk tx=");
+  D(sb_tx_since());
+  S(" acc=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
+  S(" err=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
+  S("\n");
+
+  // ---- TO_LAB_SendDataTypesCmd: one value of every C type, read back off the packet ----
+  MemSet(&TO_LAB_Global.DataTypesTlm.Payload, 0, sizeof(TO_LAB_DataTypes_Payload_t));
+  sb_tx_reset();
+  TO_LAB_SendDataTypesCmd(NULL);
+  tx0 = sb_tx_since();
+  S("toc_dt tx=");
+  D(tx0);
+  S(" acc=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
+  S(" synch=0x");
+  H4(TO_LAB_Global.DataTypesTlm.Payload.synch);
+  S(" bl=");
+  D(TO_LAB_Global.DataTypesTlm.Payload.bl1);
+  S("/");
+  D(TO_LAB_Global.DataTypesTlm.Payload.bl2);
+  S(" b=");
+  D(TO_LAB_Global.DataTypesTlm.Payload.b1);
+  S("/");
+  D(TO_LAB_Global.DataTypesTlm.Payload.b2);
+  S("/");
+  D(TO_LAB_Global.DataTypesTlm.Payload.b3);
+  S("/");
+  D(TO_LAB_Global.DataTypesTlm.Payload.b4);
+  S(" w=0x");
+  H4(TO_LAB_Global.DataTypesTlm.Payload.w1);
+  S("/0x");
+  H4(TO_LAB_Global.DataTypesTlm.Payload.w2);
+  S(" dw=0x");
+  H8(TO_LAB_Global.DataTypesTlm.Payload.dw1);
+  S("/0x");
+  H8(TO_LAB_Global.DataTypesTlm.Payload.dw2);
+  S("\n");
+  // THE FOUR FLOATING-POINT WORDS, as the bytes that will go on the wire. Compare these against
+  // conv_block's to_f32/to_f64 line: the same four values, now through the handler's stores.
+  S("toc_dt_f f1=0x");
+  H8(TO_LAB_Global.DataTypesTlm.Payload.f1);
+  S(" f2=0x");
+  H8(TO_LAB_Global.DataTypesTlm.Payload.f2);
+  S(" df1=0x");
+  H16(to_f64bits(TO_LAB_Global.DataTypesTlm.Payload.df1));
+  S(" df2=0x");
+  H16(to_f64bits(TO_LAB_Global.DataTypesTlm.Payload.df2));
+  S("\n");
+  // and the ten characters, which are NOT terminated: the literal is eleven bytes into a ten-byte
+  // local and the copy loop reads exactly ten. Printed one at a time for that reason -- a string
+  // print would run off the end of the field into the padding.
+  // ONE CHARACTER AT A TIME THROUGH A TWO-BYTE BUFFER, because there is no Chr() here: the first
+  // version called one and the blob's IMPORT TRAILER named it -- `[import unresolved: Chr]` on
+  // line one of the transcript and `[unresolved import]` in place of every character. That is the
+  // trailer doing its job; a missing symbol filled by the C runtime would have printed something
+  // plausible instead.
+  S("toc_dt_str");
+  i = 0;
+  while (i < 10) {
+    S(" ");
+    ch[0] = TO_LAB_Global.DataTypesTlm.Payload.str[i];
+    ch[1] = 0;
+    S(ch);
+    ++i;
+  }
+  S("\n");
+
+  // ---- TO_LAB_AddPacketCmd: ALL FOUR ARMS ----
+  //
+  // (1) the subscription table is full. ActiveSubCount is set to the maximum, which is what the
+  // first test reads -- and NOT how many subscriptions actually exist, so this arm is reachable
+  // with an empty pipe.
+  TO_LAB_Global.HkTlm.Payload.CommandCounter = 0;
+  TO_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0;
+  MemSet(&add, 0, sizeof(TO_LAB_AddPacketCmd_t));
+  add.Payload.Stream = CFE_SB_ValueToMsgId(0x08C0);
+  add.Payload.BufLimit = 4;
+  TO_LAB_Global.ActiveSubCount = TO_LAB_MISSION_MAX_SUBSCRIPTIONS;
+  TO_LAB_AddPacketCmd(&add);
+  to_counts("add_full");
+
+  // (2) the buffer limit is at or above the pipe depth. NASA writes `>=`, so the depth ITSELF is
+  // refused -- 50 fails and 49 does not, which is the one value that tells a `>=` from a `>`.
+  TO_LAB_Global.ActiveSubCount = 0;
+  MemSet(TO_LAB_Global.ActiveSubs, 0, TO_LAB_MISSION_MAX_SUBSCRIPTIONS * 4);
+  add.Payload.BufLimit = TO_LAB_PLATFORM_TLM_PIPE_DEPTH;
+  TO_LAB_AddPacketCmd(&add);
+  to_counts("add_buflim");
+
+  // (3) a successful subscribe: the stream lands in ActiveSubs and the count moves
+  add.Payload.BufLimit = 4;
+  TO_LAB_AddPacketCmd(&add);
+  S("toc_add_ok count=");
+  D(TO_LAB_Global.ActiveSubCount);
+  S(" slot0=0x");
+  H4(CFE_SB_MsgIdToValue(TO_LAB_Global.ActiveSubs[0]));
+  S(" acc=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
+  S(" err=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
+  S("\n");
+
+  // (4) the SAME stream again: the scan finds it, the event says "already exists", and the ACCEPT
+  // counter moves -- NASA's comment calls it "not really an error, its a no-op". The count must
+  // NOT move a second time, which is what separates this arm from arm 3.
+  TO_LAB_AddPacketCmd(&add);
+  S("toc_add_dup count=");
+  D(TO_LAB_Global.ActiveSubCount);
+  S(" acc=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
+  S(" err=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
+  S("\n");
+
+  // ---- TO_LAB_RemovePacketCmd: ALL THREE ARMS ----
+  //
+  // (1) a stream that is in no slot at all
+  TO_LAB_Global.HkTlm.Payload.CommandCounter = 0;
+  TO_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0;
+  MemSet(&rem, 0, sizeof(TO_LAB_RemovePacketCmd_t));
+  rem.Payload.Stream = CFE_SB_ValueToMsgId(0x08FF);
+  TO_LAB_RemovePacketCmd(&rem);
+  to_counts("rm_missing");
+
+  // (2) THE UNSUBSCRIBE ITSELF FAILS, and the first attempt at this arm was wrong.
+  //
+  // Planting a slot for a stream that was never subscribed does NOT reach it: CFE_SB_Unsubscribe
+  // answers CFE_SUCCESS for a message nobody subscribed to -- it logs "Unsubscribe Err:No subs for
+  // Msg" as an INFORMATION event and returns success -- so that version of this probe took the
+  // SUCCESS arm and the comment claiming otherwise was a false statement about cFE. What actually
+  // fails it is an invalid PIPE, so the telemetry pipe id is replaced for the one call.
+  //
+  // The slot must be left UNCHANGED and the error counter must move; the slot staying 0x08FE is
+  // the half that says the handler did not fall through to its success path.
+  TO_LAB_Global.ActiveSubs[7] = CFE_SB_ValueToMsgId(0x08FE);
+  rem.Payload.Stream = CFE_SB_ValueToMsgId(0x08FE);
+  save_pipe = TO_LAB_Global.Tlm_pipe;
+  TO_LAB_Global.Tlm_pipe = 0;
+  TO_LAB_RemovePacketCmd(&rem);
+  TO_LAB_Global.Tlm_pipe = save_pipe;
+  S("toc_rm_unsuberr slot7=0x");
+  H4(CFE_SB_MsgIdToValue(TO_LAB_Global.ActiveSubs[7]));
+  S(" count=");
+  D(TO_LAB_Global.ActiveSubCount);
+  S(" acc=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
+  S(" err=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
+  S("\n");
+
+  // (3) the one added above, removed for real: the slot is cleared and the count comes down.
+  rem.Payload.Stream = CFE_SB_ValueToMsgId(0x08C0);
+  TO_LAB_RemovePacketCmd(&rem);
+  S("toc_rm_ok count=");
+  D(TO_LAB_Global.ActiveSubCount);
+  S(" slot0=0x");
+  H4(CFE_SB_MsgIdToValue(TO_LAB_Global.ActiveSubs[0]));
+  S(" acc=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
+  S(" err=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
+  S("\n");
+
+  // ---- AND AN UPSTREAM DEFECT, DRIVEN ON PURPOSE: ActiveSubCount UNDERFLOWS ----
+  //
+  // `--TO_LAB_Global.ActiveSubCount` has no floor, and ActiveSubs and ActiveSubCount are
+  // maintained INDEPENDENTLY -- the array by index and the count by increment. So a slot that
+  // holds a stream the count never counted (a stale entry, or one planted by a table load that a
+  // later RemoveAll only partly cleared) lets RemovePacket decrement a count that is already
+  // zero, and a U16 goes to 65535.
+  //
+  // This exercise found it by accident: an earlier ordering removed a planted slot first and
+  // `toc_rm_ok` reported count=65535. It is kept deliberately now, with the count set to zero
+  // explicitly, because it is NASA's arithmetic and not an artefact of the probe order -- and
+  // because 65535 subscriptions is what TO_lab's housekeeping would then report to the ground
+  // until the next table load. Not fixed; a 1:1 translation reproduces it.
+  TO_LAB_Global.ActiveSubs[9] = CFE_SB_ValueToMsgId(0x08FD);
+  TO_LAB_Global.ActiveSubCount = 0;
+  rem.Payload.Stream = CFE_SB_ValueToMsgId(0x08FD);
+  TO_LAB_RemovePacketCmd(&rem);
+  S("toc_rm_underflow count=");
+  D(TO_LAB_Global.ActiveSubCount);
+  S(" slot9=0x");
+  H4(CFE_SB_MsgIdToValue(TO_LAB_Global.ActiveSubs[9]));
+  S("\n");
+  TO_LAB_Global.ActiveSubCount = 0;
+
+  // ---- TO_LAB_RemoveAllCmd: the count it reports is TO_LAB_UnsubscribeFromTlmPipe's ----
+  //
+  // Slot 7 still holds 0x08FE -- the invalid-pipe arm above left it there, which is exactly what
+  // that arm asserts -- and it was never subscribed, so CFE_SB_Unsubscribe answers SUCCESS for it
+  // and RemoveAll counts it as removed. THE EVENT SAYS "all (1)" while ActiveSubCount was already
+  // zero -- which is what a stale slot costs: the number the ground is told is the number of
+  // SLOTS cleared, not the number of subscriptions that existed. The `count` on the line below is
+  // ActiveSubCount, which UnsubscribeFromTlmPipe sets to zero unconditionally, so the two numbers
+  // are deliberately different and the event text is where the 1 appears.
+  TO_LAB_Global.HkTlm.Payload.CommandCounter = 0;
+  TO_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0;
+  TO_LAB_RemoveAllCmd(NULL);
+  S("toc_rmall count=");
+  D(TO_LAB_Global.ActiveSubCount);
+  S(" slot7=0x");
+  H4(CFE_SB_MsgIdToValue(TO_LAB_Global.ActiveSubs[7]));
+  S(" acc=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
+  S(" err=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
+  S("\n");
+}
+
 U0 to_block()
 {
   CFE_SB_Buffer *bp = to_pkt_buf;
@@ -26523,6 +26843,7 @@ U0 to_block()
   S("\n");
 
   to_app_block();
+  to_cmd_block();
   conv_block();
 }
 
