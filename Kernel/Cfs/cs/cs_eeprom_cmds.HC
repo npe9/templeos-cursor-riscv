@@ -29,7 +29,7 @@
 //
 // `#if (CS_PRESERVE_STATES_ON_PROCESSOR_RESET == true) CS_UpdateCDS(); #endif` is translated as a
 // bare call, for the reason stated once at the top of cs_cmds.HC: the value is true here and
-// `#if <expr>` is unconditionally true in this compiler (limit #19).
+// `#if <expr>` is unconditionally true in this compiler (limit #15).
 #ifndef CS_EEPROM_CMDS_HC
 #define CS_EEPROM_CMDS_HC
 

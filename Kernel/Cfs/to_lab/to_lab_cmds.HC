@@ -49,7 +49,7 @@
 // **AND THE `#if 0` BLOCK IS LOAD-BEARING.** It assigns to `bit1`, `bit2`, `bit34`, `bit56`,
 // `bit78`, `nibble1` and `nibble2` -- members TO_LAB_DataTypes_Payload_t DOES NOT DECLARE. NASA's
 // struct and NASA's handler disagree, and the `#if 0` is what makes that legal C. HolyC's
-// `#if <expr>` is unconditionally true except for a literal 0 (limit #19), and this is a literal
+// `#if <expr>` is unconditionally true except for a literal 0 (limit #15), and this is a literal
 // 0 -- CONFIRMED by compiling a probe whose skipped block referenced two names that exist
 // nowhere, rather than by trusting the limit's wording. It is also the only reason bit fields
 // never enter this port: HolyC has no form for them.

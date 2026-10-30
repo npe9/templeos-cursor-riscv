@@ -56,7 +56,7 @@
 //     them in the middle of its body; C's preprocessor does not scope a macro to a block either,
 //     so this is the same program with the declarations where a reader can find them.
 //   * **DS_FileTransmit's `&((DS_FileCompletePkt_t *)PktBuf)->Payload` becomes a typed local.**
-//     A cast immediately followed by an arrow is the shape open limit #25 (call-arrow-member)
+//     A cast immediately followed by an arrow is the shape open limit #17 (call-arrow-member)
 //     punishes; a hoisted pointer is the documented workaround and is what every other such site
 //     in this port does.
 //   * NASA's `(uint16)` casts on PacketTime fields are DROPPED rather than translated. See
@@ -847,7 +847,7 @@ U0 DS_FileTestAge(U32 ElapsedSeconds)
 //
 // **THE CAST-THEN-ARROW IS HOISTED.** NASA writes
 // `FileInfo = &((DS_FileCompletePkt_t *)PktBuf)->Payload;` -- a cast immediately followed by an
-// arrow, which is the shape open limit #25 punishes: HolyC resolves the arrow against the
+// arrow, which is the shape open limit #17 punishes: HolyC resolves the arrow against the
 // expression it was given rather than the cast's target. A typed local is the documented
 // workaround and makes the two steps separate.
 //

@@ -129,7 +129,7 @@ U0 MD_ProcessGroundCommand(CFE_SB_Buffer *BufPtr)
 
     // NASA wraps this one case in `#if MD_INTERFACE_SIGNATURE_OPTION == 1`. A preprocessor
     // conditional around a single `case` of a switch has no HolyC spelling even if `#if`
-    // worked (limit #19), and the option is 1, so the case is written out.
+    // worked (limit #15), and the option is 1, so the case is written out.
     case MD_SET_SIGNATURE_CC :
     if (MD_VerifyCmdLength(&BufPtr->Msg, sizeof(MD_SetSignatureCmd_t))) {
       MD_SetSignatureCmd(BufPtr);

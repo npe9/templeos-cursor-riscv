@@ -90,7 +90,7 @@
 // THE DEPRECATED ALIASES, which NASA guards with `#ifndef LC_OMIT_DEPRECATED` and this
 // configuration does NOT define -- so they are present, and a ground script or an older table
 // definition may still use them. Translated rather than dropped: LC_OMIT_DEPRECATED is a
-// configuration choice, and `#if <expr>` is unconditionally true in this compiler (limit #19), so
+// configuration choice, and `#if <expr>` is unconditionally true in this compiler (limit #15), so
 // writing the guard out would read as a choice that was checked.
 #define LC_NO_OPER              LC_OPER_NONE
 #define LC_NO_BITMASK           LC_BITMASK_NONE

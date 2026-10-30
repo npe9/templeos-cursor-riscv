@@ -13371,7 +13371,7 @@ static void hk_block_send(void)
      * goes up AND CombinedPacketsSent goes up -- both, from one call.
      *
      * **IF THAT DIRECTIVE HAD BEEN TRANSCRIBED VERBATIM INSTEAD OF RESOLVED, THIS LINE WOULD READ
-     * sent=1.** HolyC limit #19 makes `#if <expr>` unconditionally true, so the `else` would have
+     * sent=1.** HolyC limit #15 makes `#if <expr>` unconditionally true, so the `else` would have
      * been included and HK would discard. One number, and it is the only thing in the suite that
      * can tell the two apart. */
     HK_SendCombinedHkPacket(CFE_SB_ValueToMsgId(HK_EX_OUT1));

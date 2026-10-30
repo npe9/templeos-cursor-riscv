@@ -46,7 +46,7 @@
 // config/default_ci_lab_fcncode_values.h, so in NASA's own build neither CI_lab command code is
 // visible to the preprocessor. Same hole FM's eighteen and DS's nineteen fell through:
 // `check_constants` cannot pair these two with anything. Both numbers below are read out of that
-// enum, and nothing in CI_lab writes an `#if` over them (which HolyC limit #19 would get wrong
+// enum, and nothing in CI_lab writes an `#if` over them (which HolyC limit #15 would get wrong
 // in the opposite direction).
 //
 // ### CMD AND HK_TLM SHARE A TOPIC ID -- AND THAT IS NOT A COLLISION

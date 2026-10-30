@@ -166,7 +166,7 @@ I32 CS_AppInit()
 
     // NASA guards this call with `#if (CS_PRESERVE_STATES_ON_PROCESSOR_RESET == true)`. The value
     // IS true in this configuration, so the call is present -- and it has to be written WITHOUT the
-    // guard, because `#if <expr>` is unconditionally true in this compiler (limit #19) and a guard
+    // guard, because `#if <expr>` is unconditionally true in this compiler (limit #15) and a guard
     // that cannot be false is worse than none: it would read as a choice that was checked.
     Result = CS_CreateRestoreStatesFromCDS();
   }

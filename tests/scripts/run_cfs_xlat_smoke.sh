@@ -521,6 +521,11 @@ python3 "$ROOT/tools/cfs/check_formats.py" $SRC_C || exit 1
 # string and not the arguments, and check_lock_sites only covers shared-data lock calls, so
 # nothing else looks at these numbers.
 python3 "$ROOT/tools/cfs/check_line_literals.py" $SRC_C || exit 1
+# cfs-limitrefs: the translation cites docs/HOLYC_STRUCT_LIMITS.md by number 121 times, and a
+# wrong number that RESOLVES is worse than one that dangles -- the doc says so itself. When this
+# gate was written the tree had TWENTY-ONE such citations, all pointing at live sections about
+# something else. Takes no arguments: it reads the doc and the tree.
+python3 "$ROOT/tools/cfs/check_limit_refs.py" || exit 1
 
 # --- the MEMBERS each function touches -----------------------------------------------------------
 # Members are the one part of this translation that is never renamed, which makes a per-FUNCTION

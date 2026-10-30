@@ -38,7 +38,7 @@
 //
 // `FM_CCVAL(x)` expands to `FM_FunctionCode_##x`, an enum member in
 // config/default_fm_fcncode_values.h. So in NASA's own build **no FM command code is visible to
-// the preprocessor**: `#if FM_NOOP_CC > 0` sees `0 > 0` upstream, and with HolyC's limit #19
+// the preprocessor**: `#if FM_NOOP_CC > 0` sees `0 > 0` upstream, and with HolyC's limit #15
 // ("#if <expr> is unconditionally true") it would be wrong in the other direction here. Nothing
 // in FM writes such an `#if`, and nothing should.
 //

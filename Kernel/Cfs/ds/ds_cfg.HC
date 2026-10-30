@@ -118,10 +118,10 @@
 
 // **ZERO, AND IT IS READ WITH `==` AT RUN TIME RATHER THAN BY A `#if`.** DS_TableInit does
 // `if (DS_MAKE_TABLES_CRITICAL == 1)` before OR-ing CFE_TBL_OPT_CRITICAL into the register
-// flags. That is a mercy for this port: limit #19 makes `#if <expr>` unconditionally true in
+// flags. That is a mercy for this port: limit #15 makes `#if <expr>` unconditionally true in
 // HolyC, so a configuration consulted by the preprocessor would silently take the wrong arm.
 // DS consults this one with ordinary code, and ordinary code works. DS has ZERO `#if`s in its
-// five live sources -- measured, not assumed -- so limit #19 cannot reach DS at all.
+// five live sources -- measured, not assumed -- so limit #15 cannot reach DS at all.
 #define DS_MAKE_TABLES_CRITICAL 0
 
 #define DS_SECS_PER_HK_CYCLE 4

@@ -28,7 +28,7 @@
 // `#if (CS_PRESERVE_STATES_ON_PROCESSOR_RESET == true) CS_UpdateCDS(); #endif` APPEARS TEN TIMES IN
 // THIS FILE and is translated as a bare call every time. The value IS true in this configuration, so
 // the call is present -- and the guard has to go rather than be written out, because `#if <expr>` is
-// unconditionally true in this compiler (limit #19): a guard that cannot be false reads as a choice
+// unconditionally true in this compiler (limit #15): a guard that cannot be false reads as a choice
 // that was checked. Said once here instead of ten times below.
 #ifndef CS_CMDS_HC
 #define CS_CMDS_HC

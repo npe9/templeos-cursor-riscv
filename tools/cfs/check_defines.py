@@ -184,7 +184,7 @@ USED_ABSENT = {
     "MM_INTERNAL_OPT_CODE_MEM8_MEMTYPE":
         "a DEFINED-or-not configuration SWITCH, not a value. It is defined in NASA's default"
         " configuration, so mm_mem8.HC is live code with the guard resolved by hand -- HolyC"
-        " limit #19 makes `#if <expr>` unconditionally true, which would make the guard agree"
+        " limit #15 makes `#if <expr>` unconditionally true, which would make the guard agree"
         " by accident",
     "MM_INTERNAL_OPT_CODE_MEM16_MEMTYPE": "as MEM8 above, for mm_mem16.HC",
     "MM_INTERNAL_OPT_CODE_MEM32_MEMTYPE": "as MEM8 above, for mm_mem32.HC",

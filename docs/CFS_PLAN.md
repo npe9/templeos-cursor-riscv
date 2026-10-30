@@ -1586,7 +1586,7 @@ is byte-for-byte invisible across the 358 classes already being compared.
 nothing would have said so. Now 1,267 compared, up from 1,248 — nineteen MD constants — with no
 MD name in the "NASA does not define" bucket, which is the bucket that *passes*.
 
-That third one closes limit #19 for MD, which matters more than the count. `#if <expr>` is
+That third one closes limit #15 for MD, which matters more than the count. `#if <expr>` is
 unconditionally true in HolyC, so the hand-resolved `MD_INTERFACE_SIGNATURE_OPTION == 1` and
 `MD_INTERFACE_ENFORCE_DWORD_ALIGN == 1` branches would stay silently correct even if NASA
 changed the value. They are now *anchored*: both names exist as constants this gate compares
@@ -3917,7 +3917,7 @@ that looked missing, `CFE_MSG_PTR`, is in the cFE pin and already translated thr
 ### FOUR THINGS KNOWN BEFORE WRITING A LINE
 
 **1. ZERO `#if` SITES IN SC'S SOURCES.** The first app in this port with nothing to resolve by hand
-against HolyC limit #19. `SC_PLATFORM_ENABLE_HEADER_UPDATE` is `false`, and it is used as a
+against HolyC limit #15. `SC_PLATFORM_ENABLE_HEADER_UPDATE` is `false`, and it is used as a
 RUNTIME assignment (`SC_AppData.EnableHeaderUpdate = SC_PLATFORM_ENABLE_HEADER_UPDATE;`) rather
 than a preprocessor condition. HS had one `#if`, LC two, CS and MM several.
 
@@ -4429,7 +4429,7 @@ Three things it took to make that sound:
   translation (`CFE_SB_DEFAULT_QOS` is a global in `cfe_sb_decl.HC`; `CFE_SBR_INVALID_ROUTE_ID`
   is the function `CFE_SBR_InvalidRouteId`), and `USED_ABSENT` holds the six where no name
   survives at all — a compound literal zeroed at the site, a NULL passed directly, a reset
-  subtype nothing raises, and MM's three DEFINED-or-not switches resolved by hand for limit #19.
+  subtype nothing raises, and MM's three DEFINED-or-not switches resolved by hand for limit #15.
   A grep confirmed none of those six appears in the translation's code, only in the comments
   explaining them.
 

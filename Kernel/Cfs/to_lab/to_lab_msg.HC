@@ -43,7 +43,7 @@
 // handler disagree upstream, and the `#if 0` is what makes that legal C. It is also what keeps
 // bit fields out of this port entirely: HolyC has no form for them, so if that block were live
 // the packet could not be expressed at all. HolyC's `#if <expr>` is unconditionally true except
-// for a literal 0 (limit #19), and this is a literal 0, so the skip survives translation.
+// for a literal 0 (limit #15), and this is a literal 0, so the skip survives translation.
 #ifndef TO_LAB_MSG_HC
 #define TO_LAB_MSG_HC
 

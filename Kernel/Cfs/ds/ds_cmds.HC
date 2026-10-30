@@ -23,9 +23,9 @@
 // ### THE HAZARD PROFILE IS THE CLEANEST OF ANY SOURCE IN DS, AND THAT WAS MEASURED
 //
 //   zero casts applied to a struct member   so no limit #28 site
-//   zero `fn(...)->member` shapes           so no limit #25 site
+//   zero `fn(...)->member` shapes           so no limit #17 site
 //   zero shift operators                    so HolyC's inverted `<<` cannot reach it
-//   zero `#if`s                             so limit #19 cannot reach it
+//   zero `#if`s                             so limit #15 cannot reach it
 //
 // Five cFE calls are new to DS here -- CFE_MSG_PTR, CFE_SB_TimeStampMsg, CFE_SB_TransmitMsg,
 // CFE_TBL_GetInfo and CFE_TBL_Modified -- and all five already exist in the translation.
