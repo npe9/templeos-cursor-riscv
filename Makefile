@@ -42,7 +42,7 @@ COMPILER_BIN = holyc-riscv
 # Test programs
 TEST_SOURCES = $(wildcard tests/*.hc)
 
-.PHONY: all clean test fmt fmt-check fmt-test asm-stress asm-prop asm-gnu-diff compiler-stress compiler-prop stress validator help cicl-riscv ci compliance compliance-exec exec-oracle lint-sh syntax-sh qemu-integration a3-flip-check repl-smoke dbg-smoke hwdbg-smoke gdb-uart-smoke trap-smoke trap-frame-smoke kernel-trapframe-smoke dbg-regs-smoke asm-repl-smoke asm-repl-ui-smoke kernel-doctext-smoke repl-blob repl-regression repl-holyc repl-holyc-smoke repl-holyc-regression hc-repl hc-repl-full hc-repl-smoke path-namespace-smoke term-probe-pty repl-uart-echo-pty repl-uart-xon-pty zmodem-smoke trzsz-smoke dump-changes-smoke baremetal baremetal-plat baremetal-smoke repl-payload bootloader bootloader-repl bootloader-smoke firmware bios firmware-smoke bios-smoke kernel-print-smoke kernel-puts-smoke kernel-boot-smoke kernel-calc-smoke kernel-sched-smoke kernel-timer-smoke kernel-preempt-smoke kernel-crit-smoke kernel-sleep-smoke kernel-uartirq-smoke kernel-monitor-smoke kernel-blk-smoke kernel-fs-smoke kernel-shell-smoke kernel-ctask-smoke kernel-heap-smoke kernel-spawn-smoke kernel-ctask-preempt-smoke kernel-ctask-sleep-smoke rv32-uart-smoke kernel-selfboot-smoke kernel-home-smoke kernel-redsea-smoke kernel-strprint-smoke kernel-dir-smoke kernel-fsshell-smoke kernel-load-smoke kernel-virtio-smoke kernel-virtiofs-smoke kernel-virtioirq-smoke kernel-virtio-pci-irq-smoke kernel-virtioasync-smoke kernel-virtiopersist-smoke kernel-virtioexec-smoke kernel-virtioshell-smoke kernel-virtio-net-smoke kernel-virtio-input-smoke kernel-fb-smoke kernel-gr-smoke kernel-vt-smoke kernel-vt-demo kernel-vt-repl kernel-vt-holyc mux-smoke kernel-cdc-smoke kernel-demo-netofdots-smoke kernel-demo-blot-smoke kernel-span-smoke newline-semi-smoke asm-catalog-check blob-imports-check struct-refusals-check global-reload-check no-global-string-array-check portability-seam-check kernel-psalmody-smoke kernel-ode-smoke kernel-win-smoke kernel-win-zorder-smoke kernel-game-input-smoke kernel-game-mouse-smoke kernel-game-scanchar-smoke kernel-game-lines-smoke kernel-win-interactive kernel-win-serial-smoke kernel-win-run kernel-win-rebuild kernel-tos tos kernel-plat-smoke kernel-plat-sifive-u-smoke kernel-plat-hifive-unmatched-smoke kernel-plat-hifive-unmatched-controls kernel-plat-qb50-smoke kernel-plat-qb50-controls hello-unmatched hello-unmatched-smoke unmatched-takeover-smoke unmatched-takeover-preloaded unmatched-takeover-controls repl-unmatched-smoke repl-unmatched-cpr-smoke kernel-sifive-gem-smoke kernel-plat-spike-smoke kernel-plat-matrix fu740-siblings-check unwired-gates-check kernel-cfs-qb50-smoke kernel-cfs-unmatched-smoke cfs-plat-agree kernel-sifive-e-full kernel-sifive-e-full-smoke kernel-smp-smoke kernel-exepubs-smoke kernel-repl-exepubs-smoke repl-cmp repl-cmp-smoke kernel-phase3-smoke kernel-thin-loader-smoke coverage templeos-riscv templeos-smoke menuconfig-rv kernels list-kernels
+.PHONY: all clean test fmt fmt-check fmt-test asm-stress asm-prop asm-gnu-diff compiler-stress compiler-prop stress validator help cicl-riscv ci compliance compliance-exec exec-oracle lint-sh syntax-sh qemu-integration a3-flip-check repl-smoke dbg-smoke hwdbg-smoke gdb-uart-smoke trap-smoke trap-frame-smoke kernel-trapframe-smoke dbg-regs-smoke asm-repl-smoke asm-repl-ui-smoke kernel-doctext-smoke repl-blob repl-regression repl-holyc repl-holyc-smoke repl-holyc-regression hc-repl hc-repl-full hc-repl-smoke path-namespace-smoke term-probe-pty repl-uart-echo-pty repl-uart-xon-pty zmodem-smoke trzsz-smoke dump-changes-smoke baremetal baremetal-plat baremetal-smoke repl-payload bootloader bootloader-repl bootloader-smoke firmware bios firmware-smoke bios-smoke kernel-print-smoke kernel-puts-smoke kernel-boot-smoke kernel-calc-smoke kernel-sched-smoke kernel-timer-smoke kernel-preempt-smoke kernel-crit-smoke kernel-sleep-smoke kernel-uartirq-smoke kernel-monitor-smoke kernel-blk-smoke kernel-fs-smoke kernel-shell-smoke kernel-ctask-smoke kernel-heap-smoke kernel-spawn-smoke kernel-ctask-preempt-smoke kernel-ctask-sleep-smoke rv32-uart-smoke kernel-selfboot-smoke kernel-home-smoke kernel-redsea-smoke kernel-strprint-smoke kernel-dir-smoke kernel-fsshell-smoke kernel-load-smoke kernel-virtio-smoke kernel-virtiofs-smoke kernel-virtioirq-smoke kernel-virtio-pci-irq-smoke kernel-virtioasync-smoke kernel-virtiopersist-smoke kernel-virtioexec-smoke kernel-virtioshell-smoke kernel-virtio-net-smoke kernel-virtio-input-smoke kernel-fb-smoke kernel-gr-smoke kernel-vt-smoke kernel-vt-demo kernel-vt-repl kernel-vt-holyc mux-smoke kernel-cdc-smoke kernel-demo-netofdots-smoke kernel-demo-blot-smoke kernel-span-smoke newline-semi-smoke asm-catalog-check blob-imports-check struct-refusals-check global-reload-check no-global-string-array-check portability-seam-check kernel-psalmody-smoke kernel-ode-smoke kernel-win-smoke kernel-win-zorder-smoke kernel-game-input-smoke kernel-game-mouse-smoke kernel-game-scanchar-smoke kernel-game-lines-smoke kernel-win-interactive kernel-win-serial-smoke kernel-win-run kernel-win-rebuild kernel-tos tos kernel-plat-smoke kernel-plat-sifive-u-smoke kernel-plat-hifive-unmatched-smoke kernel-plat-hifive-unmatched-controls kernel-plat-qb50-smoke kernel-plat-qb50-controls hello-unmatched hello-unmatched-smoke unmatched-takeover-smoke unmatched-takeover-preloaded unmatched-takeover-controls repl-unmatched-smoke repl-unmatched-cpr-smoke kernel-sifive-gem-smoke kernel-plat-spike-smoke kernel-plat-matrix fu740-siblings-check unwired-gates-check kernel-psp-smoke kernel-psp-qb50-smoke psp-reserve-check kernel-cfs-qb50-smoke kernel-cfs-unmatched-smoke cfs-plat-agree kernel-sifive-e-full kernel-sifive-e-full-smoke kernel-smp-smoke kernel-exepubs-smoke kernel-repl-exepubs-smoke repl-cmp repl-cmp-smoke kernel-phase3-smoke kernel-thin-loader-smoke coverage templeos-riscv templeos-smoke menuconfig-rv kernels list-kernels
 
 all: $(COMPILER_BIN) cicl-riscv
 
@@ -151,6 +151,7 @@ ci: $(COMPILER_BIN)
 	# actually reachable". Three gates added in one session were defined, .PHONY and
 	# described in `make help` while being invoked by nothing.
 	@$(MAKE) unwired-gates-check
+	@$(MAKE) psp-reserve-check
 	@$(MAKE) probe-lint
 	@$(MAKE) newline-semi-smoke
 	@$(MAKE) asm-catalog-check
@@ -503,6 +504,8 @@ qemu-integration: $(COMPILER_BIN)
 	# The same spacecraft on a real board profile, and the assertion that the two agree.
 	# Runs both smokes, so it covers kernel-cfs-qb50-smoke as well.
 	@$(MAKE) cfs-plat-agree
+	@$(MAKE) kernel-psp-smoke
+	@$(MAKE) kernel-psp-qb50-smoke
 	@$(MAKE) kernel-ninep-eth-smoke
 	@$(MAKE) kernel-gr-scenes-smoke
 
@@ -1272,6 +1275,24 @@ kernel-plat-matrix:
 	@$(MAKE) --no-print-directory fu740-siblings-check
 	@chmod +x tests/scripts/run_kernel_plat_matrix.sh
 	@tests/scripts/run_kernel_plat_matrix.sh
+
+# The cFS PSP (Kernel/Cfs/psp/RVCfsPsp.HC) on a board profile: retained reset area / CDS /
+# RAM disk, the memory-range validator, and the 100 ns time scaling -- which is per-platform,
+# 10 MHz on virt against 1 MHz on the FU740, and is the assertion a monotonicity check cannot
+# make.
+.PHONY: kernel-psp-smoke kernel-psp-qb50-smoke psp-reserve-check
+kernel-psp-smoke:
+	@chmod +x tests/scripts/run_kernel_psp_smoke.sh
+	@tests/scripts/run_kernel_psp_smoke.sh virt
+
+kernel-psp-qb50-smoke:
+	@chmod +x tests/scripts/run_kernel_psp_smoke.sh
+	@tests/scripts/run_kernel_psp_smoke.sh qb50
+
+# CONFIG_CFS_PSP_RESERVE_BASE is a raw DRAM address the PSP writes retained state into; a
+# wrong value silently corrupts whichever arena it lands in.
+psp-reserve-check:
+	@python3 tools/cfs/check_psp_reserve.py
 
 # Every gate target must be reachable from an aggregate target. A gate nobody runs is green
 # by never running; new ones fail here, and the 22 pre-existing ones are recorded as debt in

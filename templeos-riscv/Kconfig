@@ -220,6 +220,39 @@ config HEAP_BASE
 	help
 	  Soft heap arena used by REPL seed mem.hc. Must be inside DRAM.
 
+# cFS PSP retained state. Deliberately a Kconfig placement and not a literal in the PSP
+# source, because the right address differs by an order of magnitude between boards: virt has
+# 128 MiB of DRAM and every arena above is already packed into it, while qb50/FU740 has 16 GiB
+# and room to spare. A wrong address here is SILENT -- it overlaps the heap, the framebuffer or
+# the stack and corrupts whichever one it lands in, the same shape as the __task/Fs overrun this
+# tree has been bitten by. tools/cfs/check_psp_reserve.py asserts it overlaps nothing.
+#
+# This region holds what cFE requires to SURVIVE A PROCESSOR RESET: the reset area
+# (CFE_ES_ResetData_t -- 20 exception/reset log entries plus an 8 KiB system log), the Critical
+# Data Store, and the volatile RAM disk (CFE_PLATFORM_ES_RAM_DISK_SECTOR_SIZE 512 x
+# NUM_SECTORS 4096 = 2 MiB). It works because this board's DDR retains its contents across a
+# warm reset -- measured, see docs/CFS_PLAN.md -- which is exactly the CDS contract.
+config CFS_PSP_RESERVE_BASE
+	hex "cFS PSP retained-state base (0 = absent)"
+	default 0x90000000 if SOC_FU740
+	default 0x87100000 if PLATFORM_VIRT
+	default 0
+	help
+	  Base of DRAM reserved for the cFS PSP's reset area, Critical Data Store and RAM
+	  disk. Must be inside DRAM and must not overlap HEAP_BASE, FB_SOFT_BASE,
+	  HOST_SLOTS_BASE, SMP_MAILBOX_BASE, MEMFS_BASE, STACK_BASE or the kernel MAlloc
+	  arena (0x82000000-0x86000000). 0 means this platform carries no cFS PSP, and the
+	  PSP's storage accessors then refuse rather than writing to address 0.
+	  virt: placed in the gap between SMP_MAILBOX_BASE and MEMFS_BASE -- 128 MiB total
+	  DRAM leaves nowhere roomier. FU740: 256 MiB in, with 16 GiB behind it.
+
+config CFS_PSP_RESERVE_SIZE
+	hex "cFS PSP retained-state size"
+	default 0x00300000
+	help
+	  3 MiB: 2 MiB RAM disk + 64 KiB CDS + the reset area, with headroom. Checked against
+	  the next arena above CFS_PSP_RESERVE_BASE by tools/cfs/check_psp_reserve.py.
+
 config MEMFS_BASE
 	hex "HolyC memfs arena base (seed MEM_FS)"
 	default 0x1001B000 if PLATFORM_OPENTITAN
