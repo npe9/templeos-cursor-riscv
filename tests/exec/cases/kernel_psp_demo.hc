@@ -193,19 +193,55 @@ I64 main()
   else
     SayNum("psp-smoke: memvalidate_FAIL wrong=", st);
 
-  // 7. The time scaling. OS_time_t.ticks is in 100 ns units and the CLINT runs at
-  //    CONFIG_TIMEBASE_FREQ, which differs per board -- 10 MHz on virt, 1 MHz on the FU740.
-  //    Busy(10000) waits 10 ms, so ticks must advance by about 100,000. This is the assertion
-  //    that would have caught the MET bug: a wrong scale shows up as a factor of ten here,
-  //    while a monotonicity check would pass on every board.
+  // 7. The time scaling, as a PROPERTY of the conversion and not of a delay.
+  //
+  //    The obvious test -- Busy(10000) then compare tick deltas -- is a TAUTOLOGY here, and it
+  //    was in this file until it was checked. Busy() on RISC-V is
+  //        i = GetTSC + CONFIG_TIMEBASE_FREQ * uS / 1000000;  while (GetTSC < i);
+  //    so it waits FREQ/100 ticks for 10 ms, and a conversion that multiplies by
+  //    OS_TIME_TICKS_PER_SECOND and divides by FREQ returns exactly 100,000 whatever FREQ is.
+  //    The constant cancels on both sides. That check passed on virt at 10 MHz and on qb50 at
+  //    1 MHz while proving nothing about either.
+  //
+  //    What pins the units is arithmetic on a known input: one second of raw CLINT ticks is
+  //    CONFIG_TIMEBASE_FREQ of them, and that must convert to EXACTLY
+  //    OS_TIME_TICKS_PER_SECOND 100 ns units. Half a second must give half. Neither can be
+  //    satisfied by a conversion that has dropped or duplicated the scale factor.
+  //    The frequency is passed in, because baking it in made the check blind on virt: virt's
+  //    CONFIG_TIMEBASE_FREQ is 10 MHz and OS_TIME_TICKS_PER_SECOND is 10,000,000, so the scale
+  //    factor there is exactly 1 and `return raw;` -- the conversion deleted outright -- still
+  //    passed. Measured, not reasoned: the mutation was run. A synthetic 1 kHz has a scale
+  //    factor of 10,000 and discriminates on every board.
+  st = 0;
+  if (RVCfsPspTicksScaleF(1000, 1000) != OS_TIME_TICKS_PER_SECOND)
+    st++;
+  if (RVCfsPspTicksScaleF(500, 1000) != OS_TIME_TICKS_PER_SECOND / 2)
+    st++;
+  if (RVCfsPspTicksScaleF(0, 1000) != 0)
+    st++;
+  // And the real frequency, which is the value the PSP will actually use.
+  if (RVCfsPspTicksScale(CONFIG_TIMEBASE_FREQ) != OS_TIME_TICKS_PER_SECOND)
+    st++;
+  if (RVCfsPspTicksScale(0) != 0)
+    st++;
+  if (!st) {
+    Say("psp-smoke: time_scale_ok\n");
+  } else {
+    SayNum("psp-smoke: time_scale_FAIL wrong=", st);
+    SayNum("psp-smoke:   synthetic_1kHz_one_second=", RVCfsPspTicksScaleF(1000, 1000));
+    SayNum("psp-smoke:   expected=", OS_TIME_TICKS_PER_SECOND);
+  }
+
+  // 8. And, separately and honestly labelled: the clock must actually MOVE. This is all the
+  //    Busy-based check was ever worth, so it says so in its name.
   CFE_PSP_GetTime(&t0);
   Busy(10000);
   CFE_PSP_GetTime(&t1);
   d = t1.ticks - t0.ticks;
-  if (d > 50000 && d < 200000)
-    Say("psp-smoke: time_scale_ok\n");
+  if (d > 0)
+    Say("psp-smoke: time_advances_ok\n");
   else
-    SayNum("psp-smoke: time_scale_FAIL delta100ns=", d);
+    SayNum("psp-smoke: time_advances_FAIL delta=", d);
 
   SayNum("psp-smoke: ticks_per_sec=", CFE_PSP_GetTimerTicksPerSecond);
   SayNum("psp-smoke: spacecraft_id=", CFE_PSP_GetSpacecraftId);

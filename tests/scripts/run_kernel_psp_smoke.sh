@@ -2,12 +2,16 @@
 # The cFS PSP (Kernel/Cfs/psp/RVCfsPsp.HC) on a named board profile.
 #
 # The PSP is the layer cFE calls to reach the board, so its correctness is per-platform by
-# definition -- and one assertion here exists only because the per-platform case bit us.
-# OS_time_t.ticks is in 100 ns units while the CLINT runs at CONFIG_TIMEBASE_FREQ, which is
-# 10 MHz on virt and 1 MHz on the FU740. `time_scale_ok` waits a known 10 ms and requires the
-# tick delta to land near 100,000, so a wrong scale shows as a factor of ten. A monotonicity
-# check -- "time went forwards" -- would pass on every board with the bug still in place, and
-# that is exactly how CfsTimeSec reported the same two seconds as 0 on virt and 2 on the FU740.
+# definition. OS_time_t.ticks is in 100 ns units while the CLINT runs at CONFIG_TIMEBASE_FREQ,
+# 10 MHz on virt against 1 MHz on the FU740.
+#
+# `time_scale_ok` is an ARITHMETIC property, not a delay measurement, and the first version of
+# it was a tautology: Busy() on RISC-V derives its wait from CONFIG_TIMEBASE_FREQ and GetTSC,
+# the same constant and clock the conversion divides by, so "wait 10 ms, expect 100,000 ticks"
+# holds for any scale factor whatsoever. It passed on both boards while proving nothing. The
+# assertion now is that one second of raw ticks converts to exactly OS_TIME_TICKS_PER_SECOND,
+# which no wrong scale satisfies. `time_advances_ok` is the monotonicity check, kept but named
+# for what it is worth.
 #
 # Reuses build_kernel_plat.sh for all platform work (defconfig apply/restore, per-flag object
 # names, link script, QEMU twin) via PLAT_SRC, so there is one implementation of that and not
@@ -79,6 +83,7 @@ for n in "psp-smoke: poweron_ok" \
          "psp-smoke: cds_bounds_ok" \
          "psp-smoke: memvalidate_ok" \
          "psp-smoke: time_scale_ok" \
+         "psp-smoke: time_advances_ok" \
          "psp-smoke: done"; do
   printf '%s\n' "$out" | grep -qF "$n" || { echo "FAIL psp smoke ($DEFCONFIG) — missing: $n" >&2; rc=1; }
 done

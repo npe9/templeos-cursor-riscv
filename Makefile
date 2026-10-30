@@ -1291,8 +1291,11 @@ kernel-psp-qb50-smoke:
 
 # CONFIG_CFS_PSP_RESERVE_BASE is a raw DRAM address the PSP writes retained state into; a
 # wrong value silently corrupts whichever arena it lands in.
+# EVERY platform, not just whichever defconfig is on disk: the placement being wrong on one
+# board is the whole failure mode, and a single run checks exactly one.
 psp-reserve-check:
-	@python3 tools/cfs/check_psp_reserve.py
+	@chmod +x tests/scripts/check_psp_reserve_all.sh
+	@tests/scripts/check_psp_reserve_all.sh
 
 # Every gate target must be reachable from an aggregate target. A gate nobody runs is green
 # by never running; new ones fail here, and the 22 pre-existing ones are recorded as debt in

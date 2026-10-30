@@ -146,13 +146,41 @@ U32 RVCfsPspResetType()
 // Getting this wrong is not hypothetical. CfsTimeSec divided microseconds by
 // CONFIG_TIMEBASE_FREQ and so reported the same two seconds of mission time as 0 on virt and 2
 // on the FU740, in the MET field of real telemetry, for as long as nothing printed it.
-I64 RVCfsPspTicks100ns()
+// PURE, and separate from the clock read on purpose. A delay-based check of the scaling is a
+// TAUTOLOGY on this kernel: Busy() on RISC-V is
+//     i = GetTSC + CONFIG_TIMEBASE_FREQ * uS / 1000000;  while (GetTSC < i);
+// so it waits FREQ/100 ticks for 10 ms, and a conversion that multiplies by
+// OS_TIME_TICKS_PER_SECOND and divides by FREQ gives exactly 100,000 back whatever FREQ is.
+// The constant cancels, and the check passes on every board with any scale factor at all.
+// Taking raw ticks as an ARGUMENT lets the smoke assert the one thing that actually pins the
+// units: one second's worth of raw ticks must convert to exactly OS_TIME_TICKS_PER_SECOND.
+// The frequency is a PARAMETER, not CONFIG_TIMEBASE_FREQ, so a test can pick one that
+// discriminates. It had to be: with the frequency baked in, replacing this whole conversion
+// with `return raw;` still PASSED on virt, because virt's CONFIG_TIMEBASE_FREQ is 10 MHz and
+// OS_TIME_TICKS_PER_SECOND is 10,000,000 -- the scale factor there is exactly 1, so the
+// identity conversion is correct on virt and the assertion was blind on the very platform it
+// ran on. Only qb50's 1 MHz could see it. Taking f as an argument lets the smoke assert the
+// property with a synthetic frequency and fail on every board.
+I64 RVCfsPspTicksScaleF(I64 raw, I64 f)
 {
-  I64 t = RVClintMtime();
-  I64 f = CONFIG_TIMEBASE_FREQ;
   if (f <= 0)
     return 0;
-  return (t / f) * OS_TIME_TICKS_PER_SECOND + ((t % f) * OS_TIME_TICKS_PER_SECOND) / f;
+  // Whole seconds plus remainder: exact, and cannot overflow. The remainder is under f (at
+  // most 1e8 across this tree's boards) and 1e8 * 1e7 = 1e15, well inside I64. The tempting
+  // `raw * OS_TIME_TICKS_PER_SECOND / f` overflows after about a day at 100 MHz, and
+  // `raw * (OS_TIME_TICKS_PER_SECOND / f)` is zero at 100 MHz and loses a factor of 2.5 at
+  // the JH7110's 4 MHz.
+  return (raw / f) * OS_TIME_TICKS_PER_SECOND + ((raw % f) * OS_TIME_TICKS_PER_SECOND) / f;
+}
+
+I64 RVCfsPspTicksScale(I64 raw)
+{
+  return RVCfsPspTicksScaleF(raw, CONFIG_TIMEBASE_FREQ);
+}
+
+I64 RVCfsPspTicks100ns()
+{
+  return RVCfsPspTicksScale(RVClintMtime());
 }
 
 U0 CFE_PSP_GetTime(OS_time_t *LocalTime)
@@ -299,16 +327,20 @@ I32 CFE_PSP_MemValidateRange(U64 Address, I64 Size, U32 MemoryType)
 
 I32 CFE_PSP_GetCFETextSegmentInfo(U64 *PtrToCFESegment, U32 *SizeOfCFESegment)
 {
-  // The image's own text, which CS checksums to notice in-flight corruption. The link address
-  // is known; the true extent is not exported by the loader yet, so this reports the window
-  // from the entry point to the start of the kernel MAlloc arena. That is an over-estimate,
-  // and it is stated here because a checksum over the wrong extent is a checksum of nothing in
-  // particular. The differential driver reports a 7-byte string literal instead.
+  // NOT IMPLEMENTED, and that is the safer answer. CS checksums this range to notice in-flight
+  // corruption of the cFE code, stores the result as a baseline, and reports corruption when it
+  // changes. The link address is known but the true extent is NOT -- the loader does not export
+  // segment bounds yet -- so the only candidate is the window from the entry point to the
+  // kernel MAlloc arena, roughly 30 MiB that spans the image AND whatever follows it. Returning
+  // success with that extent would make CS guard the wrong region and then alarm on it, which
+  // is worse than not guarding it: an over-estimate reported as success is a false claim about
+  // what is protected. Refusing makes CS skip the segment. Same reasoning as the exception
+  // hooks below. Closing this is loader work, not PSP work.
   if (PtrToCFESegment)
-    *PtrToCFESegment = CONFIG_KERNEL_LINK_ADDR;
+    *PtrToCFESegment = 0;
   if (SizeOfCFESegment)
-    *SizeOfCFESegment = 0x82000000 - CONFIG_KERNEL_LINK_ADDR;
-  return CFE_PSP_SUCCESS;
+    *SizeOfCFESegment = 0;
+  return CFE_PSP_ERROR_NOT_IMPLEMENTED;
 }
 
 // --- reset and panic -----------------------------------------------------------------------
