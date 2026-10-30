@@ -44,6 +44,7 @@ case "$MACHINE_IN" in
   visionfive2|visionfive-2|jh7110) DEFCONFIG=visionfive2 ;;
   milkv_mars|milkv-mars|mars) DEFCONFIG=milkv_mars ;;
   hifive_unmatched|hifive-unmatched|unmatched|fu740) DEFCONFIG=hifive_unmatched ;;
+  qb50|QB50) DEFCONFIG=qb50 ;;
   none|host)
     echo "FAIL build kernel ($MACHINE_IN) — not a TempleOS/RV board target (excluded from plat matrix)" >&2
     exit 1 ;;
@@ -60,6 +61,21 @@ for t in "$GCC" "$OBJCOPY" "$LD"; do
   command -v "$t" >/dev/null 2>&1 || { echo "FAIL build kernel — missing $t" >&2; exit 1; }
 done
 [ -f "$COMPILER" ] || [ -x "$COMPILER" ] || make -C "$ROOT" holyc-riscv >/dev/null
+
+# THE FU740 FAMILY, TESTED ONCE. hifive_unmatched and qb50 are the same silicon at the same
+# addresses on the same boot hart, and three separate places below need to know it: the link
+# script, the crt0 boot-hart defines, and the QEMU twin. Writing `= hifive_unmatched -o =  qb50`
+# at each of them is three copies of one join rule, and this tree has already paid for that
+# shape twice (two gates with two copies of a pairing rule, which drifted). One variable.
+#
+# **WHAT THE FAMILY DOES NOT COVER is anything a rev-B difference would touch.** It asserts only
+# that both platforms boot the same way on the same core; the ADDRESSES come from each
+# platform's own defconfig and the link script from each platform's own file, so a divergence
+# lands in those and not here.
+FU740_FAMILY=0
+case "$DEFCONFIG" in
+  hifive_unmatched|qb50) FU740_FAMILY=1 ;;
+esac
 
 KDIR="$OUT_BASE/$DEFCONFIG"
 mkdir -p "$KDIR" "$EXEC_DIR"
@@ -181,9 +197,11 @@ elif [ "$DEFCONFIG" = visionfive2 ]; then
   LINK_LD="$HARNESS/link_visionfive2.ld"
 elif [ "$DEFCONFIG" = milkv_mars ]; then
   LINK_LD="$HARNESS/link_milkv_mars.ld"
-elif [ "$DEFCONFIG" = hifive_unmatched ]; then
+elif [ "$FU740_FAMILY" = 1 ]; then
   # FU740 board image links at 0x80200000 — SPL+OpenSBI own the first 2 MiB of DDR.
-  LINK_LD="$HARNESS/link_hifive_unmatched.ld"
+  # Each platform keeps its OWN script even though the two are byte-identical today, so that a
+  # rev-B divergence can land in one without editing the other.
+  LINK_LD="$HARNESS/link_${DEFCONFIG}.ld"
 fi
 
 # Every board: tell the C harness where the CLINT and PLIC actually are. This used to be
@@ -236,11 +254,17 @@ CRT_DEFS=""
 CRT_OBJ="$EXEC_DIR/crt0.o"
 BOOT_HARTID=0
 case "$DEFCONFIG" in
-  hifive_unmatched)
+  hifive_unmatched|qb50)
     # BOOT_REPORT_UART: the board is the one target that gets loaded by something other than a
     # debugger or QEMU -- an SPL off an SD card -- and there a wrong-hart entry is otherwise a
     # silent dead board. Naming UART0 makes that case print "hN" instead of nothing. Distinct
     # object path from sifive_u's below, because the staleness test here is mtime-only.
+    #
+    # **THE C HALF HAS TO NAME THE PLATFORM TOO, AND THIS IS WHERE.** docs/HIFIVE_UNMATCHED.md
+    # §1a is "the C half of every board image described QEMU's virt": a new platform that clones
+    # the Kconfig entry and misses this case builds with BOOT_HARTID=0 and parks on the S7,
+    # which cannot execute an rv64imafdc image -- a silent dead board, on hardware, from a
+    # config file. qb50 is listed here for that reason and not as housekeeping.
     BOOT_HARTID=1
     CRT_DEFS="-DBOOT_HARTID=1 -DBOOT_REPORT_UART=0x10010000"
     CRT_OBJ="$EXEC_DIR/crt0-hart1-uart10010000.o" ;;
@@ -360,7 +384,7 @@ fi
 # differs is the link address — the board image sits at 0x80200000 because SPL+OpenSBI own the
 # first 2 MiB, while `-M sifive_u -bios none -kernel` enters at 0x80000000. Without the twin
 # the board image loads on QEMU and is simply never entered (silent, looks like a hang).
-if [ "$DEFCONFIG" = hifive_unmatched ]; then
+if [ "$FU740_FAMILY" = 1 ]; then
   mkdir -p "$T/qemu"
   ( cd "$T/qemu" && cp ../blob.bin blob.bin && \
     "$OBJCOPY" -I binary -O elf64-littleriscv blob.bin blob_in.o && \

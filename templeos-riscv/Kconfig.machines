@@ -129,6 +129,26 @@ config PLATFORM_HIFIVE_UNMATCHED
 	  an external probe — tests/openocd/hifive_unmatched.cfg, since OpenOCD
 	  0.12 ships no Unmatched config. Not used yet: PCIe, SD, SPI, GEM.
 
+config PLATFORM_QB50
+	bool "QB50 (custom CubeSat platform on HiFive Unmatched rev B / FU740)"
+	help
+	  A custom flight platform targeting the HiFive Unmatched **rev B**
+	  (FU740-C000). A SIBLING of PLATFORM_HIFIVE_UNMATCHED, not a fork: every
+	  address is the FU740's and docs/HIFIVE_UNMATCHED.md records where each
+	  one was measured on the board. UART0 SiFive @ 0x10010000 (IRQ 39), CLINT
+	  @ 0x02000000 (rtcclk 1 MHz), PLIC @ 0x0C000000, DDR @ 0x80000000, entry
+	  0x80200000 after SPL + OpenSBI, boot hart 1 (hart 0 is the S7: rv64imac,
+	  no F/D, cannot execute this image).
+	  Rev B is the general-release board; the SoC is the same and NO address
+	  differs from rev A, so nothing rev-B-specific is modelled here and this
+	  port knows of nothing to model. The separate defconfig exists so the two
+	  can diverge without either overwriting the other -- the argument
+	  PLATFORM_MILKV_MARS makes against sharing VisionFive 2's.
+	  No QEMU machine models the FU740; kernel-plat-qb50-smoke runs the REAL
+	  0x80200000 image at its real address on -M sifive_u (FU540), which shares
+	  that map. NEVER RUN ON HARDWARE under this name -- hence EXPERIMENTAL.
+	  Not used: PCIe, SD, SPI, GEM.
+
 config PLATFORM_CUSTOM
 	bool "Custom (edit addresses below)"
 	help
@@ -146,6 +166,7 @@ config PLATFORM_EXPERIMENTAL
 	default y if PLATFORM_OPENTITAN
 	default y if PLATFORM_VISIONFIVE2
 	default y if PLATFORM_MILKV_MARS
+	default y if PLATFORM_QB50
 	default y if PLATFORM_HOST
 	default y if PLATFORM_NONE
 	default n
@@ -164,6 +185,7 @@ config PLATFORM_NAME
 	default "visionfive2" if PLATFORM_VISIONFIVE2
 	default "milkv-mars" if PLATFORM_MILKV_MARS
 	default "hifive-unmatched" if PLATFORM_HIFIVE_UNMATCHED
+	default "qb50" if PLATFORM_QB50
 	default "host" if PLATFORM_HOST
 	default "none" if PLATFORM_NONE
 	default "custom" if PLATFORM_CUSTOM

@@ -56,6 +56,16 @@ case "$MACHINE" in
     DEFCONFIG=visionfive2; QEMU_M=virt; LOAD=jh7110_virt; ELF_NAME=plat-qemu.elf ;;
   milkv_mars|milkv-mars|mars)
     DEFCONFIG=milkv_mars; QEMU_M=virt; LOAD=jh7110_virt; ELF_NAME=plat-qemu.elf ;;
+  qb50|QB50)
+    # QB50 shares the FU740 settings below, deliberately spelled out rather than fallen through
+    # to, because the smoke is the only place that says which QEMU machine stands in for the
+    # board -- and a platform that inherited that silently would be a platform whose harness
+    # nobody chose. Same map, same boot hart, same load mode, its own defconfig and link script.
+    DEFCONFIG=qb50; QEMU_M=sifive_u; LOAD=board_loader
+    BOARD_ENTRY=0x80200000
+    BOARD_HART=1
+    QEMU_EXTRA_STR="-bios none -smp 2"
+    EXTRA_NEEDLE="ORACLE " ;;
   hifive_unmatched|hifive-unmatched|unmatched|fu740)
     # No QEMU machine models the FU740, but -M sifive_u (FU540) has the same
     # UART/CLINT/PLIC map for everything this kernel touches. Unlike the JH7110
@@ -78,7 +88,7 @@ case "$MACHINE" in
     echo "FAIL plat smoke ($MACHINE) — not a TempleOS/RV board target (excluded from matrix)" >&2
     exit 1 ;;
   *)
-    echo "usage: $0 [virt|sifive_u|spike|shakti_c|sifive_e|microchip_icicle|xiangshan|amd_microblaze_v|opentitan|visionfive2|milkv_mars|hifive_unmatched]" >&2
+    echo "usage: $0 [virt|sifive_u|spike|shakti_c|sifive_e|microchip_icicle|xiangshan|amd_microblaze_v|opentitan|visionfive2|milkv_mars|hifive_unmatched|qb50]" >&2
     exit 2 ;;
 esac
 

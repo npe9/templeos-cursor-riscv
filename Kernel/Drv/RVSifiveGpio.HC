@@ -37,11 +37,15 @@ I64 RVGpioBase()
 U8 *RVGpioName(I64 pin)
 {
   // The HiFive Unmatched's gpio-line-names, in order (hifive-unmatched-a00.dts). Other boards get
-  // "-"; the names are documentation, never a thing the code branches on. Keyed on the PLATFORM and
-  // not on the base address, because QEMU's sifive_u has a GPIO at the same 0x10060000 and its pins
-  // are not these -- printing "PMICSHDN" for a pin that is nothing of the kind would be a lie the
-  // operator then acts on.
-#ifdef CONFIG_PLATFORM_HIFIVE_UNMATCHED
+  // "-"; the names are documentation, never a thing the code branches on. Keyed on the board's
+  // WIRING and not on the base address, because QEMU's sifive_u has a GPIO at the same 0x10060000
+  // and its pins are not these -- printing "PMICSHDN" for a pin that is nothing of the kind would
+  // be a lie the operator then acts on.
+  //
+  // CONFIG_BOARD_UNMATCHED_WIRING and not CONFIG_PLATFORM_HIFIVE_UNMATCHED, because qb50 is a
+  // second platform on the SAME board and needs the same names -- while a future FU740 board with
+  // its own PCB must not inherit them. That is the whole distinction the symbol exists for.
+#ifdef CONFIG_BOARD_UNMATCHED_WIRING
   if (pin < 0 || pin >= RV_GPIO_PINS)
     return "-";
 #else

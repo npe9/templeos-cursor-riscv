@@ -42,7 +42,7 @@ COMPILER_BIN = holyc-riscv
 # Test programs
 TEST_SOURCES = $(wildcard tests/*.hc)
 
-.PHONY: all clean test fmt fmt-check fmt-test asm-stress asm-prop asm-gnu-diff compiler-stress compiler-prop stress validator help cicl-riscv ci compliance compliance-exec exec-oracle lint-sh syntax-sh qemu-integration a3-flip-check repl-smoke dbg-smoke hwdbg-smoke gdb-uart-smoke trap-smoke trap-frame-smoke kernel-trapframe-smoke dbg-regs-smoke asm-repl-smoke asm-repl-ui-smoke kernel-doctext-smoke repl-blob repl-regression repl-holyc repl-holyc-smoke repl-holyc-regression hc-repl hc-repl-full hc-repl-smoke path-namespace-smoke term-probe-pty repl-uart-echo-pty repl-uart-xon-pty zmodem-smoke trzsz-smoke dump-changes-smoke baremetal baremetal-plat baremetal-smoke repl-payload bootloader bootloader-repl bootloader-smoke firmware bios firmware-smoke bios-smoke kernel-print-smoke kernel-puts-smoke kernel-boot-smoke kernel-calc-smoke kernel-sched-smoke kernel-timer-smoke kernel-preempt-smoke kernel-crit-smoke kernel-sleep-smoke kernel-uartirq-smoke kernel-monitor-smoke kernel-blk-smoke kernel-fs-smoke kernel-shell-smoke kernel-ctask-smoke kernel-heap-smoke kernel-spawn-smoke kernel-ctask-preempt-smoke kernel-ctask-sleep-smoke rv32-uart-smoke kernel-selfboot-smoke kernel-home-smoke kernel-redsea-smoke kernel-strprint-smoke kernel-dir-smoke kernel-fsshell-smoke kernel-load-smoke kernel-virtio-smoke kernel-virtiofs-smoke kernel-virtioirq-smoke kernel-virtio-pci-irq-smoke kernel-virtioasync-smoke kernel-virtiopersist-smoke kernel-virtioexec-smoke kernel-virtioshell-smoke kernel-virtio-net-smoke kernel-virtio-input-smoke kernel-fb-smoke kernel-gr-smoke kernel-vt-smoke kernel-vt-demo kernel-vt-repl kernel-vt-holyc mux-smoke kernel-cdc-smoke kernel-demo-netofdots-smoke kernel-demo-blot-smoke kernel-span-smoke newline-semi-smoke asm-catalog-check blob-imports-check struct-refusals-check global-reload-check no-global-string-array-check portability-seam-check kernel-psalmody-smoke kernel-ode-smoke kernel-win-smoke kernel-win-zorder-smoke kernel-game-input-smoke kernel-game-mouse-smoke kernel-game-scanchar-smoke kernel-game-lines-smoke kernel-win-interactive kernel-win-serial-smoke kernel-win-run kernel-win-rebuild kernel-tos tos kernel-plat-smoke kernel-plat-sifive-u-smoke kernel-plat-hifive-unmatched-smoke kernel-plat-hifive-unmatched-controls hello-unmatched hello-unmatched-smoke unmatched-takeover-smoke unmatched-takeover-preloaded unmatched-takeover-controls repl-unmatched-smoke repl-unmatched-cpr-smoke kernel-sifive-gem-smoke kernel-plat-spike-smoke kernel-plat-matrix kernel-sifive-e-full kernel-sifive-e-full-smoke kernel-smp-smoke kernel-exepubs-smoke kernel-repl-exepubs-smoke repl-cmp repl-cmp-smoke kernel-phase3-smoke kernel-thin-loader-smoke coverage templeos-riscv templeos-smoke menuconfig-rv kernels list-kernels
+.PHONY: all clean test fmt fmt-check fmt-test asm-stress asm-prop asm-gnu-diff compiler-stress compiler-prop stress validator help cicl-riscv ci compliance compliance-exec exec-oracle lint-sh syntax-sh qemu-integration a3-flip-check repl-smoke dbg-smoke hwdbg-smoke gdb-uart-smoke trap-smoke trap-frame-smoke kernel-trapframe-smoke dbg-regs-smoke asm-repl-smoke asm-repl-ui-smoke kernel-doctext-smoke repl-blob repl-regression repl-holyc repl-holyc-smoke repl-holyc-regression hc-repl hc-repl-full hc-repl-smoke path-namespace-smoke term-probe-pty repl-uart-echo-pty repl-uart-xon-pty zmodem-smoke trzsz-smoke dump-changes-smoke baremetal baremetal-plat baremetal-smoke repl-payload bootloader bootloader-repl bootloader-smoke firmware bios firmware-smoke bios-smoke kernel-print-smoke kernel-puts-smoke kernel-boot-smoke kernel-calc-smoke kernel-sched-smoke kernel-timer-smoke kernel-preempt-smoke kernel-crit-smoke kernel-sleep-smoke kernel-uartirq-smoke kernel-monitor-smoke kernel-blk-smoke kernel-fs-smoke kernel-shell-smoke kernel-ctask-smoke kernel-heap-smoke kernel-spawn-smoke kernel-ctask-preempt-smoke kernel-ctask-sleep-smoke rv32-uart-smoke kernel-selfboot-smoke kernel-home-smoke kernel-redsea-smoke kernel-strprint-smoke kernel-dir-smoke kernel-fsshell-smoke kernel-load-smoke kernel-virtio-smoke kernel-virtiofs-smoke kernel-virtioirq-smoke kernel-virtio-pci-irq-smoke kernel-virtioasync-smoke kernel-virtiopersist-smoke kernel-virtioexec-smoke kernel-virtioshell-smoke kernel-virtio-net-smoke kernel-virtio-input-smoke kernel-fb-smoke kernel-gr-smoke kernel-vt-smoke kernel-vt-demo kernel-vt-repl kernel-vt-holyc mux-smoke kernel-cdc-smoke kernel-demo-netofdots-smoke kernel-demo-blot-smoke kernel-span-smoke newline-semi-smoke asm-catalog-check blob-imports-check struct-refusals-check global-reload-check no-global-string-array-check portability-seam-check kernel-psalmody-smoke kernel-ode-smoke kernel-win-smoke kernel-win-zorder-smoke kernel-game-input-smoke kernel-game-mouse-smoke kernel-game-scanchar-smoke kernel-game-lines-smoke kernel-win-interactive kernel-win-serial-smoke kernel-win-run kernel-win-rebuild kernel-tos tos kernel-plat-smoke kernel-plat-sifive-u-smoke kernel-plat-hifive-unmatched-smoke kernel-plat-hifive-unmatched-controls kernel-plat-qb50-smoke kernel-plat-qb50-controls hello-unmatched hello-unmatched-smoke unmatched-takeover-smoke unmatched-takeover-preloaded unmatched-takeover-controls repl-unmatched-smoke repl-unmatched-cpr-smoke kernel-sifive-gem-smoke kernel-plat-spike-smoke kernel-plat-matrix fu740-siblings-check kernel-sifive-e-full kernel-sifive-e-full-smoke kernel-smp-smoke kernel-exepubs-smoke kernel-repl-exepubs-smoke repl-cmp repl-cmp-smoke kernel-phase3-smoke kernel-thin-loader-smoke coverage templeos-riscv templeos-smoke menuconfig-rv kernels list-kernels
 
 all: $(COMPILER_BIN) cicl-riscv
 
@@ -1028,7 +1028,7 @@ kernel-win-run: $(WIN_HOLD_ELF)
 # Global .config / RVAutoConf.HH is restored after each build (see build_kernel_plat.sh).
 KERNEL_BUILD_MACHINES := virt sifive_u spike shakti_c sifive_e \
 	microchip_icicle xiangshan amd_microblaze_v opentitan visionfive2 milkv_mars \
-	hifive_unmatched
+	hifive_unmatched qb50
 # none / host: not matrix boards (empty / not a QEMU -M) — excluded, not skip=OK.
 # visionfive2 / milkv_mars: board plat.bin + plat-qemu.elf (virt JH7110-map harness).
 
@@ -1061,7 +1061,8 @@ list-kernels:
 	  case $$m in \
 	    virt) note="CI smoke (-M virt -bios none -kernel)" ;; \
 	    sifive_u) note="board smoke (-M sifive_u -bios none -kernel)" ;; \
-	    hifive_unmatched) note="REAL board @ 0x80200000 via JTAG; no QEMU -M (see kernel-hifive-unmatched-help)" ;; \
+	    hifive_unmatched) note="board @ 0x80200000 (JTAG) + the SAME image on -M sifive_u" ;; \
+	    qb50) note="custom: Unmatched rev B; board @ 0x80200000 + -M sifive_u (make kernel-plat-qb50-smoke)" ;; \
 	    spike) note="HTIF smoke (-M spike -bios none -kernel)" ;; \
 	    sifive_e) note="matrix: slim XIP plat.elf; full: make kernel-sifive-e-full-smoke" ;; \
 	    shakti_c) note="smoke: -bios plat.elf (RVUartShakti)" ;; \
@@ -1178,6 +1179,19 @@ kernel-plat-hifive-unmatched-smoke:
 	@chmod +x tests/scripts/run_kernel_plat_smoke.sh
 	@tests/scripts/run_kernel_plat_smoke.sh hifive_unmatched
 
+# QB50 — the custom CubeSat platform on the Unmatched rev B. Same FU740 map, its own defconfig,
+# link script and artifacts; the gate loads the REAL 0x80200000 image at its real address on
+# -M sifive_u, hart 1.
+kernel-plat-qb50-smoke:
+	@chmod +x tests/scripts/run_kernel_plat_smoke.sh
+	@tests/scripts/run_kernel_plat_smoke.sh qb50
+
+# The same five breaks the Unmatched gate is checked against, run for qb50. The script takes the
+# machine as $1 rather than being cloned, because the breaks are identical on identical silicon.
+kernel-plat-qb50-controls:
+	@chmod +x tests/scripts/hifive_unmatched_negative_controls.sh
+	@tests/scripts/hifive_unmatched_negative_controls.sh qb50
+
 # The same gate, broken four ways on purpose. Fails if any control PASSES.
 kernel-plat-hifive-unmatched-controls:
 	@chmod +x tests/scripts/hifive_unmatched_negative_controls.sh
@@ -1248,8 +1262,18 @@ kernel-sifive-e-full-smoke:
 
 # Honesty matrix: every known -M board must OK (skips not allowed).
 kernel-plat-matrix:
+	@$(MAKE) --no-print-directory fu740-siblings-check
 	@chmod +x tests/scripts/run_kernel_plat_matrix.sh
 	@tests/scripts/run_kernel_plat_matrix.sh
+
+# hifive_unmatched and qb50 are the same FU740 die: assert every per-chip symbol is
+# present and correct in BOTH .configs, and that the two differ only in the lines that
+# name the platform. Catches the nineteen-defaults re-key regressing on a sibling --
+# which the plat smoke cannot, since the console needs none of those symbols.
+.PHONY: fu740-siblings-check
+fu740-siblings-check:
+	@chmod +x tests/scripts/check_fu740_siblings.sh
+	@tests/scripts/check_fu740_siblings.sh
 
 # Optional Phase G multi-hart smoke (virt -smp 2). Not in default qemu-integration.
 kernel-smp-smoke:

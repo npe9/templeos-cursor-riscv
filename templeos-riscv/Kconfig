@@ -340,11 +340,70 @@ config UART_BASE
 	  link_exec.ld /.tohost @ 0x807FF000; QEMU parses the symbol).
 	  VisionFive 2: UART0 snps,dw-apb-uart @ 0x10000000 (115200 after U-Boot).
 
+# THE SoC, SEPARATE FROM THE BOARD -- and this symbol is why qb50 is not nineteen edits.
+#
+# Nineteen `default ... if PLATFORM_HIFIVE_UNMATCHED` lines below describe the FU740, not the
+# HiFive Unmatched: the IRQ numbers, the per-hart CLINT and PLIC offsets, and every SiFive
+# peripheral base are properties of the chip. A second board on the same chip -- PLATFORM_QB50,
+# the Unmatched rev B -- needs all nineteen, and adding `|| PLATFORM_QB50` to each is nineteen
+# copies of one join rule. This tree has paid for that shape: two gates with two copies of a
+# pairing rule drifted, and the drift was invisible because both still printed a reassuring
+# count.
+#
+# **WHAT GOING WITHOUT THIS COST, MEASURED.** The first qb50 build set only the addresses copied
+# from hifive_unmatched_defconfig, and its generated .config then differed in SIXTEEN more
+# symbols: CONFIG_UART_IRQ 39 -> 0, CLINT_MTIMECMP_OFF 0x4008 -> 0x4000, PLIC_ENABLE_OFF
+# 0x2080 -> 0x2000, THRESHOLD/CLAIM 0x201000/4 -> 0x200000/4, and GPIO/UART1/PRCI/ETH/QSPI/I2C/
+# PWM/L2/PCIe all to ZERO. On hardware that is a timer armed on a PARKED hart and a PLIC claim
+# on the S7's context -- which is what build_kernel_plat.sh's own comment warns about -- and the
+# plat smoke would still have PASSED, because it only needs the polled UART to print. The one
+# tell was a 5,608-byte difference in plat.bin.
+config SOC_FU740
+	bool
+	# SELF-REFERENTIAL FOR ONE BUILD, because this block was inserted BEFORE the global
+	# PLATFORM_HIFIVE_UNMATCHED -> SOC_FU740 rewrite ran, so the rewrite hit its own new text and
+	# left `default y if SOC_FU740`. The Unmatched then resolved the symbol to n and got ZERO for
+	# all sixteen per-chip values while qb50 got them right -- the polarity of the very bug this
+	# symbol was added to fix, inverted. Caught by diffing the two generated .configs, which is
+	# the check this whole change is gated on.
+	default y if PLATFORM_HIFIVE_UNMATCHED
+	default y if PLATFORM_QB50
+	default n
+	help
+	  SiFive FU740-C000 (4x U74 + 1x S7). Set by every board platform built on
+	  that chip; the per-chip defaults below key off this and not off a board.
+
+# THE BOARD'S WIRING, WHICH IS NOT THE CHIP -- and the three HolyC blocks that need it say why.
+#
+# Kernel/Drv/RVSifiveGpio.HC carries the HiFive Unmatched's gpio-line-names ("PMICSHDN",
+# "PCIe_PWREN", ...) and Kernel/RVGpioUi.HC's PowerOff() drives pin 2 low to switch the board off.
+# Both are keyed on the PLATFORM today and their comments explain the choice exactly:
+#
+#     "QEMU's sifive_u has a GPIO at the same 0x10060000 and its pins are not these -- printing
+#      'PMICSHDN' for a pin that is nothing of the kind would be a lie the operator then acts on."
+#
+# That argument is about WIRING, not about the chip, so it cannot ride on SOC_FU740: a future
+# custom PCB would be an FU740 with different pins, and inheriting these names there would be the
+# same lie. qb50 targets the Unmatched rev B -- the same board, the same pins -- so it sets this
+# today, and the day qb50 gets its own PCB this is the ONE symbol to clear.
+#
+# Kernel/Drv/RVMemMap.HC's FU740 region table is the opposite case: it is the chip's, from manual
+# v1p6 Table 15, so it keys on SOC_FU740 and every FU740 board gets it.
+config BOARD_UNMATCHED_WIRING
+	bool
+	default y if PLATFORM_HIFIVE_UNMATCHED
+	default y if PLATFORM_QB50
+	default n
+	help
+	  The HiFive Unmatched's board-level wiring: GPIO line names and the
+	  PMICSHDN power-off pin. An FU740 board with a different PCB must NOT set
+	  this, even though it shares the SoC.
+
 config UART_IRQ
 	int "UART PLIC IRQ number"
 	default 10 if PLATFORM_VIRT || PLATFORM_XIANGSHAN
 	default 4 if PLATFORM_SIFIVE_U || PLATFORM_AMD_MICROBLAZE_V
-	default 39 if PLATFORM_HIFIVE_UNMATCHED
+	default 39 if SOC_FU740
 	default 3 if PLATFORM_SIFIVE_E
 	default 32 if PLATFORM_VISIONFIVE2 || PLATFORM_MILKV_MARS
 	default 90 if PLATFORM_MICROCHIP_ICICLE
@@ -355,7 +414,7 @@ config UART_IRQ
 
 config GEM_IRQ
 	int "Cadence GEM (SiFive ethernet) PLIC IRQ number"
-	default 55 if PLATFORM_HIFIVE_UNMATCHED
+	default 55 if SOC_FU740
 	default 53
 	help
 	  FU740 (fu740-c000.dtsi): ethernet@10090000 interrupts = <55>; 53 there is I2C1.
@@ -399,7 +458,7 @@ config SIFIVE_AON_BASE
 
 config SIFIVE_GPIO_BASE
 	hex "SiFive GPIO base (0 = absent)"
-	default 0x10060000 if PLATFORM_SIFIVE_U || PLATFORM_HIFIVE_UNMATCHED
+	default 0x10060000 if PLATFORM_SIFIVE_U || SOC_FU740
 	default 0x10012000 if PLATFORM_SIFIVE_E
 	default 0
 	help
@@ -415,7 +474,7 @@ config SIFIVE_GPIO_RESET_PIN
 
 config SIFIVE_UART1_BASE
 	hex "SiFive UART1 base (0 = absent)"
-	default 0x10011000 if PLATFORM_SIFIVE_U || PLATFORM_HIFIVE_UNMATCHED
+	default 0x10011000 if PLATFORM_SIFIVE_U || SOC_FU740
 	default 0
 	help
 	  Second SiFive UART0-compatible port (FU540 UART1). Legend / future
@@ -423,7 +482,7 @@ config SIFIVE_UART1_BASE
 
 config SIFIVE_PRCI_BASE
 	hex "SiFive PRCI base (0 = absent)"
-	default 0x10000000 if PLATFORM_SIFIVE_U || PLATFORM_HIFIVE_UNMATCHED
+	default 0x10000000 if PLATFORM_SIFIVE_U || SOC_FU740
 	default 0
 	help
 	  Power Reset Clock Interface (FU540). MemMap legend only — do not
@@ -431,7 +490,7 @@ config SIFIVE_PRCI_BASE
 
 config SIFIVE_ETH_BASE
 	hex "SiFive GEM ethernet base (0 = absent / stub)"
-	default 0x10090000 if PLATFORM_SIFIVE_U || PLATFORM_HIFIVE_UNMATCHED
+	default 0x10090000 if PLATFORM_SIFIVE_U || SOC_FU740
 	default 0
 	help
 	  Cadence GEM on FU540 @ 0x10090000. Non-zero selects RVSifiveGemYes
@@ -473,7 +532,7 @@ config CLINT_MTIME_OFF
 
 config CLINT_MTIMECMP_OFF
 	hex "mtimecmp hart0 offset from CLINT"
-	default 0x4008 if PLATFORM_HIFIVE_UNMATCHED || PLATFORM_SIFIVE_U
+	default 0x4008 if SOC_FU740 || PLATFORM_SIFIVE_U
 	default 0x4000
 
 config HAS_IBEX_TIMER
@@ -527,19 +586,19 @@ config PLIC_BASE
 
 config PLIC_ENABLE_OFF
 	hex "PLIC context-0 enable offset"
-	default 0x2080 if PLATFORM_HIFIVE_UNMATCHED || PLATFORM_SIFIVE_U
+	default 0x2080 if SOC_FU740 || PLATFORM_SIFIVE_U
 	default 0x2000
 	depends on HAS_PLIC
 
 config PLIC_THRESHOLD_OFF
 	hex "PLIC context-0 threshold offset"
-	default 0x201000 if PLATFORM_HIFIVE_UNMATCHED || PLATFORM_SIFIVE_U
+	default 0x201000 if SOC_FU740 || PLATFORM_SIFIVE_U
 	default 0x200000
 	depends on HAS_PLIC
 
 config PLIC_CLAIM_OFF
 	hex "PLIC context-0 claim/complete offset"
-	default 0x201004 if PLATFORM_HIFIVE_UNMATCHED || PLATFORM_SIFIVE_U
+	default 0x201004 if SOC_FU740 || PLATFORM_SIFIVE_U
 	default 0x200004
 	depends on HAS_PLIC
 
@@ -652,7 +711,7 @@ config HAS_VIRTIO_PCI
 
 config SIFIVE_QSPI2_BASE
 	hex "SiFive QSPI2 base — the SD card (0 if none)"
-	default 0x10050000 if PLATFORM_HIFIVE_UNMATCHED
+	default 0x10050000 if SOC_FU740
 	default 0x0
 	help
 	  hifive-unmatched-a00.dts hangs an `mmc-spi-slot` off spi@10050000: the microSD, in SPI mode.
@@ -660,7 +719,7 @@ config SIFIVE_QSPI2_BASE
 
 config SIFIVE_I2C0_BASE
 	hex "SiFive I2C0 base (0 if none)"
-	default 0x10030000 if PLATFORM_HIFIVE_UNMATCHED
+	default 0x10030000 if SOC_FU740
 	default 0x0
 	help
 	  OpenCores-style master, 8-bit registers at a 4-byte stride (reg-shift 2, reg-io-width 1).
@@ -669,12 +728,12 @@ config SIFIVE_I2C0_BASE
 
 config SIFIVE_PWM0_BASE
 	hex "SiFive PWM0 base (0 if none)"
-	default 0x10020000 if PLATFORM_HIFIVE_UNMATCHED
+	default 0x10020000 if SOC_FU740
 	default 0x0
 
 config SIFIVE_PWM1_BASE
 	hex "SiFive PWM1 base (0 if none)"
-	default 0x10021000 if PLATFORM_HIFIVE_UNMATCHED
+	default 0x10021000 if SOC_FU740
 	default 0x0
 	help
 	  The second PWM block. Both are enabled in the board dts with no consumer named, so what each
@@ -682,7 +741,7 @@ config SIFIVE_PWM1_BASE
 
 config SIFIVE_L2_BASE
 	hex "SiFive L2 cache controller base (0 if none)"
-	default 0x02010000 if PLATFORM_HIFIVE_UNMATCHED
+	default 0x02010000 if SOC_FU740
 	default 0x0
 	help
 	  Its flush registers are what GEM and any PCIe DMA will need: the FU540/740 do not keep DMA
@@ -690,7 +749,7 @@ config SIFIVE_L2_BASE
 
 config SIFIVE_QSPI0_BASE
 	hex "SiFive QSPI0 controller base (0 if none)"
-	default 0x10040000 if PLATFORM_HIFIVE_UNMATCHED
+	default 0x10040000 if SOC_FU740
 	default 0x0
 	help
 	  The controller whose second window reads the SPI-NOR as memory. Only fctrl.en is touched, and
@@ -698,7 +757,7 @@ config SIFIVE_QSPI0_BASE
 
 config SIFIVE_QSPI0_MAP_BASE
 	hex "SiFive QSPI0 direct-mapped flash window (0 if none)"
-	default 0x20000000 if PLATFORM_HIFIVE_UNMATCHED
+	default 0x20000000 if SOC_FU740
 	default 0x0
 	help
 	  fu740-c000.dtsi gives spi@10040000 a second reg of <0x0 0x20000000 0x0 0x10000000>: 256 MiB of
@@ -706,7 +765,7 @@ config SIFIVE_QSPI0_MAP_BASE
 
 config PCIE_DBI_BASE
 	hex "PCIe DesignWare DBI base (0 if none)"
-	default 0xE00000000 if PLATFORM_HIFIVE_UNMATCHED
+	default 0xE00000000 if SOC_FU740
 	default 0x0
 	help
 	  The DesignWare controller's own register block. It aliases the ROOT PORT's config space at
@@ -718,7 +777,7 @@ config PCIE_DBI_BASE
 
 config PCIE_ECAM_BASE
 	hex "PCIe ECAM base for the read-only enumerator"
-	default 0xDF0000000 if PLATFORM_HIFIVE_UNMATCHED
+	default 0xDF0000000 if SOC_FU740
 	default 0x30000000 if PLATFORM_VIRT
 	default 0x0
 	help

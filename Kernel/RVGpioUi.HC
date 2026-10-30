@@ -33,8 +33,10 @@ U0 Gpio()
 U0 PowerOff()
 {
   //Drive PMICSHDN (pin 2, active low) low. The board switches off; nothing returns from here.
-#ifndef CONFIG_PLATFORM_HIFIVE_UNMATCHED
+#ifndef CONFIG_BOARD_UNMATCHED_WIRING
   // Same reason as the name table: sifive_u shares the base address and shares none of the wiring.
+  // Keyed on the WIRING, so qb50 (the same board) can switch the board off and a future custom
+  // FU740 PCB cannot -- driving a pin that is not PMICSHDN there would do something unknown.
   Print("PowerOff: only wired for the HiFive Unmatched's PMICSHDN\n");
   return;
 #else

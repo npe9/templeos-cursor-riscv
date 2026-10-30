@@ -102,8 +102,25 @@ staleness test in that script is mtime-only — a shared `oracle_out.o` would ha
 handed to the next board with the wrong flags baked in, which is precisely the class of
 bug this tree keeps getting bitten by.
 
-`make kernel-plat-matrix`: **ok=12 fail=0** (up from 11 — `hifive_unmatched` was built by
-the matrix but never run; it is a member now).
+`make kernel-plat-matrix`: **ok=13 fail=0** (11 → 12 when `hifive_unmatched` stopped
+being built-but-never-run; 12 → 13 with `qb50`, the custom FU740 sibling platform).
+The matrix script keeps its own `MACHINES` list, independent of the Makefile's
+`KERNEL_BUILD_MACHINES` — a platform added only to the latter gets built by
+`make kernels` and printed by `list-kernels` while staying outside the one gate that
+refuses a skip, which is how `hifive_unmatched` spent a while built but unrun.
+
+Per-chip symbols are a separate gate, run first by `kernel-plat-matrix`:
+`make fu740-siblings-check` asserts that **27** of them are present and equal to their
+FU740 literal in **both** FU740 platforms' `.config`s, and that the two `.config`s
+differ only in platform-identity lines. The plat smoke cannot do this — the console is
+polled UART0 MMIO and needs none of those symbols, so qb50's first build had sixteen
+of them wrong and smoked green anyway.
+
+That list does not have to be trusted: the gate also **derives** the set that must be
+asserted from `Kconfig` itself, failing if any `default ... if SOC_FU740` names a
+symbol absent from it. It had to — the first version of the list omitted nine of the
+re-keyed SiFive/PCIe bases, and the divergence check could not have caught them,
+because both platforms being wrong in the same direction is the whole failure mode.
 
 ### 1b. The image was pinned to the one hart that cannot execute it
 

@@ -196,7 +196,8 @@ U0 RVMemMap()
   if (CONFIG_SIFIVE_L2_BASE)
     "  L2 ctrl  0x%X  no driver — its flush regs are what DMA will need\n", CONFIG_SIFIVE_L2_BASE;
 #endif
-#ifdef CONFIG_PLATFORM_HIFIVE_UNMATCHED
+#ifdef CONFIG_SOC_FU740
+  // CONFIG_SOC_FU740, not the platform: this table is the CHIP's, so every FU740 board gets it.
   // The whole SoC, from FU740-C000 Manual v1p6 Table 15 -- not from memory, and not guessed. Where
   // this port has SEEN a region work, it says so; those are the lines you can trust twice.
   "  -- the FU740 itself (manual v1p6, Table 15) ------------------------\n";

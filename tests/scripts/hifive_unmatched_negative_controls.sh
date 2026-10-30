@@ -1,16 +1,28 @@
 #!/bin/bash
-# Negative controls for kernel-plat-hifive-unmatched-smoke.
+# Negative controls for the FU740 plat smokes — kernel-plat-hifive-unmatched-smoke and
+# kernel-plat-qb50-smoke.
 #
 # The smoke passing says nothing until it has been seen to fail on purpose. This
 # script breaks the gate five different ways and requires each break to be caught.
 # It fails if any control PASSES — that would mean the gate is not testing what it
 # claims to test.
 #
-# Run: tests/scripts/hifive_unmatched_negative_controls.sh
+# TAKES THE MACHINE AS $1 (default hifive_unmatched) rather than being cloned per platform.
+# qb50 is a second board platform on the same chip at the same addresses with the same boot hart,
+# so the five breaks are the same five; a second copy of them would be a second thing to drift,
+# and this tree has paid for that twice (two gates with two copies of one rule). The only
+# per-machine inputs are the build directory and the smoke argument.
+#
+# Run: tests/scripts/hifive_unmatched_negative_controls.sh [hifive_unmatched|qb50]
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-KDIR="$ROOT/build/kernels/hifive_unmatched"
+MACHINE="${1:-hifive_unmatched}"
+case "$MACHINE" in
+  hifive_unmatched|qb50) ;;
+  *) echo "FAIL negative controls — $MACHINE is not an FU740 platform" >&2; exit 1 ;;
+esac
+KDIR="$ROOT/build/kernels/$MACHINE"
 BIN="$KDIR/plat.bin"
 QEMU="${QEMU_SYSTEM:-qemu-system-riscv64}"
 TIMEOUT="timeout"; command -v gtimeout >/dev/null 2>&1 && TIMEOUT="gtimeout"
@@ -24,11 +36,11 @@ for t in "$QEMU" "$GCC" "$OBJCOPY" "$LD"; do
 done
 
 # The positive case must exist first, or "it failed" proves nothing.
-if ! "$SCRIPT_DIR/run_kernel_plat_smoke.sh" hifive_unmatched >/dev/null 2>&1; then
+if ! "$SCRIPT_DIR/run_kernel_plat_smoke.sh" "$MACHINE" >/dev/null 2>&1; then
   echo "FAIL negative controls — the POSITIVE case does not pass; fix that first" >&2
   exit 1
 fi
-echo "control 0 (positive): kernel-plat-hifive-unmatched-smoke passes"
+echo "control 0 (positive): the $MACHINE plat smoke passes"
 
 rc=0
 fail_ctl() { echo "FAIL control $1 — it PASSED; the gate does not test $2" >&2; rc=1; }
@@ -91,7 +103,7 @@ if "$OBJCOPY" -O binary --only-section=.user_blob "$KDIR/plat.elf" "$T/blob.bin"
   "$GCC" -march=rv64imafdc -mabi=lp64d -mcmodel=medany -O2 -g -nostdlib -ffreestanding \
     -fno-builtin -c "$HARNESS/oracle_out.c" -o "$T/oracle_dflt.o" 2>/dev/null
   ( cd "$T" && "$OBJCOPY" -I binary -O elf64-littleriscv blob.bin blob_in.o &&
-    "$LD" -T "$HARNESS/link_hifive_unmatched.ld" -nostdlib --no-warn-mismatch \
+    "$LD" -T "$HARNESS/link_${MACHINE}.ld" -nostdlib --no-warn-mismatch \
       -o plat_dflt.elf "$ROOT/build/exec/crt0-hart1.o" oracle_dflt.o blob_in.o ) >/dev/null 2>&1
   if [ -f "$T/plat_dflt.elf" ]; then
     "$OBJCOPY" -O binary "$T/plat_dflt.elf" "$T/plat_dflt.bin"
@@ -151,8 +163,8 @@ else
 fi
 
 if [ "$rc" -eq 0 ]; then
-  echo "hifive_unmatched negative controls: OK (every control failed as required)"
+  echo "$MACHINE negative controls: OK (every control failed as required)"
 else
-  echo "hifive_unmatched negative controls: FAIL" >&2
+  echo "$MACHINE negative controls: FAIL" >&2
 fi
 exit "$rc"

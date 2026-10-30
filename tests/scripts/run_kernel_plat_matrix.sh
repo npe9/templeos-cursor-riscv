@@ -15,6 +15,11 @@ ran=0
 # hifive_unmatched: no native -M either, but the FU540 that -M sifive_u models shares
 # the FU740 UART/CLINT/PLIC map, so this one smokes the REAL board plat.bin at its own
 # 0x80200000 via -device loader, on hart 1 (hart 0 is the FPU-less S7/E51).
+# qb50: same FU740, same loader profile -- and it is listed HERE and not only in the
+# Makefile's KERNEL_BUILD_MACHINES because those two lists are independent. Adding a
+# platform to the Makefile gets it built by `make kernels` and printed by list-kernels
+# while leaving it outside the one gate that refuses a skip, which is how a platform
+# acquires twelve green siblings and no gate of its own.
 MACHINES=(
   virt
   sifive_u
@@ -28,6 +33,7 @@ MACHINES=(
   visionfive2
   milkv_mars
   hifive_unmatched
+  qb50
 )
 
 echo "=== kernel plat machine matrix ==="
