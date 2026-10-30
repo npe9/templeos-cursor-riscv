@@ -15,10 +15,26 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 TOS="$ROOT/templeos-riscv"
 HARNESS="$ROOT/tests/exec/harness"
-OUT_BASE="$ROOT/build/kernels"
 EXEC_DIR="$ROOT/build/exec"
 COMPILER="$ROOT/holyc-riscv"
-SRC="$ROOT/tests/exec/cases/kernel_plat_demo.hc"
+
+# The HolyC payload and where its artifacts land are overridable so a DIFFERENT payload
+# can be built for the same machine profile without re-implementing any of this script:
+# the defconfig apply/restore, the per-flag CRT_OBJ / ORACLE_OBJ naming, the link scripts
+# and the QEMU twin are all platform logic that has nothing to do with which demo runs.
+# run_kernel_cfs_plat_smoke.sh uses this to put the simulated spacecraft on a real board
+# profile. Defaults reproduce the plat demo exactly.
+#
+# PLAT_OUT_BASE is a SEPARATE tree per payload on purpose. The artifact names inside
+# (plat.elf, plat.bin, ...) are not parameterised -- there are 41 of them -- so writing a
+# second payload into build/kernels/<machine>/ would leave a file called plat.elf that is
+# not the plat demo, which `list-kernels` reports as OK and a later smoke happily runs.
+# A stale artifact that looks like a fresh one has already cost this tree a day.
+OUT_BASE="${PLAT_OUT_BASE:-$ROOT/build/kernels}"
+SRC="${PLAT_SRC:-$ROOT/tests/exec/cases/kernel_plat_demo.hc}"
+# Suffix for the build/exec/ compat copies, which key on $DEFCONFIG alone and would
+# otherwise collide across payloads even with OUT_BASE separated.
+PAYLOAD_SUFFIX="${PLAT_PAYLOAD_SUFFIX:-}"
 MACHINE_IN="${1:-}"
 GCC="${RISCV_GCC:-riscv64-unknown-elf-gcc}"
 OBJCOPY="${RISCV_OBJCOPY:-riscv64-unknown-elf-objcopy}"
@@ -140,8 +156,8 @@ if [ "$DEFCONFIG" = opentitan ]; then
     -T "$HARNESS/link_opentitan.ld" -o "$T/plat.elf" "$HARNESS/opentitan_plat.S" \
     || { echo "FAIL build kernel — opentitan RV32 link" >&2; exit 1; }
   cp "$T/plat.elf" "$KDIR/plat.elf"
-  cp "$T/plat.elf" "$EXEC_DIR/${DEFCONFIG}_plat.elf"
-  cp "$T/plat.elf" "$EXEC_DIR/plat-$DEFCONFIG.elf"
+  cp "$T/plat.elf" "$EXEC_DIR/${DEFCONFIG}${PAYLOAD_SUFFIX}_plat.elf"
+  cp "$T/plat.elf" "$EXEC_DIR/plat$PAYLOAD_SUFFIX-$DEFCONFIG.elf"
   "$OBJCOPY" -O binary "$KDIR/plat.elf" "$KDIR/plat.bin" 2>/dev/null || true
   cp "$TOS/.config" "$KDIR/.config"
   cp "$ROOT/Kernel/RVAutoConf.HH" "$KDIR/RVAutoConf.HH"
@@ -307,8 +323,8 @@ fi
   >/dev/null 2>&1 || { echo "FAIL build kernel — link error ($DEFCONFIG)" >&2; exit 1; }
 
 cp "$T/plat.elf" "$KDIR/plat.elf"
-cp "$T/plat.elf" "$EXEC_DIR/${DEFCONFIG}_plat.elf"
-cp "$T/plat.elf" "$EXEC_DIR/plat-$DEFCONFIG.elf"
+cp "$T/plat.elf" "$EXEC_DIR/${DEFCONFIG}${PAYLOAD_SUFFIX}_plat.elf"
+cp "$T/plat.elf" "$EXEC_DIR/plat$PAYLOAD_SUFFIX-$DEFCONFIG.elf"
 
 "$OBJCOPY" -O binary "$KDIR/plat.elf" "$KDIR/plat-ram.bin" 2>/dev/null || true
 if [ -f "$KDIR/plat-ram.bin" ]; then
@@ -376,7 +392,7 @@ if [ "$DEFCONFIG" = visionfive2 ] || [ "$DEFCONFIG" = milkv_mars ]; then
     }
   cp "$SAVE_AUTO" "$AUTOCONF"
   cp "$T/qemu/plat-qemu.elf" "$KDIR/plat-qemu.elf"
-  cp "$T/qemu/plat-qemu.elf" "$EXEC_DIR/${DEFCONFIG}_plat-qemu.elf"
+  cp "$T/qemu/plat-qemu.elf" "$EXEC_DIR/${DEFCONFIG}${PAYLOAD_SUFFIX}_plat-qemu.elf"
 fi
 
 # HiFive Unmatched twin. Unlike the JH7110 boards this needs NO config rewrite: -M sifive_u
@@ -392,7 +408,7 @@ if [ "$FU740_FAMILY" = 1 ]; then
       "$CRT_OBJ" "$ORACLE_OBJ" blob_in.o ) \
     >/dev/null 2>&1 || { echo "FAIL build kernel — link error ($DEFCONFIG plat-qemu)" >&2; exit 1; }
   cp "$T/qemu/plat-qemu.elf" "$KDIR/plat-qemu.elf"
-  cp "$T/qemu/plat-qemu.elf" "$EXEC_DIR/${DEFCONFIG}_plat-qemu.elf"
+  cp "$T/qemu/plat-qemu.elf" "$EXEC_DIR/${DEFCONFIG}${PAYLOAD_SUFFIX}_plat-qemu.elf"
   echo "  + QEMU twin (-M sifive_u, entry 0x80000000): $KDIR/plat-qemu.elf"
 fi
 

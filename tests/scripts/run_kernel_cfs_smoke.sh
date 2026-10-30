@@ -50,63 +50,26 @@ out="$($TIMEOUT 180 "$QEMU" -M virt -m 256M -bios none -kernel "$T/kp.elf" -nogr
         </dev/null 2>&1 | tr -d '\r')"
 
 rc=0
-# ccsds_ok and cmdcsum_ok are the two that say the bus carries NASA's format and not a look-alike.
-# The apps would keep working over any header at all, so "messages flow" proves nothing about the
-# wire: ccsds_ok decodes a packet with the translated accessors AND by reading raw bytes and
-# requires them to agree, and cmdcsum_ok requires a command's own checksum to validate -- which it
-# only does if the payload is in the packet before the origination hook runs over it.
-#
-# The FDIR chain, each stage named so a failure says which link broke.
-for n in "cfs-sim: ccsds_ok" \
-         "cfs-sim: cmdcsum_ok" \
-         "cfs-sim: nominal_ok" \
-         "cfs-sim: capture_chain_ok" \
-         "cfs-sim: load_shed_ok" \
-         "cfs-sim: hs_detect_ok" \
-         "cfs-sim: safe_mode_ok" \
-         "cfs-sim: cs_detect_ok" \
-         "cfs-sim: queue_drop_ok" \
-         "cfs-sim: done"; do
-  printf '%s\n' "$out" | grep -qF "$n" || { echo "FAIL cfs smoke — missing: $n" >&2; rc=1; }
-done
-# Exact execution counts. Simulated time makes these deterministic: 2 s of mission time at a 10 ms
-# IMU period is 200 runs and nothing else. A drifting scheduler changes these before it breaks
-# anything a boolean needle would notice.
-# Routing and the packet header, pinned to the byte. sbr_routes is how many routes the
-# subscriptions created in NASA's route table -- a linear scan would have none at all. The
-# ccsds_pri line asserts four things at once: the stream id (0x0901), the unsegmented flag
-# (0xC0 in byte 2), the CCSDS length (21 = 28-7), and the SEQUENCE COUNT. That count is 201 --
-# IMU's 200 scheduled publishes plus the probe's one send -- which is only true because the
-# counter is PER ROUTE, as CCSDS specifies. A single bus-wide counter reads 824 here.
-for n in "cfs-sim: sbr_routes=5" \
-         "cfs-sim: sbr_collisions=0" \
-         "cfs-sim: ccsds_pri=9 1 192 201 0 21" \
-         "cfs-sim: imu_runs=200" "cfs-sim: nav_runs=100"; do
-  printf '%s\n' "$out" | grep -qF "$n" || { echo "FAIL cfs smoke — timing changed, expected: $n" >&2; rc=1; }
-done
-# The remaining counters were being PRINTED and not asserted, so they could drift without
-# failing anything -- the same "a gate that only prints is not a gate" trap as a pinned hash
-# with no property behind it. Two groups, and the difference is stated rather than blurred.
-#
-# DERIVED. Each of these is what the scenario constructs, not merely what it printed once:
-#   hs_deaths=1     exactly one app is injected as stopped, and the death path sets
-#                   declared_dead and starts an RTS, so it cannot re-fire for that app.
-#   cs_faults=1     exactly one checksum corruption is injected, and CfsAppCs re-baselines
-#                   cfs_cs_ref on detection, so a second cycle does not count it again.
-#   ccsds_terr_us=0 the packet timestamp must match the publish time EXACTLY; any nonzero
-#                   value is a real defect, not drift.
-for n in "cfs-sim: hs_deaths=1" "cfs-sim: cs_faults=1" "cfs-sim: ccsds_terr_us=0"; do
-  printf '%s\n' "$out" | grep -qF "$n" || { echo "FAIL cfs smoke — expected: $n" >&2; rc=1; }
-done
-# CAPTURED. These four are drift detectors: the values are what this deterministic scenario
-# produces today, recorded so a change has to be deliberate. They are NOT independently
-# derived, and this comment is here so nobody later mistakes them for a specification. If one
-# of them changes, the question to ask is which commit changed the scenario, not whether the
-# new number is "right".
-for n in "cfs-sim: ds_records=158" "cfs-sim: sb_sent=1428" \
-         "cfs-sim: nav_dropped=57" "cfs-sim: evs_crit=4"; do
-  printf '%s\n' "$out" | grep -qF "$n" || { echo "FAIL cfs smoke — a counter drifted, expected: $n" >&2; rc=1; }
-done
+# The 22 needles, their four groups and the reason each group is separate all live in
+# tests/scripts/cfs_sim_needles.sh, because run_kernel_cfs_plat_smoke.sh must assert the SAME
+# scenario on a real board profile. Two copies would drift, and a drift there is invisible:
+# the demo runs on simulated time, so no count may change just because the image was linked
+# for a different board.
+# shellcheck source=tests/scripts/cfs_sim_needles.sh
+. "$SCRIPT_DIR/cfs_sim_needles.sh"
+cfs_check "cfs smoke" "$out" "${CFS_NEEDLES_CHAIN[@]}"    || rc=1
+cfs_check "cfs smoke (timing)" "$out" "${CFS_NEEDLES_TIMING[@]}"   || rc=1
+cfs_check "cfs smoke" "$out" "${CFS_NEEDLES_DERIVED[@]}"  || rc=1
+cfs_check "cfs smoke (counter drift)" "$out" "${CFS_NEEDLES_CAPTURED[@]}" || rc=1
+# Every run must name the platform it was compiled for; this one is built against whatever
+# RVAutoConf.HH is on disk and runs on -M virt, so require that they agree.
+printf '%s\n' "$out" | grep -qF "${CFS_PLATFORM_PREFIX}virt" || {
+  echo "FAIL cfs smoke — no '${CFS_PLATFORM_PREFIX}virt' line: the image on disk was built" >&2
+  echo "  for a different board profile (Kernel/RVAutoConf.HH is generated and goes stale" >&2
+  echo "  after any plat build), so this -M virt run is not testing what it claims." >&2
+  printf '%s\n' "$out" | grep -F "$CFS_PLATFORM_PREFIX" | sed 's/^/  got: /' >&2
+  rc=1
+}
 if printf '%s\n' "$out" | grep -q '_FAIL'; then
   echo "FAIL cfs smoke — a phase reported _FAIL" >&2
   printf '%s\n' "$out" | grep '_FAIL' | sed 's/^/  /' >&2

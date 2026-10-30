@@ -1,0 +1,37 @@
+# UNWIRED GATE TARGETS — a DEBT LIST, not an approval list.
+#
+# Each name below is a gate target that is defined in the Makefile, listed in .PHONY, and
+# usually described in `make help`, but invoked by NO aggregate target. Its property holds
+# only when a person types it, and it cannot fail a suite: it is green by never running.
+#
+# This file exists so check_unwired_gates.sh can RATCHET. A new unwired gate fails the check
+# immediately -- which is the case that keeps happening, three times in one session -- while
+# these pre-existing ones are recorded rather than silently accepted. Nothing here has been
+# reviewed and judged fine; the status of every line is UNREVIEWED.
+#
+# To remove a line: wire the target into an aggregate target (qemu-integration, ci,
+# kernel-plat-matrix), or move it into check_unwired_gates.sh's exempt list WITH the reason it
+# must be hand-run. The check FAILS if a name here has become wired or no longer exists, so
+# this list can only shrink, and it cannot rot into a stale claim.
+a3-flip-check
+baremetal-smoke
+bios-smoke
+call-asm-smoke
+dbg-smoke
+firmware-smoke
+hwdbg-smoke
+kernel-game-input-smoke
+kernel-game-lines-smoke
+kernel-game-mouse-smoke
+kernel-game-scanchar-smoke
+kernel-smp-smoke
+kernel-vt-smoke
+kernel-win-zorder-smoke
+known-good-check
+mux-smoke
+repl-cmp-smoke
+repl-smoke
+rvc-asm-smoke
+trap-smoke
+trzsz-smoke
+zmodem-smoke

@@ -88,6 +88,16 @@ I64 main()
   I64 i, cyc;
   RVUartInit();
   Say("cfs-sim: start\n");
+  // Which board profile produced this log. NOT cosmetic: the whole demo is built against
+  // whatever Kernel/RVAutoConf.HH is on disk, so running it on a QEMU -M that does not
+  // match the compiled-in map is a silent mistake in one direction and an empty log in the
+  // other. A virt-flavoured image on -M sifive_u writes its console bytes to 0x10000000,
+  // which on the FU540/FU740 map is PRCI, not a UART -- nothing prints and nothing says why.
+  // With this line the smoke can require the platform it ASKED for, so the two halves of
+  // that mismatch cannot both stay quiet.
+  Say("cfs-sim: platform=");
+  Say(CONFIG_PLATFORM_NAME);
+  Say("\n");
   CfsTimeInit();
   // 5 ms of mission time per scheduler cycle, so a cycle count is a duration and the run is
   // reproducible on any host. 400 cycles below is therefore 2 seconds of mission time.
