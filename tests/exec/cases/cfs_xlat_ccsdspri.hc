@@ -2875,26 +2875,25 @@ I32 OS_SocketSendTo(U32 sock_id, U8 *buffer, I64 buflen, OS_SockAddr_t *RemoteAd
   return buflen;
 }
 
-// ---- THE ONE STAND-IN TO_lab NEEDS ---------------------------------------------------------
+// ---- TO_lab'S STAND-IN IS GONE ---------------------------------------------------------------
 //
-// Same cut as CI_lab's, for the same reason: app -> dispatch is ONE edge (TO_LAB_TaskPipe),
-// cmds -> app is two and dispatch -> cmds is eight. The signature is copied from
-// to_lab_dispatch.h verbatim, so the real definition replaces this one without a cast.
+// to_lab_dispatch.c is gated and defines TO_LAB_TaskPipe, so the recording stub that stood in for
+// it through two commits is removed. What is left is a FORWARD DECLARATION, which is forced:
+// to_lab_app.HC calls TO_LAB_TaskPipe and has to come first, because the dispatcher calls the
+// eight handlers in to_lab_cmds.HC and two of those call back into to_lab_app.HC. That is the
+// cycle, and one declaration is what it costs.
 //
-// It RECORDS, because TO_LAB_process_commands loops until the pipe is empty and "the loop ran"
-// is a different claim from "the function ran". REMOVE THIS WHEN to_lab_dispatch.c IS GATED.
-I64 to_taskpipe_calls;
-CFE_SB_MsgId to_taskpipe_mid;
+// The stub's `to_taskpipe_calls` counter went with it. What replaces it as the witness that
+// TO_LAB_process_commands's loop body ran is CommandCounter: the queued command carries
+// TO_LAB_CMD_MID with the NOOP function code, so the real dispatcher has to route it to the real
+// TO_LAB_NoopCmd for the accept count to move.
+U0 TO_LAB_TaskPipe(CFE_SB_Buffer *SBBufPtr);
 
-U0 TO_LAB_TaskPipe(CFE_SB_Buffer *SBBufPtr)
-{
-  ++to_taskpipe_calls;
-  to_taskpipe_mid = CFE_SB_InvalidMsgId();
-  if (SBBufPtr != NULL) {
-    CFE_MSG_GetMsgId(&SBBufPtr->Msg, &to_taskpipe_mid);
-  }
-}
-
+// CI_lab's three remaining sources, which the slice that removed TO_lab's stand-in ATE along with
+// it: the stand-in sat here and the next unique anchor was to_lab_cfg.HC, twenty-four lines and
+// three #includes later. cfs-inblob is what named the damage -- "ci_lab_app.HC: 5 missing" -- and
+// the import trailer showed every CI_LAB_* call turned into an unresolved host import. See
+// docs/ on anchored slices; this is the second instance in one session.
 #include "/Kernel/Cfs/ci_lab/ci_lab_app.HC"
 #include "/Kernel/Cfs/ci_lab/ci_lab_cmds.HC"
 #include "/Kernel/Cfs/ci_lab/ci_lab_dispatch.HC"
@@ -2913,6 +2912,7 @@ U0 TO_LAB_TaskPipe(CFE_SB_Buffer *SBBufPtr)
 #include "/Kernel/Cfs/to_lab/to_lab_passthru_encode.HC"
 #include "/Kernel/Cfs/to_lab/to_lab_app.HC"
 #include "/Kernel/Cfs/to_lab/to_lab_cmds.HC"
+#include "/Kernel/Cfs/to_lab/to_lab_dispatch.HC"
 
 // ===================== CS, THE THIRD cFS APP -- STEP 1'S STATE =====================
 //
@@ -25814,7 +25814,6 @@ U0 to_app_block()
   I64 pipes0;
   I32 rc;
   I64 sends0;
-  I64 calls0;
   I64 closes0;
   U16 n;
 
@@ -25965,10 +25964,12 @@ U0 to_app_block()
   //
   // It loops until CFE_SB_ReceiveBuffer refuses, with CFE_SB_POLL -- so on an empty pipe it makes
   // exactly one call and returns. `calls=0` is what says the loop body did not run.
-  calls0 = to_taskpipe_calls;
+  // `acc` cannot move on an empty pipe, which is the claim; the real dispatcher is gated now, so
+  // CommandCounter is the body witness the stand-in's call count used to be.
+  TO_LAB_Global.HkTlm.Payload.CommandCounter = 0;
   TO_LAB_process_commands();
-  S("toa_cmds_empty calls=");
-  D(to_taskpipe_calls - calls0);
+  S("toa_cmds_empty acc=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
   S("\n");
 
   // ---- A PACKET ON THE TELEMETRY PIPE, so TO_LAB_forward_telemetry has something to send ----
@@ -26065,16 +26066,15 @@ U0 to_app_block()
 
   // ---- TO_LAB_process_commands WITH A MESSAGE, so the loop body runs ----
   //
-  // One command lands on the pipe, TO_LAB_TaskPipe takes it, the next poll finds the pipe empty
-  // and the loop ends. `calls=1` is the body; the MID is what says it routed the right buffer.
-  // TO_LAB_TaskPipe is a stand-in until to_lab_dispatch.c is gated.
+  // One command lands on the pipe, the real TO_LAB_TaskPipe takes it, the next poll finds the pipe
+  // empty and the loop ends. `acc=1` is the body AND the routing: the command carries
+  // TO_LAB_CMD_MID with the NOOP function code, so the dispatcher has to reach the real
+  // TO_LAB_NoopCmd for the accept count to move.
   to_cmd_send(TO_LAB_CMD_MID, TO_LAB_NOOP_CC, sizeof(TO_LAB_NoopCmd_t));
-  calls0 = to_taskpipe_calls;
+  TO_LAB_Global.HkTlm.Payload.CommandCounter = 0;
   TO_LAB_process_commands();
-  S("toa_cmds calls=");
-  D(to_taskpipe_calls - calls0);
-  S(" mid=0x");
-  H4(CFE_SB_MsgIdToValue(to_taskpipe_mid));
+  S("toa_cmds acc=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
   S("\n");
 
   // ---- TO_LAB_ManageTables, both answers ----
@@ -26173,13 +26173,13 @@ U0 to_app_block()
   // THE APP MUST BE A CORE APP FOR CFE_ES_ExitApp TO RETURN, and the witness is the
   // "Cannot Exit CORE Application" syslog rather than a changed exit count.
   exits0 = es_taskexits;
-  calls0 = to_taskpipe_calls;
+  addrs0 = to_addr_strings;
   sends0 = to_sends;
   TO_LAB_AppMain();
   S("toa_main_initfail exits=");
   D(es_taskexits - exits0);
-  S(" calls=");
-  D(to_taskpipe_calls - calls0);
+  S(" passes=");
+  D(to_addr_strings - addrs0);
   S(" sends=");
   D(to_sends - sends0);
   S("\n");
@@ -26600,6 +26600,173 @@ U0 to_cmd_block()
   S("\n");
 }
 
+// ---- to_disp_block: to_lab_dispatch.c, TO_lab's LAST two functions -------------------------
+//
+// EVERY PACKET GOES IN THROUGH TO_LAB_TaskPipe, because the pipe is what chooses between the
+// housekeeping id, the command id and neither -- and its third arm is the only place
+// TO_LAB_MID_ERR_EID comes from.
+//
+// ### THERE IS NO LENGTH CHECK ANYWHERE IN THIS FILE, AND TO_lab IS THE ONLY APP LIKE THAT
+//
+// The other ten dispatchers verify a command's length against its own `sizeof` before calling the
+// handler. TO_lab has no such function: every function code goes straight through. So the length
+// sweep every other app's exercise runs has nothing to compare -- and the absence of the check is
+// only observable as the handler RUNNING on an undersized command, which is what `tod_short`
+// does. A three-byte AddPacket is dispatched to TO_LAB_AddPacketCmd, which then reads a message
+// id, a quality of service and a buffer limit out of bytes nobody sent.
+//
+// ### AND THE TWO ERROR ARMS DISAGREE ABOUT COUNTING
+//
+// TO_LAB_ProcessGroundCommand's `default:` increments CommandErrorCounter. TO_LAB_TaskPipe's
+// unknown-message-id arm does NOT -- it sends the event and returns. So `tod_badmid err=0` is the
+// assertion, and it is the opposite of CI_lab's equivalent arm, which does count. A translation
+// that "fixed" the asymmetry would pass every static gate.
+U64 to_disp_buf[16];
+
+U0 to_disp_send(U8 *tag, U16 mid, U16 cc, I64 len)
+{
+  CFE_SB_Buffer *bp = to_disp_buf;
+
+  TO_LAB_Global.HkTlm.Payload.CommandCounter = 0;
+  TO_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0;
+  MemSet(to_disp_buf, 0, 16 * 8);
+  CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(mid), len);
+  CFE_MSG_SetFcnCode(&bp->Msg, cc);
+  TO_LAB_TaskPipe(bp);
+  S("tod_");
+  S(tag);
+  S(" acc=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
+  S(" err=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
+  S("\n");
+}
+
+U0 to_disp_block()
+{
+  CFE_SB_Buffer *bp = to_disp_buf;
+  U32 save_apptype;
+  I64 exits0;
+  I64 addrs0;
+  I64 tx0;
+
+  save_apptype = CFE_ES_Global.AppTable[1].Type;
+  CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
+  es_set_ctx(1);
+
+  // a destination and an open socket, so the handlers that send have somewhere to go
+  StrNCpy(TO_LAB_Global.tlm_dest_IP, "127.0.0.1", TO_LAB_DEST_IP_GLOBAL_LEN - 1);
+  TO_LAB_Global.ActiveSubCount = 0;
+  MemSet(TO_LAB_Global.ActiveSubs, 0, TO_LAB_MISSION_MAX_SUBSCRIPTIONS * 4);
+
+  // ---- TO_LAB_TaskPipe's THIRD arm, the only source of TO_LAB_MID_ERR_EID ----
+  // `err=0` is the claim: it sends the event and counts nothing.
+  to_disp_send("badmid", 0x1FFF, TO_LAB_NOOP_CC, sizeof(TO_LAB_NoopCmd_t));
+
+  // ---- the HOUSEKEEPING id, which goes straight to TO_LAB_SendHkCmd and counts nothing ----
+  // ONE `if (!CFE_SB_IsValidMsgId(CMD_MID))` FILLS BOTH CACHED IDS, so SEND_HK_MID is never tested
+  // for validity. A translation that filled only the first would send this to the MID_ERR arm
+  // above, and the accept/error pair could not tell the two apart -- both are zero either way.
+  // `tx` is what separates them.
+  sb_tx_reset();
+  to_disp_send("hk", TO_LAB_SEND_HK_MID, 0, sizeof(TO_LAB_SendHkCmd_t));
+  S("tod_hk_tx tx=");
+  D(sb_tx_since());
+  S("\n");
+
+  // ---- ALL SEVEN FUNCTION CODES, each at its own length ----
+  //
+  // No length check means the sweep every other app runs has nothing to compare, so each code is
+  // sent once and the counters say which handler ran. RESET_STATUS clears both and leaves them at
+  // zero, which is why its line reads 0/0 and is still a different claim from a code that was
+  // never dispatched.
+  to_disp_send("noop", TO_LAB_CMD_MID, TO_LAB_NOOP_CC, sizeof(TO_LAB_NoopCmd_t));
+  to_disp_send("reset", TO_LAB_CMD_MID, TO_LAB_RESET_STATUS_CC, sizeof(TO_LAB_ResetCountersCmd_t));
+  to_disp_send("dt", TO_LAB_CMD_MID, TO_LAB_SEND_DATA_TYPES_CC, sizeof(TO_LAB_SendDataTypesCmd_t));
+  to_disp_send("addpkt", TO_LAB_CMD_MID, TO_LAB_ADD_PKT_CC, sizeof(TO_LAB_AddPacketCmd_t));
+  to_disp_send("rmpkt", TO_LAB_CMD_MID, TO_LAB_REMOVE_PKT_CC, sizeof(TO_LAB_RemovePacketCmd_t));
+  to_disp_send("rmall", TO_LAB_CMD_MID, TO_LAB_REMOVE_ALL_PKT_CC, sizeof(TO_LAB_RemoveAllCmd_t));
+  to_disp_send("outena", TO_LAB_CMD_MID, TO_LAB_OUTPUT_ENABLE_CC, sizeof(TO_LAB_EnableOutputCmd_t));
+
+  // an unknown function code: the `default:` arm, which DOES count
+  to_disp_send("badcc", TO_LAB_CMD_MID, 99, sizeof(TO_LAB_NoopCmd_t));
+
+  // ---- AN UNDERSIZED COMMAND, DISPATCHED ANYWAY ----
+  //
+  // THREE BYTES where TO_LAB_AddPacketCmd_t is sixteen. Every other app in this port refuses this
+  // with a length event and an error count; TO_lab has no length check, so the handler runs and
+  // the accept counter moves. `acc=1` is the absence of the check -- the only form in which an
+  // absence is observable.
+  to_disp_send("short", TO_LAB_CMD_MID, TO_LAB_ADD_PKT_CC, 3);
+
+  // ---- TO_LAB_ProcessGroundCommand reached DIRECTLY ----
+  // NASA's own call site always comes from TaskPipe, but the function is public in
+  // to_lab_dispatch.h. The `default:` arm reads back the function code it was NOT routed by.
+  //
+  // **THE BUFFER HAS TO BE INITIALISED FIRST, AND THE FIRST VERSION WAS NOT.** On a zeroed buffer
+  // CFE_MSG_GetFcnCode answers 0 -- and TO_LAB_NOOP_CC IS 0 -- so the `default:` arm was never
+  // reached and `err=0` read as a pass over the wrong case entirely. A dispatcher whose first
+  // command code is zero makes "no header" and "NOOP" indistinguishable, which is worth knowing
+  // about every app in this port whose NOOP is 0.
+  MemSet(to_disp_buf, 0, 16 * 8);
+  CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(TO_LAB_CMD_MID), sizeof(TO_LAB_NoopCmd_t));
+  CFE_MSG_SetFcnCode(&bp->Msg, 42);
+  TO_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0;
+  TO_LAB_ProcessGroundCommand(bp);
+  S("tod_direct err=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
+  S("\n");
+
+  // AND THE ZEROED BUFFER ON PURPOSE, now that it is understood: no header at all, so the function
+  // code reads 0, so TO_LAB_NoopCmd runs. `acc=1` is that fact, and it is the one arm of this
+  // dispatcher a malformed packet reaches without being refused anywhere.
+  MemSet(to_disp_buf, 0, 16 * 8);
+  TO_LAB_Global.HkTlm.Payload.CommandCounter = 0;
+  TO_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0;
+  TO_LAB_ProcessGroundCommand(bp);
+  S("tod_direct_zero acc=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
+  S(" err=");
+  D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
+  S("\n");
+
+  // ---- AND THE WHOLE APP, END TO END, THROUGH ITS OWN MAIN LOOP ----
+  //
+  // TO_LAB_AppMain with the real dispatcher behind it: init succeeds, the loop turns, and the
+  // table's two subscriptions are applied. The witness is `passes` -- TO_LAB_forward_telemetry's
+  // own unconditional OS_SocketAddrFromString call, once per turn -- because a command cannot be
+  // queued onto the pipe init creates from outside the loop. to_disp_send above is what proves
+  // the routing; this proves the loop.
+  to_init_reset();
+  CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_RUN;
+  to_fill_subs(2, 4, 0x08D0);
+  to_mktbl("CFE_EVS.Subscriptions");
+  es_run_passes = 6;
+  es_run_app_slot = 1;
+  exits0 = es_taskexits;
+  addrs0 = to_addr_strings;
+  tx0 = to_sends;
+  TO_LAB_AppMain();
+  es_run_passes = -1;
+  S("tod_main exits=");
+  D(es_taskexits - exits0);
+  S(" passes=");
+  D(to_addr_strings - addrs0);
+  S(" sends=");
+  D(to_sends - tx0);
+  S(" count=");
+  D(TO_LAB_Global.ActiveSubCount);
+  S("\n");
+
+  CFE_ES_Global.AppTable[1].Type = save_apptype;
+  es_ctx_init();
+  S("tod_pipes after=");
+  D(CFE_SB_Global.StatTlmMsg.Payload.PipesInUse);
+  S(" max=");
+  D(CFE_PLATFORM_SB_MAX_PIPES);
+  S("\n");
+}
+
 U0 to_block()
 {
   CFE_SB_Buffer *bp = to_pkt_buf;
@@ -26844,6 +27011,7 @@ U0 to_block()
 
   to_app_block();
   to_cmd_block();
+  to_disp_block();
   conv_block();
 }
 
