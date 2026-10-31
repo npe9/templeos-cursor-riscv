@@ -1933,3 +1933,71 @@ defect was fixed.
 ever PASSES the elements to `CFE_TBL_Register`, never calls them — a subscript read with no
 following `(`, which parses. The limit only reaches code that calls through the subscript.
 
+
+## 32. The SECOND declarator in a multi-declarator POINTER statement is typed `I64*` — OPEN, and SILENT
+
+```
+U8 *a = &buf[0], *b = &buf[0];     // one statement, two declarators
+```
+
+`a` is a `U8*`. **`b` comes out an `I64*`** — it carries a pointee size of 8 *and* an 8-byte
+load. Measured on a 64-byte buffer filled `0..63`, with both pointers set to `&buf[0]`:
+
+| expression | expected | got |
+|---|---|---|
+| `solo[1]` (own statement) | 1 | 1 |
+| `a[1]` (first declarator) | 1 | 1 |
+| **`b[1]`** (second declarator) | 1 | **`0x0F0E0D0C0B0A0908`** |
+| `*(a + 1)` | 1 | 1 |
+| **`*(b + 1)`** | 1 | **`0x0F0E0D0C0B0A0908`** |
+
+That value is bytes 8 through 15 read as one little-endian `I64`, which is the whole diagnosis:
+stride 8, width 8.
+
+Pointer subtraction shows it too, and **only when the bad operand is on the left**, because
+subtraction scales by the left operand's pointee:
+
+| expression | expected | got |
+|---|---|---|
+| `a - solo` | -8192 | -8192 |
+| `solo - a` | 8192 | 8192 |
+| `solo - b` | 4096 | 4096 |
+| **`b - solo`** | -4096 | **-512** |
+| **`b - a`** | 4096 | **512** |
+
+### How it was found, and why nothing caught it sooner
+
+An OSAL heap report said **7 MiB free out of a 64 MiB arena**. Both halves of that looked
+plausible, which is the problem: a figure 8× too small is not obviously wrong, and an 8-byte
+read of a byte array returns a number rather than faulting. The arena is
+`Kernel/KBootRV.HC:149`:
+
+```
+U8 *heap_next = 0x82000400, *heap_end = 0x86000000;
+```
+
+`heap_end` is the second declarator, so `heap_end - heap_next` scaled by 8. With both operands
+cast to `I64` the same function reports **63 MiB**, which is what `0x86000000 - 0x82000400` is.
+
+### Where it bites in this tree
+
+Three multi-declarator pointer statements exist, and on inspection **all three are latent**:
+
+| site | second (and later) declarators | why it is harmless today |
+|---|---|---|
+| `Kernel/KGlbls.HC:11` | `CTask *sys_task_being_scrn_updated` | only ever COMPARED — `KTask.HC:461` does `task == sys_task_being_scrn_updated`; never indexed or dereferenced |
+| `Kernel/RVDbgView.HC:23` | `CDoc *dbgv_dis, *dbgv_mem` | only ASSIGNED and PASSED BY VALUE to `DocNew`/`DocClear`/`DocPutS`; passing a pointer does not use its pointee size |
+| `Kernel/KBootRV.HC:149` | `U8 *heap_end` | the one live case, and the subtraction is now cast |
+
+`Kernel/KernelC.HH:723` repeats the KGlbls declaration as an `extern`, with the same shape.
+
+### Workaround
+
+**One declarator per statement**, or cast to `I64` before arithmetic. The cast is the better
+fix where the value is a byte count anyway, since it says so.
+
+### Gate
+
+`tests/exec/cases/e_comma_declarator_ptr.hc` pins the behaviour, oracle `0x7`. It asserts the
+bug is PRESENT, so **it will start failing the day the compiler is fixed** — which is the
+signal to remove the casts added around it, and the pattern #29 established.

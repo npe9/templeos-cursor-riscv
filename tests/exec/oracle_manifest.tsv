@@ -150,3 +150,4 @@ tests/exec/cases/e_addr_of_cast_element.hc	000041f6b4733ecb
 tests/exec/cases/e_widening_cast_lvalue.hc	000015b2b4ecc592
 tests/exec/cases/e_ptrarray_chained_subscript.hc	0000fb47c157d8f2
 tests/exec/cases/e_macro_body_statements.hc	01872dc2c2ce21c5
+tests/exec/cases/e_comma_declarator_ptr.hc	0000000000000007

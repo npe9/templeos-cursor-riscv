@@ -146,6 +146,18 @@ I64 main()
   // already advanced -- the cFS globals in this image are large. Printed rather than asserted
   // tightly, because the bound that matters is "enough to allocate from", not an exact size.
   SayNum("osal-smoke: heap_unalloc_mib=", (heap_end - heap_next) / 0x100000);
+  // Raw, because 7 MiB out of a 0x82000400..0x86000000 arena (63 MiB) does not add up and a
+  // derived figure cannot say which half is wrong. Note heap_end and heap_next are U8*, so
+  // their difference is in BYTES -- but this tree has a recorded trap where HolyC pointer
+  // arithmetic scales by the pointee, so the two addresses are printed as well as the delta.
+  // The arena is 0x82000400..0x86000000, so a correctly computed free figure is ~63 MiB. It
+  // read 7 until the comma-declarator pointer bug was found: heap_end is the SECOND declarator
+  // in KBootRV.HC:149 and comes out typed I64*, so the subtraction scaled by 8. Asserted, not
+  // merely printed, because the whole point is that a plausible-looking small number hid it.
+  if (hp.free_bytes > 0x3000000)
+    Say("osal-smoke: heap_scale_ok\n");
+  else
+    SayNum("osal-smoke: heap_scale_FAIL free_bytes=", hp.free_bytes);
 
   // 2. Monotonic time must advance and must never go backwards.
   st = 0;

@@ -53,6 +53,11 @@ class OS_FdSet
 I64 rv_osal_lock_saved[RV_OSAL_IDTYPE_MAX];
 I64 rv_osal_lock_depth[RV_OSAL_IDTYPE_MAX];
 Bool rv_osal_shutdown = FALSE;
+// One-shot notice flags. A U0 entry point cannot return OS_ERR_NOT_IMPLEMENTED, so an empty
+// body is SILENT -- the caller sees success and the effect simply never happens. For the ones
+// that are a genuine gap rather than a correct no-op, say so ONCE on the UART: a per-call
+// message would drown the console it is complaining about.
+Bool rv_osal_said_console = FALSE;
 // Offset applied by OS_SetLocalTime_Impl. RAM-only, and deliberately so -- see there.
 I64 rv_osal_time_offset = 0;
 
@@ -85,6 +90,14 @@ U0 OS_ConsoleOutput_Impl(OS_object_token_t *token)
   // correctly ordered cFS include set against a REAL backend is the remaining P2 integration
   // work; the drain itself is eight lines and is written out in the commit that withdrew the
   // claim. Refusing until then keeps the gap visible instead of pointing at address 0.
+  //
+  // A U0 function cannot refuse by return value, so say it once rather than dropping output
+  // silently -- which would look exactly like a working console that nobody wrote to.
+  if (!rv_osal_said_console) {
+    rv_osal_said_console = TRUE;
+    RVUartPutS("OSAL: OS_ConsoleOutput_Impl is not wired -- OS_printf output is DISCARDED "
+               "(see Kernel/Cfs/osalimpl/RVCfsOsal.HC)\n");
+  }
 }
 
 U0 OS_ConsoleWakeup_Impl(OS_object_token_t *token)
@@ -106,6 +119,7 @@ I32 OS_HeapGetInfo_Impl(OS_heap_prop_t *heap_prop)
   I64 blocks = 0;
   I64 largest = 0;
   I64 crit;
+  I64 unalloc;
   if (!heap_prop)
     return OS_ERROR;
   // The list is mutated by MAlloc/Free from any task, so walking it is a critical section.
@@ -122,9 +136,18 @@ I32 OS_HeapGetInfo_Impl(OS_heap_prop_t *heap_prop)
   RVCritLeave(crit);
   // Unallocated arena beyond heap_next has never been on the free list, and it is the bulk of
   // what is actually available -- reporting only the free list would say a fresh heap is full.
-  free_bytes += heap_end - heap_next;
-  if (heap_end - heap_next > largest)
-    largest = heap_end - heap_next;
+  //
+  // BOTH OPERANDS CAST TO I64 FIRST, and this is not defensive noise. Kernel/KBootRV.HC:149
+  // declares `U8 *heap_next = ..., *heap_end = ...;` -- one statement, two declarators -- and
+  // in HolyC the SECOND declarator comes out typed I64* rather than U8*. So `heap_end -
+  // heap_next` scaled by 8 and this function reported 7 MiB free out of a 64 MiB arena.
+  // Measured, not inferred: see docs/HOLYC_STRUCT_LIMITS.md and
+  // tests/exec/cases/e_comma_declarator_ptr.hc. Casting makes it plain integer arithmetic,
+  // which is what a byte count wants anyway.
+  unalloc = heap_end(I64) - heap_next(I64);
+  free_bytes += unalloc;
+  if (unalloc > largest)
+    largest = unalloc;
   heap_prop->free_bytes = free_bytes;
   heap_prop->free_blocks = blocks + 1;
   heap_prop->largest_free_block = largest;

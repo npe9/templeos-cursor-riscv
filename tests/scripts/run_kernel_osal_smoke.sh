@@ -72,6 +72,7 @@ printf '%s\n' "$out" > "$KDIR/transcript.txt"
 
 rc=0
 for n in "osal-smoke: heap_ok" \
+         "osal-smoke: heap_scale_ok" \
          "osal-smoke: monotonic_ok" \
          "osal-smoke: localtime_ok" \
          "osal-smoke: global_lock_ok" \
