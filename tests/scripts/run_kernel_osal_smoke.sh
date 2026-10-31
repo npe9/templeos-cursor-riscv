@@ -77,7 +77,7 @@ for n in "osal-smoke: heap_ok" \
          "osal-smoke: localtime_ok" \
          "osal-smoke: global_lock_ok" \
          "osal-smoke: taskid_stable_ok" \
-         "osal-smoke: refusals_ok" \
+         "osal-smoke: groups_linked_ok" \
          "osal-smoke: done"; do
   printf '%s\n' "$out" | grep -qF "$n" || { echo "FAIL osal smoke ($DEFCONFIG) — missing: $n" >&2; rc=1; }
 done

@@ -25,9 +25,19 @@ recorded as an import.
 
 That makes a STATIC list the only warning available, which is what this prints.
 
-It is deliberately a report, not yet a gate: there is no cFS-in-kernel image in the tree
-to protect. The moment one exists, wire `--gate`, which exits non-zero if any called
-backend symbol has no definition.
+SCOPE, stated because the success line used to overclaim it: this is a TREE check. It
+proves every called backend symbol has a definition somewhere under Kernel/. It does NOT
+prove the image you build links one -- and it cannot, because an undefined HolyC function
+compiles clean, so function presence is not probe-able by compiling at all. Only data
+symbols and classes error out, which is why OS_console_table failed loudly during this
+work and 125 missing functions never would have.
+
+The image-level proof is `groups_linked_ok` in tests/exec/cases/kernel_osal_demo.hc: one
+real call per group, where a defined stub returns OS_ERR_NOT_IMPLEMENTED. A missing one does
+NOT reliably trap -- deleting OS_QueueCreate_Impl and running it, the image compiled clean and
+the call returned a wrong value instead of faulting, because address 0 in the exec harness is
+the start of the loaded blob and is executable. So the detector is the RETURN VALUE; a trap
+would have been the easy case.
 """
 import argparse
 import re
@@ -124,7 +134,13 @@ def main() -> int:
             n_psp = len(called)
             n_osl = len(called_impl)
             print(f"psp-osal-wired: OK ({n_psp} CFE_PSP_* and {n_osl} OS_*_Impl called by the "
-                  f"portable layers, every one defined -- so no call reaches address 0)")
+                  f"portable layers, every one DEFINED somewhere under Kernel/)")
+            print("  This is a TREE check, not an image check: it cannot tell whether the")
+            print("  image you build actually links the backend. An image that includes the")
+            print("  portable layer and forgets RVCfsOsal.HC passes this and jumps to 0.")
+            print("  The image-level proof is `groups_linked_ok` in kernel-osal-smoke, which")
+            print("  CALLS one per group and checks the RETURN VALUE -- a missing one does not")
+            print("  reliably trap: address 0 is the loaded blob's start and is executable.")
         return rc
     return 0
 

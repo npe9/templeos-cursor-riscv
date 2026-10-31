@@ -221,18 +221,64 @@ I64 main()
     Say("osal-smoke: taskid_stable_FAIL\n");
   SayNum("osal-smoke: taskid=", OS_TaskGetId_Impl);
 
-  // 6. And the refusals must REFUSE, with the documented code rather than a plausible zero.
-  //    OS_ERR_NOT_IMPLEMENTED is -28; a backend stub that returned OS_SUCCESS would make the
-  //    shared layer believe a socket was opened.
+  // 6. ONE REPRESENTATIVE CALL PER GROUP, and this is the only check here that proves the
+  //    backend is IN THE IMAGE BEING RUN.
+  //
+  //    `make cfs-backend-wired-check` is a TREE-level check: it proves every OS_*_Impl named
+  //    under Kernel/Cfs/osal/ has a definition somewhere under Kernel/. It cannot prove the
+  //    image actually linked one -- assemble an image that includes the portable layer and
+  //    forgets RVCfsOsal.HC and that gate stays green while every call jumps to address 0.
+  //    And a missing function CANNOT be caught by compiling, because an undefined HolyC
+  //    function compiles clean; only data symbols and classes error out, which is exactly why
+  //    OS_console_table failed loudly and 125 functions never would.
+  //
+  //    So each group gets one real call. A defined stub returns -28. A MISSING one does not
+  //    necessarily trap: measured by deleting OS_QueueCreate_Impl outright, the image compiled
+  //    clean and the call RETURNED A WRONG VALUE rather than faulting -- because address 0 in
+  //    this harness is the start of the loaded blob, which is executable, so `jalr 0` re-enters
+  //    the prologue and comes back. That makes the value check the detector, not a trap: a
+  //    fault would be obvious, a plausible return value is not. NULL tokens are safe precisely
+  //    because these refuse before touching anything -- a stub that dereferenced its argument
+  //    would fault here, which is also worth knowing.
   st = 0;
-  if (OS_SocketOpen_Impl(NULL) != OS_ERR_NOT_IMPLEMENTED)
+  if (OS_TimeBaseCreate_Impl(NULL) != OS_ERR_NOT_IMPLEMENTED)
+    st++;
+  if (OS_TaskCreate_Impl(NULL, 0) != OS_ERR_NOT_IMPLEMENTED)
     st++;
   if (OS_MutSemCreate_Impl(NULL, 0) != OS_ERR_NOT_IMPLEMENTED)
     st++;
+  if (OS_BinSemCreate_Impl(NULL, 0, 0) != OS_ERR_NOT_IMPLEMENTED)
+    st++;
+  if (OS_CountSemCreate_Impl(NULL, 0, 0) != OS_ERR_NOT_IMPLEMENTED)
+    st++;
+  if (OS_CondVarCreate_Impl(NULL, 0) != OS_ERR_NOT_IMPLEMENTED)
+    st++;
+  if (OS_RwLockCreate_Impl(NULL, 0) != OS_ERR_NOT_IMPLEMENTED)
+    st++;
+  if (OS_QueueCreate_Impl(NULL, 0) != OS_ERR_NOT_IMPLEMENTED)
+    st++;
+  if (OS_FileOpen_Impl(NULL, NULL, 0, 0) != OS_ERR_NOT_IMPLEMENTED)
+    st++;
+  if (OS_DirOpen_Impl(NULL, NULL) != OS_ERR_NOT_IMPLEMENTED)
+    st++;
+  if (OS_FileSysStartVolume_Impl(NULL) != OS_ERR_NOT_IMPLEMENTED)
+    st++;
+  if (OS_ModuleLoad_Impl(NULL, NULL) != OS_ERR_NOT_IMPLEMENTED)
+    st++;
+  if (OS_NetworkGetID_Impl(NULL) != OS_ERR_NOT_IMPLEMENTED)
+    st++;
+  if (OS_ShellOutputToFile_Impl(NULL, NULL) != OS_ERR_NOT_IMPLEMENTED)
+    st++;
+  if (OS_SocketOpen_Impl(NULL) != OS_ERR_NOT_IMPLEMENTED)
+    st++;
+  //    The console group refuses differently: ConsoleCreate is a real no-op returning SUCCESS,
+  //    because the UART is up before any cFE code runs. Asserting -28 here would be wrong.
+  if (OS_ConsoleCreate_Impl(NULL) != OS_SUCCESS)
+    st++;
   if (!st)
-    Say("osal-smoke: refusals_ok\n");
+    Say("osal-smoke: groups_linked_ok\n");
   else
-    SayNum("osal-smoke: refusals_FAIL wrong=", st);
+    SayNum("osal-smoke: groups_linked_FAIL wrong=", st);
 
   Say("osal-smoke: done\n");
   return 0;
