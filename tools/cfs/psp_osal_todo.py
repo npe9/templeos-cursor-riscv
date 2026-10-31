@@ -52,6 +52,9 @@ DEF_RE = re.compile(
     r"^[A-Za-z_]\w*[ \t]+\**([A-Za-z_]\w*)[ \t]*\([^;{]*\)[ \t]*$", re.M)
 CALL_PSP = re.compile(r"\b(CFE_PSP_[A-Za-z0-9_]+)\s*\(")
 CALL_IMPL = re.compile(r"\b(OS_[A-Za-z0-9_]+_Impl)\s*\(")
+# Definitions only (no trailing semicolon), for the orphan scan above.
+DECL_OR_DEF_ALL = re.compile(
+    r"^[A-Za-z_]\w*[ \t]+\**(\w+)[ \t]*\([^;{]*\)[ \t]*$", re.M)
 
 
 def strip_noncode(t: str) -> str:
@@ -91,6 +94,29 @@ def main() -> int:
                     help="exit non-zero if any called backend symbol is undefined")
     args = ap.parse_args()
 
+    # BACKEND SEAMS BY CONTRACT, not by naming convention. Anything DECLARED in
+    # Kernel/Cfs/osal (a prototype, ending in `;`) and DEFINED nowhere under Kernel/ is a
+    # function the portable layer expects the backend to supply. This catches what the
+    # `OS_*_Impl` suffix misses: OS_API_Impl_Init is spelled `_Impl_Init`, is called once per
+    # object type from OS_API_Init (osapi_common.HC:191), and was absent from this port's
+    # backend until a built image's import trailer named it. A convention is not a contract.
+    seam_decl, seam_def = {}, set()
+    DECL_OR_DEF = re.compile(r"^[A-Za-z_]\w*[ \t]+\**(\w+)[ \t]*\([^;{]*\)[ \t]*(;?)[ \t]*$")
+    for f in sorted((CFS / "osal").glob("*.HC")):
+        for ln, line in enumerate(f.read_text(errors="ignore").split("\n"), 1):
+            m = DECL_OR_DEF.match(line)
+            if not m:
+                continue
+            if m.group(2):
+                seam_decl.setdefault(m.group(1), f"{f.name}:{ln}")
+            else:
+                seam_def.add(m.group(1))
+    for f in ROOT.glob("Kernel/**/*.HC"):
+        t = re.sub(r"//.*", "", f.read_text(errors="ignore"))
+        seam_def |= set(DECL_OR_DEF_ALL.findall(t))
+    orphan = sorted(n for n in seam_decl if n not in seam_def)
+
+
     # Called: by the cFE core and the OSAL shared layer (what a P2 image links).
     called = collect([(CFS / "cfe").glob("*.HC"), (CFS / "osal").glob("*.HC")],
                      CALL_PSP)
@@ -119,6 +145,15 @@ def main() -> int:
         print()
         if missing:
             rc = 1
+
+    print(f"== backend seams declared in Kernel/Cfs/osal and defined NOWHERE: "
+          f"{len(orphan)} ==")
+    for n in orphan:
+        print(f"   ORPHAN {n:44s} (declared {seam_decl[n]})")
+        rc = 1
+    if not orphan:
+        print("   none -- every prototype in the OSAL has a definition")
+    print()
 
     if args.gate:
         if rc:

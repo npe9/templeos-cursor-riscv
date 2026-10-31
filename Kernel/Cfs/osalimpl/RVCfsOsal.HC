@@ -156,6 +156,25 @@ I32 OS_HeapGetInfo_Impl(OS_heap_prop_t *heap_prop)
 
 // --- common: 2 ---------------------------------------------------------------
 // OSAL lifecycle.
+I32 OS_API_Impl_Init(U32 idtype)
+{
+  // THE BACKEND SEAM, and it was missing until 2026-10-31. osapi_common.HC calls it once per
+  // object type from OS_API_Init (line 191) to let the implementation layer set itself up
+  // before any object of that type exists. It was missed because this port's backend was
+  // generated from the `OS_*_Impl` suffix and this one is spelled `_Impl_Init` -- the gate
+  // now looks for anything DECLARED in Kernel/Cfs/osal and defined nowhere instead, which
+  // finds it by contract rather than by naming convention.
+  //
+  // Per-type setup that this backend needs: the global-lock bookkeeping for that idtype.
+  // Returning OS_SUCCESS for a type with nothing to do is correct -- NASA's POSIX
+  // implementation does the same for most of them.
+  if (idtype < RV_OSAL_IDTYPE_MAX) {
+    rv_osal_lock_depth[idtype] = 0;
+    rv_osal_lock_saved[idtype] = 0;
+  }
+  return OS_SUCCESS;
+}
+
 U0 OS_IdleLoop_Impl()
 {
   // The idle loop runs until OS_ApplicationShutdown_Impl clears the flag. Yield rather than

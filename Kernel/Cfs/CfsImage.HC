@@ -28,6 +28,38 @@
 //
 // A consumer is then one line: `#include "/Kernel/Cfs/CfsImage.HC"` and a main().
 //
+// ### STATUS: ASSEMBLED AND CLEAN WITH A TRIVIAL main(); ONE REAL GAP FOUND AND FIXED
+//
+// Measured 2026-10-31. The 136 includes compile clean, `OS_console_table` is reachable after
+// the kernel, and a trivial `main()` produces an image with **zero unresolved OS_* imports**.
+//
+// An earlier version of this note said "33 symbols do not resolve". That overstated it: the
+// import trailer carries only the imports a build actually USES, so the 36 names seen earlier
+// appeared because a demo called into the layer and made more of it live. Bisecting the cFE
+// prefix (0, 22, 44, 66, 87 includes) gave zero unresolved at every step.
+//
+// What the trailer did legitimately name is ONE genuine gap: `OS_API_Impl_Init`, the backend
+// seam osapi_common.HC:191 calls once per object type. It was absent because this port's
+// backend was generated from the `OS_*_Impl` SUFFIX and this one is spelled `_Impl_Init`.
+// Defined now, and `tools/cfs/psp_osal_todo.py` looks for backend seams BY CONTRACT --
+// anything declared in Kernel/Cfs/osal and defined nowhere under Kernel/ -- instead of by
+// naming convention. A convention is not a contract, and that is what the gate was trusting.
+//
+// Also real, and still open: the import-name field is `name[24]` (host/compiler.c:2712), so
+// `OS_WaitForStateChange_Impl` (26 characters) cannot match its own definition by name. Any
+// backend symbol longer than 24 characters is affected. Nothing depends on it yet because
+// that function is only reached through the shared layer's retry path.
+//
+// Four hypotheses about cross-file resolution were tested and all four are FALSE -- forward
+// references resolve in the same file, across files, with the kernel in between, and whether
+// the call is paren-less or not. Recorded so the next person does not re-test them.
+
+// Order: OSAL shared types -> OSAL public API -> cFE -> the kernel -> PSP -> OSAL backend.
+// The PSP and the backend come last because they call kernel primitives; cFE reaches them by
+// forward call through an import slot, which resolves within the unit.
+//
+// A consumer is then one line: `#include "/Kernel/Cfs/CfsImage.HC"` and a main().
+//
 // ### STATUS: THIS COMPILES, AND 33 SYMBOLS DO NOT RESOLVE AT RUNTIME
 //
 // Measured 2026-10-31. The 136 includes compile clean and `OS_console_table` is reachable
