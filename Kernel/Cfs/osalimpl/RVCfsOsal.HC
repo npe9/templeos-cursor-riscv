@@ -24,6 +24,7 @@
 // include. Nothing that defines the portable layer's own globals: re-including osapi_printf.HC
 // here pulled OS_printf_buffer_mem and OS_SharedGlobalVars, which are defined earlier in the
 // chain, and a backend cannot re-run the layer it sits under.
+#include "../osal/os_shared_console.HC"
 #include "../osal/os_shared_idmap.HC"
 #include "../osal/os_shared_time.HC"
 #include "../osal/os_shared_mutex.HC"
@@ -65,14 +66,25 @@ I32 OS_ConsoleCreate_Impl(OS_object_token_t *token)
 }
 U0 OS_ConsoleOutput_Impl(OS_object_token_t *token)
 {
-  // BLOCKED, not forgotten. Draining the ring needs OS_console_internal_record_t, and that
-  // class is NOT VISIBLE after `#include "/Kernel/Kernel_RV.PRJ"`. Measured: OS_time_t,
-  // OS_heap_prop_t, OS_object_token_t and OS_ErrorTable_Entry survive the kernel include,
-  // while OS_console_internal_record_t and CFE_SB_Buffer_t are lost -- so it is not a blanket
-  // scope loss and not name length. This file must come after the kernel because it calls
-  // kernel primitives, so the fix is a shim: the ring walk belongs in a part of the backend
-  // included BEFORE the kernel, calling a byte-writer defined after it. Forward calls across
-  // the kernel do resolve -- that is exactly how cFE reaches the PSP today.
+  // NOT YET WIRED, and the reason is an include-order fact rather than a compiler one.
+  //
+  // An earlier version of this comment claimed the kernel DESTROYS the visibility of cFS
+  // classes, citing OS_console_internal_record_t and CFE_SB_Buffer_t as lost after
+  // `#include "/Kernel/Kernel_RV.PRJ"`. BOTH SUBJECTS WERE BAD and the claim is withdrawn:
+  //   - OS_console_internal_record_t is visible with OR without the kernel once
+  //     os_shared_console.HC is actually in the chain -- it simply was not;
+  //   - CFE_SB_Buffer_t is not a type in this translation AT ALL. It occurs only inside
+  //     comments describing NASA's C, so the probe tested a name that is defined nowhere.
+  // Re-measured both ways round: the kernel loses nothing.
+  //
+  // What is really missing is OS_console_table, which osapi_printf.HC defines -- and that file
+  // is not reachable from the include set a cFS-in-kernel image currently assembles. Nor is
+  // the differential harness's own list a drop-in: it carries 210 includes PLUS ~40k lines of
+  // its own body, and taking the includes alone fails on OS_OBJECT_CREATOR_ANY, which
+  // fm_cmd_utils.HC needs before os_shared_idmap.HC provides it. Assembling a complete,
+  // correctly ordered cFS include set against a REAL backend is the remaining P2 integration
+  // work; the drain itself is eight lines and is written out in the commit that withdrew the
+  // claim. Refusing until then keeps the gap visible instead of pointing at address 0.
 }
 
 U0 OS_ConsoleWakeup_Impl(OS_object_token_t *token)
