@@ -1,9 +1,14 @@
 # Multi-architecture port plan
 
-**Status: planning only** for every ISA except the current **RV64 / LP64**
-baseline. No `ARCH_ARM*`, `ARCH_PPC*`, non-RV host emit, or multi-arch CI jobs
-exist yet. Do not treat milestones as started until success criteria land in CI
-or an explicit smoke Makefile target.
+**Status (2026-11-08).** **RV64 / LP64** is the product baseline and the CI
+default. **RV32** has a working P0/P1 by way of `host/rv32_lift.c` (a word
+rewriter, retired at M9) — `make rv32-uart-smoke` is green. The shared backend
+interface is **partly landed**: M0, M1, M3, M4a, M4b and M4c parts 1–4 are
+committed and RV64 is byte-identical throughout (`make codegen-bytediff`).
+Everything else is **planning only**: no `ARCH_ARM*`, no `ARCH_X86*`, no
+non-RISC-V emit, and no multi-arch CI jobs exist. §3 is milestone-ordered —
+treat a milestone as started only when its success criterion is in CI or an
+explicit smoke target.
 
 This is the living plan for ports **beyond** the RISC-V board matrix in
 [PLATFORM.md](../templeos-riscv/PLATFORM.md). RV32 has its own detailed plan —
@@ -17,6 +22,7 @@ This is the living plan for ports **beyond** the RISC-V board matrix in
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Host / REPL / Kernel / Cmp map |
 | [LAYOUT.md](LAYOUT.md) | `host/` · `bootstrap/` · `tos/` · TempleOS trees |
 | [README.md](README.md) | Doc index |
+| **§3a below** | **The axis rule** — how an ISA is priced and admitted; read before proposing a new target |
 | [RISCV_PORT_PLAN.md](RISCV_PORT_PLAN.md) | Historical RV64 / self-host notes |
 
 **Product story:** TempleOS / HolyC on **boards** via Kconfig + HolyC drivers
@@ -58,9 +64,14 @@ patterns — not a Linux-style “every `-M` in CI” matrix.
 - Dual-maintaining a second copy of `host/parser.c` / `host/compiler.c`.
 - Renaming the host binary away from `holyc-riscv` as a port blocker (naming
   debt — see §8; default target remains RV64).
-- Reimplementing TempleOS **x86** as a peer product track (see §8).
-- Other ISAs not listed in §3 (MIPS, LoongArch, s390x, …) — **explicit
-  non-goals** until this plan revises them in.
+- Reimplementing TempleOS **x86** as a peer *product* track (see §8). This is
+  **not** the same as emitting x86: x86-64 and x86-32 are admitted **codegen
+  targets** (§3, M7/M11). The product stays RV-shaped; the compiler learns to
+  emit x86 bytes.
+- An ISA that introduces an **axis** the backend interface does not model yet,
+  before that axis has its own shared milestone (§3a). This replaces the older
+  blanket "other ISAs are non-goals": the rule is now about what an ISA *costs*,
+  not which names happen to be listed.
 
 ---
 
@@ -220,21 +231,197 @@ Details for the RV baseline: [ARCHITECTURE.md](ARCHITECTURE.md),
 
 ## 3. Port order
 
-Finish and keep green the **RV64** baseline first. Then:
+Finish and keep green the **RV64** baseline first.
 
-| Order | Target | First harness map (CI language) | Status |
-|-------|--------|----------------------------------|--------|
-| 0 | **RV64** (LP64) | `qemu-system-riscv64 -M virt` (+ sifive_u smokes) | **Active** — product + CI default |
-| 1 | **RV32** (ILP32 + wide `I64`) | `qemu-system-riscv32 -M virt` | **Planning** — [RV32.md](../templeos-riscv/RV32.md) |
-| 2 | **AArch64** | `qemu-system-aarch64 -M virt` | **Planning** |
-| 3 | **ARM32** | `qemu-system-arm -M virt` (or documented board map) | **Planning** |
-| 4 | **PPC64 LE** | `qemu-system-ppc64 -M pseries` *or* `-M ppce500` (pick one in P0) | **Planning** |
-| 5 | **PPC32** | `qemu-system-ppc` + documented `-M` | **Planning** |
-| — | Exhaustive QEMU `-M` inventory | All other machines per ISA | **Tentative only** — no CI promise |
+**This section was rewritten 2026-11-08.** The 2026-09 version ordered whole
+ISAs (RV32 → AArch64 → ARM32 → PPC64 → PPC32) and listed x86 as a non-goal.
+That is superseded: the 2026-10-08 interface rewrite found that the old
+`holyc_target` descriptor **does not generalize** — it is RISC-V-family-only,
+~90% dead (only `xlen` is read), and RV32 actually ships through
+`host/rv32_lift.c`, a post-encoding word rewriter that works *only* because
+rv32 and rv64 share opcodes, register file, and a 4-byte stride. Three of its
+assumptions break for x86 and Thumb: fixed 4-byte stride (`rip += 4`),
+byte-count peephole rewinds, and always-2-word branches.
 
-Do **not** skip ahead to ARM/PPC emit while RV32 P0–P2 are still open, unless
-an explicit request isolates shared scaffolding (Kconfig `choice ARCH`,
-backend trait stubs) with **no** default-CI breakage.
+So the order is now **milestone-driven**: shared interface work lands first and
+each ISA is admitted when the axis it needs exists (§3a). ISAs are no longer a
+queue — after M11 several become near-simultaneous.
+
+| M | Shared work | Axis it unlocks | Status |
+|---|-------------|-----------------|--------|
+| **M0** | `make codegen-bytediff` — RV64 byte-identity gate, 891 rows | the safety lever for every later M | **DONE** `203c84b6` |
+| **M1** | `emit_bytes` (append n LE bytes, `rip +=` actual) + `StreamRewind` | variable-length encoding becomes expressible | **DONE** `e5641ef5` |
+| **M3** | `host/backend/relax.{h,c}` — monotone-growth branch relaxation, unit-tested via `make relax-test` | label distances for variable-length ISAs | **DONE** `e5eb3fd7` — **built standalone, NOT in `COMPILER_SOURCES`**; first consumer is M7 |
+| **M4a/b** | `riscv/regs.h`; `target_backend.h` = `RegRole`/`RegFile` + the RISC-V role map | role-addressed registers | **DONE** `31aa034f`, `350123e2` |
+| **M4c (1–4)** | decode predicates, load/store + AMO encoders, O1 slot-forwarding → `be_riscv.c`; portable byte-stream → `backend/emit.c` | the portable↔ISA boundary, structurally | **DONE** `9bc810c1`, `da6901b4`, `459a8bdd`, `93643e97` |
+| **M4c-core + M4d** | RVU32 + the push/pop peephole + the ~40 `Emit*` + the 93-case `EmitOneIC`, **migrated into an `Em` context** (zero global codegen state) | **THE GATE — nothing below can start** | **IN PROGRESS** |
+| **M4e** | the neutral walker addresses registers by `RegRole` | — | planned |
+| **M5** | `AbiDesc` + `IC_RAW` (**touches `host/parser.c`** — concurrency) | per-ISA calling conventions, `asm{}` seam | planned |
+| **M6** | **AArch64** | flags/condition-codes instead of compare-and-branch; no hardwired-zero register | planned |
+| **M7** | **x86-64** — port `Compiler/OpCodes.DD` + `Asm.HC` as the encoder | **variable-length encoding** (wires M3 in for the first time) | planned |
+| **M8** | shared register-pair `I64` expander + **ARM32** | **register pairs for `I64`** on 32-bit targets | planned |
+| **M9** | retire `host/rv32_lift.c` — RV32 goes through the real backend | removes the word-rewriter hack | planned |
+| **M10** | **Thumb-2** | mixed 2/4-byte encoding (relaxation size classes) | planned |
+| **M11** | **x86-32** | pairs × variable-length together | planned |
+
+**Where M2 went.** The original plan had M2 = "register roles" as a standalone
+step. Code evidence killed it: of 424 `RV_*` uses, roughly 250 are *inside*
+RISC-V encodings — field-packing a register **number** — and must stay raw in
+`be_riscv.c`. Roles only matter at the walker↔backend boundary, so M2 folded
+into M4 (define `RegRole`/`RegFile` while extracting the backend). There is no
+missing milestone between M1 and M3.
+
+Difficulty, measured against the interface rather than familiarity:
+RV refactor < AArch64 < x86-64 < ARM32 < Thumb-2 < x86-32. x86-64 deliberately
+precedes x86-32 (no pairs); ARMv7-A uses `movw`/`movt` and Thumb-2 a no-literal-pool
+floor.
+
+### What happened to PPC64 / PPC32
+
+The 2026-09 order had them at positions 4 and 5. The 2026-10-08 rewrite lists
+seven targets and **PPC is not among them** — it was dropped, not deferred, and
+this doc said otherwise for a month. Under §3a PPC64 LE is a **Tier A** candidate
+(fixed 4-byte, little-endian in ELFv2, condition-register branching that M6's
+flags work already covers) so it is cheap to re-admit *after* M11 — but it is
+not scheduled, and nothing depends on it. PPC **BE** needs M12.
+
+Do **not** skip ahead to any ISA backend while **M4c-core/M4d** is open. That
+is not a style preference: the `Em`-context migration is what removes global
+codegen state, and without it two backends cannot coexist in one process — let
+alone the heterogeneous JIT (§3b).
+
+---
+
+## 3a. The admission rule: axes, not a list
+
+"Which ISAs do we want?" is the wrong question to answer with a list, because a
+list rots and says nothing about cost. Every ISA costs a **floor**, and then one
+**shared milestone per axis** it introduces that no admitted ISA has.
+
+### The floor — paid by every target, no exceptions
+
+| Floor item | Note |
+|------------|------|
+| Instruction encoder | the only part people think of; usually the smallest |
+| `RegFile` role map | `ROLE_ACC`/`SCR`/`ARG`/`SP`/`FP`/`LR`/`RET`/`ZERO`; absent roles are `phys == -1` |
+| `AbiDesc` | arg registers, stack align, return regs, soft-`F64` bridge (M5) |
+| `link_*.ld` + one frozen harness map | §6: the `0x80000000` virt map is RV-shaped |
+| Trap frame + boot entry | §6: `mtvec`/`mret` ≠ EL1 ≠ ARM modes ≠ PPC vectors |
+| **The 20-row platform seam** | see §3c — the real per-ISA multiplier |
+| `asm{}` dialect gate | host and guest assemblers speak RISC-V today; reject foreign mnemonics early |
+| Arch-named artifacts | never `Load` a foreign-ISA blob |
+| P0–P4 (§4) | UART hello → host subset → thin kernel → guest Cmp → optional Adam |
+
+### The axes
+
+| Axis | What it changes in the backend | Covered by | Milestone |
+|------|-------------------------------|-----------|-----------|
+| fixed 4-byte, little-endian, flat register file | the baseline | RV64 | — |
+| no hardwired-zero register | `RegFile.phys[ROLE_ZERO] == -1` | AArch64, x86, ARM | **modelled** (M4b) |
+| flags / condition codes instead of compare-and-branch | branch lowering, compare materialisation | AArch64 | M6 |
+| variable-length encoding | `emit_bytes` + the relaxation table | x86-64 | M7 (wires M3) |
+| register pairs for `I64` | one shared expander, not per-ISA | ARM32 | M8 |
+| mixed 2/4-byte encoding | relaxation **size classes** | Thumb-2 | M10 |
+| **big-endian** | byte order in the stream **and** struct/field layout | **nothing** | **M12 — unbuilt** |
+| **branch delay slots** | relaxation must fill or `nop` the successor | **nothing** | **M13 — unbuilt** |
+| **register windows** | prologue/epilogue and the whole ABI | **nothing** | **M14 — unbuilt** |
+| sub-32-bit word size | every `I64` operation becomes a libcall | — | **non-goal** |
+| not a register machine | there is no `RegFile` to map | — | **non-goal** (§3d) |
+
+§6 already lists endianness as a pitfall. Worth stating plainly: **not one of
+the seven planned targets is big-endian**, so M12 is entirely unbuilt and every
+BE ISA is gated behind it.
+
+### Candidate ISAs by axes added
+
+Axis assignments below are from the ISA manuals and are **to be confirmed in
+that ISA's P0**, in keeping with this doc's habit of separating measured from
+assumed.
+
+**Tier A — adds no new axis. Floor cost only, after M11.**
+
+| ISA | Why it is cheap |
+|-----|-----------------|
+| **LoongArch64** | fixed 4-byte, LE, `$r0` hardwired zero, compare-and-branch, no delay slots — structurally the closest thing to RV64 outside RISC-V. The cheapest new 64-bit target. |
+| **PPC64 LE** | fixed 4-byte, LE under ELFv2; condition-register branching is M6's axis |
+| **ARM64 BE** | same backend as M6 plus M12 only |
+
+**Tier B — one new axis.**
+
+| ISA | Axis | Gate |
+|-----|------|------|
+| **MIPS32 / MIPS64 (LE)** | branch delay slots | M13 |
+| **s390x** | big-endian (variable-length already from M7) | M12 |
+| **m68k** | big-endian (variable-length already from M7) | M12 |
+| **PPC32 / PPC64 BE, MIPS BE** | big-endian | M12 |
+| **Xtensa** | variable-length 2/3-byte from M7/M10; windowed-register variants need M14 | M14 if windowed |
+
+**Tier C — several axes; admit only with a reason.**
+
+| ISA | Axes |
+|-----|------|
+| **SPARC / SPARC64** | big-endian **and** delay slots **and** register windows — M12 + M13 + M14 |
+| **RV128** | pointers wider than 64 bits, which the `I64`-centric model and the `HOFYIMP1` trailer both assume; speculative |
+
+**Explicit non-goals, with the reason rather than a bare "no".**
+
+| Target | Why not |
+|--------|---------|
+| AVR, MSP430, 8051 | 8/16-bit: every `I64` op becomes a libcall and `TypeSize` assumptions break everywhere. A different compiler, not a backend. |
+| x86-16 / real mode | segmented addressing; no flat address space |
+| WebAssembly, eBPF | not register machines — no `RegFile` to map, no `emit_bytes` stream in the same sense, and no bare-metal board. A *separate* track if ever wanted, not an entry in this table. |
+| Alpha, HPPA, SuperH, OpenRISC, ARC | no axis trouble, but no board, no user, and no QEMU story anyone here will exercise. Cheap on paper; admit on request. |
+
+## 3b. Why the gate is `Em`, not an encoder
+
+The heterogeneous-JIT requirement (2026-10-08) makes the target a **runtime
+value** — a `TargetBackend *` per compile, never `#ifdef ARCH` — so a JIT on
+one core can emit another core's ISA. That forces M4d: the module-static
+codegen state (`g_xlen`, `g_wd3`, `g_pp_*`, the O1 slots) must move into the
+`Em` context, or two cores JITing for two targets stomp each other.
+Reentrancy is a **precondition**, not a nicety, and it is why M4c-core/M4d
+blocks every backend below it.
+
+Cross-ISA execution is compile-here/run-there: `ExecuteJIT` (cast → call) is
+same-ISA only. Heterogeneous means shipping code to the target core, relocating
+against its symbol map (`HOFYIMP1` already resolves by name), i-cache syncing,
+and IPI-ing it. The thorniest part is not codegen at all — it is mixed
+ILP32/LP64 cores sharing pointer-bearing structs, which is data layout.
+
+## 3c. The 20-row C seam is the real per-ISA multiplier
+
+`tests/portability_seam.tsv` pins every name the linked image calls that no
+HolyC unit defines. **20 rows are category `platform`** — `Yield`,
+`TaskEndNow`, `RVTaskSwitch`, `RVYieldInit`, `RVPreemptReal`, `RVJiffies`,
+`RVJiffiesInit`, `RVTrapInit`, the six `RVTrapRecover*`, `RVUartGetBuffered`,
+`RVUartIrqInit`, `RVUartIrqOff`, `RVVirtioPciIsrReg`, `RVCrashMon`,
+`RVCrashMonInit` — and they live in `bootstrap/holy_rt.h` and
+`tests/exec/harness/crt0.S`, **in C**.
+
+That collides with §2's own decision, "no new per-arch C runtime". As it
+stands, **every new ISA needs its own C runtime for those 20**, which is a
+multiplier on the floor and dwarfs writing an encoder. The choice — move them
+into the kernel as HolyC plus per-ISA `asm{}`, once, or revisit §2 explicitly —
+is worth more than three ISAs on the list, and should be made **before M6**, not
+after the third backend has copied the seam twice.
+
+`make portability-seam-check` fails in both directions, so the list cannot
+drift while that work happens. (The file's other categories are not this
+problem: the 7 `MISSING` rows are unimplemented HolyC — `DocDataFmt`,
+`DocFormBwd`, `PopUpPickLst`, `DocInsDoc`, `RVSifiveGemRd` — and 3 are
+`x86-only`.)
+
+## 3d. What "all the ISAs" does not mean
+
+Two things are often grouped with ISA support and are different work:
+
+- **A second HOST** (run the compiler on Linux/macOS userspace) is
+  [HOSTED_JIT.md](HOSTED_JIT.md), not an ISA. It exercises those ABIs; it does
+  not fork `jit.hc`.
+- **A second GUEST compiler** per ISA mirrors this same interface in HolyC
+  (`Back*_<arch>.HC` + `Asm_<arch>.HC` + `<arch>Regs.HH` +
+  `Compiler_<arch>.PRJ`). The host is the reference; mirror after M4–M7, never
+  before.
 
 ---
 
@@ -301,7 +488,10 @@ rather than rediscovering them mid-PR.
 | **Naming `holyc-riscv`** | Historical; multi-arch does not require an immediate rename. Default target stays RV64; `--target` (or env) selects others. |
 | **TempleOS x86 reimplements** | Upstream x86 TempleOS remains reference under `tos/` — not a peer ARCH track in this plan. |
 | **C guest runtime / `RuntimeRegister`** | Bootstrap only on RV64; do not port or enlarge — §2 kill list. |
-| **Other ISAs** | Anything not in §3 is an explicit non-goal until listed here. |
+| **Big-endian** | No planned target is BE, so M12 is unbuilt — byte order in the stream *and* struct layout. Do not assume §6's "pick LE first" is still a free choice once an ISA is chosen for a reason. |
+| **Delay slots** | MIPS/SPARC need the relaxation engine to fill or `nop` a branch's successor — M13, unbuilt. |
+| **Port-I/O console** | x86's UART is `in`/`out` on `0x3F8`, not a `MEM_UART` address. `Kernel/Drv/` has no port-I/O-shaped driver today. |
+| **Other ISAs** | Admitted by the §3a axis rule. An unlisted ISA is not forbidden — it is unpriced. |
 
 ---
 
@@ -329,9 +519,28 @@ implementation starts.
 |------|----------------|
 | **Primary (AArch64)** | `qemu-system-aarch64 -M virt` (GICv2/v3 + pl011 UART — freeze details in P0) |
 | **Primary (ARM32)** | `qemu-system-arm -M virt` when available; else a documented versatile / virt-like map |
+| **Primary (Thumb-2)** | Same `-M` as ARM32 (M10 is an encoding mode, not a new board); a Cortex-M `-M` only if a no-literal-pool floor needs one |
 | Inventory (tentative) | `virt`, `raspi*`, `vexpress-*`, `virt` variants, board-specific models — **not** equal CI |
 
+### x86
+
+Added 2026-11-08: x86 became an admitted **target** on 2026-10-08 (M7/M11) and
+this section did not list it. Boot story is multiboot plus a long-mode trampoline
+for x86-64; the console is **port I/O**, not MMIO — the first non-RV UART that is
+not a memory map, so `Kernel/Drv/` gains a port-I/O shaped driver rather than a
+`MEM_UART` one.
+
+| Role | Machine / note |
+|------|----------------|
+| **Primary (x86-64)** | `qemu-system-x86_64 -M q35` (or `pc`) — **freeze one in P0**; `-nographic` serial on COM1 `0x3F8` |
+| **Primary (x86-32)** | `qemu-system-i386` on the same `-M` shape, after M11 |
+| Encoder | the in-tree TempleOS assembler (`Compiler/OpCodes.DD` + `Asm.HC`), ported — cross-checked against `BackA/B/C.HC` + `Compiler.BIN`. A complete working variable-length encoder already exists in this repo; do not invent one. |
+| Inventory (tentative) | `q35`, `pc`, `microvm` — **tentative only** |
+
 ### PowerPC
+
+**Unscheduled** (§3): PPC was dropped in the 2026-10-08 rewrite. Kept here
+because PPC64 LE is a Tier A re-admit and this map is the research already done.
 
 | Role | Machine / note |
 |------|----------------|
@@ -350,9 +559,10 @@ Help speak board + `MEM_*`, not “we are QEMU.”
 |-------|--------|
 | **`holyc-riscv` binary name** | Keep for now; multi-arch via `--target` / `HOLYC_ARCH`. Rename is cosmetic debt, not a port gate. |
 | **Artifact names** | Arch-qualified BINs and smoke targets (`kernel-*-aarch64-smoke`, …). |
-| **TempleOS x86** | Reference tree in `tos/`; [TOS_X86_PARITY.md](../templeos-riscv/TOS_X86_PARITY.md) maps subsystems for the **RV** port. No `ARCH_X86` product track here. |
+| **TempleOS x86 (the PRODUCT)** | Reference tree in `tos/`; [TOS_X86_PARITY.md](../templeos-riscv/TOS_X86_PARITY.md) maps subsystems for the **RV** port. No `ARCH_X86` *product* track here — we do not ship TempleOS-on-x86. |
+| **x86 (the TARGET)** | **In scope** since 2026-10-08: M7 emits x86-64, M11 x86-32, bare-metal, GNU-verifiable. Encoder is the in-tree TempleOS assembler (`Compiler/OpCodes.DD` + `Asm.HC`), ported rather than reinvented. Read the row above as "no x86 OS", not "no x86 emit". |
 | **Guest runtime** | HolyC only (§2); host `holyc-riscv` stays as bootstrap AOT, not a C OS API layer |
-| **ISAs not in §3** | Explicit non-goals until this document lists them. |
+| **ISAs not in §3** | Admitted by the §3a axis rule, not by being named. An ISA adding no new axis is a floor-cost port; one adding an axis waits for that axis's milestone. |
 
 ---
 
@@ -363,24 +573,54 @@ Help speak board + `MEM_*`, not “we are QEMU.”
 | Product language | Boards / Kconfig / HolyC drivers; QEMU = harness |
 | Guest runtime | HolyC Cmp + HolyC drivers only — kill C hooks (§2); no per-ISA C libc |
 | CI default | **RV64 virt** until an ISA’s P0 is trusted |
-| First non-RV64 ISA | **RV32 virt** ([RV32.md](../templeos-riscv/RV32.md)) |
-| Then | AArch64 virt → ARM32 → PPC64 LE → PPC32 |
+| First non-RV64 ISA | **RV32** — already at P0/P1 via `host/rv32_lift.c`, retired into the real backend at M9 |
+| Order | **Milestone-driven, not an ISA queue** (§3): M4c-core/M4d → M4e → M5 → AArch64 → x86-64 → ARM32 → Thumb-2 → x86-32. PPC was dropped in the 2026-10-08 rewrite; it is a Tier A re-admit, unscheduled. |
+| Admitting a new ISA | By the §3a **axis rule**: floor cost always, plus one shared milestone per axis it adds that no admitted ISA has |
+| Big-endian | **No planned target is BE.** M12 is unbuilt and gates s390x, m68k, SPARC, PPC BE, MIPS BE |
+| Blocking gate | **M4c-core + M4d** — the `Em`-context migration. No second backend can start before it, because reentrancy is a precondition for the heterogeneous JIT |
+| The expensive part | **Not the encoder** — the 20-row C platform seam (§3c), which every ISA otherwise re-pays |
 | Exhaustive `-M` lists | Tentative inventory only |
-| Host compiler | One binary, backend trait; no parser fork (bootstrap AOT — not guest runtime) |
+| Host compiler | One binary, a real `TargetBackend` vtable (not the old `holyc_target` descriptor, which does not generalize); no parser fork |
+| Target selection | A **runtime value** (`TargetBackend *` per compile), never `#ifdef ARCH` — required for the heterogeneous JIT |
 | Guest Cmp | Per-ISA after that ISA’s P2; keep RV64 phase3 green |
 | Adam / Win on new ISA | Optional P4 only |
 | Implementation | **On request** — plan first, small PRs later |
 
 ---
 
-## 10. Suggested first patches (when implementation is requested)
+## 10. Next concrete steps
 
-Cross-cutting (optional, before or with RV32):
+The 2026-09 version of this section suggested a `choice ARCH` Kconfig stub and
+`holyc_target` stub fields. Both are **superseded**: Kconfig already carries
+`ARCH_RISCV32`/`ARCH_RISCV64`, and `holyc_target` is the descriptor the
+2026-10-08 rewrite found does not generalize (§3). What is actually next:
 
-1. Docs only — this file + index links (this landing).
-2. Stub `choice ARCH` in Kconfig with **only** `ARCH_RISCV64` selected in
-   default defconfigs (no behavior change).
-3. `holyc_target` stub fields (XLEN / arch enum) defaulting to RV64.
+1. **Finish M4c-core + M4d** — move RVU32, the push/pop peephole, the ~40
+   `Emit*` and the 93-case `EmitOneIC` into `be_riscv.c` *and* migrate
+   `g_xlen`/`g_wd3`/`g_pp_*`/the O1 slots into an `Em` context. Do it as one
+   focused unit, not micro-slices: they are tightly coupled, and splitting them
+   means externing state now and re-migrating it immediately. Gate every step
+   with `make codegen-bytediff` (RV64 must stay byte-identical).
+2. **Decide the §3c seam question before M6.** Either the 20 `platform` rows
+   move into the kernel as HolyC + per-ISA `asm{}` once, or §2's "no new
+   per-arch C runtime" is revisited in writing. Deciding it after the third
+   backend has copied the seam twice is the expensive order.
+3. **M4e**, then **M5** (`AbiDesc` + `IC_RAW`) — M5 touches `host/parser.c`,
+   which another session has held dirty; coordinate before starting.
+4. **M6 AArch64** as the first real second backend, because it adds exactly one
+   axis (flags) and reuses everything else.
+5. Only then x86-64 (M7), which is where `relax.c` finally gets wired in and
+   where the in-tree TempleOS encoder gets ported rather than reinvented.
 
-Then follow [RV32.md](../templeos-riscv/RV32.md) §10 for the first real port.
-Do not land ARM/PPC emit in the same series.
+Implementation still starts **on request** (§4 gate 5) — this file is the plan.
+
+### Two things worth writing down before they are needed
+
+- **Wire `relax.c` into `COMPILER_SOURCES` only with its first consumer.** It is
+  unit-tested standalone today (`make relax-test`) and deliberately not in the
+  compiler build, because RV is fixed-width and converting its inline-offset
+  branches would be risk without benefit.
+- **A second backend needs a byte-identity gate of its own.** `codegen-bytediff`
+  pins RV64 against a recorded golden; AArch64 will want the same shape, and a
+  GNU-toolchain cross-check (`aarch64-linux-gnu-objdump`) is the natural oracle
+  — the same role `tests/asm/` plays for the RISC-V assembler.
