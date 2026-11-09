@@ -8,6 +8,9 @@
  */
 
 #include "holyc_compiler.h"
+/* The neutral backend interface (M4c). Up here, not with the other backend headers
+ * further down, because CompilerNewBuf selects cc->be long before those. */
+#include "backend/target_backend.h"
 #include "rv32_lift.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -130,12 +133,25 @@ const holyc_target holyc_target_rv32 = {
   HOLYC_ARCH_RV32, "rv32", /*xlen*/32, /*ptr_width*/4, /*slot_size*/8,
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/2, /*sd_funct3*/2,
 };
+/* x86-64. Widths equal rv64's on purpose (see backend/target.h): the frontend's two
+ * `xlen == 32` guards then take their existing rv64 side, so adding this target changes
+ * no RISC-V behaviour. The *_funct3 fields are 0 — they are RISC-V encoding fields and
+ * this target must never read them. */
+const holyc_target holyc_target_x86_64 = {
+  HOLYC_ARCH_X86_64, "x86-64", /*xlen*/64, /*ptr_width*/8, /*slot_size*/8,
+  /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
+};
 
 Compiler *CompilerNewBuf(const char *source, size_t size, const char *filename) {
   Compiler *cc = calloc(1, sizeof(Compiler));
   // Active codegen target: HOLYC_ARCH env (set from --target by main), else rv64.
+  /* Descriptor AND backend from the same string, in one place. Previously this was
+   * `strcmp(a,"rv32") ? rv32 : rv64`, so ANY other value silently selected rv64 — a
+   * `--target x86-64` would have compiled RISC-V and said nothing. */
   { const char *a = getenv("HOLYC_ARCH");
-    cc->tgt = (a && !strcmp(a, "rv32")) ? &holyc_target_rv32 : &holyc_target_rv64; }
+    if (a && !strcmp(a, "rv32"))        { cc->tgt = &holyc_target_rv32;   cc->be = &rv_backend; }
+    else if (a && !strcmp(a, "x86-64")) { cc->tgt = &holyc_target_x86_64; cc->be = &x86_64_backend; }
+    else                                { cc->tgt = &holyc_target_rv64;   cc->be = &rv_backend; } }
 
   // Initialize lexer — copy full buffer (may contain trailing CDocBin after text NUL).
   if (!source) source = "";
@@ -2612,17 +2628,72 @@ static void EmitRv32Helpers(U8 *buf, U8 **pptr, I64 *prip) {
   g_rv32_raw = 0;
 }
 
-U8 *CompileAOT(Compiler *cc, I64 *code_size) {
-  if (getenv("HOLYC_NO_OPT")) cc->optimize = false;
-  IcOptimize(cc);
-  HolyProgress("size …");
+/* ── rv_backend: the RISC-V side of the TargetBackend vtable (M4c) ─────────────────────
+ *
+ * ADAPTERS, not a port. Every hook below calls the RISC-V code that already lives in this
+ * file, unchanged and in place. Nothing was rewritten, re-indented or moved to introduce
+ * the interface, which is the whole point: rv64's emitted bytes cannot change if no rv64
+ * lowering changed. `make codegen-bytediff` (981 outputs over the optimizer-env matrix)
+ * checks that claim instead of trusting it.
+ *
+ * These hooks read this translation unit's module statics (g_xlen, the peephole window,
+ * the rv32 lift state), so exactly one backend is live per compiler invocation — enough
+ * for --target AOT, not enough for two backends at once (M4d).
+ */
+static void RvBeginCompile(Compiler *cc) {
   g_xlen = cc->tgt->xlen;
-  // Tier 1 push/pop peephole (sound; kept on with O1 default). Off on rv32: it rewinds
-  // emitted words by count, and Rv32Lift expands each one.
+  /* Tier 1 push/pop peephole (sound; kept on with O1 default). Off on rv32: it rewinds
+   * emitted words by count, and Rv32Lift expands each one. */
   g_pp_on = cc->optimize && g_xlen == 64;
   g_rv32_args = g_rv32_raw = 0;
   g_rv32_divmod = 0;
   Rv32LiftReset();
+}
+
+/* Per-PASS, not per-compile: the peephole window and the O1 slot cache must start empty in
+ * every sizing pass AND in the final emit pass, or the two disagree about sizes. */
+static void RvBeginPass(Compiler *cc) {
+  (void)cc;
+  g_pp_n = 0;
+  O1SlotClear();
+}
+
+static void RvEmitExprPrologue(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
+  (void)cc;
+  RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (0xFF0<<20));                 // addi sp, sp, -16
+  RVU32(buf, pptr, prip, 0x23 | (8<<7) | (g_wd3<<12) | (RV_SP<<15) | (RV_RA<<20));       // sd ra, 8(sp)
+  RVU32(buf, pptr, prip, 0x23 | (0<<7) | (g_wd3<<12) | (RV_SP<<15) | (RV_S0<<20));       // sd s0, 0(sp)
+  RVU32(buf, pptr, prip, 0x13 | (RV_S0<<7) | (RV_SP<<15) | (16<<20));                    // addi s0, sp, 16
+}
+
+static void RvEmitHelpers(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
+  (void)cc;
+  EmitRv32Helpers(buf, pptr, prip);
+}
+
+/* Always 0: the RISC-V backend implements every IC the walker emits. A refusal here would
+ * mean an IC was added without an rv64 lowering. */
+static int RvEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
+                       I64 *prip, I64 *psd, I64 *pcf, I64 data_base,
+                       Bool is_function, Bool has_call) {
+  EmitOneIC(cc, ic, buf, pptr, prip, psd, pcf, data_base, is_function, has_call);
+  return 0;
+}
+
+const TargetBackend rv_backend = {
+  /*name*/              "rv64/rv32",
+  /*begin_compile*/     RvBeginCompile,
+  /*begin_pass*/        RvBeginPass,
+  /*emit_expr_prologue*/RvEmitExprPrologue,
+  /*emit_helpers*/      RvEmitHelpers,
+  /*emit_one_ic*/       RvEmitOneIC,
+};
+
+U8 *CompileAOT(Compiler *cc, I64 *code_size) {
+  if (getenv("HOLYC_NO_OPT")) cc->optimize = false;
+  IcOptimize(cc);
+  HolyProgress("size …");
+  cc->be->begin_compile(cc);
   // Check if this is a function or expression
   CIntermediateCode *ic = cc->ic_head;
   Bool is_function = false;
@@ -2654,25 +2725,20 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
     pass_ptr = NULL;
 
     pass_buf = NULL;
-    g_pp_n = 0;   // reset the push/pop peephole window each pass
-    O1SlotClear();
+    cc->be->begin_pass(cc);   // per-pass backend state (peephole window, O1 slot cache)
     
     // Add prologue for expressions with calls
-    if (has_call && !is_function) {
-      RVU32(pass_buf, &pass_ptr, &rip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (0xFF0<<20)); // addi sp, sp, -16
-      RVU32(pass_buf, &pass_ptr, &rip, 0x23 | (8<<7) | (g_wd3<<12) | (RV_SP<<15) | (RV_RA<<20)); // sd ra, 8(sp)
-      RVU32(pass_buf, &pass_ptr, &rip, 0x23 | (0<<7) | (g_wd3<<12) | (RV_SP<<15) | (RV_S0<<20)); // sd s0, 0(sp)
-      RVU32(pass_buf, &pass_ptr, &rip, 0x13 | (RV_S0<<7) | (RV_SP<<15) | (16<<20)); // addi s0, sp, 16
-    }
+    if (has_call && !is_function) cc->be->emit_expr_prologue(cc, pass_buf, &pass_ptr, &rip);
     
     while (ic) {
       // Lower this IC (sizing/relaxation pass: pass_buf==NULL counts bytes; data_base=0
       // since addresses are not placed yet). EmitOneIC sets label addrs for IC_LABEL.
-      EmitOneIC(cc, ic, pass_buf, &pass_ptr, &rip, &stack_depth_pass, &cur_frame, 0, is_function, has_call);
+      if (cc->be->emit_one_ic(cc, ic, pass_buf, &pass_ptr, &rip, &stack_depth_pass, &cur_frame, 0, is_function, has_call))
+        return NULL;   // backend refused this IC; it printed the reason. No buffer yet.
 
     ic = ic->next;
   }
-  EmitRv32Helpers(pass_buf, &pass_ptr, &rip);
+  cc->be->emit_helpers(cc, pass_buf, &pass_ptr, &rip);
   
   // Fixed-size jmp/br encodings (always long). Pass cap of 10 used to abort mid-shrink
   // with stale label addrs → final emit `j` into auipc/addi (CInit load fault).
@@ -2734,28 +2800,27 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
   pass_buf = buffer;
   pass_ptr = buffer;
   rip = 0;
-  g_pp_n = 0;   // the final emission pass is a second emit loop -- reset its peephole window too
-  O1SlotClear();
+  cc->be->begin_pass(cc);   // the final emission pass is a second emit loop — same reset
   ic = cc->ic_head;
   I64 stack_depth_final = 0;
   I64 cur_frame = -1;   // frame size of the function being emitted (-1 = frameless fragment)
     
     // Add prologue for expressions with calls (same as in multi-pass loop)
-    if (has_call && !is_function) {
-      RVU32(pass_buf, &pass_ptr, &rip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (0xFF0<<20)); // addi sp, sp, -16
-      RVU32(pass_buf, &pass_ptr, &rip, 0x23 | (8<<7) | (g_wd3<<12) | (RV_SP<<15) | (RV_RA<<20)); // sd ra, 8(sp)
-      RVU32(pass_buf, &pass_ptr, &rip, 0x23 | (0<<7) | (g_wd3<<12) | (RV_SP<<15) | (RV_S0<<20)); // sd s0, 0(sp)
-      RVU32(pass_buf, &pass_ptr, &rip, 0x13 | (RV_S0<<7) | (RV_SP<<15) | (16<<20)); // addi s0, sp, 16
-    }
+    if (has_call && !is_function) cc->be->emit_expr_prologue(cc, pass_buf, &pass_ptr, &rip);
     
     while (ic) {
       // Lower this IC (final emit pass: pass_buf=buffer, real data_base). Same EmitOneIC
       // as the sizing loop above — one body, no duplicated switch.
-      EmitOneIC(cc, ic, pass_buf, &pass_ptr, &rip, &stack_depth_final, &cur_frame, data_base, is_function, has_call);
+      if (cc->be->emit_one_ic(cc, ic, pass_buf, &pass_ptr, &rip, &stack_depth_final, &cur_frame, data_base, is_function, has_call)) {
+#ifndef BARE_METAL
+        free(buffer);
+#endif
+        return NULL;   // backend refused this IC; it printed the reason
+      }
       
       ic = ic->next;
     }
-    EmitRv32Helpers(pass_buf, &pass_ptr, &rip);
+    cc->be->emit_helpers(cc, pass_buf, &pass_ptr, &rip);
     }
   
   if (rip != sized_rip) {

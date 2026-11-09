@@ -3,7 +3,8 @@
 **Status (2026-11-08).** **RV64 / LP64** is the product baseline and the CI
 default. **RV32** has a working P0/P1 by way of `host/rv32_lift.c` (a word
 rewriter, retired at M9) — `make rv32-uart-smoke` is green. The shared backend
-interface is **partly landed**: M0, M1, M3, M4a, M4b and M4c parts 1–4 are
+interface is **partly landed**: M0, M1, M3, M4a, M4b, M4c parts 1–4 and
+M4c-core's vtable boundary (§3h, 2026-11-09) are
 committed and RV64 is byte-identical throughout (`make codegen-bytediff`).
 **x86-64 is authorized and started** (2026-11-08 — see the status block in §3);
 everything else is **planning only**: no `ARCH_ARM*`, no non-RISC-V *kernel*,
@@ -320,7 +321,7 @@ queue — after M11 several become near-simultaneous.
 | **M3** | `host/backend/relax.{h,c}` — monotone-growth branch relaxation, unit-tested via `make relax-test` | label distances for variable-length ISAs | **DONE** `e5eb3fd7`; **CONSUMED 2026-11-08** by `host/backend/x86/x86_asm.c` — the neutral interface needed no change (§3g) |
 | **M4a/b** | `riscv/regs.h`; `target_backend.h` = `RegRole`/`RegFile` + the RISC-V role map | role-addressed registers | **DONE** `31aa034f`, `350123e2` |
 | **M4c (1–4)** | decode predicates, load/store + AMO encoders, O1 slot-forwarding → `be_riscv.c`; portable byte-stream → `backend/emit.c` | the portable↔ISA boundary, structurally | **DONE** `9bc810c1`, `da6901b4`, `459a8bdd`, `93643e97` |
-| **M4c-core** | RVU32 + the push/pop peephole + the ~40 `Emit*` + the 93-case `EmitOneIC` behind the vtable | **the gate for a `--target` AOT cross-compiler** | **IN PROGRESS** |
+| **M4c-core** | the `TargetBackend` vtable + every codegen path dispatching through it | **the gate for a `--target` AOT cross-compiler** | **BOUNDARY LANDED 2026-11-09** — see §3h. RISC-V reached through adapters, NOT relocated; the file move is tracked as debt below |
 | **M4d** | the same state (`g_xlen`, `g_wd3`, `g_pp_*`, the O1 slots) **migrated into an `Em` context** (zero global codegen state) | reentrancy → **the gate for the heterogeneous JIT only** (status 2026-11-08) | planned |
 | **M4e** | the neutral walker addresses registers by `RegRole` | — | planned |
 | **M5** | `AbiDesc` + `IC_RAW` (**touches `host/parser.c`** — concurrency) | per-ISA calling conventions, `asm{}` seam | planned |
@@ -672,6 +673,88 @@ that, and P0 should not be cited as if it tested relaxation.
 takes its string pointer in RDI rather than reaching its own data), no `--target`, no
 `AbiDesc`, no F64, and `mode=32` still has no coverage.
 
+### 3h. M4c-core: the vtable boundary (2026-11-09)
+
+`--target x86-64` now reaches a real x86-64 backend. It lowers no IC yet; it
+refuses each one by name. That is the milestone: the seam carries a non-RISC-V
+target end to end, and the compiler cannot yet emit a single wrong x86 byte.
+
+**The interface is coarse on purpose.** `host/backend/target.h` is a descriptor —
+widths, ABI facts, and two RISC-V `funct3` fields. It was designed as "mostly DATA
++ a few op hooks, NOT a 93-entry vtable", and for the RISC-V family that was right.
+It does not reach a second ISA: x86-64 shares no encoding, no register numbers, and
+not even the notion of a hardwired-zero register. `ld_funct3` is simply un-fillable
+for x86, and that un-fillability is the evidence that what a second ISA needs is not
+more data fields but its own **lowering**. So `TargetBackend` has one entry point per
+IC, not one per machine operation: a finer interface would have to presuppose an
+instruction repertoire, which is the same mistake one level down.
+
+**Five hooks, found by reading rather than guessing.** `CompileAOT`'s two emit loops
+are almost entirely neutral — string-literal layout, the global data section, the
+import directory trailer, the convergence check. Exactly five things in that driver
+were RISC-V: a per-compile reset, a per-pass reset, the frameless-expression
+prologue, the out-of-line helpers, and `EmitOneIC`. Everything after the final emit
+pass was checked to be neutral, not assumed.
+
+The per-compile and per-pass resets are **separate hooks** and must stay separate:
+the peephole window and the O1 slot cache are per-pass, and folding them into the
+per-compile hook lets a window carry across passes, which makes the sizing loop and
+the emit loop disagree about sizes.
+
+**One dispatch point covers all three compile paths.** `EmitOneIC` had exactly two
+call sites, both inside `CompileAOT`; `CompileExpression` and `CompileJIT` funnel into
+`CompileAOT` on every path. So AOT, expression and JIT compilation cannot diverge by
+construction — there is no second walker to keep in step.
+
+**RV64 is reached by adapters, not relocated.** Every `rv_backend` hook calls the
+RISC-V code already in `host/compiler.c`, unchanged and in place. No lowering moved,
+so rv64's bytes cannot change — and `make codegen-bytediff` proves it: **981 outputs
+byte-identical** across the optimizer-env matrix. The doc previously specified
+M4c-core as a mechanical relocation of ~1,500 lines into `be_riscv.c`; that was
+re-scoped, because the **boundary** is what a second ISA needs and the file move
+carries no capability. The move remains debt, not a milestone.
+
+Doing it this way also required the gate to work. It did not: `codegen-bytediff` had
+been **red in-tree since 2026-10-09** — its golden was recorded from the pre-fix
+compiler and committed in the same commit as the codegen fix that moved those bytes —
+and it sat in no aggregate target, invisible to `check_unwired_gates.sh` because its
+name ended one suffix outside that script's candidate regex. A gate that guards a
+refactor has to be run *before* the refactor. It and `relax-test` are now in `make ci`.
+
+**What this does NOT prove.**
+
+- **No x86 IC lowering exists.** The refusal fires on the first IC (`IC_LABEL` for a
+  trivial unit). ~131 IC codes are defined; ~18 are F64 and several more are
+  x86-flavoured system ops, so roughly **60** are needed for a boot+UART REPL.
+- **The encoder is not linked into the compiler.** `be_x86.c` is in
+  `COMPILER_SOURCES`; `x86_enc.c`/`x86_asm.c` deliberately are not, until the first
+  IC is lowered. They are gated standalone by `x86-asm-stress` and on QEMU by
+  `x86-p0-smoke`.
+- **One backend per invocation.** The hooks still reach `host/compiler.c` module
+  statics, which is enough for `--target` AOT and not enough for two live backends
+  (M4d).
+- **rv32 is not in the byte-diff matrix.** `begin_compile` carries the rv32 lift
+  state, so `make rv32-uart-smoke` is the check that covers it; it passes.
+
+**Open: how HolyC source reaches a port-I/O instruction.** x86's console is `out dx,
+al`, not a `MEM_UART` store, so unlike RISC-V it cannot be written as
+`*(U8*)ADDR = c`. Upstream TempleOS declares `public _intern IC_OUT_U8 U0 OutU8(I64
+port, I64 val);` in `Kernel/KernelB.HH` — the name→IC mapping lives in the HolyC
+declaration. **This host compiler does not implement that mapping**: the `_intern`
+handler skips the symbol into `pending_link_symbol`, and the real IC mapping for
+`CLI`/`HLT`/`PUSHFD` is a hardcoded `strcmp` chain over bare all-caps statements in
+`host/parser.c`. Extending either requires `parser.c`, which is M5.
+
+`emit_helpers` is **not** the answer, which was checked rather than assumed: it plants
+bytes reached by a compiler-emitted call to a recorded blob offset (`g_rv32_divmod`
+via `Rv32LiftEnv`), with no connection to a HolyC-source name. A declared-but-undefined
+`OutU8` would instead compile clean and `call` through an import slot left at 0.
+
+Two parser-free candidates remain, to be decided when the first ICs are lowered:
+(a) intrinsify by callee name at `IC_CALL` inside x86's `emit_one_ic`, which sees the
+callee's hash entry; (b) the `_extern SYMBOL` alias path, if the backend can define
+the label. **Route open, not settled.**
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in
@@ -825,7 +908,7 @@ Help speak board + `MEM_*`, not “we are QEMU.”
 | Order | **Milestone-driven, not an ISA queue** (§3): M4c-core/M4d → M4e → M5 → AArch64 → x86-64 → ARM32 → Thumb-2 → x86-32. PPC was dropped in the 2026-10-08 rewrite; it is a Tier A re-admit, unscheduled. |
 | Admitting a new ISA | By the §3a **axis rule**: floor cost always, plus one shared milestone per axis it adds that no admitted ISA has |
 | Big-endian | **No planned target is BE.** M12 is unbuilt and gates s390x, m68k, SPARC, PPC BE, MIPS BE |
-| Blocking gate | **M4c-core + M4d** — the `Em`-context migration. No second backend can start before it, because reentrancy is a precondition for the heterogeneous JIT |
+| Blocking gate | ~~**M4c-core + M4d**~~ — **superseded 2026-11-09** (§3h). The claim "no second backend can start before it, because reentrancy is a precondition" conflated two consumers: reentrancy (M4d) gates two LIVE backends in one process, i.e. the heterogeneous JIT. A `--target <isa>` cross-compiler needs one backend per invocation, which the landed vtable provides. Booting a REPL on a new ISA is therefore NOT blocked on M4d |
 | The expensive part | **Not the encoder** — the 20-row C platform seam (§3c), which every ISA otherwise re-pays |
 | Exhaustive `-M` lists | Tentative inventory only |
 | Host compiler | One binary, a real `TargetBackend` vtable (not the old `holyc_target` descriptor, which does not generalize); no parser fork |
@@ -842,6 +925,11 @@ The 2026-09 version of this section suggested a `choice ARCH` Kconfig stub and
 `holyc_target` stub fields. Both are **superseded**: Kconfig already carries
 `ARCH_RISCV32`/`ARCH_RISCV64`, and `holyc_target` is the descriptor the
 2026-10-08 rewrite found does not generalize (§3). What is actually next:
+
+0. **M4c-core's boundary is landed** (2026-11-09, §3h) — the vtable exists and
+   `--target x86-64` reaches a real backend. What remains below is the FILE MOVE
+   (debt, no capability attached) and M4d (reentrancy, needed only for two live
+   backends). Neither blocks the next ISA's boot+UART REPL.
 
 1. **Finish M4c-core + M4d** — move RVU32, the push/pop peephole, the ~40
    `Emit*` and the 93-case `EmitOneIC` into `be_riscv.c` *and* migrate

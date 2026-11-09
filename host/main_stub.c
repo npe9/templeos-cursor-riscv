@@ -176,11 +176,15 @@ int main(int argc, char **argv) {
   if (!input) { usage(argv[0]); return 1; }
 
   /* Codegen target: --target arg > HOLYC_ARCH env > rv64 default. rv32 emits the P0
-   * subset (32-bit values; wide I64 lands later); others are not wired yet. */
+   * subset (32-bit values; wide I64 lands later). x86-64 selects a real backend that
+   * implements no IC lowering yet: it refuses each IC by name instead of emitting a blob
+   * with a hole in it (host/backend/x86/be_x86.c). The list below is the single place a
+   * target name is validated; CompilerNewBuf maps the same string to a descriptor AND a
+   * backend, so a name accepted here cannot fall through to rv64 by accident. */
   {
     const char *t = target_arg ? target_arg : getenv("HOLYC_ARCH");
-    if (t && strcmp(t, "rv64") != 0 && strcmp(t, "rv32") != 0) {
-      fprintf(stderr, "holyc-riscv: unknown --target '%s' (supported: rv64, rv32)\n", t);
+    if (t && strcmp(t, "rv64") != 0 && strcmp(t, "rv32") != 0 && strcmp(t, "x86-64") != 0) {
+      fprintf(stderr, "holyc-riscv: unknown --target '%s' (supported: rv64, rv32, x86-64)\n", t);
       return 1;
     }
     if (target_arg) setenv("HOLYC_ARCH", target_arg, 1); /* so CompilerNewBuf agrees */

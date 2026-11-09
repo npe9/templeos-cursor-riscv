@@ -22,6 +22,7 @@
 typedef enum {
   HOLYC_ARCH_RV64 = 0,
   HOLYC_ARCH_RV32 = 1,
+  HOLYC_ARCH_X86_64 = 2,
   /* HOLYC_ARCH_AARCH64, HOLYC_ARCH_ARM32 — later */
 } HolyArch;
 
@@ -35,6 +36,12 @@ typedef struct holyc_target {
                               * both rv64 and rv32 so P1 wide-I64 stays additive. */
   uint8_t     stack_align;   /* stack alignment in bytes (16 both) */
   uint8_t     little_endian; /* 1 = LE (all current targets) */
+  /* RISC-V ONLY. These two are an ISA's instruction-encoding field, not a portable
+   * fact, and they are the reason this struct is a DESCRIPTOR and not the backend
+   * interface: a non-RISC-V target has nothing to put in them. They are read only by
+   * host/backend/riscv/ and by compiler.c's RV emitters (as g_wd3). A new backend sets
+   * them to 0 and must never read them. Anything a second ISA genuinely needs belongs
+   * in the TargetBackend vtable (host/backend/target_backend.h), not here. */
   uint8_t     ld_funct3;     /* pointer/word LOAD funct3: rv64=3 (ld), rv32=2 (lw) */
   uint8_t     sd_funct3;     /* pointer/word STORE funct3: rv64=3 (sd), rv32=2 (sw) */
 
@@ -45,5 +52,9 @@ typedef struct holyc_target {
 
 extern const holyc_target holyc_target_rv64;
 extern const holyc_target holyc_target_rv32;
+/* x86-64: xlen/ptr_width/slot_size match rv64 deliberately, so the frontend's two
+ * `xlen == 32` guards (host/compiler.c promote path, host/parser.c) take their rv64
+ * side unchanged. The *_funct3 fields are 0 — see the note on them above. */
+extern const holyc_target holyc_target_x86_64;
 
 #endif /* HOLYC_TARGET_H */

@@ -18,6 +18,7 @@ COMPILER_SOURCES = \
 	$(HOST_DIR)/parser.c \
 	$(HOST_DIR)/compiler.c \
 	$(HOST_DIR)/backend/riscv/be_riscv.c \
+	$(HOST_DIR)/backend/x86/be_x86.c \
 	$(HOST_DIR)/backend/emit.c \
 	$(HOST_DIR)/rv32_lift.c \
 	$(HOST_DIR)/hash_table.c \
@@ -36,6 +37,7 @@ COMPILER_HEADERS = \
 	$(HOST_DIR)/holyc_fmt.h \
 	$(HOST_DIR)/rv32_lift.h \
 	$(HOST_DIR)/rv32_stubs.inc \
+	$(HOST_DIR)/ic_names.inc \
 	$(HOST_DIR)/hash_table.h
 COMPILER_BIN = holyc-riscv
 
@@ -112,7 +114,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: codegen-bytediff codegen-bytediff-record
+.PHONY: codegen-bytediff codegen-bytediff-record ic-names ic-names-check
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -132,10 +134,26 @@ relax-test:
 # The x86 table is GENERATED from Compiler/OpCodes.DD -- TempleOS' own opcode table, which
 # is the normative encoder spec already in this tree. See docs/MULTIARCH.md section 3.
 #
-# Standalone, exactly like relax-test above: host/backend/x86/ is NOT in COMPILER_SOURCES.
+# Standalone, exactly like relax-test above: the x86 ENCODER (x86_enc.c/x86_asm.c) is not in
+# COMPILER_SOURCES. be_x86.c is -- it is the TargetBackend -- but it does not use the encoder
+# yet, so the encoder stays out of the compiler link until the first IC is lowered.
 # Wiring it behind the TargetBackend vtable needs M4c-core. NOT in `make ci`: the oracle
 # needs clang + objdump, and the CI honesty rule keeps non-RV64 jobs optional until that
 # ISA's P0 is green.
+# host/ic_names.inc is GENERATED from the `#define IC_*` list in host/holyc_compiler.h and
+# committed. `ic-names` regenerates it; `ic-names-check` fails if the committed copy differs
+# from a fresh generation, which is what stops a hand edit and what catches a new IC that
+# has no name. Backend refusals print through it, and a refusal naming the wrong IC is worse
+# than one naming none: it sends the reader to the wrong lowering.
+ic-names:
+	@python3 tools/ic/gen_ic_names.py host/holyc_compiler.h host/ic_names.inc
+
+ic-names-check:
+	@python3 tools/ic/gen_ic_names.py host/holyc_compiler.h build/ic_names.inc.new >/dev/null
+	@diff -u host/ic_names.inc build/ic_names.inc.new \
+	  && echo "ic-names-check: OK — host/ic_names.inc matches host/holyc_compiler.h" \
+	  || { echo "ic-names-check: FAIL — host/ic_names.inc is stale or hand-edited; run 'make ic-names'" >&2; exit 1; }
+
 x86-tab:
 	@python3 tools/x86/gen_x86_tab.py Compiler/OpCodes.DD host/backend/x86/x86_tab.inc
 
@@ -201,6 +219,7 @@ ci: $(COMPILER_BIN)
 	# been recorded from the PRE-fix compiler and committed in the same commit as the codegen
 	# fix that moved those bytes (limit #29), so it sat red in-tree from 2026-10-09 with
 	# nobody told. A gate that guards a refactor has to run before the refactor, not after.
+	@$(MAKE) ic-names-check
 	@$(MAKE) codegen-bytediff
 	# M3's branch-relaxation unit test. docs/MULTIARCH.md called M3 "unit-tested via
 	# `make relax-test`" while nothing ran it; x86's branches now consume that engine.

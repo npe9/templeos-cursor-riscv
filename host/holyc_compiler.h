@@ -513,7 +513,11 @@ typedef struct HolyAsmSkip {
 #define CCF_ARRAY       0x02  // Result is array address
 #define CCF_PAREN       0x04  // Inside parentheses
 
-typedef struct {
+/* Tagged (it was anonymous) so host/backend/target_backend.h can forward-declare
+ * `struct Compiler` in the TargetBackend hook signatures. Without a tag the neutral
+ * backend interface would have to include this header, inverting the dependency:
+ * this file includes backend/target.h, so backend headers must not include it back. */
+typedef struct Compiler {
   // Lexer
   Lexer lex;
   
@@ -653,6 +657,12 @@ typedef struct {
   /* Active code-generation target (multi-arch seam). Defaults to &holyc_target_rv64
    * in CompilerNewBuf. No codegen reads it yet — see host/holyc_target.h. */
   const holyc_target *tgt;
+  /* Active code-generation backend (M4c). Selected in CompilerNewBuf from the SAME string
+   * that picks `tgt`, so a descriptor and a lowering can never disagree. Forward-declared
+   * rather than included: see the note on this struct's tag above. Every codegen path
+   * reaches it through CompileAOT, which CompileExpression and CompileJIT both funnel
+   * into on every path — so this one pointer covers AOT, expression and JIT compilation. */
+  const struct TargetBackend *be;
 
 } Compiler;
 
