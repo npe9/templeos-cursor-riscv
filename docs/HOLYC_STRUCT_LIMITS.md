@@ -2001,3 +2001,85 @@ fix where the value is a byte count anyway, since it says so.
 `tests/exec/cases/e_comma_declarator_ptr.hc` pins the behaviour, oracle `0x7`. It asserts the
 bug is PRESENT, so **it will start failing the day the compiler is fixed** — which is the
 signal to remove the casts added around it, and the pattern #29 established.
+
+## 33. A COMPOUND assignment as the whole right-hand side of an assignment SWAPS the two lvalues — OPEN, and SILENT
+
+```
+I64 c = 20, d = 99;
+d = (c += 5);        // intent: c becomes 25, d becomes 25
+```
+
+Measured: **`c` is 104 and `d` is 104.** The operation is applied to the OUTER destination
+(`d`, which held 99, giving 104) and the result is then assigned to the INNER one (`c`). The
+two lvalues trade places. Parentheses make no difference — `d = c += 5;` behaves the same —
+and there is no diagnostic.
+
+The IC stream says it outright (`HOLYC_IC_TRACE=1`, `d` at `FP-8`, `c` at `FP-16`):
+
+```
+IC_LEA      data=-8          <- the address pushed is d's, the OUTER destination
+IC_PUSH_ARG
+IC_IMM_I64  data=5
+IC_ADD_EQU                   <- so this reads, adds to and writes back *d*
+IC_ASSIGN   data=-16 flags=0x2  <- and the result lands in c
+```
+
+`IC_ADD_EQU` consumes "the lvalue address on the eval stack" (`EnsureLvalueAddressPushed`),
+and for this shape the address sitting there is the enclosing assignment's, not its own.
+
+### What still works — the defect is narrower than "nested assignment"
+
+| shape | result |
+|---|---|
+| `b = (a = 7);` plain nested assignment | **works** — `a` and `b` both 7 |
+| `d = c++;` increment as the whole RHS | **works** — `c` 21, `d` 20 |
+| `if ((a += 5) == 25)` compound inside a condition | **works** |
+| `r = r + ((b += 5) == 25) * 4;` compound nested in a larger expression | **works** |
+| `d = (c += 5);` compound as the WHOLE right-hand side | **broken** |
+| `d = c += 5;` the same without parentheses | **broken** |
+
+So it is specifically a compound assignment that is the entire RHS of an assignment. Anything
+that puts another operator between the two is fine, because then the compound assignment is
+not the thing whose value the outer assignment consumes.
+
+### How it was found
+
+By an x86 backend case asserting the wrong thing. `tests/x86/exec/x_compound.hc` checked that
+`got = (a += 5)` yields 25, and the cross-ISA oracle reported rv64 and x86-64 **agreeing** on
+a value with that bit clear. Agreement is the oracle's pass condition, so the gate was green
+on the backend and the failure was in the case's own expectation — which is exactly the class
+of defect a cross-ISA differential is blind to: the defect is in `host/parser.c`, shared by
+both targets, so both produce the same wrong answer. It took reading the IC trace to see that
+the two lvalues had swapped rather than one of them being wrong.
+
+### Where it bites in this tree
+
+Two instances, both pre-existing:
+
+| site | code | consequence |
+|---|---|---|
+| `Kernel/Mem/MemPhysical.HC:115` | `a=dev.mem64_ptr-=1<<30;` | in `Mem64DevAlloc`: `a` is **uninitialised** on the first iteration (`U8 *a;` at :110) and a stale pointer on later ones, so `a - 1GiB` is computed from that and stored into `dev.mem64_ptr` — the device-memory window walks from a junk address. Unreached today: the body is x86 page-table code (`MemPageTable`, `InvlPg`) |
+| `Demo/WebLogDemo/WebLogRep.HC:92` | `src2=src+=4;` | `src2` holds a **stale pointer** from the date parse above (`:64` assigns it, `:67` walks it), so `src` is set to that old position + 4 and the GET-path parse continues from the wrong place. `src2`'s own value is then overwritten at `:93` before being read, so the damage is all on `src` |
+
+Both are stock TempleOS spellings, which is why they are here: the shape is idiomatic in
+Terry's code and the port inherited it.
+
+`WebLogRep.HC:41` is **also** `U8 *src,*src2,*mon_lst=…` — a multi-declarator pointer
+statement, i.e. #32 on the same variable. Two independent latent defects on one line of stock
+code; #32's effect there is not re-measured here.
+
+### Workaround
+
+Split the statement:
+
+```
+c += 5;
+d = c;
+```
+
+### Not fixed here
+
+The lowering is in `host/parser.c`, which another session holds with uncommitted work, so
+this entry records the defect and its two call sites rather than changing it. No gate pins it
+yet; pinning it would follow #29/#32's pattern — a case that asserts the BUG and starts
+failing the day it is fixed.
