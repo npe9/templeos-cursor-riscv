@@ -834,6 +834,77 @@ compound assignment, increment/decrement, indirect and import calls, and 7+ argu
 Port I/O remains open (§3h): these cases compute and return a value, and the HARNESS owns the
 console — the same division of labour as the RISC-V side.
 
+### 3j. Calls: one register coincidence, four bugs (2026-11-09)
+
+The 3i suite had a hole big enough to drive through: every case was a single `main()` that
+called nothing, so **the entire call path was ungated** while the gate reported 6/6. Writing
+`x_call.hc` (0/1/2/6 arguments, asymmetric argument order, nesting, recursion, a call result
+feeding an expression) found four defects, and all four come from ONE fact:
+
+> On RISC-V **`a0` is simultaneously ACC, ARG0 and RET0.** The reference backend therefore
+> cannot distinguish those three roles, and any line that reads as "the value is already in
+> the right place" is ambiguous. On x86-64 ACC=RAX, ARG0=RDI, RET0=RAX — ARG0 splits off, and
+> every place the reference relied on the coincidence becomes a bug.
+
+| # | defect | how it hid |
+|---|---|---|
+| 1 | one-argument calls never wrote RDI | transliterated RV's `arg is already in a0 — drop slot only`. True there; on x86 the callee spilled whatever RDI held |
+| 2 | `IC_CALL` never pushed its result on the eval stack | RV's `EmitCallArgsAndInvoke` ends with an unconditional push. `return f(x)` was still RIGHT — `IC_RETURN_VAL` pops nothing at depth 0 and RAX already holds the result. It surfaced only as `f(a) + g(b)` reaching `IC_ADD` at **depth 0** |
+| 3 | the declared-return-type conversion was missing | reproduced on a second ISA the exact bug RV's own comment records: an `I32` status returns zero-extended, so `f() < 0` is false for a negative code. Unreachable because every function in the suite returned `I64` |
+| 4 | `IC_RETURN_VAL` did not reset the depth | RV sets `*psd = 0` and does not move `sp` (the epilogue restores it). `Fib` survived only because the next `IC_LABEL` carried a recorded depth |
+
+Defect 2 is the one to remember: **ACC and RET0 still coincide on x86**, so "a value-producing
+IC forgot to publish" remains masked in `return f(x)` on *both* backends. The only shapes that
+can see it are ones where a second value must survive the first — which is now what
+`x_call.hc` and `x_str.hc` are for. A third backend should assume this class is present.
+
+**Finding the stream was the blocker, so there is now a dump.** `HOLYC_IC_TRACE=1` prints the
+IC stream with the static eval-stack depth, at the target-neutral dispatch point so **both**
+backends can be traced and diffed. There was no IC dump anywhere in the host, and a refusal
+can say "IC_ADD at depth 0" but never which earlier IC failed to publish.
+
+**It traces BOTH passes, and that is the whole point.** A backend refusal aborts in the
+SIZE-CONVERGENCE pass, so the first version of this dump — wired only at the final pass — was
+silent for precisely the case it was built to explain: 53 lines for rv64, **0 for x86-64**,
+which says only "x86 stopped earlier". Each line is now tagged `[ic/size]` or `[ic/emit]`. The
+fix was verified by re-inducing the bug and checking the dump reaches the refused IC; a
+debugging tool that is blind in the failing case is the same defect as a gate that cannot fail.
+
+Reading the RV emitter instead of tracing it led
+straight to a wrong conclusion — that `if ((*psd) >= 2) { … }` with no `else` meant rv64
+miscompiled `f(a)+g(b)`. Executing it on rv64 returned 6, 55 and 6, all correct: the depth
+never reaches 0 there because the call pushes. **Four gate runs' worth of reading replaced by
+one execution.**
+
+**A mutation can apply to the WRONG SITE and look applied.** Control B ("delete the call-result
+push") was written as a text replacement, matched the *first* `PushVal(..., X_ACC)` in the
+file — `IC_STR_CONST`'s — and the suite stayed green. `git diff --numstat` showed a change, as
+it always does. Two lessons: anchor a mutation on text unique to the site, and the accident was
+informative anyway, because a green suite with `IC_STR_CONST`'s push deleted proved **no case
+used a string literal at all**. `x_str.hc` closed that; its first version ALSO passed with the
+push deleted, because storing a literal into a local only ever needs the address in ACC. Only
+two literals live at once (`Two("ab","cd")`, whose arguments load from slots) can tell the
+push apart from its absence. Three assertion shapes, two of which asserted nothing.
+
+Controls now on record: one-argument RDI load removed → `x_call` crashes; call-result push
+removed → refused at `IC_ADD`; `IC_STR_CONST` push removed → `x_str` loses exactly bit 0x80;
+return conversion removed → `x_narrow` returns `0x1c0` instead of `0x3ff`, losing precisely the
+six truncation assertions and the `status < 0` one, keeping the three positive-value ones.
+
+`make x86-exec-oracle CASE=<name>` runs one case; a control costs two emulator boots instead
+of eighteen, which is the difference between controls that get run and controls that do not.
+
+**The gate now checks that the compiler it runs is the compiler on disk.** `make` treats a
+prerequisite as up to date when its mtime *equals* the target's, and mtimes are one-second
+granular — so writing a source and building it inside the same second silently keeps the old
+object. That happened during these very controls: a mutation was restored, the file verified,
+`make` re-run clean, and the **mutated compiler was still there**, failing two cases in a way
+that read as "the rewritten test is wrong". `ls -lT` showing the binary and `be_x86.c` in the
+same second is what ended it. The script now asserts the binary is strictly newer than every
+`host/**/*.{c,h,inc}` and touches + rebuilds otherwise; the existing "always rebuild, never
+`[ -x ] || make`" rule does not help, because make itself believes it is finished.
+
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in

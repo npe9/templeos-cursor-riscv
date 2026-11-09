@@ -11,6 +11,7 @@
 /* The neutral backend interface (M4c). Up here, not with the other backend headers
  * further down, because CompilerNewBuf selects cc->be long before those. */
 #include "backend/target_backend.h"
+#include "ic_names.inc"   /* IcName() -- the HOLYC_IC_TRACE dump below */
 #include "rv32_lift.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -965,6 +966,24 @@ static CHashGlblVar *AOTGlobalByAddr(Compiler *cc, I64 addr) {
  *
  * Returns false when there is no data layout or no global covers `addr` -- in which case the
  * address is already absolute and loads as a plain immediate, which is what rv64 does too. */
+/* HOLYC_IC_TRACE=1 -- dump the IC stream WITH the static eval-stack depth, for ANY target.
+ *
+ * BOTH passes are traced and each line says which ("size" = the size-convergence pass, "emit"
+ * = the final one). That is not symmetry for its own sake: a backend REFUSAL aborts in the
+ * SIZING pass, so a final-pass-only trace prints nothing at all for the one case the dump
+ * exists to explain. The first version of this was final-pass only and was silent exactly
+ * there -- it printed 53 lines for rv64 and 0 for x86-64, which says only "x86 stopped
+ * earlier", not where or at what depth.
+ *
+ * It sits at the target-NEUTRAL dispatch so the two backends can be traced and diffed; what
+ * that diff shows is where the depths part company. There is no other IC dump in the host,
+ * and a refusal can say "IC_ADD at depth 0" but never which earlier IC failed to publish. */
+static void IcTrace(const char *pass, CIntermediateCode *ic, I64 sd, I64 cf) {
+  fprintf(stderr, "[ic/%s] sd=%-2lld cf=%-4lld %-18s (0x%02x) data=%-11lld flags=0x%llx\n",
+          pass, (long long)sd, (long long)cf, IcName(ic->ic_code), ic->ic_code,
+          (long long)ic->ic_data, (unsigned long long)ic->ic_flags);
+}
+
 Bool HolyAotGlobalBlobOff(Compiler *cc, I64 addr, I64 data_base, I64 *blob_off) {
   if (!cc->aot_data_layout) return false;
   CHashGlblVar *g = AOTGlobalByAddr(cc, addr);
@@ -2771,6 +2790,7 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
     while (ic) {
       // Lower this IC (sizing/relaxation pass: pass_buf==NULL counts bytes; data_base=0
       // since addresses are not placed yet). EmitOneIC sets label addrs for IC_LABEL.
+      if (getenv("HOLYC_IC_TRACE")) IcTrace("size", ic, stack_depth_pass, cur_frame);
       if (cc->be->emit_one_ic(cc, ic, pass_buf, &pass_ptr, &rip, &stack_depth_pass, &cur_frame, 0, is_function, has_call))
         return NULL;   // backend refused this IC; it printed the reason. No buffer yet.
 
@@ -2854,6 +2874,7 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
     while (ic) {
       // Lower this IC (final emit pass: pass_buf=buffer, real data_base). Same EmitOneIC
       // as the sizing loop above — one body, no duplicated switch.
+      if (getenv("HOLYC_IC_TRACE")) IcTrace("emit", ic, stack_depth_final, cur_frame);
       if (cc->be->emit_one_ic(cc, ic, pass_buf, &pass_ptr, &rip, &stack_depth_final, &cur_frame, data_base, is_function, has_call)) {
 #ifndef BARE_METAL
         free(buffer);

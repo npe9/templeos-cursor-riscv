@@ -34,10 +34,16 @@
 /* ── x86-64 encoding primitives ───────────────────────────────────────────────────────────
  *
  * Hand-packed, like upstream TempleOS's own codegen (Compiler/BackLib.HC packs bytes through
- * ICU8/ICRex rather than consulting Compiler/OpCodes.DD -- the table serves `asm{}`). The
- * generated table encoder (x86_enc.c) stays out of the compiler link, but it is not wasted:
- * `make x86-codegen-agree` re-encodes every form emitted here through that table and compares
- * bytes, so this compact path inherits the oracle's coverage instead of being trusted.
+ * ICU8/ICRex rather than consulting Compiler/OpCodes.DD -- the table serves `asm{}`).
+ *
+ * HOW THESE BYTES ARE VERIFIED, exactly: by EXECUTION under `make x86-exec-oracle`, and by
+ * nothing else. The generated table encoder (x86_enc.c, gated by `make x86-asm-stress`) is a
+ * SEPARATE encoder that these emitters do not consult and are not compared against -- so an
+ * encoding reached by no oracle case is unverified, and the oracle's coverage does not
+ * transfer here by itself. Known gaps today: the R12/R13-base forms of MemRM (no lowering
+ * picks those bases yet) and every refusal below. A differential that re-encodes each form
+ * emitted here through the table and compares bytes would close that, and is DEBT, not a
+ * gate that exists -- do not cite one that does not run.
  *
  * REGISTER ROLES (host/backend/target_backend.h). The eval-stack machine keeps its working
  * value in ACC; the RISC-V backend uses a0 with t0/t1 scratch, and this mirrors it:
@@ -62,6 +68,13 @@
 #define X_R9 9
 #define X_R10 10
 #define X_R11 11
+
+/* ModRM /r selector for the shift group (opcodes C1 and D3). SHR is the LOGICAL shift and
+ * SAR the ARITHMETIC one -- IC_SHR is arithmetic in HolyC (RISC-V emits sra) and IC_USHR is
+ * the logical one, so the mapping is deliberately not alphabetical. */
+#define X_SHL 4
+#define X_SHR 5
+#define X_SAR 7
 
 #define X_ACC  X_AX
 #define X_SCR0 X_R10
@@ -233,6 +246,18 @@ static void UnaryReg(U8 *b, U8 **p, I64 *r, int which, int rd) {
 /* Shift group 0xD3 by CL: /4 = shl, /5 = shr (logical), /7 = sar (arithmetic).
  * x86 takes the shift count only in CL, where RISC-V takes it in any register -- so the
  * count has to be popped into RCX specifically. */
+/* shl/shr/sar rd, imm8 -- `C1 /which ib`. The same /which values as ShiftRegCl's D3 form.
+ * Deliberately ONE new encoding instead of six movsx/movzx forms: nothing cross-checks these
+ * bytes except a case that executes them (see the file header), so fewer new forms means less
+ * unverified encoding for the same lowering, and every narrow return exercises this one. */
+static void ShiftRegImm(U8 *b, U8 **p, I64 *r, int which, int rd, U8 imm) {
+  U8 o[4]; int n = 0;
+  o[n++] = Rex(1, 0, rd);
+  o[n++] = 0xC1;
+  o[n++] = (U8)(0xC0 | (which << 3) | (rd & 7));
+  o[n++] = imm;
+  Eb(b, p, r, o, n);
+}
 static void ShiftRegCl(U8 *b, U8 **p, I64 *r, int which, int rd) {
   U8 o[3]; int n = 0;
   o[n++] = Rex(1, 0, rd);
@@ -406,6 +431,7 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     return 0;
   }
 
+
   U8 pty = ic->arg1_type_pointed_to ? ic->arg1_type_pointed_to : RT_I64;
 
   switch (ic->ic_code) {
@@ -567,7 +593,8 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       if (*psd < 2) return X86Refuse(ic, "shift with fewer than 2 eval-stack operands");
       PopVal(b, p, r, psd, X_CX);                           /* count -- x86 wants it in CL */
       PopVal(b, p, r, psd, X_ACC);                          /* value                       */
-      ShiftRegCl(b, p, r, ic->ic_code == IC_SHL ? 4 : (ic->ic_code == IC_USHR ? 5 : 7), X_ACC);
+      ShiftRegCl(b, p, r, ic->ic_code == IC_SHL ? X_SHL
+                          : (ic->ic_code == IC_USHR ? X_SHR : X_SAR), X_ACC);
       PushVal(b, p, r, psd, X_ACC);
       break;
 
@@ -667,9 +694,16 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       if (argc > X86_NARG)
         return X86Refuse(ic, "call passes more than 6 arguments in registers");
       if (argc == 1) {
-        /* the single argument is already in acc; only its eval slot is dropped */
-        AddRegImm(b, p, r, X_SP, 8, 0);
-        (*psd)--;
+        /* POP IT INTO THE ARGUMENT REGISTER. The RISC-V backend drops the slot and passes
+         * nothing, and its comment ("arg is already in a0") is true THERE only because a0 is
+         * simultaneously the accumulator, the first argument register and the return
+         * register. On x86-64 those are three different registers: ACC is RAX and ARG0 is
+         * RDI. Transliterating that line passed whatever RDI happened to hold, and the
+         * callee's IC_ENTER then dutifully spilled the garbage into its parameter slot.
+         * RISC-V's own comment names the fix: the duplicate is on the eval stack, so pop it
+         * and depend on nothing. A register coincidence in the reference backend is not a
+         * calling convention. */
+        PopVal(b, p, r, psd, X_DI);
       } else if (argc >= 2) {
         for (I64 k = 0; k < argc; k++)
           LoadMem(b, p, r, kArg[k], X_SP, (argc - 1 - k) * 8, RT_I64);
@@ -677,11 +711,47 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
         *psd -= argc;
       }
       Call32(b, p, r, lb->addr);
+      /* PUBLISH THE RESULT ON THE EVAL STACK. RISC-V's EmitCallArgsAndInvoke ends with an
+       * unconditional push of a0 and its comment says why: "match the virtual eval stack
+       * (IC_RETURN_VAL / binary ops pop from sp)". A call is a VALUE-PRODUCING IC like
+       * IC_IMM_I64, not a statement. Omitting this push did not show up in `return f(x)` --
+       * there IC_RETURN_VAL sees depth 0, pops nothing, and RAX already holds the callee's
+       * result, so the answer is right for the wrong reason, by the same ACC==RET0 register
+       * coincidence that broke the one-argument case above. It showed up only where a second
+       * operand had to survive a call: `f(a) + g(b)` arrived at IC_ADD with depth 0. */
+      PushVal(b, p, r, psd, X_ACC);
       break;
     }
 
     case IC_RETURN_VAL: case IC_RETURN_VAL2:
       if (*psd > 0) PopVal(b, p, r, psd, X_ACC);            /* return value in acc = RAX   */
+      /* CONVERT TO THE DECLARED RETURN TYPE, after the pop. Mirrors the RISC-V case, whose
+       * comment records the bug that put it there: HolyC gets its narrowing from typed stores
+       * and the sign-extending loads that follow, so a value that never visits memory is
+       * never converted -- an I32 status came back zero-extended and `f() < 0` was false for
+       * a negative code. Omitting this on x86 reproduced that bug on a second ISA, and no
+       * oracle case could see it because every function in the suite returned I64. */
+      if (ic->ic_data) {
+        U8 rsh = 0; Bool rsgn = TRUE;
+        switch (ic->ic_data) {
+        case RT_I8:  rsh = 56; rsgn = TRUE;  break;
+        case RT_U8:  rsh = 56; rsgn = FALSE; break;
+        case RT_I16: rsh = 48; rsgn = TRUE;  break;
+        case RT_U16: rsh = 48; rsgn = FALSE; break;
+        case RT_I32: rsh = 32; rsgn = TRUE;  break;
+        case RT_U32: rsh = 32; rsgn = FALSE; break;
+        default:     rsh = 0;  break;
+        }
+        if (rsh) {
+          ShiftRegImm(b, p, r, X_SHL, X_ACC, rsh);
+          ShiftRegImm(b, p, r, rsgn ? X_SAR : X_SHR, X_ACC, rsh);
+        }
+      }
+      /* RV resets the depth here and deliberately does NOT move sp: the epilogue restores it
+       * from the frame pointer. Without this, a mid-function `return` left the depth nonzero
+       * and later slot offsets were wrong -- Fib only survived it because the following
+       * IC_LABEL happened to carry a recorded depth to restore from. */
+      *psd = 0;
       break;
 
     /* ── statement boundaries ───────────────────────────────────────────────────────── */

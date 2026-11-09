@@ -153,7 +153,7 @@ relax-test:
 # the shared parser/IC/optimizer produces the same wrong answer twice and agrees.
 x86-exec-oracle:
 	@chmod +x tests/scripts/run_x86_exec_oracle.sh
-	@tests/scripts/run_x86_exec_oracle.sh
+	@tests/scripts/run_x86_exec_oracle.sh $(CASE)
 
 ic-names:
 	@python3 tools/ic/gen_ic_names.py host/holyc_compiler.h host/ic_names.inc

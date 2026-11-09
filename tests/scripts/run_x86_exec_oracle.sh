@@ -44,6 +44,32 @@ done
 # compiler. It is incremental and costs nothing when nothing changed.
 make -C "$ROOT" holyc-riscv >/dev/null || exit 1
 
+# ... AND make's mtime comparison is not enough. `make` treats a prerequisite as up to date
+# when its mtime EQUALS the target's, and mtimes have one-second granularity: writing a source
+# and building it inside the same second leaves the old object in place, silently. That cost a
+# round of debugging here -- a mutation was "restored", make said nothing, and the mutated
+# compiler went on to fail two cases, which read exactly like the restore having been wrong.
+# So verify the binary is STRICTLY newer than every compiler source, and heal it if not.
+stale=$(python3 - "$HOLYC" "$ROOT/host" <<'EOF'
+import os, sys
+bin_path, root = sys.argv[1], sys.argv[2]
+try: bt = os.stat(bin_path).st_mtime
+except OSError: sys.exit(0)
+out = []
+for d, _, fs in os.walk(root):
+    for f in fs:
+        if f.endswith(('.c', '.h', '.inc')):
+            q = os.path.join(d, f)
+            if os.stat(q).st_mtime >= bt: out.append(q)
+print('\n'.join(out))
+EOF
+)
+if [ -n "$stale" ]; then
+  echo "x86-exec-oracle: compiler not strictly newer than its sources -- forcing a rebuild:" >&2
+  echo "$stale" | sed 's/^/    /' >&2
+  touch $stale && make -C "$ROOT" holyc-riscv >/dev/null || exit 1
+fi
+
 mkdir -p "$OUT"
 rm -f "$OUT"/*.elf "$OUT"/*.o "$OUT"/*.bin 2>/dev/null
 
@@ -65,7 +91,13 @@ oracle_line() {   # stdin: emulator output -> the hex after "ORACLE ", or empty
 }
 
 pass=0; fail=0; ran=0
-for f in "$CASES"/x_*.hc; do
+# ONE case at a time with `make x86-exec-oracle CASE=call` (or run_x86_exec_oracle.sh call):
+# a negative control has to be run once per mutation, and 7 cases x 2 emulator boots each is
+# minutes per control, which is how controls quietly stop being run. The unfiltered default is
+# what CI uses; a filter that matched nothing would silently pass, so the zero-case guard at
+# the end of this script covers that.
+SEL="${1:-}"
+for f in "$CASES"/x_${SEL:+${SEL}}*.hc; do
   [ -f "$f" ] || continue
   name="$(basename "$f")"
   ran=$((ran + 1))
