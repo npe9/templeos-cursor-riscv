@@ -1,0 +1,25 @@
+# Blocks the assembler layer MUST REJECT, as `.expectfail <substring of the reason>`.
+
+# LOOP/JRCXZ/JECXZ are rel8-ONLY: one size class and no wider form to grow into. Relaxation
+# converges with the branch still out of range, so without an explicit check this failed with
+# a generic "no form of LOOP matches these operands" -- which reads like a typo.
+.block loop_unreachable
+.expectfail cannot reach label
+label 1
+pad 200
+br LOOP 1
+.end
+
+.block branch_to_unbound_label
+.expectfail did not settle
+br JMP 99
+ret
+.end
+
+.block label_bound_twice
+.expectfail bound twice
+label 1
+nop
+label 1
+ret
+.end

@@ -36,6 +36,13 @@ stack_top:
 
   .section .rodata
   .align 16
+  /* The payload takes the string in RDI: it is a position-independent blob linked in by
+   * .incbin, so reaching its own data would need a RIP-relative operand the encoder does
+   * not emit yet. The shim knows the address, so the shim passes it. */
+  .globl x86_p0_msg
+x86_p0_msg:
+  .asciz X86_P0_MARKER "\r\n"
+  .align 16
 gdt64:
   .quad 0                            /* null                                          */
   .quad 0x00209A0000000000           /* 0x08: 64-bit code, present, DPL0, exec, L=1   */
@@ -102,6 +109,7 @@ long_mode:
    * %esp zero-extends into %rsp and the stack lives below 4 GiB anyway. */
   movl $stack_top, %esp
 
+  movl $x86_p0_msg, %edi            /* arg: the marker string (below 4 GiB)           */
   call x86_p0_payload               /* the encoder's bytes                            */
 
   cli

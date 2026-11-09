@@ -7,31 +7,41 @@
  * x86's console is PORT I/O, not a memory map -- the first non-RV console that is not a
  * MEM_UART (docs/MULTIARCH.md §6). So this is `out dx, al` on 0x3F8 rather than a store.
  *
- * Deliberately straight-line: the payload uses no relative branch, because REL8/16/32 need
- * the M3 relaxation work and have no oracle coverage yet. The caller's halt loop is in
- * tests/x86/harness/boot_x86_64.S, which the system assembler builds.
+ * The payload is a REAL LOOP over the string, not an unrolled sequence, so the P0 smoke
+ * exercises host/backend/x86/x86_asm.c and host/backend/relax.c -- a forward Jcc and a
+ * backward JMP -- and a relaxation bug fails on the board, not only in the oracle.
+ *
+ * It takes the string address in RDI, because the payload is a position-independent blob
+ * linked in by .incbin and has no idea where anything is. Reaching its own data would need
+ * a RIP-relative operand (mod=00, rm=101), which the encoder does not do yet. The boot
+ * shim knows the address and passes it.
  *
  * Usage: p0_emit <out.bin> [marker]
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../../host/backend/x86/x86_enc.h"
+#include "../../host/backend/x86/x86_asm.h"
 
 #define COM1 0x3F8
 
 static uint8_t buf[8192];
 static int n;
+static X86Asm as;
 
-static void emit(const char *mn, const X86Op *a, const X86Op *b)
+static void ins(const char *mn, const X86Op *a, const X86Op *b)
 {
-  char err[160];
-  int k = x86_encode(buf + n, mn, a, b, 64, err, sizeof err);
-  if (k < 0) {
-    fprintf(stderr, "p0_emit: %s: %s\n", mn, err);
-    exit(1);
-  }
-  n += k;
+  if (x86_asm_insn(&as, mn, a, b) < 0) { fprintf(stderr, "p0_emit: %s\n", as.err); exit(1); }
+}
+
+static void lbl(int id)
+{
+  if (x86_asm_label(&as, id) < 0) { fprintf(stderr, "p0_emit: %s\n", as.err); exit(1); }
+}
+
+static void br(const char *mn, int id)
+{
+  if (x86_asm_branch(&as, mn, id) < 0) { fprintf(stderr, "p0_emit: %s\n", as.err); exit(1); }
 }
 
 static X86Op reg(int cls, int num)
@@ -53,33 +63,53 @@ static X86Op imm(long long v)
 int main(int argc, char **argv)
 {
   const char *out = argc > 1 ? argv[1] : NULL;
-  const char *msg = argc > 2 ? argv[2] : "HOLYC-X86-64-P0-OK";
-  X86Op dx = reg(X86RC_R16, 2), al = reg(X86RC_R8, 0), none;
-  const char *p;
+  X86Op dx = reg(X86RC_R16, 2), al = reg(X86RC_R8, 0);
+  X86Op rsi = reg(X86RC_R64, 6), rdi = reg(X86RC_R64, 7), none;
+  X86Op mem;
   FILE *f;
-  int mn_cnt, form_cnt;
+  int mn_cnt, form_cnt, passes = 0;
+  enum { L_TOP = 1, L_DONE = 2 };
 
   memset(&none, 0, sizeof none);
   none.oc = X86O_NONE; none.reg = -1; none.index = -1; none.scale = 1;
-  if (!out) { fprintf(stderr, "usage: p0_emit <out.bin> [marker]\n"); return 2; }
+  if (!out) { fprintf(stderr, "usage: p0_emit <out.bin>\n"); return 2; }
 
-  /* dx = COM1, then one `mov al, c` / `out dx, al` pair per character. */
-  { X86Op port = imm(COM1); emit("MOV", &dx, &port); }
-  for (p = msg; *p; p++) {
-    X86Op c = imm((unsigned char)*p);
-    emit("MOV", &al, &c);
-    emit("OUT", &dx, &al);
-  }
-  { X86Op c = imm('\n'); emit("MOV", &al, &c); emit("OUT", &dx, &al); }
-  { X86Op c = imm('\r'); emit("MOV", &al, &c); emit("OUT", &dx, &al); }
-  emit("RET", &none, &none);
+  memset(&mem, 0, sizeof mem);
+  mem.oc = X86O_MEM; mem.cls = 8; mem.reg = 6 /* rsi */; mem.index = -1; mem.scale = 1;
+
+  /*   mov rsi, rdi
+   * top:
+   *   mov al, byte ptr [rsi]
+   *   test al, al
+   *   jz done
+   *   mov dx, COM1
+   *   out dx, al
+   *   add rsi, 1
+   *   jmp top
+   * done:
+   *   ret                                                                           */
+  x86_asm_init(&as, 64);
+  ins("MOV", &rsi, &rdi);
+  lbl(L_TOP);
+  ins("MOV", &al, &mem);
+  ins("TEST", &al, &al);
+  br("JZ", L_DONE);
+  { X86Op port = imm(COM1); ins("MOV", &dx, &port); }
+  ins("OUT", &dx, &al);
+  { X86Op one = imm(1); ins("ADD", &rsi, &one); }
+  br("JMP", L_TOP);
+  lbl(L_DONE);
+  ins("RET", &none, &none);
+
+  n = x86_asm_finish(&as, buf, (int)sizeof buf, &passes);
+  if (n < 0) { fprintf(stderr, "p0_emit: %s\n", as.err); return 1; }
 
   f = fopen(out, "wb");
   if (!f) { perror(out); return 1; }
   if (fwrite(buf, 1, (size_t)n, f) != (size_t)n) { perror("write"); return 1; }
   fclose(f);
   x86_table_counts(&mn_cnt, &form_cnt, NULL, NULL);
-  fprintf(stderr, "p0_emit: %d bytes for %zu chars, from a %d-form generated table -> %s\n",
-          n, strlen(msg), form_cnt, out);
+  fprintf(stderr, "p0_emit: %d bytes, %d relaxation pass(es), from a %d-mnemonic/%d-form "
+          "generated table -> %s\n", n, passes, mn_cnt, form_cnt, out);
   return 0;
 }

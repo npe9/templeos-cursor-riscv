@@ -317,7 +317,7 @@ queue — after M11 several become near-simultaneous.
 |---|-------------|-----------------|--------|
 | **M0** | `make codegen-bytediff` — RV64 byte-identity gate, 891 rows | the safety lever for every later M | **DONE** `203c84b6` |
 | **M1** | `emit_bytes` (append n LE bytes, `rip +=` actual) + `StreamRewind` | variable-length encoding becomes expressible | **DONE** `e5641ef5` |
-| **M3** | `host/backend/relax.{h,c}` — monotone-growth branch relaxation, unit-tested via `make relax-test` | label distances for variable-length ISAs | **DONE** `e5eb3fd7` — **built standalone, NOT in `COMPILER_SOURCES`**; first consumer is M7 |
+| **M3** | `host/backend/relax.{h,c}` — monotone-growth branch relaxation, unit-tested via `make relax-test` | label distances for variable-length ISAs | **DONE** `e5eb3fd7`; **CONSUMED 2026-11-08** by `host/backend/x86/x86_asm.c` — the neutral interface needed no change (§3g) |
 | **M4a/b** | `riscv/regs.h`; `target_backend.h` = `RegRole`/`RegFile` + the RISC-V role map | role-addressed registers | **DONE** `31aa034f`, `350123e2` |
 | **M4c (1–4)** | decode predicates, load/store + AMO encoders, O1 slot-forwarding → `be_riscv.c`; portable byte-stream → `backend/emit.c` | the portable↔ISA boundary, structurally | **DONE** `9bc810c1`, `da6901b4`, `459a8bdd`, `93643e97` |
 | **M4c-core** | RVU32 + the push/pop peephole + the ~40 `Emit*` + the 93-case `EmitOneIC` behind the vtable | **the gate for a `--target` AOT cross-compiler** | **IN PROGRESS** |
@@ -577,6 +577,83 @@ fails it.
 `asm{}` dialect, no relative branches at all (REL8/16/32 need M3's relaxation and have no
 coverage), no 32-bit-mode coverage, and the encoder is still **not in `COMPILER_SOURCES`**.
 P1 (a host subset compiling through the vtable) is what M4c-core unlocks; this is P0.
+
+## 3g. Branches, and M3's first consumer (2026-11-08)
+
+`host/backend/relax.c` landed at M3 (`e5eb3fd7`) and had **no consumer** — §3 even called it
+"built standalone, NOT in `COMPILER_SOURCES`; first consumer is M7". That is now
+`host/backend/x86/x86_asm.c`: labels, branches and the relaxation fixed point on top of the
+pure `x86_encode()`.
+
+**The neutral interface turned out to be adequate, unmodified.** Worth saying, because the
+expectation was that a fixed-stride design would need widening. `RelaxArch.branch_size(kind,
+class)` is per-kind, so x86's **asymmetric growth** needs no special case:
+
+| Mnemonic | class 0 | class 1 | growth |
+|----------|---------|---------|--------|
+| `Jcc` | 2 (`74 rel8`) | 6 (`0F 84 rel32`) | +4 |
+| `JMP` | 2 (`EB rel8`) | 5 (`E9 rel32`) | +3 |
+| `CALL` | **5** (`E8 rel32`) | — | one class only |
+| `LOOP`, `JRCXZ`, `JECXZ` | **2 (`rel8`)** | — | one class, and it is the SHORT one |
+
+The classes are **derived from the generated table** (`x86_rel_classes`), not hardcoded, so
+the table decides how many a mnemonic has. Two consequences fell out of that:
+
+- `CALL` really does have no short form (`0xE8, !&CD REL32` and no `CB` row), so a model that
+  assumed "every branch has a 2-byte class" would under-budget every call by 3 bytes.
+- `LOOP`/`JRCXZ`/`JECXZ` are **rel8-only**. Relaxation converges with the branch still out of
+  range and there is nothing to grow into, which produced a useless "no form of LOOP matches
+  these operands". `x86_asm.c` now says what happened: *"LOOP cannot reach label 1: rel=-202
+  needs more than 1 byte(s), and this mnemonic has no wider form in the table."* **Any
+  backend reaching a label with a short-only branch has this hazard.**
+
+**A table flag that was present and unread.** `IEF_DONT_SWITCH_MODES` (the `!` flag) means
+*do not choose this form if it would need an operand- or address-size prefix* — Asm.HC applies
+it at selection time. The generator stored it and `x86_encode` ignored it, so `jz` picked a
+5-byte `66 0F 84 rel16` and `call` a 4-byte `66 E8 rel16`: 16-bit near branches, in long mode.
+Now applied generally, which also removes the ad-hoc rel16 skip that would otherwise be
+needed in `x86_rel_classes`.
+
+### How branches are checked, and why not against clang
+
+The decoded-text trick from §3e does **not** extend to branches. clang defers a forward local
+branch to a **relocation** (`0f 84 00 00 00 00`), and once the two assemblers choose different
+widths their layouts diverge, so neither bytes nor text line up — and it also picks
+equal-length alternates for ordinary instructions (`48 89 fe` where we emit `48 8b f7`).
+
+So the block leg verifies the property that actually matters, against our own stream: every
+branch must **decode to the address its label landed at**, must occupy exactly the byte count
+relaxation budgeted, and — if it grew — the narrower class must genuinely not have reached
+(a minimality check, so "always use rel32" cannot pass). Three blocks additionally pin exact
+bytes by hand. 16 blocks, including:
+
+- the rel8 boundary from both sides (forward pad 127/128, backward pad 126/127);
+- **a cascade sentinel** that must take **exactly 3 passes**: a backward `JMP` grows in pass 1,
+  which pushes a forward `JZ` out of rel8 range so it grows in pass 2, settling in pass 3. A
+  loop that assigned offsets once would leave the `JZ` short and corrupt every later offset.
+
+Six mutations fail it: dropping the end-of-instruction convention from `reaches`, stopping
+`relax_run` after one pass, sorting the size classes widest-first, pinning `max_class` to 0,
+an off-by-one displacement, and removing the `!`-flag rule.
+
+**One bug this found in itself**, worth recording because no static reading would have: the
+branch-kind cache held the caller's `const char *mn`, which pointed into a reused stack
+buffer — so a `JMP` matched the slot a `JZ` had registered and took its size classes
+`{2,6}` instead of `{2,5}`. The only thing that caught it was `x86_asm_finish`'s check that
+the encoded size equals what the class budgeted.
+
+### P0 now runs a loop — and what that does NOT cover
+
+`make x86-p0-smoke`'s payload is a real string loop (forward `JZ`, backward `JMP`), **21
+bytes** rather than the 65 of the unrolled version, so branch emission is exercised on the
+board. Being precise about the limit: the payload is small enough that **both branches fit
+rel8 either way**, so P0 does *not* cover relaxation class selection. Mutating the
+displacement breaks P0; mutating the reach model does not. The block leg is the coverage for
+that, and P0 should not be cited as if it tested relaxation.
+
+**Still missing for a usable target:** no RIP-relative addressing (which is why the payload
+takes its string pointer in RDI rather than reaching its own data), no `--target`, no
+`AbiDesc`, no F64, and `mode=32` still has no coverage.
 
 ## 4. Per-ISA phases (P0–P4)
 

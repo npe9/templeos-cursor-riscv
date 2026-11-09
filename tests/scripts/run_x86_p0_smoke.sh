@@ -22,12 +22,14 @@ done
 
 echo "== emitting the payload with our encoder =="
 cc -std=c11 -Wall -Wextra -Werror -O1 -o "$B/p0_emit" \
-   tests/x86/p0_emit.c host/backend/x86/x86_enc.c
-"$B/p0_emit" "$B/p0_payload.bin" "$MARKER"
+   tests/x86/p0_emit.c host/backend/x86/x86_enc.c host/backend/x86/x86_asm.c \
+   host/backend/relax.c
+"$B/p0_emit" "$B/p0_payload.bin"
 
 echo "== assembling the multiboot + long-mode shim =="
 x86_64-elf-gcc -m32 -c tests/x86/harness/boot_x86_64.S -o "$B/boot.o" \
-  "-DX86_P0_PAYLOAD=\"$ROOT/$B/p0_payload.bin\""
+  "-DX86_P0_PAYLOAD=\"$ROOT/$B/p0_payload.bin\"" \
+  "-DX86_P0_MARKER=\"$MARKER\""
 x86_64-elf-ld -m elf_i386 -T tests/x86/harness/link_x86_64.ld "$B/boot.o" -o "$B/p0.elf"
 
 # The multiboot header must be 4-byte aligned in the first 8 KiB of the FILE, or QEMU

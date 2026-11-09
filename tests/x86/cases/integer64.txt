@@ -184,3 +184,13 @@ and rax, -1
 or rax, -1
 cmp dword ptr [rbp - 4], -1
 cmp byte ptr [rbp - 4], -1
+
+# --- REX.R and a bare-REX byte register in the SAME instruction -----------------------
+# dil is table-numbered 23, so it needs a REX prefix merely to be addressable, while r8d
+# needs REX.R. No earlier case had both at once.
+movzx r8d, dil
+movzx r9d, spl
+movsx r10, bpl
+mov r11b, sil
+mov sil, r11b
+add dil, r12b

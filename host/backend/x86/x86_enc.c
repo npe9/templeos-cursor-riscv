@@ -333,6 +333,23 @@ static int build(Cand *c, const X86Form *f, const X86Op *o1, const X86Op *o2,
 
   if (f->flags & X86F_ENDING_ZERO) c->ending_zero = 1;
 
+  /* IEF_DONT_SWITCH_MODES (the `!` flag) means: do not CHOOSE this form if taking it would
+   * require an operand-size or address-size prefix. Asm.HC applies it at selection time:
+   *
+   *   if (cur.U8_cnt<best.U8_cnt && !(tmpins->flags & IEF_DONT_SWITCH_MODES &&
+   *         (cur.has_addr_prefix || cur.has_operand_prefix))) ... keep it
+   *
+   * This is how the table keeps rel16 branches out of 64-bit mode: `0x0F 0x84, 16 !CW REL16`
+   * and `0xE8, 16 !&CW REL16` would each need a 0x66 prefix in long mode, where a 16-bit
+   * near branch is not a thing. Having the flag in the generated table but never reading it
+   * made x86_encode pick a 5-byte `66 0F 84 rel16` for `jz` and a 4-byte `66 e8 rel16` for
+   * `call` -- both wrong, and both caught by x86_asm.c's class/size agreement check rather
+   * than by the decode oracle, which had no branch coverage at the time. */
+  if ((f->flags & X86F_DONT_SWITCH_MODES) && c->pfx66) {
+    snprintf(err, errcap, "form needs an operand-size prefix and is marked ! (don't switch modes)");
+    return -1;
+  }
+
   /* REX emit decision, from Asm.HC: present in 64-bit mode when it carries R/X/B or W,
    * unless the form says the prefix is only for r8..r15, or it is a XOR-like self-op on a
    * register pair (where REX.W is implied by the operand size already chosen). */
@@ -367,6 +384,51 @@ static int build(Cand *c, const X86Form *f, const X86Op *o1, const X86Op *o2,
   c->total = c->oc_n + c->disp_n + c->imm_n + c->has_modrm + c->has_sib +
              c->emit_rex + (c->pfx66 ? 1 : 0) + c->ending_zero;
   return c->total;
+}
+
+int x86_rel_classes(const char *mn, int mode, int *size, int *relb, int max)
+{
+  static const X86Op none = { X86O_NONE, 0, -1, -1, 1, 0, 0 };
+  const X86MnEntry *e = find_mn(mn);
+  X86Op rel;
+  Cand c;
+  char err[128];
+  int i, cnt = 0;
+
+  if (!e) return -1;
+  memset(&rel, 0, sizeof rel);
+  rel.oc = X86O_REL; rel.reg = -1; rel.index = -1; rel.scale = 1; rel.disp = 0;
+
+  for (i = 0; i < e->cnt && cnt < max; i++) {
+    const X86Form *f = &x86_forms[e->start + i];
+    int w, j, dup = 0;
+    if (f->a2 != X86A_NONE) continue;
+    switch (f->a1) {
+    case X86A_REL8:  w = 1; break;
+    case X86A_REL16: w = 2; break;
+    case X86A_REL32: w = 4; break;
+    default: continue;
+    }
+    if (mode == 64 && (f->flags & X86F_NOT_IN_64_BIT)) continue;
+    /* No ad-hoc rel16 skip here: build() below refuses it, because the table marks those
+     * forms `!` (IEF_DONT_SWITCH_MODES) and they need a 0x66 prefix in 64-bit mode. One rule,
+     * applied in one place. */
+    if (build(&c, f, &rel, &none, mode, err, (int)sizeof err) < 0) continue;
+    for (j = 0; j < cnt; j++) if (size[j] == c.total) dup = 1;
+    if (dup) continue;
+    size[cnt] = c.total;
+    relb[cnt] = w;
+    cnt++;
+  }
+  /* Smallest first: relax.c grows a class upward, so class 0 must be the cheapest. The table
+   * is written cheapest-first but JMP lists REL8, then the RM forms, then nothing guarantees
+   * REL32 follows -- so sort rather than trust the order. */
+  for (i = 1; i < cnt; i++) {
+    int a2 = size[i], b2 = relb[i], j = i - 1;
+    while (j >= 0 && size[j] > a2) { size[j + 1] = size[j]; relb[j + 1] = relb[j]; j--; }
+    size[j + 1] = a2; relb[j + 1] = b2;
+  }
+  return cnt;
 }
 
 static void put_le(uint8_t *p, int64_t v, int n)

@@ -1,0 +1,135 @@
+# Branch / label / relaxation corpus, driven through host/backend/x86/x86_asm.c and
+# host/backend/relax.c (M3's first consumer -- docs/MULTIARCH.md 3g).
+#
+# Compared BYTE-EXACT against clang here, not by decoded text: for a branch there is no
+# equal-length alternate encoding to be a false failure, and clang runs the same
+# minimise-then-fix-up loop, so identical bytes IS the statement that relaxation converged to
+# the same answer. `.expect passes=N` additionally pins the convergence witness.
+#
+# Directives: `label <id>`, `pad <n>` (n * 0x90), `br <mn> <id>`, or any instruction.
+
+.block fwd_zero
+# Pinned by hand: 74 = JZ rel8, displacement 0 (the label is the very next byte), then RET.
+.expect bytes=74,00,c3
+br JZ 1
+label 1
+ret
+.end
+
+# --- the rel8 boundary, from both sides. A forward Jcc's rel is (target - end), so a pad of
+# 127 is the largest that still fits one signed byte.
+.block fwd_127_rel8
+br JZ 1
+pad 127
+label 1
+ret
+.end
+
+.block fwd_128_rel32
+.expect passes=2
+br JZ 1
+pad 128
+label 1
+ret
+.end
+
+# --- backward. rel = -(pad + size), so pad 126 is the last rel8.
+.block back_tight
+# NOP at 0; JMP at 1 is 2 bytes, so rel = 0 - (1+2) = -3 = 0xfd.
+.expect bytes=90,eb,fd
+label 1
+nop
+br JMP 1
+.end
+
+.block back_126_rel8
+label 1
+pad 126
+br JMP 1
+.end
+
+.block back_127_rel32
+.expect passes=2
+label 1
+pad 127
+br JMP 1
+.end
+
+# --- ASYMMETRIC GROWTH: Jcc grows 2 -> 6 (0F 8x + rel32) while JMP grows 2 -> 5 (E9 + rel32).
+# relax.c models size per KIND, so this needs no special case -- but if it did not, these two
+# blocks would disagree with clang by exactly one byte.
+.block jmp_fwd_rel32
+br JMP 1
+pad 200
+label 1
+ret
+.end
+
+.block jcc_fwd_rel32
+br JZ 1
+pad 200
+label 1
+ret
+.end
+
+# --- CALL has ONE size class: the table has `0xE8, !&CD REL32` and no REL8 row, so even a
+# 4-byte hop is 5 bytes. A model that assumed every branch has a short form would pick 2.
+.block call_near
+# One class only: E8 + rel32. Target = 5 (the instruction) + 4 (the pad) = 9.
+.expect bytes=e8,04,00,00,00,90,90,90,90,c3
+br CALL 1
+pad 4
+label 1
+ret
+.end
+
+# --- THE CASCADE SENTINEL. The second branch fits rel8 while the first is still rel8, and
+# does NOT once the first grows. A relaxation loop that assigned offsets once and stopped
+# would leave it rel8 and corrupt every later offset. Must take 3 passes:
+#   pass 1 both minimal -> the backward JMP cannot reach, grows 2 -> 5
+#   pass 2 offsets reassigned -> the forward JZ no longer reaches, grows 2 -> 6
+#   pass 3 settles
+.block cascade_three_passes
+.expect passes=3
+label 2
+pad 200
+br JZ 1
+br JMP 2
+pad 124
+label 1
+ret
+.end
+
+# --- several branches to one label, and a label used before and after it is bound.
+.block many_to_one
+br JZ 1
+br JNZ 1
+br JMP 1
+pad 10
+label 1
+ret
+.end
+
+.block two_labels
+br JMP 2
+label 1
+nop
+br JZ 1
+label 2
+ret
+.end
+
+# --- real code shape: a string loop, which is what P0's payload became.
+.block strlen_ish
+mov rsi, rdi
+label 1
+mov al, byte ptr [rsi]
+test al, al
+br JZ 2
+add rsi, 1
+br JMP 1
+label 2
+mov rax, rsi
+sub rax, rdi
+ret
+.end

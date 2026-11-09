@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../host/backend/x86/x86_enc.h"
+#include "../../host/backend/x86/x86_asm.h"
 
 static char *trim(char *s)
 {
@@ -160,6 +161,100 @@ static int parse_op(char *s, X86Op *o, char *err, int errcap)
   return -1;
 }
 
+/* --blocks: label/branch/relaxation mode, driving host/backend/x86/x86_asm.c.
+ *
+ * stdin is a sequence of blocks. `.block <name>` starts one; inside it:
+ *   label <id>      bind label <id> here
+ *   pad <n>         n bytes of 0x90
+ *   br <mn> <id>    a branch to label <id>, size chosen by relaxation
+ *   <instruction>   anything parse_op understands
+ * Output per block: "BLOCK <name> passes=<n>\t<hex bytes>", or "BLOCK <name> ERR <reason>".
+ */
+static int run_blocks(void)
+{
+  char line[512], name[128] = "";
+  X86Asm asm_;
+  int open_ = 0, rc = 0;
+  uint8_t out[X86_ASM_MAX_BYTES];
+
+  while (fgets(line, sizeof line, stdin)) {
+    char *s = trim(line);
+    int bad = 0;
+    if (!*s || *s == '#') continue;
+    if (strncmp(s, ".block", 6) == 0) {
+      if (open_) { fprintf(stderr, "enc_main: .block inside a block\n"); return 1; }
+      snprintf(name, sizeof name, "%s", trim(s + 6));
+      x86_asm_init(&asm_, 64);
+      open_ = 1;
+      continue;
+    }
+    if (strncmp(s, ".end", 4) == 0) {
+      int n, passes = 0, i;
+      if (!open_) { fprintf(stderr, "enc_main: .end without .block\n"); return 1; }
+      n = x86_asm_finish(&asm_, out, (int)sizeof out, &passes);
+      if (n < 0) { printf("BLOCK %s ERR %s\n", name, asm_.err); rc = 1; }
+      else {
+        printf("BLOCK %s passes=%d\t", name, passes);
+        for (i = 0; i < n; i++) printf("%s%02x", i ? " " : "", out[i]);
+        printf("\n");
+        /* The map is what makes the block leg checkable WITHOUT comparing to clang.
+         * Comparing bytes cannot work: clang defers a forward local branch to a
+         * relocation (`0f 84 00 00 00 00`), and once the two pick different branch
+         * widths the layouts diverge, so no text comparison aligns either. Instead the
+         * oracle disassembles OUR bytes and asserts each branch decodes to the address
+         * its label actually landed at, plus that one class narrower would not reach. */
+        for (i = 0; i < asm_.n_frag; i++) {
+          const RelaxFrag *f = &asm_.frags[i];
+          if (f->type == RELAX_LABEL)
+            printf("MAP %s label %ld %ld\n", name, (long)f->label_id, (long)f->offset);
+          else if (f->type == RELAX_BRANCH) {
+            const X86BranchKind *k = &asm_.kinds[f->kind];
+            printf("MAP %s branch %ld %ld %s %d %d %d\n", name, (long)f->offset,
+                   (long)f->label_id, k->mn, (int)f->size_class,
+                   k->size[f->size_class],
+                   f->size_class ? k->size[f->size_class - 1] : -1);
+          }
+        }
+      }
+      open_ = 0;
+      continue;
+    }
+    if (!open_) { fprintf(stderr, "enc_main: '%s' outside a block\n", s); return 1; }
+    if (strncmp(s, "label ", 6) == 0) {
+      bad = x86_asm_label(&asm_, (int32_t)atoi(trim(s + 6))) < 0;
+    } else if (strncmp(s, "pad ", 4) == 0) {
+      int k = atoi(trim(s + 4));
+      uint8_t nops[4096];
+      if (k < 0 || k > (int)sizeof nops) { fprintf(stderr, "enc_main: pad %d\n", k); return 1; }
+      memset(nops, 0x90, (size_t)k);
+      bad = x86_asm_bytes(&asm_, nops, k) < 0;
+    } else if (strncmp(s, "br ", 3) == 0) {
+      char mn[32];
+      char *q = trim(s + 3), *sp;
+      snprintf(mn, sizeof mn, "%s", q);
+      sp = strchr(mn, ' ');
+      if (!sp) { fprintf(stderr, "enc_main: br needs <mn> <id>\n"); return 1; }
+      *sp = 0;
+      bad = x86_asm_branch(&asm_, mn, (int32_t)atoi(trim(sp + 1))) < 0;
+    } else {
+      char err[160], *mn = s, *comma;
+      X86Op o1, o2;
+      while (*s && *s != ' ' && *s != '\t') s++;
+      if (*s) *s++ = 0;
+      s = trim(s);
+      comma = strchr(s, ',');
+      if (comma) *comma++ = 0; else comma = (char *)"";
+      if (parse_op(s, &o1, err, sizeof err) < 0 || parse_op(comma, &o2, err, sizeof err) < 0) {
+        printf("BLOCK %s ERR %s\n", name, err); return 1;
+      }
+      bad = x86_asm_insn(&asm_, mn, &o1, &o2) < 0;
+    }
+    if (bad) { printf("BLOCK %s ERR %s\n", name, asm_.err); return 1; }
+  }
+  if (open_) { fprintf(stderr, "enc_main: unterminated .block %s\n", name); return 1; }
+  return rc;
+}
+
 int main(int argc, char **argv)
 {
   char line[512];
@@ -170,6 +265,7 @@ int main(int argc, char **argv)
     printf("mnemonics=%d forms=%d regs=%d aliases=%d\n", m, f, r, a);
     return 0;
   }
+  if (argc > 1 && strcmp(argv[1], "--blocks") == 0) return run_blocks();
   if (argc > 2 && strcmp(argv[1], "--mode") == 0) mode = atoi(argv[2]);
   while (fgets(line, sizeof line, stdin)) {
     char orig[512], err[160], *s, *comma, *mn;

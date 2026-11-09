@@ -38,13 +38,15 @@ fi
 echo "   committed table matches the generator"
 
 echo "== building the encoder driver =="
-cc -std=c11 -Wall -Wextra -Werror -O1 \
-   -o "$OUT/x86enc" tests/x86/enc_main.c host/backend/x86/x86_enc.c
+cc -std=c11 -Wall -Wextra -Werror -O1 -o "$OUT/x86enc" \
+   tests/x86/enc_main.c host/backend/x86/x86_enc.c host/backend/x86/x86_asm.c \
+   host/backend/relax.c
 "$OUT/x86enc" --counts
 
 echo "== oracle =="
 # All three legs. Leaving one off is a silent weakening -- the negatives leg reported
 # "0 refused as required" and looked green the first time it was added but not passed here.
 python3 tests/x86/x86_oracle.py "$OUT/x86enc" \
-  tests/x86/cases/integer64.txt tests/x86/cases/golden.txt tests/x86/cases/negatives.txt
+  tests/x86/cases/integer64.txt tests/x86/cases/golden.txt tests/x86/cases/negatives.txt \
+  tests/x86/cases/blocks.txt tests/x86/cases/blocks_negative.txt
 echo "✓ x86-asm-stress"

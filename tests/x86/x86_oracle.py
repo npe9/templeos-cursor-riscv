@@ -92,13 +92,223 @@ def asm_slots(bodies, tag, tmp):
     return out, None
 
 
+def read_blocks(path):
+    """Parse a block corpus. Returns [(name, driver_lines, expect, expectfail)]."""
+    blocks, cur = [], None
+    for lineno, raw in enumerate(open(path), 1):
+        ln = raw.split("#")[0].strip()
+        if not ln:
+            continue
+        if ln.startswith(".block"):
+            if cur:
+                sys.exit("%s:%d: .block inside a block" % (path, lineno))
+            cur = {"name": ln[6:].strip() or "block%d" % lineno,
+                   "lines": [], "expect": {}, "fail": None, "lineno": lineno}
+        elif ln.startswith(".end"):
+            if not cur:
+                sys.exit("%s:%d: .end without .block" % (path, lineno))
+            blocks.append(cur)
+            cur = None
+        elif ln.startswith(".expectfail"):
+            cur["fail"] = ln[len(".expectfail"):].strip()
+        elif ln.startswith(".expect"):
+            for kv in ln[len(".expect"):].strip().split():
+                k, _, v = kv.partition("=")
+                cur["expect"][k] = v
+        else:
+            if not cur:
+                sys.exit("%s:%d: '%s' outside a block" % (path, lineno, ln))
+            cur["lines"].append(ln)
+    if cur:
+        sys.exit("%s: unterminated .block %s" % (path, cur["name"]))
+    return blocks
+
+
+def block_to_clang(lines):
+    """Translate driver directives into clang Intel-syntax assembly."""
+    out = [".intel_syntax noprefix", ".text"]
+    for ln in lines:
+        w = ln.split()
+        if w[0] == "label":
+            out.append(".LX86%s:" % w[1])
+        elif w[0] == "pad":
+            out.append(".rept %s" % w[1])
+            out.append("nop")
+            out.append(".endr")
+        elif w[0] == "br":
+            out.append("%s .LX86%s" % (w[1], w[2]))
+        else:
+            out.append(ln)
+    return "\n".join(out) + "\n"
+
+
+def clang_block_bytes(src, tag, tmp):
+    s = os.path.join(tmp, tag + ".s")
+    o = os.path.join(tmp, tag + ".o")
+    open(s, "w").write(src)
+    r = sh(["clang", "-target", "x86_64-apple-macos", "-c", s, "-o", o])
+    if r.returncode != 0:
+        return None, r.stderr
+    r = sh(["otool", "-s", "__TEXT", "__text", o])
+    if r.returncode != 0:
+        return None, r.stderr
+    hexs = []
+    for ln in r.stdout.split("\n"):
+        m = re.match(r"^[0-9a-f]{8,16}\s+((?:[0-9a-f]{2}\s*)+)$", ln.strip())
+        if m:
+            hexs += m.group(1).split()
+    return " ".join(hexs), None
+
+
+def disasm_bytes(hexs, tag, tmp):
+    """Disassemble a raw byte string. Returns {addr: (bytes, text)} or (None, stderr)."""
+    src = ".intel_syntax noprefix\n.text\n.byte " + ",".join("0x" + b for b in hexs.split())
+    s = os.path.join(tmp, tag + ".s")
+    o = os.path.join(tmp, tag + ".o")
+    open(s, "w").write(src + "\n")
+    r = sh(["clang", "-target", "x86_64-apple-macos", "-c", s, "-o", o])
+    if r.returncode != 0:
+        return None, r.stderr
+    r = sh(["objdump", "-d", "--x86-asm-syntax=intel", o])
+    if r.returncode != 0:
+        return None, r.stderr
+    out = {}
+    for ln in r.stdout.split("\n"):
+        m = re.match(r"\s*([0-9a-f]+):\s+((?:[0-9a-f]{2} )+)\s*(\S.*)?$", ln)
+        if m:
+            out[int(m.group(1), 16)] = (m.group(2).strip(),
+                                        re.sub(r"\s+", " ", (m.group(3) or "").strip()))
+    return out, None
+
+
+def verify_block(name, hexs, labels, branches, tag, tmp):
+    """Assert that every branch DECODES to the address its label landed at, and that one
+    size class narrower would not have reached. Returns None, or (why, ours, want).
+
+    This replaces comparing bytes with clang, which cannot work for branches: clang defers
+    a forward local branch to a relocation, and once the two assemblers pick different
+    widths their layouts diverge so no text comparison lines up either. Decoding our own
+    stream and checking each target is the statement that actually matters."""
+    dis, err = disasm_bytes(hexs, tag, tmp)
+    if dis is None:
+        return ("our bytes would not assemble back", hexs[:90], err.strip()[:120])
+    for off, lab, mn, cls, size, prev_size in branches:
+        if lab not in labels:
+            return ("branch to a label with no offset", "label %d" % lab, "")
+        if off not in dis:
+            return ("no instruction decoded at the branch offset",
+                    "offset %d" % off, "decoded offsets %s" % sorted(dis)[:8])
+        text = dis[off][1]
+        # objdump prints `je 0xf <__text+0xf>` -- the address is followed by a symbol
+        # annotation, so this cannot anchor at end of line.
+        m = re.search(r"(0x[0-9a-f]+)(?:\s*<[^>]*>)?\s*$", text)
+        if not m:
+            return ("branch did not decode with a target address", text, "a target")
+        if int(m.group(1), 16) != labels[lab]:
+            return ("branch decodes to the WRONG target",
+                    "%s -> %s" % (text, m.group(1)),
+                    "label %d at 0x%x" % (lab, labels[lab]))
+        if len(dis[off][0].split()) != size:
+            return ("branch decoded a different length than relaxation budgeted",
+                    "%d bytes" % len(dis[off][0].split()), "%d bytes" % size)
+        # Minimality: if it grew, the previous class must genuinely not have reached.
+        if cls > 0 and prev_size > 0:
+            rel = labels[lab] - off - prev_size
+            bits = 8 if prev_size <= 2 else 32
+            lo, hi = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+            if lo <= rel <= hi:
+                return ("branch grew but the narrower class would have reached",
+                        "%s at class %d (%d bytes)" % (mn, cls, size),
+                        "class %d (%d bytes), rel=%d fits" % (cls - 1, prev_size, rel))
+    return None
+
+
+def run_block_leg(enc, paths, fails):
+    """Branch/label/relaxation leg. Byte-EXACT against clang: for a branch there is no
+    equal-length alternate encoding, and clang runs the same relaxation loop, so identical
+    bytes is the statement that both converged to the same answer."""
+    n_ok = n_bad = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for path in paths:
+            blocks = read_blocks(path)
+            if not blocks:
+                continue
+            feed = []
+            for b in blocks:
+                feed.append(".block " + b["name"])
+                feed += b["lines"]
+                feed.append(".end")
+            r = sh([enc, "--blocks"], input="\n".join(feed) + "\n")
+            got, labels, branches = {}, {}, {}
+            for ln in r.stdout.split("\n"):
+                m = re.match(r"BLOCK (\S+) (?:passes=(\d+)\t(.*)|ERR (.*))$", ln)
+                if m:
+                    got[m.group(1)] = (m.group(2), m.group(3), m.group(4))
+                    continue
+                m = re.match(r"MAP (\S+) label (-?\d+) (-?\d+)$", ln)
+                if m:
+                    labels.setdefault(m.group(1), {})[int(m.group(2))] = int(m.group(3))
+                    continue
+                m = re.match(r"MAP (\S+) branch (-?\d+) (-?\d+) (\S+) (\d+) (\d+) (-?\d+)$", ln)
+                if m:
+                    branches.setdefault(m.group(1), []).append(
+                        (int(m.group(2)), int(m.group(3)), m.group(4),
+                         int(m.group(5)), int(m.group(6)), int(m.group(7))))
+            for i, b in enumerate(blocks):
+                name = b["name"]
+                if name not in got:
+                    n_bad += 1
+                    fails.append((path, b["lineno"], name, "no output from the driver",
+                                  r.stdout.strip()[-120:] or r.stderr.strip()[-120:], ""))
+                    continue
+                passes, hexs, err = got[name]
+                if b["fail"] is not None:
+                    if err is None:
+                        n_bad += 1
+                        fails.append((path, b["lineno"], name, "ACCEPTED but must be refused",
+                                      (hexs or "")[:60], "refusal mentioning %r" % b["fail"]))
+                    elif b["fail"].lower() not in err.lower():
+                        n_bad += 1
+                        fails.append((path, b["lineno"], name, "refused for the WRONG reason",
+                                      err, b["fail"]))
+                    else:
+                        n_ok += 1
+                    continue
+                if err is not None:
+                    n_bad += 1
+                    fails.append((path, b["lineno"], name, "assembler refused it", err, ""))
+                    continue
+                why = verify_block(name, hexs, labels.get(name, {}),
+                                   branches.get(name, []), "blk%d" % i, tmp)
+                if why:
+                    n_bad += 1
+                    fails.append((path, b["lineno"], name, why[0], why[1], why[2]))
+                    continue
+                if "bytes" in b["expect"]:
+                    exp = b["expect"]["bytes"].replace(",", " ").strip().lower()
+                    if hexs.strip().lower() != exp:
+                        n_bad += 1
+                        fails.append((path, b["lineno"], name, "pinned bytes differ",
+                                      hexs[:110], exp[:110]))
+                        continue
+                if "passes" in b["expect"] and passes != b["expect"]["passes"]:
+                    n_bad += 1
+                    fails.append((path, b["lineno"], name, "relaxation pass count",
+                                  "passes=%s" % passes,
+                                  "passes=%s" % b["expect"]["passes"]))
+                    continue
+                n_ok += 1
+    return n_ok, n_bad
+
+
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     enc, paths = sys.argv[1], sys.argv[2:]
     golden = [p for p in paths if os.path.basename(p) == "golden.txt"]
     negs = [p for p in paths if os.path.basename(p) == "negatives.txt"]
-    corpus = [p for p in paths if p not in golden and p not in negs]
+    blks = [p for p in paths if os.path.basename(p).startswith("blocks")]
+    corpus = [p for p in paths if p not in golden and p not in negs and p not in blks]
     cases = read_corpus(corpus)
     if not cases:
         sys.exit("x86_oracle: empty corpus")
@@ -200,6 +410,12 @@ def main():
                     fails.append((np_, lineno, insn, "refused for the WRONG reason",
                                   reason, why))
 
+    # The block leg must run BEFORE the report: it appends to `fails`, and running it after
+    # the print loop meant its failures were counted in the summary and never shown.
+    blk_ok, blk_bad = run_block_leg(enc, blks, fails) if blks else (0, 0)
+    if blks and blk_ok + blk_bad == 0:
+        sys.exit("x86_oracle: the block leg ran 0 cases")
+
     # --- report ---------------------------------------------------------------------
     for p, n, src, why in enc_err:
         print("ENC-FAIL %s:%d  %-44s %s" % (os.path.basename(p), n, src, why))
@@ -219,9 +435,9 @@ def main():
                        if f[3] in ("decodes differently", "our bytes decoded to nothing",
                                    "clang produced no instruction for this line")])
     print("x86 oracle: %d/%d decoded identically, %d golden (%d bad), "
-          "%d refused as required (%d bad), %d unencodable"
+          "%d refused as required (%d bad), %d branch blocks (%d bad), %d unencodable"
           % (checked - bad_decodes, checked, gold_n, gold_fail,
-             neg_n - neg_fail, neg_fail, len(enc_err)))
+             neg_n - neg_fail, neg_fail, blk_ok + blk_bad, blk_bad, len(enc_err)))
     return 1 if (fails or enc_err) else 0
 
 

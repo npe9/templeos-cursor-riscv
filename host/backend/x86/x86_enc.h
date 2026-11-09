@@ -88,6 +88,17 @@ int x86_encode(uint8_t *out, const char *mn, const X86Op *a1, const X86Op *a2,
 /* Look up a register by the table's name (case-insensitive). NULL if unknown. */
 const X86Reg *x86_reg_by_name(const char *name);
 
+/* The REL (label-relative) forms of a mnemonic, smallest encoding first: `size[i]` is the
+ * total encoded bytes at class i and `relb[i]` the width of its relative field. Returns the
+ * class count, or -1 for an unknown mnemonic (0 if it has no REL form).
+ *
+ * This is how host/backend/x86/x86_asm.c learns the size classes relax.c needs, and the
+ * counts come from the generated table rather than being hardcoded: `CALL` has ONE class
+ * (the table carries `0xE8, !&CD REL32` and no REL8 row) while `JMP` and the `Jcc`s have two,
+ * growing by different amounts. Reading the table beats probing x86_encode(), which reports a
+ * size but not which form produced it -- so a probe records CALL's field as 1 byte wide. */
+int x86_rel_classes(const char *mn, int mode, int *size, int *relb, int max);
+
 /* Table sizes, for gates that assert the generator ran. */
 void x86_table_counts(int *mnemonics, int *forms, int *regs, int *aliases);
 
