@@ -253,9 +253,17 @@ static int build(Cand *c, const X86Form *f, const X86Op *o1, const X86Op *o2,
    *
    * It is WRONG for a MEMORY destination, where nothing zero-extends. OpCodes.DD marks
    * `0xC7, 32 `RM64 UIMM32` (MOV) and friends with the flag, and those rows take memory,
-   * so TempleOS encodes `*(U64*)p = <value that fits in u32>` as a FOUR-byte store and
-   * leaves the high half of the qword untouched. Found by running the oracle, not by
-   * reading the table (tests/x86/cases/golden.txt pins both halves).
+   * so `MOV U64 [RBX], 1` written in an asm{} block assembles to a FOUR-byte store and
+   * leaves the high half of the qword untouched.
+   *
+   * SCOPE, stated precisely because the first version of this comment overreached. This is
+   * the ASSEMBLER path, not the compiler's. TempleOS codegen does not use this table at
+   * all: BackLib.HC hand-packs bytes through ICU8/ICRex, so `*(U64*)p = 1` in HolyC is
+   * unaffected. The defect is in `asm{}` blocks only. And it is INFERRED from the table
+   * plus Asm.HC's unconditional `if (flags&IEF_REX_ONLY_R8_R15 && arg2==ARGT_UIMM32)
+   * cur.REX&=~8;` -- NOT observed running, because this repo's AsmHashLoad no longer reads
+   * OpCodes.DD at all (it soft-loads keywords on the RV path). What WAS run is this
+   * encoder: the oracle showed the 4-byte store, which is how the table rule was found.
    *
    * A host backend that reproduced this would emit wrong code, so the flag is honoured
    * only when the r/m operand is a register. */
@@ -337,6 +345,25 @@ static int build(Cand *c, const X86Form *f, const X86Op *o1, const X86Op *o2,
       c->emit_rex = 1;
   }
 
+  /* AH/CH/DH/BH are UNREACHABLE once a REX prefix is present: the ModRM/SIB field values
+   * 4..7 then mean SPL/BPL/SIL/DIL. OpCodes.DD encodes that collision in its numbering --
+   * AH..BH are 4..7 and RSPu8..RDIu8 are 20..23, and both reduce to 4..7 under `& 7`, the
+   * REX byte being the only thing that distinguishes them. So a form that pairs AH with an
+   * r8..r15 operand must be REFUSED, not encoded: `mov ah, r8b` would otherwise come out
+   * as `41 8a e0`, which is `mov spl, r8b` -- a different instruction, silently. (The
+   * mirror case is already handled: needs_bare_rex forces an otherwise-empty 0x40 so
+   * SPL/BPL/SIL/DIL are addressable at all.) */
+  if (c->emit_rex) {
+    const X86Op *ops[2];
+    ops[0] = o1; ops[1] = o2;
+    for (i = 0; i < 2; i++)
+      if (ops[i]->oc == X86O_REG && ops[i]->cls == X86RC_R8 &&
+          ops[i]->reg >= 4 && ops[i]->reg <= 7) {
+        snprintf(err, errcap, "AH/CH/DH/BH are unreachable with a REX prefix");
+        return -1;
+      }
+  }
+
   c->total = c->oc_n + c->disp_n + c->imm_n + c->has_modrm + c->has_sib +
              c->emit_rex + (c->pfx66 ? 1 : 0) + c->ending_zero;
   return c->total;
@@ -355,22 +382,35 @@ int x86_encode(uint8_t *out, const char *mn, const X86Op *a1, const X86Op *a2,
   const X86MnEntry *e = find_mn(mn);
   const X86Op *o1 = a1 ? a1 : &none, *o2 = a2 ? a2 : &none;
   Cand best, cur;
-  int i, have = 0, n = 0;
-  char scratch[128];
+  int i, have = 0, n = 0, plausible = 0;
+  char scratch[128], first_why[128];
 
   if (errcap) err[0] = 0;
   if (!e) { snprintf(err, errcap, "unknown mnemonic %s", mn); return -1; }
   memset(&best, 0, sizeof(best));
+  first_why[0] = 0;
 
   for (i = 0; i < e->cnt; i++) {
     const X86Form *f = &x86_forms[e->start + i];
     if (!arg_ok(f->a1, o1, mode) || !arg_ok(f->a2, o2, mode)) continue;
-    if (build(&cur, f, o1, o2, mode, scratch, (int)sizeof scratch) < 0) continue;
+    plausible = 1;                 /* the operand KINDS fit; only the encoding can refuse */
+    if (build(&cur, f, o1, o2, mode, scratch, (int)sizeof scratch) < 0) {
+      /* Keep the first specific refusal. Without this the caller is told only "no form
+       * matches", which is the generic message for "these operands are the wrong shape" --
+       * so a real refusal (AH under REX, rsp as a SIB index, a scale of 3) was
+       * indistinguishable from a typo, and the negatives leg could not tell them apart. */
+      if (!first_why[0]) snprintf(first_why, sizeof first_why, "%s", scratch);
+      continue;
+    }
     /* Asm.HC keeps the first strictly-shorter candidate, so an earlier table row wins ties
      * — the table is written cheapest-first and IEF_DFT marks the preferred form. */
     if (!have || cur.total < best.total) { best = cur; have = 1; }
   }
-  if (!have) { snprintf(err, errcap, "no form of %s matches these operands", mn); return -1; }
+  if (!have) {
+    if (plausible && first_why[0]) snprintf(err, errcap, "%s", first_why);
+    else snprintf(err, errcap, "no form of %s matches these operands", mn);
+    return -1;
+  }
 
   if (best.pfx66)    out[n++] = 0x66;
   if (best.emit_rex) out[n++] = best.rex;

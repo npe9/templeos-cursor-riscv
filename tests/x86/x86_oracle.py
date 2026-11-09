@@ -97,7 +97,8 @@ def main():
         sys.exit(__doc__)
     enc, paths = sys.argv[1], sys.argv[2:]
     golden = [p for p in paths if os.path.basename(p) == "golden.txt"]
-    corpus = [p for p in paths if p not in golden]
+    negs = [p for p in paths if os.path.basename(p) == "negatives.txt"]
+    corpus = [p for p in paths if p not in golden and p not in negs]
     cases = read_corpus(corpus)
     if not cases:
         sys.exit("x86_oracle: empty corpus")
@@ -165,6 +166,40 @@ def main():
                 gold_fail += 1
                 fails.append((gp, lineno, insn, "golden bytes differ", have, exp))
 
+    # --- instructions that must be REFUSED ------------------------------------------
+    # Without this leg the oracle only ever sees what the encoder accepts, so a plausible
+    # wrong encoding of something it should reject is invisible.
+    neg_n = neg_fail = 0
+    for np_ in negs:
+        ncases = []
+        for lineno, raw in enumerate(open(np_), 1):
+            ln = raw.split("#")[0].strip()
+            if not ln:
+                continue
+            if "|" not in ln:
+                sys.exit("%s:%d: negative lines are `<insn> | <reason substring>`" % (np_, lineno))
+            insn, why = ln.split("|", 1)
+            ncases.append((lineno, insn.strip(), why.strip()))
+        if not ncases:
+            continue
+        r = sh([enc], input="\n".join(c[1] for c in ncases) + "\n")
+        nlines = [l for l in r.stdout.split("\n") if l.strip()]
+        if len(nlines) != len(ncases):
+            sys.exit("x86_oracle: encoder emitted %d lines for %d negatives"
+                     % (len(nlines), len(ncases)))
+        for (lineno, insn, why), got in zip(ncases, nlines):
+            neg_n += 1
+            if not got.startswith("ERR "):
+                neg_fail += 1
+                fails.append((np_, lineno, insn, "ACCEPTED but must be refused",
+                              got.split("\t")[0], "refusal mentioning %r" % why))
+            else:
+                reason = got[4:].split("\t")[0]
+                if why.lower() not in reason.lower():
+                    neg_fail += 1
+                    fails.append((np_, lineno, insn, "refused for the WRONG reason",
+                                  reason, why))
+
     # --- report ---------------------------------------------------------------------
     for p, n, src, why in enc_err:
         print("ENC-FAIL %s:%d  %-44s %s" % (os.path.basename(p), n, src, why))
@@ -172,9 +207,21 @@ def main():
         print("FAIL     %s:%d  %-44s %s" % (os.path.basename(p), n, src, why))
         print("           ours: %s" % a)
         print("           want: %s" % b)
-    print("x86 oracle: %d/%d decoded identically, %d golden (%d bad), %d unencodable"
-          % (checked - len([f for f in fails if f[3] != "golden bytes differ"]),
-             checked, gold_n, gold_fail, len(enc_err)))
+    # A leg that ran zero cases is not a passing leg. Each of the three asserts something
+    # different, and the negatives leg in particular reported "0 refused as required" while
+    # its file simply was not being passed in.
+    if gold_n == 0:
+        sys.exit("x86_oracle: the golden leg ran 0 cases -- pass tests/x86/cases/golden.txt")
+    if neg_n == 0:
+        sys.exit("x86_oracle: the negatives leg ran 0 cases -- pass tests/x86/cases/negatives.txt")
+
+    bad_decodes = len([f for f in fails
+                       if f[3] in ("decodes differently", "our bytes decoded to nothing",
+                                   "clang produced no instruction for this line")])
+    print("x86 oracle: %d/%d decoded identically, %d golden (%d bad), "
+          "%d refused as required (%d bad), %d unencodable"
+          % (checked - bad_decodes, checked, gold_n, gold_fail,
+             neg_n - neg_fail, neg_fail, len(enc_err)))
     return 1 if (fails or enc_err) else 0
 
 

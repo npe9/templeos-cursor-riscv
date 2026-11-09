@@ -1,0 +1,30 @@
+# Instructions the encoder MUST REFUSE, as `<instruction> | <substring of the reason>`.
+#
+# A gate that only checks what an encoder accepts cannot see a wrong-but-plausible
+# encoding of something it should have rejected. Each line below was a SILENT WRONG
+# ENCODING before it was refused -- not a hypothetical.
+
+# AH/CH/DH/BH cannot be reached once a REX prefix is present: ModRM field 4..7 then mean
+# SPL/BPL/SIL/DIL. `mov ah, r8b` used to encode as 41 8a e0, which is `mov spl, r8b`.
+mov ah, r8b                     | unreachable with a REX prefix
+mov ah, spl                     | unreachable with a REX prefix
+mov r8b, ah                     | unreachable with a REX prefix
+mov ch, r15b                    | unreachable with a REX prefix
+mov bh, byte ptr [r12]          | unreachable with a REX prefix
+
+# rsp cannot be a SIB index -- field 100 in the index slot means "no index".
+mov rax, qword ptr [rbx + rsp*2] | rsp cannot be a SIB index
+
+# A scale must be 1, 2, 4 or 8.
+mov rax, qword ptr [rbx + rcx*3] | bad scale
+
+# OpCodes.DD splits IMUL by operand count, so two-operand IMUL is spelled IMUL2 and the
+# plain mnemonic has only the one-operand forms.
+imul rax, rbx                   | no form of imul matches
+
+# MOFFS and MM/XMM kinds are deliberately unreachable in the matcher: MOFFS would beat the
+# RM form on byte count at a width that is invalid in 64-bit mode, and MM/XMM have zero
+# instruction forms in the table (docs/MULTIARCH.md 3e). Both need a FORM, not a looser
+# matcher, so nothing should resolve to them.
+movq xmm0, rax                  | unknown mnemonic
+addsd xmm0, xmm1                | unknown mnemonic

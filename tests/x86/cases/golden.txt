@@ -29,7 +29,7 @@ mov r13, qword ptr [r14 + r15*8 - 32] | 4f 8b 6c fe e0
 # CALL's RM64 row carries the ` flag (REX only for r8..r15), so no REX.W here...
 call rax                        | ff d0
 # ...but JMP's RM64 row does NOT, so TempleOS emits a redundant REX.W. Kept verbatim:
-# see docs/MULTIARCH.md 3, "upstream OpCodes.DD findings".
+# see docs/MULTIARCH.md 3e, "upstream OpCodes.DD findings".
 jmp rax                         | 48 ff e0
 # The console. OUT DX, AL is one byte; the imm8 port form is two.
 out dx, al                      | ee
@@ -44,5 +44,7 @@ shl1 rax                        | 48 d1 e0
 # because writing r32 zero-extends into r64.
 mov rbx, 1                      | bb 01 00 00 00
 # Memory destination: REX.W is REQUIRED, or this becomes a 4-byte store into a qword.
-# Asm.HC drops it anyway; x86_enc.c does not. See the rex_optional comment there.
+# Asm.HC drops it anyway -- in asm{} blocks ONLY, since TempleOS codegen hand-packs bytes
+# in BackLib.HC and never consults this table. x86_enc.c does not drop it. See the
+# rex_optional comment there for the full scope, and docs/MULTIARCH.md 3e.
 mov qword ptr [rdi], 0x41424344 | 48 c7 07 44 43 42 41

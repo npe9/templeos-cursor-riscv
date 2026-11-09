@@ -501,6 +501,46 @@ Two things are often grouped with ISA support and are different work:
 
 ---
 
+## 3e. Upstream `OpCodes.DD` findings (2026-11-08)
+
+Generating the host encoder from `Compiler/OpCodes.DD` meant reading all 923 forms and
+then *running* them against an oracle. Five things came out. They are recorded here
+because `host/backend/x86/x86_enc.c` and `tests/x86/cases/golden.txt` cite this section.
+
+**Scope first, because the first write-up of finding 1 overreached.** `OpCodes.DD` +
+`Asm.HC` is the **`asm{}` assembler** path. TempleOS **codegen does not use this table at
+all**: `Compiler/BackLib.HC` hand-packs bytes through `ICU8`/`ICRex`. And in *this* repo
+nothing executes the table either — `AsmHashLoad` was changed for the RV port and
+soft-loads keywords instead of reading `OpCodes.DD`. So findings 1 and 2 are **inferred
+from the table plus `Asm.HC`**, not observed running upstream; what was run is the new host
+encoder, which is how they were found.
+
+| # | Finding | Status |
+|---|---------|--------|
+| 1 | `IEF_REX_ONLY_R8_R15` (the `` ` `` flag) is honoured unconditionally by `Asm.HC`, both when suppressing REX and when clearing REX.W. Correct for a **register** destination (writing r32 zero-extends into r64, so `mov rax,1` may be encoded `mov eax,1`). **Wrong for memory**, where nothing zero-extends: `0xC7, 32 `` ` ``RM64 UIMM32` takes memory, so `MOV U64 [RBX],1` in an `asm{}` block assembles to a **4-byte store** into a qword. | **not reproduced** — `x86_enc.c` honours the flag only when the r/m operand is a register. Both halves pinned in `golden.txt`. |
+| 2 | `JMP`'s `RM64` row lacks the `` ` `` flag that `CALL`'s has, so `JMP RAX` carries a redundant `REX.W` — 3 bytes where `CALL RAX` takes 2. Correct, just a byte larger. | **kept verbatim**, pinned in `golden.txt` |
+| 3 | `XMM0..XMM7` and `MM0..MM7` are declared as register **names** while **zero** opcode forms use them. There are no SSE/SSE2 instructions in the table at all, and even the names stop at XMM7. This is the sharp form of the SSE2 gap in §3's status block. | the F64 decision stands |
+| 4 | Exactly one `OPCODE` line carries a stray trailing comma with no opcode bytes (`OPCODE REP_OUTSB,`, line 921). | dropped by the generator, **count pinned** |
+| 5 | Not a defect but a convention a port must know: the table **splits mnemonics by operand count** rather than overloading them — `IMUL`/`IMUL2`, `SHL`/`SHL1`, `MOVSX`/`MOVSXD`. The table's header says so for `IMUL`; the others are only visible by reading it. | `tests/x86/cases/*` use the table's spellings and map to clang's where they differ |
+
+**One encoder lesson worth the same billing**, because it was a silent wrong encoding
+rather than a refusal: **AH/CH/DH/BH become unreachable the moment a REX prefix is
+present**, since ModRM field 4–7 then mean SPL/BPL/SIL/DIL. `OpCodes.DD` encodes exactly
+this collision in its numbering — AH..BH are 4..7 and `RSPu8..RDIu8` are 20..23, both
+reducing to 4..7 under `& 7` — and the REX byte is the only thing that separates them.
+`mov ah, r8b` encoded as `41 8a e0`, which **is** `mov spl, r8b`: a different instruction,
+no diagnostic. Such pairings are now refused, and `tests/x86/cases/negatives.txt` is a
+third oracle leg for exactly this class, because a gate that only checks what an encoder
+*accepts* cannot see a plausible wrong encoding of something it should have rejected.
+
+**State of M7's encoder:** 325 mnemonics / 923 forms generated; the oracle runs 149
+decode comparisons, 26 hand-pinned byte goldens and 10 required refusals, and **7
+mutations** (REX.R→REX.B, the finding-1 bug reinstated, the AH check removed, never-disp8,
+a shifted SIB scale, an off-by-one `imm8` boundary, a hand edit to the generated table) each
+fail the leg that should catch them. Still **standalone**: not in `COMPILER_SOURCES`, no
+`--target`, no ABI, no F64, and `mode=32` has no coverage at all.
+
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in
