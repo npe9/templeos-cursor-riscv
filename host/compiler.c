@@ -2658,12 +2658,13 @@ static void RvBeginPass(Compiler *cc) {
   O1SlotClear();
 }
 
-static void RvEmitExprPrologue(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
+static int RvEmitExprPrologue(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
   (void)cc;
   RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (0xFF0<<20));                 // addi sp, sp, -16
   RVU32(buf, pptr, prip, 0x23 | (8<<7) | (g_wd3<<12) | (RV_SP<<15) | (RV_RA<<20));       // sd ra, 8(sp)
   RVU32(buf, pptr, prip, 0x23 | (0<<7) | (g_wd3<<12) | (RV_SP<<15) | (RV_S0<<20));       // sd s0, 0(sp)
   RVU32(buf, pptr, prip, 0x13 | (RV_S0<<7) | (RV_SP<<15) | (16<<20));                    // addi s0, sp, 16
+  return 0;
 }
 
 static void RvEmitHelpers(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
@@ -2693,6 +2694,16 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
   if (getenv("HOLYC_NO_OPT")) cc->optimize = false;
   IcOptimize(cc);
   HolyProgress("size …");
+  /* CompilerNewBuf is the ONLY constructor (CompilerNew delegates to it) and it always sets
+   * both tgt and be, so this cannot fire today. It is here because the cost of being wrong
+   * changed: tgt was only ever READ, and host/parser.c guards it with `cc->tgt &&`, whereas
+   * a NULL be is a call through a null pointer. A second constructor that forgets be should
+   * get a sentence, not a segfault in whatever path the corpus happens not to cover. */
+  if (!cc->be || !cc->tgt) {
+    fprintf(stderr, "HOLYC AOT: no codegen %s selected — a Compiler was built outside "
+                    "CompilerNewBuf\n", cc->be ? "target" : "backend");
+    return NULL;
+  }
   cc->be->begin_compile(cc);
   // Check if this is a function or expression
   CIntermediateCode *ic = cc->ic_head;
@@ -2728,7 +2739,8 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
     cc->be->begin_pass(cc);   // per-pass backend state (peephole window, O1 slot cache)
     
     // Add prologue for expressions with calls
-    if (has_call && !is_function) cc->be->emit_expr_prologue(cc, pass_buf, &pass_ptr, &rip);
+    if (has_call && !is_function && cc->be->emit_expr_prologue(cc, pass_buf, &pass_ptr, &rip))
+      return NULL;   // backend refused the expression prologue; it printed the reason
     
     while (ic) {
       // Lower this IC (sizing/relaxation pass: pass_buf==NULL counts bytes; data_base=0
@@ -2806,7 +2818,12 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
   I64 cur_frame = -1;   // frame size of the function being emitted (-1 = frameless fragment)
     
     // Add prologue for expressions with calls (same as in multi-pass loop)
-    if (has_call && !is_function) cc->be->emit_expr_prologue(cc, pass_buf, &pass_ptr, &rip);
+    if (has_call && !is_function && cc->be->emit_expr_prologue(cc, pass_buf, &pass_ptr, &rip)) {
+#ifndef BARE_METAL
+      free(buffer);
+#endif
+      return NULL;   // backend refused the expression prologue; it printed the reason
+    }
     
     while (ic) {
       // Lower this IC (final emit pass: pass_buf=buffer, real data_base). Same EmitOneIC

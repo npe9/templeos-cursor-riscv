@@ -98,8 +98,13 @@ typedef struct TargetBackend {
   void (*begin_pass)(struct Compiler *cc);
 
   /* Prologue for a frameless EXPRESSION that nevertheless makes a call (the REPL/JIT path:
-   * no IC_ENTER, but ra must be saved). Emitted identically in both loops. */
-  void (*emit_expr_prologue)(struct Compiler *cc, U8 *buf, U8 **pptr, I64 *prip);
+   * no IC_ENTER, but the link register must be saved). Emitted identically in both loops.
+   *
+   * Returns 0 on success, nonzero to ABORT — same contract as emit_one_ic, and for the same
+   * reason. This hook runs BEFORE the IC walk, so a backend that cannot emit it yet while
+   * its ICs DO lower would produce precisely the blob-with-a-hole this interface exists to
+   * prevent: a REPL expression that compiles clean having never saved the return address. */
+  int (*emit_expr_prologue)(struct Compiler *cc, U8 *buf, U8 **pptr, I64 *prip);
 
   /* Out-of-line helper routines appended after the last IC (e.g. rv32's divmod thunk).
    * Called in both loops so the sizing and emit passes agree on their size. */

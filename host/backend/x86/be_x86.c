@@ -34,11 +34,16 @@
 static void X86BeginCompile(Compiler *cc) { (void)cc; }
 static void X86BeginPass(Compiler *cc) { (void)cc; }
 
-/* Reached only if an IC was lowered first (the driver emits this prologue before walking
- * the ICs, and the first IC refuses). Kept honest rather than left to emit silence. */
-static void X86EmitExprPrologue(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
+/* Runs BEFORE the IC walk, so this is the FIRST thing to refuse for a frameless expression
+ * that makes a call -- the REPL/JIT shape. It refuses rather than returning silently: once
+ * ICs do lower, a silent prologue would emit an expression that never saved the return
+ * address, which is the blob-with-a-hole this interface exists to prevent. */
+static int X86EmitExprPrologue(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
   (void)cc; (void)buf; (void)pptr; (void)prip;
-  fprintf(stderr, "holyc: --target x86-64: frameless-expression prologue not implemented\n");
+  fprintf(stderr,
+          "holyc: --target x86-64: no frameless-expression prologue (the return address\n"
+          "  would go unsaved). Not implemented yet; the compile stops here.\n");
+  return 1;
 }
 
 static void X86EmitHelpers(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
