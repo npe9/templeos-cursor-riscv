@@ -755,6 +755,85 @@ Two parser-free candidates remain, to be decided when the first ICs are lowered:
 callee's hash entry; (b) the `_extern SYMBOL` alias path, if the backend can define
 the label. **Route open, not settled.**
 
+### 3i. x86-64 executes: the IC core and a cross-ISA exec oracle (2026-11-09)
+
+HolyC compiled with `--target x86-64` now RUNS on QEMU and computes the same answers as
+rv64. The deliverable is not the instruction selection, it is the oracle that holds it down.
+
+**The subset was chosen by measurement.** `HOLYC_X86_SURVEY=1` makes the backend record every
+distinct IC a unit needs and report the set instead of stopping at the first missing one — the
+difference between "what is the first gap" and "how much is there". Across the 113-unit exec
+corpus: **90 distinct ICs**, of which 13 appear in ~110 units and the tail is long and mostly
+F64. Those 13 and their neighbours are what is implemented.
+
+**The frame is the interesting part.** RISC-V keeps the return address in a register, x86's
+`CALL` pushes it — so the layout cannot be copied, only its *offsets* preserved, because the
+parser has already committed to frame-relative offsets for every local. The arrangement that
+preserves them:
+
+| | |
+|---|---|
+| `sub rsp, f` / `mov [rsp+8], rbp` / `lea rbp, [rsp+f]` | `f = 16 + rp*8 + l`, as `EmitIC_ENTER` computes it |
+| `[FP-f+0]` | would hold `ra` on RISC-V; **deliberately unused** on x86, because the CALL already pushed the return address at `[FP]` |
+| `[FP-f+8]` | saved caller `rbp` |
+| `[FP-f+16+i*8]` | spilled argument `i` |
+| `[FP-l .. FP)` | locals — which is why `IC_LEA` offsets are negative |
+
+`FP` ends up equal to `RSP` at entry, the same relationship RISC-V's `s0` has. Verified by
+disassembly on a two-argument function: `f = 40`, args at `rbp-24`/`rbp-16`, local at `rbp-8`.
+
+**Decisions worth not re-deriving.** ACC=RAX, SCR0/1=R10/R11, args RDI/RSI/RDX/RCX/R8/R9 in
+**SysV order** — chosen over inventing an order because self-hosting needs HolyC code to call
+and be called by C. RDX/RCX are argument registers *and* division needs RDX, so scratch avoids
+both. RISC-V passes 8 arguments in registers and SysV passes 6, so **7+ arguments are refused**
+rather than silently truncated. Branches are **always rel32**: the compiler's own
+size-convergence loop re-emits until byte sizes stop moving, and a branch whose width depends
+on a distance that loop is still changing is how it fails to settle (`relax.c` serves the
+`asm{}` path, which has no outer loop). Globals and string literals use **RIP-relative `lea`**,
+the direct counterpart of RISC-V's `auipc+addi`, so blobs stay position-independent. Register
+promotion is excluded for x86 at the IC level (`host/compiler.c`), because promotion is decided
+before any backend is consulted and its map is RISC-V `s1-s8` by construction.
+
+**The oracle is a cross-ISA differential, not a second expectations file.** `make
+x86-exec-oracle` compiles each case twice, runs it under `qemu-system-riscv64` and
+`qemu-system-x86_64` with their own bare-metal harnesses, and requires the two `ORACLE <hex>`
+lines to be identical. rv64 is the trusted side, so no expected value is written by hand — a
+hand-written constant that happens to match a wrong result is invisible, whereas the only way
+to pass here is to agree with a backend that is already gated. **What it cannot catch:** a
+defect in the shared parser/IC/optimizer produces the same wrong answer on both sides and
+agrees, so this gate is scoped to the backend; and agreement covers only what is PRINTED, so a
+case must make its result depend on the behaviour under test.
+
+**Four negative controls, and the two that did NOT fire are the point.**
+
+| mutation | first result |
+|---|---|
+| 8-bit store widened to 64-bit | caught — `p[5]`/`p[11]` zeroed |
+| `SUB` operands swapped | caught |
+| `IC_BR_LESS` `jl` → `jle` | **PASSED** |
+| `IC_SHR` arithmetic → logical | **PASSED** |
+
+Both survivors were test gaps, not backend correctness. All six `IC_BR_*` forms were already
+generated, which was not enough: every `<` was decided by operands that were never EQUAL, the
+only place `jl` and `jle` differ. And nothing shifted a NEGATIVE value right, the only place
+`sar` and `shr` differ. `x_cmp.hc` now exercises each operator below, **at**, and above the
+boundary including negative operands; `x_shift.hc` shifts negative values right.
+
+Two harness defects are recorded because both read as "the compiler under test is broken":
+the reporter was first written in C, which cannot work — the image is ELF32 (multiboot1), so C
+must be compiled `-m32` and emits genuinely 32-bit instructions, while it runs *after* the
+long-mode jump; assembly can say `.code64` inside an ELF32 object and C cannot. And the ORACLE
+line arrives mid-line after SeaBIOS's "Booting from ROM..", so a start-anchored match found
+nothing, which is indistinguishable from a guest crash. The gate also now **always rebuilds the
+compiler**: `[ -x $HOLYC ] || make` silently tests a stale binary, which during these very
+controls made a restored tree look like it was failing on clean code.
+
+**Still refused, by name:** F64 (~18 ICs), `IC_RAW_RV` (RISC-V `asm{}`, structurally not
+shareable), try/throw, `IC_LOCK_*`, `IC_REGS_SNAP`, `IC_BLOCK_COPY`, division and modulo,
+compound assignment, increment/decrement, indirect and import calls, and 7+ argument functions.
+Port I/O remains open (§3h): these cases compute and return a value, and the HARNESS owns the
+console — the same division of labour as the RISC-V side.
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in

@@ -687,6 +687,9 @@ typedef struct StringLiteral {
 // ═══════════════════════════════════════════════════════════════
 
 // Lexer
+/* AOT data layout query for backends -- see the definition in host/compiler.c. */
+Bool HolyAotGlobalBlobOff(Compiler *cc, I64 addr, I64 data_base, I64 *blob_off);
+
 Compiler *CompilerNew(const char *source, const char *filename);
 Compiler *CompilerNewBuf(const char *source, size_t size, const char *filename);
 /* Record a dropped x86 construct. The ONLY place that touches asm_blocks_skipped. */

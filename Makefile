@@ -114,7 +114,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: codegen-bytediff codegen-bytediff-record ic-names ic-names-check
+.PHONY: codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -145,6 +145,16 @@ relax-test:
 # from a fresh generation, which is what stops a hand edit and what catches a new IC that
 # has no name. Backend refusals print through it, and a refusal naming the wrong IC is worse
 # than one naming none: it sends the reader to the wrong lowering.
+# x86-64 HolyC exec oracle: a CROSS-ISA DIFFERENTIAL. The same source is compiled --target
+# rv64 and --target x86-64, run under qemu-system-riscv64 and qemu-system-x86_64 with their own
+# bare-metal harnesses, and the two "ORACLE <hex>" lines must match. rv64 is the trusted side
+# (codegen-bytediff + exec-oracle), so no expected value is written down by hand -- the only way
+# to pass is to agree with a backend that is already gated. Scoped to the BACKEND: a defect in
+# the shared parser/IC/optimizer produces the same wrong answer twice and agrees.
+x86-exec-oracle:
+	@chmod +x tests/scripts/run_x86_exec_oracle.sh
+	@tests/scripts/run_x86_exec_oracle.sh
+
 ic-names:
 	@python3 tools/ic/gen_ic_names.py host/holyc_compiler.h host/ic_names.inc
 

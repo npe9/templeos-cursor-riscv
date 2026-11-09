@@ -1,10 +1,11 @@
 /* host/backend/x86/be_x86.c — the x86-64 TargetBackend (host/backend/target_backend.h).
  *
- * WHAT THIS IS AT THIS MILESTONE. The x86-64 side of the M4c vtable, implementing NO IC
- * lowering yet: every IC is refused by name. That is the deliverable, not a placeholder.
- * It makes `--target x86-64` a real selection with a real backend behind it, and it proves
- * the seam carries a non-RISC-V target end to end, while the compiler cannot yet emit a
- * single wrong x86 byte.
+ * WHAT THIS IS AT THIS MILESTONE. The x86-64 side of the M4c vtable, lowering the CORE of
+ * the IC set -- frame, eval stack, integer arithmetic, comparisons, branches, calls and
+ * returns -- and refusing everything else BY NAME. The subset was chosen by measurement, not
+ * taste: `HOLYC_X86_SURVEY=1` reports the distinct ICs a unit needs, and across the 113-unit
+ * exec corpus 13 ICs appear in ~110 of them while the tail is long and mostly F64. Those 13
+ * plus their immediate neighbours are what is implemented here.
  *
  * WHY REFUSE RATHER THAN EMIT NOTHING. An unimplemented IC that silently emitted zero
  * bytes would produce a blob that assembles, links, boots and is wrong — and this tree has
@@ -22,11 +23,293 @@
  */
 #include "holyc_compiler.h"
 #include "backend/target_backend.h"
+#include "backend/emit.h"   /* emit_bytes: the portable byte stream */
 #include <stdio.h>
+#include <stdlib.h>   /* getenv */
 
 /* IC code -> name, generated from the header that defines them. A refusal that printed
  * only `0x92` would send the reader to count defines; see tools/ic/gen_ic_names.py. */
 #include "ic_names.inc"
+
+/* ── x86-64 encoding primitives ───────────────────────────────────────────────────────────
+ *
+ * Hand-packed, like upstream TempleOS's own codegen (Compiler/BackLib.HC packs bytes through
+ * ICU8/ICRex rather than consulting Compiler/OpCodes.DD -- the table serves `asm{}`). The
+ * generated table encoder (x86_enc.c) stays out of the compiler link, but it is not wasted:
+ * `make x86-codegen-agree` re-encodes every form emitted here through that table and compares
+ * bytes, so this compact path inherits the oracle's coverage instead of being trusted.
+ *
+ * REGISTER ROLES (host/backend/target_backend.h). The eval-stack machine keeps its working
+ * value in ACC; the RISC-V backend uses a0 with t0/t1 scratch, and this mirrors it:
+ *   ACC = RAX     SCR0 = R10   SCR1 = R11     FP = RBP   SP = RSP   RET0 = RAX
+ *   args = RDI, RSI, RDX, RCX, R8, R9   -- SysV order, deliberately
+ * SysV order is chosen over inventing an order because self-hosting will need HolyC-compiled
+ * code to call and be called by C (the harness, the PSP/OSAL seam). RDX and RCX are argument
+ * registers AND division needs RDX, so scratch is R10/R11 -- which are caller-saved and not
+ * argument registers, so no lowering has to spill them.
+ *
+ * RISC-V passes 8 arguments in registers; SysV passes 6. Functions with 7+ arguments are
+ * REFUSED rather than silently truncated -- see X86EmitOneIC.
+ */
+#define X_AX 0
+#define X_CX 1
+#define X_DX 2
+#define X_SP 4
+#define X_BP 5
+#define X_SI 6
+#define X_DI 7
+#define X_R8 8
+#define X_R9 9
+#define X_R10 10
+#define X_R11 11
+
+#define X_ACC  X_AX
+#define X_SCR0 X_R10
+#define X_SCR1 X_R11
+
+/* SysV integer argument registers, in order. X86_NARG is why 7+ args are refused. */
+#define X86_NARG 6
+static const int kArg[X86_NARG] = { X_DI, X_SI, X_DX, X_CX, X_R8, X_R9 };
+
+static void Eb(U8 *b, U8 **p, I64 *r, const U8 *bytes, int n) { emit_bytes(b, p, r, bytes, n); }
+
+/* REX prefix. w=64-bit operand, r=extension of the ModRM.reg field, b=of ModRM.rm/base. */
+static U8 Rex(int w, int reg, int rm) {
+  return (U8)(0x40 | (w ? 8 : 0) | ((reg & 8) ? 4 : 0) | ((rm & 8) ? 1 : 0));
+}
+static int RexNeeded(int w, int reg, int rm) { return w || (reg & 8) || (rm & 8); }
+
+/* Encode ModRM (+SIB, +displacement) for `reg, [base+disp]`. Returns bytes written.
+ *
+ * Two x86 encoding traps are handled here, both of which produce a WRONG instruction rather
+ * than a refusal if missed:
+ *   - mod=00 with rm=101 does not mean [RBP], it means RIP-relative. So a zero displacement
+ *     on RBP/R13 must still be encoded as disp8.
+ *   - rm=100 (RSP/R12) does not mean [RSP], it means "a SIB byte follows". So a base of
+ *     RSP/R12 needs SIB 0x24 (base=rsp/r12, no index, scale 1). */
+static int MemRM(U8 *o, int reg, int base, I64 disp) {
+  int n = 0, mod;
+  if (disp == 0 && (base & 7) != X_BP) mod = 0;
+  else if (disp >= -128 && disp <= 127)  mod = 1;
+  else                                   mod = 2;
+  o[n++] = (U8)((mod << 6) | ((reg & 7) << 3) | (base & 7));
+  if ((base & 7) == X_SP) o[n++] = 0x24;
+  if (mod == 1) o[n++] = (U8)(disp & 0xFF);
+  else if (mod == 2) for (int i = 0; i < 4; i++) o[n++] = (U8)((disp >> (8 * i)) & 0xFF);
+  return n;
+}
+
+/* mov r64, imm64 -- always the 10-byte form. A shorter form exists for small immediates; the
+ * fixed width keeps the compiler's size-convergence loop from having to re-run. */
+static void MovRegImm(U8 *b, U8 **p, I64 *r, int rd, I64 imm) {
+  U8 o[10]; int n = 0;
+  o[n++] = Rex(1, 0, rd);
+  o[n++] = (U8)(0xB8 + (rd & 7));
+  for (int i = 0; i < 8; i++) o[n++] = (U8)((imm >> (8 * i)) & 0xFF);
+  Eb(b, p, r, o, n);
+}
+
+/* push/pop r64 -- these ARE the eval-stack slot ops: push decrements RSP by 8 and stores,
+ * which is exactly what the RISC-V backend spells as `addi sp,sp,-8; sd a0,0(sp)`. */
+static void PushReg(U8 *b, U8 **p, I64 *r, int rd) {
+  U8 o[2]; int n = 0;
+  if (rd & 8) o[n++] = 0x41;
+  o[n++] = (U8)(0x50 + (rd & 7));
+  Eb(b, p, r, o, n);
+}
+static void PopReg(U8 *b, U8 **p, I64 *r, int rd) {
+  U8 o[2]; int n = 0;
+  if (rd & 8) o[n++] = 0x41;
+  o[n++] = (U8)(0x58 + (rd & 7));
+  Eb(b, p, r, o, n);
+}
+
+/* mov dst, src (64-bit, register to register) */
+static void MovRegReg(U8 *b, U8 **p, I64 *r, int dst, int src) {
+  U8 o[3]; int n = 0;
+  o[n++] = Rex(1, src, dst);
+  o[n++] = 0x89;                                  /* mov rm64, r64 */
+  o[n++] = (U8)(0xC0 | ((src & 7) << 3) | (dst & 7));
+  Eb(b, p, r, o, n);
+}
+
+/* lea dst, [base+disp] */
+static void LeaReg(U8 *b, U8 **p, I64 *r, int dst, int base, I64 disp) {
+  U8 o[10]; int n = 0;
+  o[n++] = Rex(1, dst, base);
+  o[n++] = 0x8D;
+  n += MemRM(o + n, dst, base, disp);
+  Eb(b, p, r, o, n);
+}
+
+/* lea dst, [rip + disp32] -- x86's position-independent address form, and the direct
+ * counterpart of RISC-V's auipc+addi pair. `target` is an offset within THIS blob (a string
+ * literal's offset, or a global's place in the data section), exactly as the RISC-V side
+ * treats it, so the emitted code does not care where the blob is loaded.
+ *
+ * During the sizing pass (buf == NULL) the displacement is left 0, as the RISC-V emitters do:
+ * the instruction is fixed-width either way, so sizes converge while addresses are still
+ * being placed. Fixed 7 bytes: REX.W + 8D + modrm(00,reg,101) + disp32. */
+static void LeaRip(U8 *b, U8 **p, I64 *r, int dst, I64 target) {
+  I64 disp = b ? target - (*r + 7) : 0;
+  U8 o[7]; int n = 0;
+  o[n++] = Rex(1, dst, 0);
+  o[n++] = 0x8D;
+  o[n++] = (U8)(0x00 | ((dst & 7) << 3) | 5);     /* mod=00, rm=101 => RIP-relative */
+  for (int i = 0; i < 4; i++) o[n++] = (U8)((disp >> (8 * i)) & 0xFF);
+  Eb(b, p, r, o, n);
+}
+
+/* Typed store of src through [base+disp]. Mirrors StoreRs2ToRs1 in be_riscv.c: the WIDTH
+ * comes from the pointed-to type, and getting it wrong writes over the neighbouring object
+ * rather than failing. */
+static void StoreMem(U8 *b, U8 **p, I64 *r, int base, I64 disp, int src, U8 pointed_to) {
+  U8 o[12]; int n = 0;
+  switch (pointed_to) {
+    case RT_I8: case RT_U8:
+      /* 8-bit: REX is emitted only when a register needs it. Without REX, encodings 4..7 are
+       * AH/CH/DH/BH; with REX they are SPL/BPL/SIL/DIL. src is ACC (AL) in every current
+       * caller, so this is safe, and the x86 oracle refuses the ambiguous AH-under-REX case. */
+      if (RexNeeded(0, src, base)) o[n++] = Rex(0, src, base);
+      o[n++] = 0x88; break;
+    case RT_I16: case RT_U16:
+      o[n++] = 0x66;
+      if (RexNeeded(0, src, base)) o[n++] = Rex(0, src, base);
+      o[n++] = 0x89; break;
+    case RT_I32: case RT_U32:
+      if (RexNeeded(0, src, base)) o[n++] = Rex(0, src, base);
+      o[n++] = 0x89; break;
+    default:
+      o[n++] = Rex(1, src, base);
+      o[n++] = 0x89; break;
+  }
+  n += MemRM(o + n, src, base, disp);
+  Eb(b, p, r, o, n);
+}
+
+/* Typed load into dst from [base+disp]; sign- or zero-extends to 64 bits per the type,
+ * mirroring LoadRdFromRs1. */
+static void LoadMem(U8 *b, U8 **p, I64 *r, int dst, int base, I64 disp, U8 pointed_to) {
+  U8 o[12]; int n = 0;
+  switch (pointed_to) {
+    case RT_I8:  o[n++] = Rex(1, dst, base); o[n++] = 0x0F; o[n++] = 0xBE; break; /* movsx  r64,m8  */
+    case RT_U8:  o[n++] = Rex(1, dst, base); o[n++] = 0x0F; o[n++] = 0xB6; break; /* movzx  r64,m8  */
+    case RT_I16: o[n++] = Rex(1, dst, base); o[n++] = 0x0F; o[n++] = 0xBF; break; /* movsx  r64,m16 */
+    case RT_U16: o[n++] = Rex(1, dst, base); o[n++] = 0x0F; o[n++] = 0xB7; break; /* movzx  r64,m16 */
+    case RT_I32: o[n++] = Rex(1, dst, base); o[n++] = 0x63; break;                /* movsxd r64,m32 */
+    case RT_U32: if (RexNeeded(0, dst, base)) o[n++] = Rex(0, dst, base);
+                 o[n++] = 0x8B; break;                    /* mov r32,m32 -- zero-extends      */
+    default:     o[n++] = Rex(1, dst, base); o[n++] = 0x8B; break;                /* mov    r64,m64 */
+  }
+  n += MemRM(o + n, dst, base, disp);
+  Eb(b, p, r, o, n);
+}
+
+/* add/sub/and/or/xor dst, src (64-bit, reg/reg) by opcode; and imul separately (0F AF). */
+static void AluRegReg(U8 *b, U8 **p, I64 *r, U8 op, int dst, int src) {
+  U8 o[3]; int n = 0;
+  o[n++] = Rex(1, src, dst);
+  o[n++] = op;
+  o[n++] = (U8)(0xC0 | ((src & 7) << 3) | (dst & 7));
+  Eb(b, p, r, o, n);
+}
+static void ImulRegReg(U8 *b, U8 **p, I64 *r, int dst, int src) {
+  U8 o[4]; int n = 0;
+  o[n++] = Rex(1, dst, src);
+  o[n++] = 0x0F; o[n++] = 0xAF;
+  o[n++] = (U8)(0xC0 | ((dst & 7) << 3) | (src & 7));
+  Eb(b, p, r, o, n);
+}
+
+/* Unary group 0xF7: /3 = neg, /2 = not. */
+static void UnaryReg(U8 *b, U8 **p, I64 *r, int which, int rd) {
+  U8 o[3]; int n = 0;
+  o[n++] = Rex(1, 0, rd);
+  o[n++] = 0xF7;
+  o[n++] = (U8)(0xC0 | (which << 3) | (rd & 7));
+  Eb(b, p, r, o, n);
+}
+
+/* Shift group 0xD3 by CL: /4 = shl, /5 = shr (logical), /7 = sar (arithmetic).
+ * x86 takes the shift count only in CL, where RISC-V takes it in any register -- so the
+ * count has to be popped into RCX specifically. */
+static void ShiftRegCl(U8 *b, U8 **p, I64 *r, int which, int rd) {
+  U8 o[3]; int n = 0;
+  o[n++] = Rex(1, 0, rd);
+  o[n++] = 0xD3;
+  o[n++] = (U8)(0xC0 | (which << 3) | (rd & 7));
+  Eb(b, p, r, o, n);
+}
+
+/* cmp rd, imm32 (group 0x81 /7). */
+static void CmpRegImm(U8 *b, U8 **p, I64 *r, int rd, I64 imm) {
+  U8 o[7]; int n = 0;
+  o[n++] = Rex(1, 0, rd);
+  o[n++] = 0x81;
+  o[n++] = (U8)(0xC0 | (7 << 3) | (rd & 7));
+  for (int i = 0; i < 4; i++) o[n++] = (U8)((imm >> (8 * i)) & 0xFF);
+  Eb(b, p, r, o, n);
+}
+
+/* add/sub r64, imm32 (group 0x81: /0 = add, /5 = sub). Fixed 7 bytes -- see MovRegImm. */
+static void AddRegImm(U8 *b, U8 **p, I64 *r, int rd, I64 imm, int sub) {
+  U8 o[7]; int n = 0;
+  o[n++] = Rex(1, 0, rd);
+  o[n++] = 0x81;
+  o[n++] = (U8)(0xC0 | ((sub ? 5 : 0) << 3) | (rd & 7));
+  for (int i = 0; i < 4; i++) o[n++] = (U8)((imm >> (8 * i)) & 0xFF);
+  Eb(b, p, r, o, n);
+}
+
+/* cmp a, b  then  setcc al / movzx rax, al -- the eval-stack machine wants 0/1 in ACC. */
+static void CmpRegReg(U8 *b, U8 **p, I64 *r, int a, int bb) { AluRegReg(b, p, r, 0x39, a, bb); }
+static void SetccAcc(U8 *b, U8 **p, I64 *r, U8 cc) {
+  U8 o[7] = { 0x0F, (U8)(0x90 | cc), 0xC0,          /* setcc al        */
+              0x48, 0x0F, 0xB6, 0xC0 };             /* movzx rax, al   */
+  Eb(b, p, r, o, 7);
+}
+static void TestRegReg(U8 *b, U8 **p, I64 *r, int a, int bb) { AluRegReg(b, p, r, 0x85, a, bb); }
+
+/* Control flow. Branches are ALWAYS the rel32 form, never the short rel8 one: the compiler's
+ * own size-convergence loop re-emits until byte sizes stop moving, and a branch whose width
+ * depends on a distance that the loop is still changing is how that loop fails to settle. The
+ * RISC-V backend makes the same choice ("Fixed-size jmp/br encodings (always long)"), and
+ * host/backend/relax.c exists for the asm{} path, which has no such outer loop. */
+static void Jmp32(U8 *b, U8 **p, I64 *r, I64 target) {
+  I64 disp = target - (*r + 5);
+  U8 o[5]; o[0] = 0xE9;
+  for (int i = 0; i < 4; i++) o[1 + i] = (U8)((disp >> (8 * i)) & 0xFF);
+  Eb(b, p, r, o, 5);
+}
+static void Jcc32(U8 *b, U8 **p, I64 *r, U8 cc, I64 target) {
+  I64 disp = target - (*r + 6);
+  U8 o[6]; o[0] = 0x0F; o[1] = (U8)(0x80 | cc);
+  for (int i = 0; i < 4; i++) o[2 + i] = (U8)((disp >> (8 * i)) & 0xFF);
+  Eb(b, p, r, o, 6);
+}
+static void Call32(U8 *b, U8 **p, I64 *r, I64 target) {
+  I64 disp = target - (*r + 5);
+  U8 o[5]; o[0] = 0xE8;
+  for (int i = 0; i < 4; i++) o[1 + i] = (U8)((disp >> (8 * i)) & 0xFF);
+  Eb(b, p, r, o, 5);
+}
+static void Ret(U8 *b, U8 **p, I64 *r) { U8 o = 0xC3; Eb(b, p, r, &o, 1); }
+
+/* Condition codes (the low nibble of Jcc/SETcc). */
+#define XCC_E  0x4
+#define XCC_NE 0x5
+#define XCC_L  0xC
+#define XCC_GE 0xD
+#define XCC_LE 0xE
+#define XCC_G  0xF
+
+static unsigned char g_seen[256];
+static int g_survey = -1;
+
+static int SurveyOn(void) {
+  if (g_survey < 0) g_survey = getenv("HOLYC_X86_SURVEY") != NULL;
+  return g_survey;
+}
 
 /* No per-compile or per-pass state yet — there is no lowering to reset. These are not
  * optional: the driver calls every hook unconditionally, and a NULL hook would be a crash
@@ -40,27 +323,394 @@ static void X86BeginPass(Compiler *cc) { (void)cc; }
  * address, which is the blob-with-a-hole this interface exists to prevent. */
 static int X86EmitExprPrologue(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
   (void)cc; (void)buf; (void)pptr; (void)prip;
+  if (SurveyOn()) return 0;   /* surveying: let the walk reach the ICs */
   fprintf(stderr,
           "holyc: --target x86-64: no frameless-expression prologue (the return address\n"
           "  would go unsaved). Not implemented yet; the compile stops here.\n");
   return 1;
 }
 
-static void X86EmitHelpers(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
+/* ── Survey mode (HOLYC_X86_SURVEY=1) ────────────────────────────────────────────────────
+ *
+ * The refusal is the TODO list, but one refusal at a time answers "what is the FIRST missing
+ * IC", which is the least useful form of the question: you learn IC_LABEL, implement it, and
+ * learn the next one. Survey mode instead records every distinct IC the unit needs and prints
+ * the whole set, so the work can be ordered and counted before any of it is written.
+ *
+ * It records and returns success per IC, so NOTHING is emitted and `rip` stays 0. That would
+ * otherwise leave a 0-byte object looking like a successful compile, so the survey ABORTS from
+ * emit_helpers (the one hook that runs after the whole stream). An artifact is never written.
+ */
+static int X86EmitHelpers(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
   (void)cc; (void)buf; (void)pptr; (void)prip;   /* no out-of-line helpers on x86-64 yet */
+  if (!SurveyOn()) return 0;
+
+  int n = 0;
+  for (int i = 0; i < 256; i++) n += g_seen[i] != 0;
+  fprintf(stderr, "holyc --target x86-64 IC survey: %d distinct IC(s) in this unit\n", n);
+  for (int i = 0; i < 256; i++)
+    if (g_seen[i]) fprintf(stderr, "  %#04x  %s\n", i, IcName(i));
+  fprintf(stderr,
+          "survey only: nothing was emitted and no object was written.\n");
+  return 1;
+}
+
+/* Refuse with a reason naming the IC. `why` distinguishes "not written yet" from "cannot be
+ * done on this target", which are different kinds of TODO. */
+static int X86Refuse(CIntermediateCode *ic, const char *why) {
+  fprintf(stderr, "holyc: --target x86-64: %s -- %s (%#04x)\n",
+          why, IcName(ic->ic_code), (unsigned)ic->ic_code);
+  return 1;
+}
+
+/* Pop the eval-stack top into `rd`. The counterpart of PushReg; mirrors the RISC-V
+ * `ld rd,0(sp); addi sp,sp,8` pair. */
+static void PopVal(U8 *b, U8 **p, I64 *r, I64 *psd, int rd) {
+  PopReg(b, p, r, rd);
+  (*psd)--;
+}
+static void PushVal(U8 *b, U8 **p, I64 *r, I64 *psd, int rd) {
+  PushReg(b, p, r, rd);
+  (*psd)++;
+}
+
+/* The frame, mirroring EmitIC_ENTER exactly so the parser's frame-relative offsets land
+ * where the compiler already decided they would:
+ *
+ *   f = 16 + rp*8 + l      rp = register params spilled, l = locals bytes
+ *   [FP-f +0]  would hold the return address on RISC-V. On x86 the CALL already pushed it
+ *              ABOVE the frame (it sits at [FP]), so this slot is deliberately UNUSED --
+ *              keeping it preserves the layout the offsets were computed against.
+ *   [FP-f +8]  saved caller FP        (RISC-V: sd s0, 8(sp))
+ *   [FP-f +16 + i*8]  spilled arg i
+ *   [FP-l .. FP)      locals -- which is why IC_LEA offsets are negative
+ *
+ * FP ends up equal to RSP at function entry, i.e. pointing AT the return address, which is
+ * the same relationship RISC-V's s0 has to its caller's stack.
+ */
+static I64 X86Frame(CIntermediateCode *ic, I64 *n_out) {
+  I64 n = ic->ic_data & 0xffffffff, l = ic->ic_data >> 32;
+  I64 rp = n > X86_NARG ? X86_NARG : n;
+  if (n_out) *n_out = n;
+  return 16 + rp * 8 + l;
 }
 
 static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
                         I64 *prip, I64 *psd, I64 *pcf, I64 data_base,
                         Bool is_function, Bool has_call) {
-  (void)cc; (void)buf; (void)pptr; (void)prip; (void)psd; (void)pcf;
-  (void)data_base; (void)is_function; (void)has_call;
-  fprintf(stderr,
-          "holyc: --target x86-64: no lowering for %s (%#04x).\n"
-          "  The x86-64 backend selects, sizes and refuses; IC lowering is not implemented\n"
-          "  yet, so the compile stops here rather than emitting a blob with a hole in it.\n",
-          IcName(ic->ic_code), (unsigned)ic->ic_code);
-  return 1;
+  (void)is_function; (void)has_call;
+  U8 *b = buf; U8 **p = pptr; I64 *r = prip;
+
+  if (SurveyOn()) {   /* record, emit nothing, let the walk continue */
+    g_seen[ic->ic_code] = 1;   /* ic_code is U8, so the array covers it by construction */
+    return 0;
+  }
+
+  U8 pty = ic->arg1_type_pointed_to ? ic->arg1_type_pointed_to : RT_I64;
+
+  switch (ic->ic_code) {
+    /* ── markers and no-ops ─────────────────────────────────────────────────────────── */
+    case IC_NOP1: case IC_NOP2:
+    case IC_PUSH_RES:            /* marker: does NOT change depth (see the RISC-V case) */
+    case IC_CALL_START: case IC_CALL_END:
+      break;
+
+    case IC_LABEL: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (lb) lb->addr = *r;                 /* two-pass convergence resolves forward refs */
+      if (lb && lb->sd_set) *psd = lb->sd;    /* depth at the branch that reaches here      */
+      break;
+    }
+
+    /* ── frame ──────────────────────────────────────────────────────────────────────── */
+    case IC_ENTER: {
+      I64 n = 0, f = X86Frame(ic, &n);
+      if (n > X86_NARG)
+        return X86Refuse(ic, "function takes more than 6 register arguments; SysV has 6 and "
+                             "RISC-V has 8, so the spill layout is not yet decided");
+      AddRegImm(b, p, r, X_SP, f, 1);                       /* sub rsp, f                  */
+      StoreMem(b, p, r, X_SP, 8, X_BP, RT_I64);             /* mov [rsp+8], rbp            */
+      LeaReg(b, p, r, X_BP, X_SP, f);                       /* lea rbp, [rsp+f]            */
+      for (I64 i = 0; i < n; i++)
+        StoreMem(b, p, r, X_SP, 16 + i * 8, kArg[i], RT_I64);
+      *pcf = f;
+      break;
+    }
+
+    case IC_LEAVE: {
+      I64 f = X86Frame(ic, NULL);
+      *pcf = -1;                        /* a stale frame size would aim the next LEA wrong */
+      LeaReg(b, p, r, X_SP, X_BP, -f);                      /* rsp = frame base            */
+      LoadMem(b, p, r, X_BP, X_SP, 8, RT_I64);              /* restore caller rbp          */
+      AddRegImm(b, p, r, X_SP, f, 0);                       /* rsp = entry rsp (at retaddr)*/
+      Ret(b, p, r);
+      break;
+    }
+
+    case IC_RBP:
+      if (*psd > 0) PushReg(b, p, r, X_ACC);
+      MovRegReg(b, p, r, X_ACC, X_BP);
+      (*psd)++;
+      break;
+
+    /* ── values ─────────────────────────────────────────────────────────────────────── */
+    case IC_IMM_I64:
+      /* Mirror the RISC-V condition exactly, INCLUDING aot_data_layout: the flag alone does
+       * not mean "needs the data section". Without a layout the address is already absolute
+       * and loads as an ordinary immediate, which is the path rv64 takes. */
+      {
+        I64 goff = 0;
+        if (ic->ic_flags == ICF_GLBL_ADDR &&
+            HolyAotGlobalBlobOff(cc, ic->ic_data, data_base, &goff))
+          LeaRip(b, p, r, X_ACC, goff);          /* address of a global in the data section */
+        else
+          MovRegImm(b, p, r, X_ACC, ic->ic_data);
+      }
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+
+    case IC_STR_CONST: {
+      /* The literal's bytes are appended after the code; its address is PC-relative, so the
+       * blob stays position-independent. sl->offset is already a blob offset. */
+      StringLiteral *sl = (StringLiteral *)ic->ic_data;
+      if (!sl) return X86Refuse(ic, "string constant with no literal");
+      LeaRip(b, p, r, X_ACC, sl->offset);
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+    }
+
+    case IC_PUSH_ARG:
+      /* Publish acc onto the eval stack. Not specific to calls despite the name: IC_LEA and
+       * friends deliberately leave their result UNPUSHED and this is what pushes it. */
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+
+    case IC_POP_ARG:
+      PopVal(b, p, r, psd, X_ACC);
+      break;
+
+    case IC_ADDR:
+      /* The address is already in acc (the parser retracted the auto-deref after IC_LEA). */
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+
+    case IC_LEA:
+      /* acc = FP + offset. Deliberately does NOT push -- IC_PUSH_ARG or IC_DEREF does. */
+      LeaReg(b, p, r, X_ACC, X_BP, ic->ic_data);
+      break;
+
+    case IC_MOV:
+      if (ic->ic_flags & ICF_REG_LOCAL)
+        return X86Refuse(ic, "promoted register local (an rv64 O1 optimisation) has no x86 map");
+      LoadMem(b, p, r, X_ACC, X_BP, ic->ic_data, pty);
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+
+    case IC_DEREF:
+      LoadMem(b, p, r, X_ACC, X_ACC, 0, pty);     /* load through the address in acc       */
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+
+    case IC_ASSIGN:
+      /* ICF_ASSIGN_ZERO is set by the RISC-V backend itself, inside its IC_IMM_I64 case --
+       * it is not a frontend flag. This backend never sets it, so it cannot appear here;
+       * the refusal is kept as a tripwire in case that stops being true. */
+      if (ic->ic_flags & ICF_ASSIGN_ZERO)
+        return X86Refuse(ic, "ICF_ASSIGN_ZERO reached x86, but only a backend sets it");
+      if (ic->ic_flags & ICF_FRAME_SLOT) {
+        /* Direct store to a local's frame slot: pop the value, store it at FP+off, and leave
+         * it pushed -- assignment is an expression. Mirrors EmitIC_ASSIGN. */
+        if (*psd) PopVal(b, p, r, psd, X_ACC);
+        StoreMem(b, p, r, X_BP, ic->ic_data, X_ACC, pty);
+        PushVal(b, p, r, psd, X_ACC);
+        break;
+      }
+      if (*psd >= 1) {
+        if (*psd >= 2) PopVal(b, p, r, psd, X_ACC);         /* value                       */
+        PopVal(b, p, r, psd, X_SCR0);                       /* address                     */
+        StoreMem(b, p, r, X_SCR0, 0, X_ACC, pty);
+      } else {
+        MovRegReg(b, p, r, X_SCR0, X_ACC);
+        StoreMem(b, p, r, X_SCR0, 0, X_ACC, pty);
+      }
+      /* assignment is an expression: its value stays live and pushed */
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+
+    /* ── arithmetic ─────────────────────────────────────────────────────────────────── */
+    case IC_ADD: case IC_SUB: case IC_MUL:
+    case IC_AND: case IC_OR:  case IC_XOR:
+      /* The RISC-V bitwise/shift group promotes a lone acc onto the stack first (its `psd==1`
+       * case); the arithmetic group does not, because IC_IMM_I64 has already pushed. Mirror
+       * the promotion rather than refusing -- refusing here rejected valid programs. */
+      if (*psd == 1) PushVal(b, p, r, psd, X_ACC);
+      if (*psd < 2) return X86Refuse(ic, "binary op with fewer than 2 eval-stack operands");
+      PopVal(b, p, r, psd, X_SCR1);                         /* right                       */
+      PopVal(b, p, r, psd, X_ACC);                          /* left                        */
+      switch (ic->ic_code) {
+        case IC_ADD: AluRegReg(b, p, r, 0x01, X_ACC, X_SCR1); break;
+        case IC_SUB: AluRegReg(b, p, r, 0x29, X_ACC, X_SCR1); break;
+        case IC_AND: AluRegReg(b, p, r, 0x21, X_ACC, X_SCR1); break;
+        case IC_OR:  AluRegReg(b, p, r, 0x09, X_ACC, X_SCR1); break;
+        case IC_XOR: AluRegReg(b, p, r, 0x31, X_ACC, X_SCR1); break;
+        default:     ImulRegReg(b, p, r, X_ACC, X_SCR1);      break;   /* IC_MUL */
+      }
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+
+    case IC_SHL: case IC_SHR: case IC_USHR:
+      /* IC_SHR is ARITHMETIC (RISC-V emits sra, funct7=0x20), IC_USHR is logical. Picking
+       * shr for IC_SHR would be right for every non-negative value and wrong only for
+       * negative ones -- the kind of difference a test with small positive constants cannot
+       * see, so it is taken from the RISC-V encoding rather than from the IC's name. */
+      if (*psd == 1) PushVal(b, p, r, psd, X_ACC);
+      if (*psd < 2) return X86Refuse(ic, "shift with fewer than 2 eval-stack operands");
+      PopVal(b, p, r, psd, X_CX);                           /* count -- x86 wants it in CL */
+      PopVal(b, p, r, psd, X_ACC);                          /* value                       */
+      ShiftRegCl(b, p, r, ic->ic_code == IC_SHL ? 4 : (ic->ic_code == IC_USHR ? 5 : 7), X_ACC);
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+
+    /* ── comparisons: leave 0/1 in acc, pushed ──────────────────────────────────────── */
+    case IC_EQU_EQU: case IC_NOT_EQU:
+    case IC_LESS: case IC_GREATER: case IC_LESS_EQU: case IC_GREATER_EQU: {
+      if (*psd == 1) PushVal(b, p, r, psd, X_ACC);
+      if (*psd < 2) return X86Refuse(ic, "comparison with fewer than 2 eval-stack operands");
+      PopVal(b, p, r, psd, X_SCR1);                         /* right                       */
+      PopVal(b, p, r, psd, X_ACC);                          /* left                        */
+      CmpRegReg(b, p, r, X_ACC, X_SCR1);
+      U8 cc_;
+      switch (ic->ic_code) {
+        case IC_EQU_EQU:    cc_ = XCC_E;  break;
+        case IC_NOT_EQU:    cc_ = XCC_NE; break;
+        case IC_LESS:       cc_ = XCC_L;  break;
+        case IC_GREATER:    cc_ = XCC_G;  break;
+        case IC_LESS_EQU:   cc_ = XCC_LE; break;
+        default:            cc_ = XCC_GE; break;            /* IC_GREATER_EQU */
+      }
+      SetccAcc(b, p, r, cc_);
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+    }
+
+    /* ── unary ──────────────────────────────────────────────────────────────────────── */
+    case IC_UNARY_MINUS: case IC_NOT: case IC_COM:
+      if (*psd > 0) PopVal(b, p, r, psd, X_ACC);
+      if (ic->ic_code == IC_UNARY_MINUS)      UnaryReg(b, p, r, 3, X_ACC);   /* neg */
+      else if (ic->ic_code == IC_COM)         UnaryReg(b, p, r, 2, X_ACC);   /* not */
+      else { CmpRegImm(b, p, r, X_ACC, 0); SetccAcc(b, p, r, XCC_E); }       /* !x  */
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+
+    /* ── control flow ───────────────────────────────────────────────────────────────── */
+    case IC_JMP: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return X86Refuse(ic, "jump with no label");
+      lb->sd = *psd; lb->sd_set = true;
+      Jmp32(b, p, r, lb->addr);
+      break;
+    }
+
+    /* Fused compare-and-branch. RISC-V needs an operand SWAP for `>` and `<=` because it has
+     * only blt/bge; x86's cmp+jcc says both directly, so the swap disappears here -- the
+     * conditions below are the same relation BrCmpF3 encodes, not a transliteration of it. */
+    case IC_BR_EQU_EQU: case IC_BR_NOT_EQU:
+    case IC_BR_LESS: case IC_BR_GREATER_EQU:
+    case IC_BR_GREATER: case IC_BR_LESS_EQU: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return X86Refuse(ic, "compare-and-branch with no label");
+      if (ic->ic_flags & ICF_CMP_IMM) {
+        if (*psd >= 1) PopVal(b, p, r, psd, X_ACC);        /* lhs; rhs is the immediate   */
+        MovRegImm(b, p, r, X_SCR1, ic->arg2.disp);
+      } else {
+        if (*psd >= 2) {
+          PopVal(b, p, r, psd, X_SCR1);                    /* rhs                         */
+          PopVal(b, p, r, psd, X_ACC);                     /* lhs                         */
+        } else if (*psd == 1) {
+          /* rhs is still in acc, never pushed -- mirror the binary-op convention */
+          MovRegReg(b, p, r, X_SCR1, X_ACC);
+          PopVal(b, p, r, psd, X_ACC);
+        } else {
+          return X86Refuse(ic, "compare-and-branch with an empty eval stack");
+        }
+      }
+      lb->sd = *psd; lb->sd_set = true;
+      CmpRegReg(b, p, r, X_ACC, X_SCR1);
+      U8 bcc;
+      switch (ic->ic_code) {
+        case IC_BR_EQU_EQU:    bcc = XCC_E;  break;
+        case IC_BR_NOT_EQU:    bcc = XCC_NE; break;
+        case IC_BR_LESS:       bcc = XCC_L;  break;
+        case IC_BR_GREATER_EQU:bcc = XCC_GE; break;
+        case IC_BR_GREATER:    bcc = XCC_G;  break;
+        default:               bcc = XCC_LE; break;        /* IC_BR_LESS_EQU */
+      }
+      Jcc32(b, p, r, bcc, lb->addr);
+      break;
+    }
+
+    case IC_BR_ZERO: case IC_BR_NOT_ZERO: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return X86Refuse(ic, "branch with no label");
+      if (*psd > 0) PopVal(b, p, r, psd, X_ACC);
+      lb->sd = *psd; lb->sd_set = true;
+      TestRegReg(b, p, r, X_ACC, X_ACC);
+      Jcc32(b, p, r, ic->ic_code == IC_BR_ZERO ? XCC_E : XCC_NE, lb->addr);
+      break;
+    }
+
+    /* ── calls and returns ──────────────────────────────────────────────────────────── */
+    case IC_CALL: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      I64 argc = ic->ic_flags;
+      if (!lb) return X86Refuse(ic, "call target is an import or indirect; not wired yet");
+      if (argc > X86_NARG)
+        return X86Refuse(ic, "call passes more than 6 arguments in registers");
+      if (argc == 1) {
+        /* the single argument is already in acc; only its eval slot is dropped */
+        AddRegImm(b, p, r, X_SP, 8, 0);
+        (*psd)--;
+      } else if (argc >= 2) {
+        for (I64 k = 0; k < argc; k++)
+          LoadMem(b, p, r, kArg[k], X_SP, (argc - 1 - k) * 8, RT_I64);
+        AddRegImm(b, p, r, X_SP, argc * 8, 0);
+        *psd -= argc;
+      }
+      Call32(b, p, r, lb->addr);
+      break;
+    }
+
+    case IC_RETURN_VAL: case IC_RETURN_VAL2:
+      if (*psd > 0) PopVal(b, p, r, psd, X_ACC);            /* return value in acc = RAX   */
+      break;
+
+    /* ── statement boundaries ───────────────────────────────────────────────────────── */
+    case IC_END_EXP:
+      /* Restore the stack from the FRAME POINTER, not by popping psd*8. psd is a static
+       * counter and diverges from the real depth whenever a branch skips pushes the
+       * fall-through path makes; popping the counter then runs past the frame base. The
+       * RISC-V backend carries the same note, having been burned by exactly that. */
+      if (*psd > 0) {
+        LoadMem(b, p, r, X_ACC, X_SP, 0, RT_I64);           /* keep the value in acc       */
+        if (*pcf >= 0) LeaReg(b, p, r, X_SP, X_BP, -(*pcf));
+        else           AddRegImm(b, p, r, X_SP, *psd * 8, 0);
+      }
+      *psd = 0;
+      break;
+
+    case IC_EVAL_DROP: {
+      I64 adj = ic->ic_data;
+      if (adj != 0) {
+        if (adj > 0) { AddRegImm(b, p, r, X_SP, adj, 0);  *psd -= adj / 8; }
+        else         { AddRegImm(b, p, r, X_SP, -adj, 1); *psd += (-adj) / 8; }
+      }
+      break;
+    }
+
+    default:
+      return X86Refuse(ic, "no lowering yet for");
+  }
+  return 0;
 }
 
 const TargetBackend x86_64_backend = {

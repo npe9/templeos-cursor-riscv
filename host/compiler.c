@@ -955,6 +955,24 @@ static CHashGlblVar *AOTGlobalByAddr(Compiler *cc, I64 addr) {
       }
   return NULL;
 }
+/* Blob offset of the global that CONTAINS `addr`, for a backend that must form its address.
+ *
+ * The AOT data layout is the COMPILER's business, not a backend's: which globals exist, where
+ * each one lands in the blob, and that an interior address (an array element, a class member)
+ * belongs to the global enclosing it. A backend only needs the answer, so it gets this query
+ * instead of a view into the hash table. host/backend/x86/be_x86.c forms the address with a
+ * RIP-relative lea, the same position-independent shape as RISC-V's auipc+addi.
+ *
+ * Returns false when there is no data layout or no global covers `addr` -- in which case the
+ * address is already absolute and loads as a plain immediate, which is what rv64 does too. */
+Bool HolyAotGlobalBlobOff(Compiler *cc, I64 addr, I64 data_base, I64 *blob_off) {
+  if (!cc->aot_data_layout) return false;
+  CHashGlblVar *g = AOTGlobalByAddr(cc, addr);
+  if (!g) return false;
+  if (blob_off) *blob_off = data_base + g->data_addr_rip + (addr - (I64)g->data_addr);
+  return true;
+}
+
 // Address of a global into rd: auipc-relative into the data section (AOT) or absolute (REPL).
 static void EmitGlobalAddrOff(U8 *pass_buf, U8 **pass_ptr, I64 *rip, Compiler *cc, U8 rd, CHashGlblVar *g, I64 data_base, I64 off);
 static void EmitGlobalAddr(U8 *pass_buf, U8 **pass_ptr, I64 *rip, Compiler *cc, U8 rd, CHashGlblVar *g, I64 data_base) {
@@ -1602,6 +1620,13 @@ static void IcOptFrameAccess(Compiler *cc) {
   }
   if (mode < 3 || getenv("HOLYC_NO_PROMOTE")) return;
   if (cc->tgt->xlen == 32) return;   // s1-s8 hold 32 bits; an I64 local would need two
+  /* Register promotion is decided HERE, at the IC level, before any backend is consulted --
+   * so a backend cannot opt out of it locally, it has to be excluded by target. The promotion
+   * map is RISC-V s1-s8 by construction (g_o1_reg holds RISC-V register numbers); x86-64 has
+   * only rbx and r12-r15 callee-saved once rbp is the frame pointer, and be_x86.c has no
+   * lowering for ICF_REG_LOCAL. Promoting for x86 would hand the backend an IC it must refuse,
+   * which is exactly what it did before this line existed. */
+  if (cc->tgt->arch == HOLYC_ARCH_X86_64) return;
   for (CIntermediateCode *e = cc->ic_head; e; ) {
     if (e->ic_code != IC_ENTER) { e = e->next; continue; }
     I64 off[64], loads[64], uses[64];
@@ -2667,9 +2692,10 @@ static int RvEmitExprPrologue(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
   return 0;
 }
 
-static void RvEmitHelpers(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
+static int RvEmitHelpers(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
   (void)cc;
   EmitRv32Helpers(buf, pptr, prip);
+  return 0;
 }
 
 /* Always 0: the RISC-V backend implements every IC the walker emits. A refusal here would
@@ -2750,7 +2776,7 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
 
     ic = ic->next;
   }
-  cc->be->emit_helpers(cc, pass_buf, &pass_ptr, &rip);
+  if (cc->be->emit_helpers(cc, pass_buf, &pass_ptr, &rip)) return NULL;
   
   // Fixed-size jmp/br encodings (always long). Pass cap of 10 used to abort mid-shrink
   // with stale label addrs → final emit `j` into auipc/addi (CInit load fault).
@@ -2837,7 +2863,12 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
       
       ic = ic->next;
     }
-    cc->be->emit_helpers(cc, pass_buf, &pass_ptr, &rip);
+    if (cc->be->emit_helpers(cc, pass_buf, &pass_ptr, &rip)) {
+#ifndef BARE_METAL
+      free(buffer);
+#endif
+      return NULL;
+    }
     }
   
   if (rip != sized_rip) {

@@ -13,6 +13,10 @@
 # kernel-plat-matrix), or move it into check_unwired_gates.sh's exempt list WITH the reason it
 # must be hand-run. The check FAILS if a name here has become wired or no longer exists, so
 # this list can only shrink, and it cannot rot into a stale claim.
+#   x86-exec-oracle    cross-ISA differential: needs riscv64-unknown-elf-*, x86_64-elf-*,
+#                      qemu-system-riscv64 AND qemu-system-x86_64 at once. Wire it into an
+#                      aggregate once a CI job has all four; until then it is typed, and
+#                      being on this list is a DEBT not an approval.
 # Added 2026-11-09 when the candidate set was rebuilt from EVERY Makefile rule instead of
 # one suffix at a time (see check_unwired_gates.sh). codegen-bytediff and relax-test came
 # out of this batch WIRED into `make ci` rather than recorded here.
@@ -64,5 +68,6 @@ trap-smoke
 trzsz-smoke
 verify-p0
 x86-asm-stress
+x86-exec-oracle
 x86-p0-smoke
 zmodem-smoke

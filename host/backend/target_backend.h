@@ -107,8 +107,12 @@ typedef struct TargetBackend {
   int (*emit_expr_prologue)(struct Compiler *cc, U8 *buf, U8 **pptr, I64 *prip);
 
   /* Out-of-line helper routines appended after the last IC (e.g. rv32's divmod thunk).
-   * Called in both loops so the sizing and emit passes agree on their size. */
-  void (*emit_helpers)(struct Compiler *cc, U8 *buf, U8 **pptr, I64 *prip);
+   * Called in both loops so the sizing and emit passes agree on their size.
+   *
+   * Returns 0 on success, nonzero to ABORT — same contract as the other two emitters. This
+   * is also the only hook that runs AFTER the whole IC stream, which makes it the place a
+   * backend can report on the unit as a whole and then decline to produce an artifact. */
+  int (*emit_helpers)(struct Compiler *cc, U8 *buf, U8 **pptr, I64 *prip);
 
   /* Lower ONE IC. Returns 0 on success, nonzero to ABORT the compile.
    *
