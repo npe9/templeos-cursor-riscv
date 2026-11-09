@@ -574,8 +574,8 @@ static void X86IncDec(U8 *b, U8 **p, I64 *r, I64 *psd, I64 delta, Bool post, U8 
  * operands for `>` and `<=` because it only has slt; x86 says all four directly, so this is
  * the same relation expressed, not a transliteration. */
 static void X86ChainCmp(U8 *b, U8 **p, I64 *r, I64 *psd, int which) {
-  if (*psd == 1) PushVal(b, p, r, psd, X_ACC);
-  if (*psd < 2) return;                     /* RV returns silently here; mirror that exactly */
+  /* The caller has already promoted a lone acc and refused depth 0 -- RISC-V returns SILENTLY
+   * there, and emitting nothing is the one thing this file's header says not to do. */
   PopVal(b, p, r, psd, X_SCR1);                                   /* b                       */
   PopVal(b, p, r, psd, X_SCR0);                                   /* a                       */
   CmpRegReg(b, p, r, X_SCR0, X_SCR1);
@@ -883,6 +883,9 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     }
 
     case IC_CHAIN_CMP:
+      if (*psd == 1) PushVal(b, p, r, psd, X_ACC);
+      if (*psd < 2)
+        return X86Refuse(ic, "chained comparison with fewer than 2 eval-stack operands");
       X86ChainCmp(b, p, r, psd, (int)ic->ic_data);
       break;
 

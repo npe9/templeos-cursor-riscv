@@ -1049,7 +1049,9 @@ into `t1`, then for a one-argument call pops the argument into `a0` with the not
 pointer load above clobbered a0". On x86 the target, ACC and ARG0 are three different places,
 so the pointer must be popped somewhere that argument setup cannot destroy: SCR0 = R10, which
 is caller-saved, not an argument register and not RDX. Popping it into ACC instead is control
-M below and the guest never returns — the call goes to whatever the first argument was.
+M below and the guest never returns. Note the mechanism, because the obvious guess is wrong:
+the call does not go to the argument. `CallReg` still reads R10, which that mutation leaves
+NOBODY having loaded, so the guest jumps through whatever R10 last held.
 
 **`$$` is the one value in this suite that cannot cross ISAs.** It is an address, and the two
 harnesses load their blobs at different places, so the case asserts only RELATIONS: that it is
@@ -1109,7 +1111,7 @@ compiles" would be the overclaim this file keeps warning about.
 
 | mutation | signature |
 |---|---|
-| M indirect-call target popped into ACC instead of SCR0 | guest never returns — no ORACLE line |
+| M indirect-call target popped into ACC instead of SCR0 | no ORACLE line — the call goes through an R10 nobody loaded |
 | N indirect call does not publish its result | `0x186f90` instead of `0x7ffff` |
 | O `IC_FN_ADDR` does not push the address | no ORACLE line |
 | P `IC_FN_ADDR` off by one slot (`lb->addr + 8`) | no ORACLE line |
