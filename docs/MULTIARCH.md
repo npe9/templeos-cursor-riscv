@@ -266,7 +266,8 @@ AArch64 parts. The criterion reshuffles the tail, not M6–M11.
 | Fact | Consequence |
 |------|-------------|
 | `qemu-system-x86_64` **and** `qemu-system-i386` installed (homebrew) | P0 is smokeable now; no new CI package to argue about locally |
-| `llvm-mc` **absent**; `clang` + `otool -s __TEXT __text` round-trips | the byte oracle is clang, not llvm-mc. Verified: `mov rax,rbx / add rax,0x1234 / push rbp / ret` → `48 89 d8 48 05 34 12 00 00 55 c3` |
+| `clang` + `otool -s __TEXT __text` round-trips; `objdump` is LLVM 21 | the oracle uses clang + objdump. Verified: `mov rax,rbx / add rax,0x1234 / push rbp / ret` → `48 89 d8 48 05 34 12 00 00 55 c3`. **Correction:** an earlier revision of this table said `llvm-mc` was absent. It is not on `PATH` and not in the CLT, but it **is** installed at `/opt/homebrew/opt/llvm/bin/llvm-mc`. The oracle does not use it anyway — see §3e on why decoded text beats a byte diff — but the stated fact was wrong. |
+| `x86_64-elf-gcc` **and** `x86_64-elf-ld` installed (homebrew) | a real ELF32 multiboot image can be linked on this host, so P0 needed no hand-written ELF writer |
 | `Compiler/OpCodes.DD` = 1298 lines, **325 `OPCODE` entries**, plain text | the host encoder is **generated** from the table, never hand-written |
 | `CInst` (`Kernel/KernelA.HH:1758`) is the row shape; `IEF_*` are at `:1739` | the generator's output struct and flag set already have a normative definition in-tree |
 | **`OpCodes.DD` contains no SSE2** | see below — this is the one real gap |
@@ -323,7 +324,7 @@ queue — after M11 several become near-simultaneous.
 | **M4d** | the same state (`g_xlen`, `g_wd3`, `g_pp_*`, the O1 slots) **migrated into an `Em` context** (zero global codegen state) | reentrancy → **the gate for the heterogeneous JIT only** (status 2026-11-08) | planned |
 | **M4e** | the neutral walker addresses registers by `RegRole` | — | planned |
 | **M5** | `AbiDesc` + `IC_RAW` (**touches `host/parser.c`** — concurrency) | per-ISA calling conventions, `asm{}` seam | planned |
-| **M7** | **x86-64** — generate the encoder from `Compiler/OpCodes.DD` + port `Asm.HC`'s selection logic | **variable-length encoding** (wires M3 in for the first time) | **STARTED 2026-11-08** — moved ahead of M6 |
+| **M7** | **x86-64** — generate the encoder from `Compiler/OpCodes.DD` + port `Asm.HC`'s selection logic | **variable-length encoding** (wires M3 in for the first time) | **ENCODER + P0 GREEN 2026-11-08** (`make x86-asm-stress`, `make x86-p0-smoke`); moved ahead of M6. Still standalone — see §3f |
 | **M6** | **AArch64** | flags/condition-codes instead of compare-and-branch; no hardwired-zero register | planned |
 | **M8** | shared register-pair `I64` expander + **ARM32** | **register pairs for `I64`** on 32-bit targets | planned |
 | **M9** | retire `host/rv32_lift.c` — RV32 goes through the real backend | removes the word-rewriter hack | planned |
@@ -540,6 +541,42 @@ a shifted SIB scale, an off-by-one `imm8` boundary, a hand edit to the generated
 fail the leg that should catch them. Still **standalone**: not in `COMPILER_SOURCES`, no
 `--target`, no ABI, no F64, and `mode=32` has no coverage at all.
 
+
+## 3f. x86-64 P0 is green — what it proves and what it does not
+
+`make x86-p0-smoke` boots **our own encoder's bytes** under QEMU and gets a marker back on
+the serial line. The measured shape, so the next ISA's P0 does not rediscover it:
+
+| Item | Value |
+|------|-------|
+| Machine | `qemu-system-x86_64 -M q35 -kernel … -nographic` — **frozen** per §7 |
+| Boot protocol | **multiboot1**, ELF32, header 4-byte aligned in the first 8 KiB of the *file* |
+| Load address | `0x00100000` (1 MiB) — `tests/x86/harness/link_x86_64.ld`; below it is BIOS/VGA/legacy |
+| Console | **port I/O**, `out dx, al` on COM1 `0x3F8` — not a `MEM_UART` store (§6) |
+| Trampoline | 32-bit entry → identity-map 1 GiB with 2 MiB pages → `CR4.PAE`, `EFER.LME`, `CR0.PG` → `lgdt` + far jump to 64-bit |
+| Payload | 65 bytes for an 18-char marker, emitted by `host/backend/x86/x86_enc.c` |
+
+**What makes it more than a toolchain check.** The 64-bit payload comes from the encoder
+(`tests/x86/p0_emit.c`), not from `x86_64-elf-gcc`. The assembler builds only the multiboot
++ long-mode shim — deliberately, because that code is 32-bit and the encoder's `mode=32`
+path has **no oracle coverage at all**. Five mutations confirm the smoke depends on the
+right things: `put_le` writing big-endian, `imm8` emitted as two bytes, the payload writing
+to the wrong port, a broken multiboot checksum, and the payload never being called — each
+fails it.
+
+**Two traps worth writing down**, both of which read as a hang rather than an error:
+
+- A wrong multiboot **checksum** (or a header past 8 KiB) makes QEMU fall through to **PXE
+  boot** with no diagnostic — the downstream symptom is only "the marker never appeared".
+  The smoke now verifies magic, alignment *and* `magic+flags+checksum == 0` before booting.
+- The shim is assembled `-m32`, so a 64-bit absolute such as `movq $stack_top, %rsp` needs
+  `BFD_RELOC_X86_64_32S`, which `elf_i386` cannot represent. Use `movl $imm, %esp`: it
+  zero-extends into `%rsp` and the stack is below 4 GiB.
+
+**What P0 does NOT prove.** No `--target` flag, no `AbiDesc`, no F64 (§3's SSE2 gap), no
+`asm{}` dialect, no relative branches at all (REL8/16/32 need M3's relaxation and have no
+coverage), no 32-bit-mode coverage, and the encoder is still **not in `COMPILER_SOURCES`**.
+P1 (a host subset compiling through the vtable) is what M4c-core unlocks; this is P0.
 
 ## 4. Per-ISA phases (P0–P4)
 

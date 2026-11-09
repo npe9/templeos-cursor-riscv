@@ -19,6 +19,9 @@
 #   relax-test           M3's branch-relaxation unit test. Was invisible to this
 #                        script, so docs/MULTIARCH.md's claim that M3 is
 #                        "unit-tested via `make relax-test`" held only when typed.
+#   x86-p0-smoke         x86-64 P0: our encoder's bytes booting under qemu q35. Needs
+#                        x86_64-elf-gcc, which is not a CI dependency yet; same CI
+#                        honesty rule as x86-asm-stress below.
 #   x86-asm-stress       the x86 encoder byte oracle (M7). Needs clang + objdump,
 #                        and the CI honesty rule keeps non-RV64 gates optional
 #                        until that ISA's P0 is green. Wire it into an aggregate
@@ -47,4 +50,5 @@ rvc-asm-smoke
 trap-smoke
 trzsz-smoke
 x86-asm-stress
+x86-p0-smoke
 zmodem-smoke

@@ -145,7 +145,15 @@ x86-asm-stress:
 	@chmod +x tests/scripts/run_x86_asm_stress.sh
 	@tests/scripts/run_x86_asm_stress.sh
 
-.PHONY: x86-tab x86-asm-stress
+# P0 (docs/MULTIARCH.md section 4): boot far enough to put a marker on the console. The
+# 64-BIT PAYLOAD IS EMITTED BY OUR ENCODER (tests/x86/p0_emit.c); x86_64-elf-gcc assembles
+# only the multiboot + long-mode shim, because mode=32 has no oracle coverage (section 3e).
+# Machine frozen at q35 per section 7. Needs x86_64-elf-gcc and qemu-system-x86_64.
+x86-p0-smoke:
+	@chmod +x tests/scripts/run_x86_p0_smoke.sh
+	@tests/scripts/run_x86_p0_smoke.sh
+
+.PHONY: x86-tab x86-asm-stress x86-p0-smoke
 
 compiler-stress: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_compiler_stress.sh
