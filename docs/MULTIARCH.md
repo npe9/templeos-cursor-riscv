@@ -5,10 +5,10 @@ default. **RV32** has a working P0/P1 by way of `host/rv32_lift.c` (a word
 rewriter, retired at M9) — `make rv32-uart-smoke` is green. The shared backend
 interface is **partly landed**: M0, M1, M3, M4a, M4b and M4c parts 1–4 are
 committed and RV64 is byte-identical throughout (`make codegen-bytediff`).
-Everything else is **planning only**: no `ARCH_ARM*`, no `ARCH_X86*`, no
-non-RISC-V emit, and no multi-arch CI jobs exist. §3 is milestone-ordered —
-treat a milestone as started only when its success criterion is in CI or an
-explicit smoke target.
+**x86-64 is authorized and started** (2026-11-08 — see the status block in §3);
+everything else is **planning only**: no `ARCH_ARM*`, no non-RISC-V *kernel*,
+and no multi-arch CI jobs exist. §3 is milestone-ordered — treat a milestone as
+started only when its success criterion is in CI or an explicit smoke target.
 
 This is the living plan for ports **beyond** the RISC-V board matrix in
 [PLATFORM.md](../templeos-riscv/PLATFORM.md). RV32 has its own detailed plan —
@@ -233,6 +233,71 @@ Details for the RV baseline: [ARCHITECTURE.md](ARCHITECTURE.md),
 
 Finish and keep green the **RV64** baseline first.
 
+### Status 2026-11-08 (second entry): x86-64 is authorized and STARTED
+
+The owner lifted the hold — *"it's okay to do x86 now that riscv works. we want
+to support common boards and qemu."* Three consequences, written here rather
+than discovered later:
+
+**1. The gate splits; it does not vanish.** §3b argued M4c-core+M4d is "THE
+GATE — nothing below can start". That is correct **for the heterogeneous JIT**
+and overstated for a host AOT cross-compiler. `Em` (M4d) exists for
+*reentrancy* — two live backends in one process. A host compiler that selects
+one target per invocation (`--target x86-64`) needs no reentrancy. So:
+
+| Consumer | Real prerequisite |
+|----------|-------------------|
+| host AOT cross-compile to x86-64 | **M4c-core** (the vtable) |
+| two backends live in one process, heterogeneous guest JIT | **M4d** (`Em` context) — still blocking |
+
+M7 therefore moves **ahead of M6**, and M4d is demoted to the JIT gate. An x86
+encoder + its byte-oracle is further independent of both: it is a standalone
+unit, exactly as M3's `relax.c` is.
+
+**2. The boards criterion.** Priority is now *axis cost × board availability*,
+not axis cost alone. This demotes the axis-cheap-but-boardless ISAs
+(LoongArch64, MIPS, s390x, m68k — §3a Tier A/B keeps them priced, unscheduled).
+It does **not** demote ARM32 or Thumb-2: RPi 2/3 in 32-bit mode, the
+Allwinner/Rockchip SBCs and every STM32 are more numerous by board count than
+AArch64 parts. The criterion reshuffles the tail, not M6–M11.
+
+**3. Measured today, not assumed** (this host, 2026-11-08):
+
+| Fact | Consequence |
+|------|-------------|
+| `qemu-system-x86_64` **and** `qemu-system-i386` installed (homebrew) | P0 is smokeable now; no new CI package to argue about locally |
+| `llvm-mc` **absent**; `clang` + `otool -s __TEXT __text` round-trips | the byte oracle is clang, not llvm-mc. Verified: `mov rax,rbx / add rax,0x1234 / push rbp / ret` → `48 89 d8 48 05 34 12 00 00 55 c3` |
+| `Compiler/OpCodes.DD` = 1298 lines, **325 `OPCODE` entries**, plain text | the host encoder is **generated** from the table, never hand-written |
+| `CInst` (`Kernel/KernelA.HH:1758`) is the row shape; `IEF_*` are at `:1739` | the generator's output struct and flag set already have a normative definition in-tree |
+| **`OpCodes.DD` contains no SSE2** | see below — this is the one real gap |
+
+**The SSE2 gap.** §7 said "a complete working variable-length encoder already
+exists in this repo; do not invent one." That is true for **integer and x87**
+and false for F64-as-SSE2. The table's only `MOVSD` is the *string move*
+(`0xA5`); the float set is x87 (`FLD`, `FADD`, `FSTP`, `FLDCW`, `FLDPI`, …,
+flagged `IEF_STI_LIKE`). RV64's F64 path is a soft-float bridge through
+`ROLE_FSCR0/FSCR1` — register-shaped — and **does not map onto an x87
+operand stack**. So x86-64 F64 is a *decision*, not a port:
+
+- add the ~15 SSE2 scalar-double forms to the table (`movsd`/`addsd`/`subsd`/
+  `mulsd`/`divsd`/`sqrtsd`/`ucomisd`/`cvtsi2sd`/`cvtsd2si`/`xorpd`/`movq`), which
+  keeps `ROLE_FSCR*` meaningful and is the recommendation; **or**
+- lower F64 onto x87 and accept a stack machine inside a register-role backend.
+
+Pick it in x86 P0 and record it here. Either way it is new encoder work, so
+"the encoder already exists" must not be quoted as if F64 were covered.
+
+**Explicitly out of scope for x86 P0**, stated so neither is quietly skipped:
+
+- **x86 `asm{}` dialect.** M5 (`AbiDesc` + `IC_RAW`) touches `host/parser.c`,
+  which carries another session's uncommitted work. The host and guest
+  assemblers keep speaking RISC-V; foreign mnemonics must be rejected, not
+  half-accepted (§3a floor, `asm{}` dialect gate).
+- **The §3c 20-row platform seam.** x86 P0 (UART hello) does not need it; x86
+  **P2** (thin kernel) does, and the §3c decision is still owed *before* a
+  second ISA pays that seam twice.
+
+
 **This section was rewritten 2026-11-08.** The 2026-09 version ordered whole
 ISAs (RV32 → AArch64 → ARM32 → PPC64 → PPC32) and listed x86 as a non-goal.
 That is superseded: the 2026-10-08 interface rewrite found that the old
@@ -254,11 +319,12 @@ queue — after M11 several become near-simultaneous.
 | **M3** | `host/backend/relax.{h,c}` — monotone-growth branch relaxation, unit-tested via `make relax-test` | label distances for variable-length ISAs | **DONE** `e5eb3fd7` — **built standalone, NOT in `COMPILER_SOURCES`**; first consumer is M7 |
 | **M4a/b** | `riscv/regs.h`; `target_backend.h` = `RegRole`/`RegFile` + the RISC-V role map | role-addressed registers | **DONE** `31aa034f`, `350123e2` |
 | **M4c (1–4)** | decode predicates, load/store + AMO encoders, O1 slot-forwarding → `be_riscv.c`; portable byte-stream → `backend/emit.c` | the portable↔ISA boundary, structurally | **DONE** `9bc810c1`, `da6901b4`, `459a8bdd`, `93643e97` |
-| **M4c-core + M4d** | RVU32 + the push/pop peephole + the ~40 `Emit*` + the 93-case `EmitOneIC`, **migrated into an `Em` context** (zero global codegen state) | **THE GATE — nothing below can start** | **IN PROGRESS** |
+| **M4c-core** | RVU32 + the push/pop peephole + the ~40 `Emit*` + the 93-case `EmitOneIC` behind the vtable | **the gate for a `--target` AOT cross-compiler** | **IN PROGRESS** |
+| **M4d** | the same state (`g_xlen`, `g_wd3`, `g_pp_*`, the O1 slots) **migrated into an `Em` context** (zero global codegen state) | reentrancy → **the gate for the heterogeneous JIT only** (status 2026-11-08) | planned |
 | **M4e** | the neutral walker addresses registers by `RegRole` | — | planned |
 | **M5** | `AbiDesc` + `IC_RAW` (**touches `host/parser.c`** — concurrency) | per-ISA calling conventions, `asm{}` seam | planned |
+| **M7** | **x86-64** — generate the encoder from `Compiler/OpCodes.DD` + port `Asm.HC`'s selection logic | **variable-length encoding** (wires M3 in for the first time) | **STARTED 2026-11-08** — moved ahead of M6 |
 | **M6** | **AArch64** | flags/condition-codes instead of compare-and-branch; no hardwired-zero register | planned |
-| **M7** | **x86-64** — port `Compiler/OpCodes.DD` + `Asm.HC` as the encoder | **variable-length encoding** (wires M3 in for the first time) | planned |
 | **M8** | shared register-pair `I64` expander + **ARM32** | **register pairs for `I64`** on 32-bit targets | planned |
 | **M9** | retire `host/rv32_lift.c` — RV32 goes through the real backend | removes the word-rewriter hack | planned |
 | **M10** | **Thumb-2** | mixed 2/4-byte encoding (relaxation size classes) | planned |
@@ -285,10 +351,12 @@ this doc said otherwise for a month. Under §3a PPC64 LE is a **Tier A** candida
 flags work already covers) so it is cheap to re-admit *after* M11 — but it is
 not scheduled, and nothing depends on it. PPC **BE** needs M12.
 
-Do **not** skip ahead to any ISA backend while **M4c-core/M4d** is open. That
-is not a style preference: the `Em`-context migration is what removes global
-codegen state, and without it two backends cannot coexist in one process — let
-alone the heterogeneous JIT (§3b).
+Do **not** stand up a second *live* backend in one process while **M4d** is
+open. That is not a style preference: the `Em`-context migration is what
+removes global codegen state, and without it two backends cannot coexist — let
+alone the heterogeneous JIT (§3b). A `--target`-selected AOT cross-compiler is
+a different consumer and needs **M4c-core** only; see the 2026-11-08 status
+block above for why the single gate was split.
 
 ---
 
@@ -338,6 +406,13 @@ Axis assignments below are from the ISA manuals and are **to be confirmed in
 that ISA's P0**, in keeping with this doc's habit of separating measured from
 assumed.
 
+**Second criterion, added 2026-11-08: a common board.** Axis cost alone ranks
+LoongArch64 first among new targets, and nobody here owns one. Tiers below still
+price each ISA correctly — read them as *cost*, not as a queue. Scheduling takes
+cost **and** whether a board exists that someone runs: that is why the scheduled
+set is x86-64, AArch64, ARM32 and Thumb-2 (PCs, RPi, SBCs, STM32) while Tier A/B
+stay priced-but-unscheduled.
+
 **Tier A — adds no new axis. Floor cost only, after M11.**
 
 | ISA | Why it is cheap |
@@ -372,15 +447,16 @@ assumed.
 | WebAssembly, eBPF | not register machines — no `RegFile` to map, no `emit_bytes` stream in the same sense, and no bare-metal board. A *separate* track if ever wanted, not an entry in this table. |
 | Alpha, HPPA, SuperH, OpenRISC, ARC | no axis trouble, but no board, no user, and no QEMU story anyone here will exercise. Cheap on paper; admit on request. |
 
-## 3b. Why the gate is `Em`, not an encoder
+## 3b. Why the JIT's gate is `Em`, not an encoder
 
 The heterogeneous-JIT requirement (2026-10-08) makes the target a **runtime
 value** — a `TargetBackend *` per compile, never `#ifdef ARCH` — so a JIT on
 one core can emit another core's ISA. That forces M4d: the module-static
 codegen state (`g_xlen`, `g_wd3`, `g_pp_*`, the O1 slots) must move into the
 `Em` context, or two cores JITing for two targets stomp each other.
-Reentrancy is a **precondition**, not a nicety, and it is why M4c-core/M4d
-blocks every backend below it.
+Reentrancy is a **precondition**, not a nicety, for *that* consumer — which is
+why M4d blocks the JIT and every two-backends-live arrangement. It does not
+block a one-target-per-invocation AOT compile (2026-11-08 status block, §3).
 
 Cross-ISA execution is compile-here/run-there: `ExecuteJIT` (cast → call) is
 same-ISA only. Heterogeneous means shipping code to the target core, relocating
@@ -534,7 +610,8 @@ not a memory map, so `Kernel/Drv/` gains a port-I/O shaped driver rather than a
 |------|----------------|
 | **Primary (x86-64)** | `qemu-system-x86_64 -M q35` (or `pc`) — **freeze one in P0**; `-nographic` serial on COM1 `0x3F8` |
 | **Primary (x86-32)** | `qemu-system-i386` on the same `-M` shape, after M11 |
-| Encoder | the in-tree TempleOS assembler (`Compiler/OpCodes.DD` + `Asm.HC`), ported — cross-checked against `BackA/B/C.HC` + `Compiler.BIN`. A complete working variable-length encoder already exists in this repo; do not invent one. |
+| Encoder | **generated** from the in-tree TempleOS table (`Compiler/OpCodes.DD`, 325 `OPCODE` entries) with `Asm.HC`'s form-selection logic ported; row shape is `CInst` + `IEF_*` (`Kernel/KernelA.HH:1739,1758`). Integer and x87 exist — **SSE2 does not** (2026-11-08 status block), so F64 is new work either way. |
+| Byte oracle | `clang -c` on `.intel_syntax noprefix` + `otool -s __TEXT __text`. **`llvm-mc` is not installed** on the dev host; use `DEVELOPER_DIR=/Library/Developer/CommandLineTools` (see the Xcode-license workaround). |
 | Inventory (tentative) | `q35`, `pc`, `microvm` — **tentative only** |
 
 ### PowerPC
