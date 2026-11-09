@@ -1,0 +1,164 @@
+# x86-64 integer corpus for `make x86-asm-stress`.
+# Every line must be accepted by BOTH tests/x86/enc_main.c and clang's
+# `.intel_syntax noprefix`, because tests/x86/x86_oracle.py feeds it to both.
+# Scope: the forms a HolyC IC walker emits (docs/MULTIARCH.md 3). REL8/16/32 are NOT
+# here -- a relative branch needs a label and belongs to the M3 relaxation work; the
+# register/memory indirect branches below are the reachable part today.
+
+# --- mov, every width, reg<-reg -------------------------------------------------------
+mov rax, rbx
+mov rsp, rbp
+mov r8, r15
+mov r13, rax
+mov eax, ecx
+mov r9d, r10d
+mov ax, bx
+mov r11w, r12w
+mov al, bl
+mov ah, bh
+mov spl, dil
+mov r8b, r14b
+
+# --- mov immediates -------------------------------------------------------------------
+mov al, 0x7f
+mov ax, 0x1234
+mov eax, 0x12345678
+mov ecx, 0xdeadbeef
+mov rax, 0x1122334455667788
+# `~>`: writing r32 zero-extends into r64, so the 32-bit form is a byte shorter and
+# identical in effect. This is OpCodes.DD's ` flag (IEF_REX_ONLY_R8_R15) doing its job.
+mov r10, 0x7fffffff ~> mov r10d, 0x7fffffff
+mov rbx, 1 ~> mov ebx, 1
+mov byte ptr [rdi], 0x41
+mov word ptr [rdi], 0x4142
+mov dword ptr [rdi], 0x41424344
+mov qword ptr [rdi], 0x41424344
+
+# --- addressing modes -----------------------------------------------------------------
+mov rax, qword ptr [rbx]
+mov rax, qword ptr [rbp]
+mov rax, qword ptr [rsp]
+mov rax, qword ptr [r12]
+mov rax, qword ptr [r13]
+mov rax, qword ptr [rbx + 8]
+mov rax, qword ptr [rbp - 8]
+mov rax, qword ptr [rsp + 16]
+mov rax, qword ptr [r12 + 24]
+mov rax, qword ptr [r13 - 32]
+mov rax, qword ptr [rbx + 0x12345678]
+mov rax, qword ptr [rbx + rcx]
+mov rax, qword ptr [rbx + rcx*2]
+mov rax, qword ptr [rbx + rcx*4]
+mov rax, qword ptr [rbx + rcx*8]
+mov rax, qword ptr [rbx + rcx*8 + 64]
+mov rax, qword ptr [r14 + r15*8 - 32]
+mov r13, qword ptr [r14 + r15*8 - 32]
+mov qword ptr [rbp - 8], rax
+mov qword ptr [rsp + 8], r9
+mov dword ptr [rbx + rdx*4], eax
+mov byte ptr [r12 + 8], al
+
+# --- lea (unsized memory) -------------------------------------------------------------
+lea rax, [rbx]
+lea rax, [rbx + 16]
+lea rax, [rbx + rcx*4 + 16]
+lea rcx, [rsp + 32]
+lea r8, [r9 + r10*8]
+
+# --- arithmetic / logic ---------------------------------------------------------------
+add rax, rbx
+add rax, 0x1234
+add rax, 7
+add eax, 7
+add al, 7
+add qword ptr [rbp - 16], rcx
+add qword ptr [rbp - 16], 1
+sub rax, rbx
+sub rsp, 32
+and rax, rbx
+and rax, 0xff
+or rax, rbx
+or rcx, 0x10
+xor rax, rbx
+xor eax, eax
+xor rax, rax ~> xor eax, eax
+cmp rax, rbx
+cmp rax, 0
+cmp dword ptr [rsp + 4], 7
+cmp byte ptr [rdi], 0
+test rax, rax
+test eax, eax
+test al, 1
+
+# --- unary / shifts / mul / div -------------------------------------------------------
+not rax
+not qword ptr [rbp - 8]
+neg rdx
+neg eax
+inc rax
+dec rax
+# `shl rax, 1` is pinned in golden.txt instead: OpCodes.DD splits the shift-by-one
+# encoding out as its own mnemonic (SHL1), so our imm8 form is one byte longer than
+# clang's -- and no Intel-syntax line makes clang emit the longer form to compare against.
+shl1 rax => shl rax
+shl rax, 3
+shl rax, cl
+shr rax, 3
+sar rax, 3
+sar rax, cl
+imul2 rax, rbx => imul rax, rbx
+imul rbx
+idiv rbx
+mul rbx
+div rbx
+cqo
+cdq
+
+# --- zero / sign extend ---------------------------------------------------------------
+movzx eax, byte ptr [rdi]
+movzx eax, word ptr [rdi]
+movzx rax, byte ptr [rdi]
+movzx eax, bl
+movsx rax, byte ptr [rdi]
+movsxd rax, dword ptr [rdi]
+movsx eax, bl
+
+# --- stack / call / branch (register and memory indirect) -----------------------------
+push rbp
+push rbx
+push r12
+pop rbp
+pop r15
+call rax
+call qword ptr [rbx]
+call qword ptr [rbx + 8]
+jmp rax
+jmp qword ptr [rbx]
+ret
+leave
+nop
+
+# --- condition-code materialisation ---------------------------------------------------
+setz al
+setnz al
+sets al
+setle al
+setg al
+setb al
+seta al
+
+# --- exchange and atomics -------------------------------------------------------------
+xchg rax, rcx
+xchg rbx, rcx
+cmpxchg qword ptr [rbx], rcx
+xadd qword ptr [rbx], rcx
+
+# --- the x86 console: port I/O, not a MEM_UART (docs/MULTIARCH.md 6) ------------------
+out dx, al
+out dx, ax
+out dx, eax
+out 0x3f, al
+in al, dx
+in ax, dx
+in eax, dx
+in al, 0x3f

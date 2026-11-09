@@ -128,6 +128,25 @@ relax-test:
 
 .PHONY: misaligned-emu-test relax-test
 
+# --- x86 encoder (M7) ----------------------------------------------------------------
+# The x86 table is GENERATED from Compiler/OpCodes.DD -- TempleOS' own opcode table, which
+# is the normative encoder spec already in this tree. See docs/MULTIARCH.md section 3.
+#
+# Standalone, exactly like relax-test above: host/backend/x86/ is NOT in COMPILER_SOURCES.
+# Wiring it behind the TargetBackend vtable needs M4c-core. NOT in `make ci`: the oracle
+# needs clang + objdump, and the CI honesty rule keeps non-RV64 jobs optional until that
+# ISA's P0 is green.
+x86-tab:
+	@python3 tools/x86/gen_x86_tab.py Compiler/OpCodes.DD host/backend/x86/x86_tab.inc
+
+# Byte oracle + the regen diff. Both legs; see the script header for why the oracle compares
+# DECODED TEXT rather than raw bytes.
+x86-asm-stress:
+	@chmod +x tests/scripts/run_x86_asm_stress.sh
+	@tests/scripts/run_x86_asm_stress.sh
+
+.PHONY: x86-tab x86-asm-stress
+
 compiler-stress: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_compiler_stress.sh
 	@tests/scripts/run_compiler_stress.sh

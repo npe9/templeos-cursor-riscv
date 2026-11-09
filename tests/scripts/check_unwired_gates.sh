@@ -60,7 +60,13 @@ exempt "hello-unmatched-smoke"       "physical FU740: minimal image loaded over 
 targets=()
 while IFS= read -r _t; do
   [ -n "$_t" ] && targets+=("$_t")
-done < <(grep -oE '^[a-z0-9][a-z0-9_-]*(-smoke|-check|-agree):' "$MK" | sed 's/:$//' | sort -u)
+# `-stress` and `-test` were NOT in this list until 2026-11-08, and that was a blind spot of
+# exactly the kind this script exists to stop: a gate suffixed `-test` was not even a
+# CANDIDATE, so it could never be reported unwired. Closing it surfaced two pre-existing
+# cases, relax-test among them -- M3's own gate, which docs/MULTIARCH.md describes as
+# "unit-tested via `make relax-test`" while nothing ran it. Six targets match the two new
+# suffixes; three were already wired.
+done < <(grep -oE '^[a-z0-9][a-z0-9_-]*(-smoke|-check|-agree|-stress|-test):' "$MK" | sed 's/:$//' | sort -u)
 [ "${#targets[@]}" -gt 0 ] || { echo "FAIL unwired-gates — found no gate targets in $MK at all" >&2; exit 1; }
 
 # A kernel-plat-<machine>-smoke target is covered when the matrix SCRIPT runs that machine.

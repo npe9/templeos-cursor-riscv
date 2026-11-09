@@ -1,0 +1,48 @@
+# Hand-pinned exact bytes: `<instruction> | <hex bytes>`.
+# The main oracle compares DECODED TEXT, so clang and objdump are both in the loop on
+# each side. This file is the independent leg: bytes written out by hand from the Intel
+# manual, so a systematic clang+objdump agreement failure cannot pass silently.
+# These also pin the encoder's CHOICES, which the text comparison deliberately does not.
+
+ret                             | c3
+nop                             | 90
+push rbp                        | 55
+pop rbp                         | 5d
+leave                           | c9
+cqo                             | 48 99
+mov rax, rbx                    | 48 8b c3
+mov qword ptr [rbp - 8], rax    | 48 89 45 f8
+mov eax, ecx                    | 8b c1
+mov al, bl                      | 8a c3
+add rsp, 32                     | 48 83 c4 20
+sub rsp, 32                     | 48 83 ec 20
+# spl/bpl/sil/dil need a REX prefix to be addressable AT ALL -- here a bare 0x40.
+mov spl, dil                    | 40 8a e7
+# r12 as a base always costs a SIB byte (base field 100 means "SIB"), and REX.B.
+mov rax, qword ptr [r12]        | 49 8b 04 24
+# r13 as a base has no no-displacement form: mod=01 with disp8=0.
+mov rax, qword ptr [r13]        | 49 8b 45 00
+# rbp likewise, with no REX needed.
+mov rax, qword ptr [rbp]        | 48 8b 45 00
+# REX.W + REX.R + REX.X + REX.B all at once = 0x4f.
+mov r13, qword ptr [r14 + r15*8 - 32] | 4f 8b 6c fe e0
+# CALL's RM64 row carries the ` flag (REX only for r8..r15), so no REX.W here...
+call rax                        | ff d0
+# ...but JMP's RM64 row does NOT, so TempleOS emits a redundant REX.W. Kept verbatim:
+# see docs/MULTIARCH.md 3, "upstream OpCodes.DD findings".
+jmp rax                         | 48 ff e0
+# The console. OUT DX, AL is one byte; the imm8 port form is two.
+out dx, al                      | ee
+out 0x3f, al                    | e6 3f
+in al, dx                       | ec
+# OpCodes.DD has a separate SHL1 mnemonic for the shift-by-one encoding, so `shl rax, 1`
+# faithfully takes the imm8 form (4 bytes) where clang picks 0xD1 (3). Both are correct;
+# this pins the choice, which the decoded-text oracle cannot see.
+shl rax, 1                      | 48 c1 e0 01
+shl1 rax                        | 48 d1 e0
+# The upstream REX.W bug, both halves. Register destination: dropping REX.W is correct,
+# because writing r32 zero-extends into r64.
+mov rbx, 1                      | bb 01 00 00 00
+# Memory destination: REX.W is REQUIRED, or this becomes a 4-byte store into a qword.
+# Asm.HC drops it anyway; x86_enc.c does not. See the rex_optional comment there.
+mov qword ptr [rdi], 0x41424344 | 48 c7 07 44 43 42 41

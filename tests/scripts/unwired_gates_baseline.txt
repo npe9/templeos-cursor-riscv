@@ -13,6 +13,16 @@
 # kernel-plat-matrix), or move it into check_unwired_gates.sh's exempt list WITH the reason it
 # must be hand-run. The check FAILS if a name here has become wired or no longer exists, so
 # this list can only shrink, and it cannot rot into a stale claim.
+# Added 2026-11-08 when check_unwired_gates.sh learned to see `-stress` and `-test`
+#   misaligned-emu-test  emulator misaligned-access probe; typed when a board's
+#                        alignment behaviour is in question.
+#   relax-test           M3's branch-relaxation unit test. Was invisible to this
+#                        script, so docs/MULTIARCH.md's claim that M3 is
+#                        "unit-tested via `make relax-test`" held only when typed.
+#   x86-asm-stress       the x86 encoder byte oracle (M7). Needs clang + objdump,
+#                        and the CI honesty rule keeps non-RV64 gates optional
+#                        until that ISA's P0 is green. Wire it into an aggregate
+#                        when x86 P0 lands.
 a3-flip-check
 baremetal-smoke
 bios-smoke
@@ -28,10 +38,13 @@ kernel-smp-smoke
 kernel-vt-smoke
 kernel-win-zorder-smoke
 known-good-check
+misaligned-emu-test
 mux-smoke
+relax-test
 repl-cmp-smoke
 repl-smoke
 rvc-asm-smoke
 trap-smoke
 trzsz-smoke
+x86-asm-stress
 zmodem-smoke
