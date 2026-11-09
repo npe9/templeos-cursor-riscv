@@ -907,6 +907,133 @@ matters more: a stale binary there would compare the OLD bytes against the golde
 in the one gate the whole portable-backend refactor leans on. The existing "always rebuild,
 never `[ -x ] || make`" rule does not help, because make itself believes it is finished.
 
+### 3k. The integer surface: division, compound assignment, ++/-- (2026-11-09)
+
+**The refusal list is not the measurement.** §3j's next step was read off the switch statement,
+which says what is missing but not what is NEEDED. `HOLYC_X86_SURVEY=1` on the unit `make
+hc-repl` actually builds (`tests/exec/cases/kernel_repl_exepubs_demo.hc`) reports the demand
+instead: **104 distinct ICs**. This milestone takes the integer ARITHMETIC part of that list —
+division and remainder signed and unsigned, the four unsigned comparisons, all ten compound
+assignments, and the four forms of `++`/`--` — which brings the backend from 46 to **67 of
+those 104**. The **37** that remain are grouped at the end of this section by what each group
+costs, and four of them are still integer ICs (`IC_FN_ADDR`, `IC_CHAIN_CMP`, `IC_PC`,
+`IC_BLOCK_COPY`), so this is not "the integer set is done".
+
+**x86 division names one of its three operands.** `idiv`/`div` take the dividend in RDX:RAX
+implicitly, leave the quotient in RAX and the remainder in RDX. That is why RDX is NOT a
+scratch register in this backend even though RISC-V's `t0`/`t1`/`t2` are interchangeable:
+SCR0/SCR1 are R10/R11 so that a divide cannot destroy the divisor it was handed. Three
+independent mistakes are possible and each is invisible to the obvious test:
+
+| mistake | when it still gives the right answer |
+|---|---|
+| no `cqo` before `idiv` | whenever RDX happens to hold the correct sign extension — e.g. any non-negative dividend after a zeroed RDX |
+| `div` where `idiv` belongs, or the reverse | every operand whose top bit is clear |
+| the remainder left in RDX, never moved to ACC | every `%` whose quotient and remainder coincide |
+
+**x86 and RISC-V genuinely DISAGREE at two inputs, and this follows the hardware.** RISC-V
+defines `x/0` as `-1` with remainder `x`, and `INT64_MIN / -1` as `INT64_MIN`, neither
+trapping; x86 raises `#DE` for both. TempleOS was an x86 operating system whose division
+compiled to this instruction, so matching the hardware is matching the original — and
+emitting RISC-V's answers would mean a guard branch on every divide. **The consequence is a
+limit of the oracle, not a detail:** those two inputs cannot appear in a case, because the x86
+side would fault, print no `ORACLE` line, and be reported as a disagreement rather than as the
+divergence it is. A reader who adds `1/0` to a case and concludes the backend is broken has
+found this paragraph instead.
+
+**Signedness lives in the OPERATION, not in the operand.** Every eval-stack slot is a raw
+64-bit word and nothing about it says how to read the top bit. x86 spells the distinction in
+the condition code (`setb`/`seta` vs `setl`/`setg`) and RISC-V in the instruction (`sltu` vs
+`slt`) — and the two families AGREE for every value whose top bit is clear. So the only values
+that can tell them apart are the ones `x_unsign.hc` uses: at least one operand ≥ 2^63.
+
+**Compound assignment is a read-modify-write, which is three chances to be wrong**: the
+operand order (invisible for `+=`, fatal for `-=`, `/=`, `>>=`), the WIDTH, and where the
+shift count goes. The width is the one with history: the RISC-V version was width-blind at
+first and a `+=` on a narrow struct field became a 64-bit read-modify-write over the
+NEIGHBOURING field (`CompoundStoreType` in `host/parser.c`). `x_compound.hc` is built around
+that shape — a `U32` next to an `I64` holding `0x1122334455667788`, a value no partial write
+survives. And x86 takes a shift count only in CL, so `<<=` by a variable has to move it there.
+
+**`++`/`--` differ only in which value the expression YIELDS**, so `x++;` as a statement cannot
+tell pre from post — every check in `x_incdec.hc` uses the value. Two more things ride along:
+the target's width (`member++` on a `U32` beside an `I64` must be a 32-bit RMW, which is what
+`EmitIncDec`'s comment records about `CDoc`'s `cur_bin_num`), and the POINTER STEP, which the
+IC carries as its data: 8 for an `I64*`, a whole class for a class pointer, 1 only for a
+scalar.
+
+#### The differential is blind to the frontend, and a case proved it by being WRONG
+
+`x_compound.hc` asserted that `got = (a += 5)` yields 25. The oracle reported rv64 and x86-64
+**agreeing** on a value with that bit clear — and agreement is the pass condition, so the gate
+was green and the fault was in the case's own expectation. The IC trace showed why: the pushed
+`IC_LEA` is the OUTER destination's address, `IC_ADD_EQU` consumes it, and the outer
+`IC_ASSIGN` writes the result to the INNER slot. Measured: `c=20, d=99; d = (c += 5);` leaves
+**both at 104**. The two lvalues swap.
+
+That is now HolyC limit **#33** (`docs/HOLYC_STRUCT_LIMITS.md`), with the shapes that still
+work (`b = (a = 7)`, `d = c++`, a compound assignment anywhere inside a larger expression) and
+its two in-tree call sites — `Kernel/Mem/MemPhysical.HC:115` and
+`Demo/WebLogDemo/WebLogRep.HC:92`, both stock TempleOS spellings. It is in `host/parser.c`,
+shared by both targets, so this gate can never see it: **what a cross-ISA differential cannot
+catch is not a theoretical caveat, it is the thing that happened.** The §3i header already said
+so; this is the first instance.
+
+#### Controls, and the one that did not fire
+
+Thirteen mutations, each run with `make x86-exec-oracle CASE=<name>` and each with a predicted
+signature:
+
+| mutation | signature |
+|---|---|
+| `cqo` removed before `idiv` | `x_div` disagrees |
+| signed divide uses `div` | `x_div` disagrees |
+| remainder left in RDX, never moved to ACC | `x_div` disagrees |
+| unsigned divide uses `idiv`, high half still zeroed | `x_div` **faults** — no ORACLE line |
+| unsigned divide inherits RDX instead of zeroing it | `x_div` **faults** |
+| unsigned comparisons use the signed condition codes | `x_unsign` disagrees |
+| compound assignment ignores the destination width | `x_compound` disagrees |
+| compound `-=` with the operands reversed | `x_compound` disagrees |
+| compound `>>=` as the logical shift | `x_compound` disagrees |
+| `++`/`--` pre and post swapped | `x_incdec` disagrees |
+| `++`/`--` ignores the target width | `x_incdec` disagrees |
+| `++`/`--` steps by 1, ignoring the pointee size | `x_incdec` disagrees |
+| `IC_CALL`'s result push deleted (3j's control, re-run) | `x_call` refused at `IC_ADD` |
+
+**The fourth row is there because it did not fire the first time, and that was the useful
+result.** `x_div` originally divided `0x8000000000000003` by 3 and the control swapping `div`
+for `idiv` passed. The reason is arithmetic, not an oversight in the mutation: with the high
+half zeroed, `idiv` of a non-negative 128-bit dividend computes exactly what `div` computes.
+The two instructions differ ONLY when the quotient has no signed 64-bit representation, and
+there `idiv` raises `#DE` rather than returning a wrong number. So the discriminating input is
+a quotient ≥ 2^63 — `0x8000000000000005 / 1` — and the control's signature is the x86 side
+FAULTING. The case now carries that value and the explanation, because "the top bit is set so
+signed and unsigned must disagree" is the obvious reasoning and it is wrong here.
+
+That is the second time in two milestones that a control which did not fire was worth more
+than one which did (3j's misplaced mutation was the first), and the same shape both times: the
+assertion could not distinguish the two behaviours. A control that fires confirms a gate; a
+control that does not fire teaches you what your case actually measures.
+
+#### What the REPL image still needs, measured
+
+The survey now counts OCCURRENCES, not just distinct codes, because "IC_RAW_RV appears" and
+"IC_RAW_RV appears 984 times" are different facts and only the second one orders the work.
+`kernel_repl_exepubs_demo.hc` is **525,036 ICs over 104 distinct codes**; this backend handles
+**67 of those 104**, and the 37 that remain group like this:
+
+| group | ICs | occurrences | what it costs |
+|---|---|---|---|
+| `asm{}` blocks — `IC_RAW_RV` | 1 | **984** | the structural wall: these carry NATIVE RISC-V instruction words. There is no x86 lowering of a RISC-V opcode; the kernel's `asm{}` bodies need per-ISA variants, and the mapping lives in `host/parser.c` (M5), which another session holds dirty |
+| F64 — `IC_IMM_F64`, `IC_TO_F64`/`IC_TO_I64`, the 14 `IC_F*` ops, 4 `IC_F*_EQU` | 19 | 1,523 | SSE2 (`movq`/`addsd`/`cvtsi2sd`/`cmpsd`) plus a second register file in the register-role table. Mechanical, but it is a new encoder family |
+| system/privileged — `IC_CLI`, `IC_PUSHFD`, `IC_POPFD`, `IC_PAUSE`, `IC_HLT`, `IC_INT`, `IC_LOCK_ENTER`/`LEAVE`, `IC_REGS_SNAP` | 9 | 230 | mostly one-for-one (`cli`, `pushfq`, `popfq`, `pause`, `hlt`, `int3`, `lock xchg`), but `IC_REGS_SNAP` needs a trap frame this backend does not have |
+| indirect and import calls — `IC_CALL_INDIRECT`, `IC_CALL_INDIRECT2` | 2 | 306 | the REPL's own call shape. `CALL_INDIRECT` is `call r/m64` (`FF /2`) and is testable today; `CALL_INDIRECT2` resolves through an import slot, and the x86 exec harness has **no import resolver at all** — the rv64 side calls `holy_resolve_imports` from `oracle_out.c` before entering the blob, and the x86 harness is pure assembly that just calls it. So imports are a HARNESS project, not a backend one |
+| `IC_FN_ADDR`, `IC_CHAIN_CMP`, `IC_PC` | 3 | 682 | cheap and needs no new design: a label address via `lea rip`, HolyC's chained comparison, and `$$` |
+
+So the honest ordering for the REPL is: `IC_FN_ADDR` + `IC_CALL_INDIRECT` + the
+frameless-expression prologue (which is what `X86EmitExprPrologue` still refuses), then F64,
+then the 984 `asm{}` words — and that last group is not a lowering job at all.
+
 
 ## 4. Per-ISA phases (P0–P4)
 

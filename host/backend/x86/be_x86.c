@@ -1,11 +1,18 @@
 /* host/backend/x86/be_x86.c — the x86-64 TargetBackend (host/backend/target_backend.h).
  *
- * WHAT THIS IS AT THIS MILESTONE. The x86-64 side of the M4c vtable, lowering the CORE of
- * the IC set -- frame, eval stack, integer arithmetic, comparisons, branches, calls and
- * returns -- and refusing everything else BY NAME. The subset was chosen by measurement, not
- * taste: `HOLYC_X86_SURVEY=1` reports the distinct ICs a unit needs, and across the 113-unit
- * exec corpus 13 ICs appear in ~110 of them while the tail is long and mostly F64. Those 13
- * plus their immediate neighbours are what is implemented here.
+ * WHAT THIS IS AT THIS MILESTONE. The x86-64 side of the M4c vtable, lowering integer
+ * ARITHMETIC and the machinery around it -- frame, eval stack, add/sub/mul/div/mod signed and
+ * unsigned, signed and unsigned comparisons, shifts, compound assignment, ++/--, branches,
+ * direct calls and returns -- and refusing everything else BY NAME. That is not "the integer
+ * set is done": IC_FN_ADDR, IC_CHAIN_CMP, IC_PC and IC_BLOCK_COPY are integer ICs and are
+ * still refused.
+ *
+ * The subset is chosen by measurement, not taste. `HOLYC_X86_SURVEY=1` reports the ICs a unit
+ * needs with a COUNT for each: across the 113-unit exec corpus 13 ICs appear in ~110 units
+ * while the tail is long and mostly F64, and on the unit `make hc-repl` actually builds
+ * (tests/exec/cases/kernel_repl_exepubs_demo.hc) the demand is 104 distinct ICs. What is left
+ * after this milestone is F64, the system/`asm{}` intrinsics, try/throw, and indirect and
+ * import calls -- grouped with their costs in docs/MULTIARCH.md 3k.
  *
  * WHY REFUSE RATHER THAN EMIT NOTHING. An unimplemented IC that silently emitted zero
  * bytes would produce a blob that assembles, links, boots and is wrong — and this tree has
@@ -75,6 +82,14 @@
 #define X_SHL 4
 #define X_SHR 5
 #define X_SAR 7
+
+/* ModRM /r selector for group 3 (opcode F7). Named because the two division forms are ONE
+ * BIT apart -- /6 is DIV (unsigned), /7 is IDIV (signed) -- so a typo there is a working
+ * instruction with the wrong signedness, which no operand with a clear top bit can see. */
+#define X_F7_NOT  2
+#define X_F7_NEG  3
+#define X_F7_DIV  6
+#define X_F7_IDIV 7
 
 #define X_ACC  X_AX
 #define X_SCR0 X_R10
@@ -234,13 +249,49 @@ static void ImulRegReg(U8 *b, U8 **p, I64 *r, int dst, int src) {
   Eb(b, p, r, o, n);
 }
 
-/* Unary group 0xF7: /3 = neg, /2 = not. */
-static void UnaryReg(U8 *b, U8 **p, I64 *r, int which, int rd) {
+/* Group 0xF7 selected by ModRM /r: /2 = not, /3 = neg, /6 = div, /7 = idiv.
+ *
+ * The division forms name only ONE of their three operands. The dividend is RDX:RAX
+ * implicitly, the quotient lands in RAX and the remainder in RDX -- three fixed registers
+ * the IC stream never mentions. That is why RDX is not a scratch register in this backend
+ * even though RISC-V's t0/t1/t2 are interchangeable: SCR0/SCR1 are R10/R11 so that a divide
+ * cannot destroy the value it is dividing by. */
+static void Grp3Reg(U8 *b, U8 **p, I64 *r, int which, int rd) {
   U8 o[3]; int n = 0;
   o[n++] = Rex(1, 0, rd);
   o[n++] = 0xF7;
   o[n++] = (U8)(0xC0 | (which << 3) | (rd & 7));
   Eb(b, p, r, o, n);
+}
+
+/* cqo -- sign-extend RAX into RDX:RAX, the mandatory setup for idiv. Omitting it leaves
+ * whatever RDX last held as the dividend's high half, which is right only when that value
+ * happens to be the correct sign extension; with non-negative dividends and a freshly
+ * zeroed RDX it is right by accident, so a case with no negative dividend cannot see it. */
+static void Cqo(U8 *b, U8 **p, I64 *r) { U8 o[2] = { 0x48, 0x99 }; Eb(b, p, r, o, 2); }
+
+/* Divide ACC by `rs`, leaving the quotient (or with want_rem the remainder) in ACC.
+ *
+ * x86 AND RISC-V DISAGREE AT TWO INPUTS, and this follows the x86 hardware deliberately.
+ * RISC-V defines x/0 as -1 with remainder x, and INT64_MIN/-1 as INT64_MIN, both without
+ * trapping; x86 raises #DE for both. TempleOS was an x86 operating system whose division
+ * compiled to this instruction, so matching the hardware is matching the original -- and
+ * emitting RISC-V's answers would mean a guard branch on every divide.
+ *
+ * The consequence for the cross-ISA oracle is a REAL LIMIT, not a detail: those two inputs
+ * cannot appear in a case. The x86 side would fault, print no ORACLE line, and the harness
+ * would report it as a disagreement rather than as the divergence it is. Recorded in
+ * docs/MULTIARCH.md so the next reader does not add `1/0` to a case and conclude the
+ * backend is broken. */
+static void DivideAcc(U8 *b, U8 **p, I64 *r, int rs, Bool sgn, Bool want_rem) {
+  if (sgn) {
+    Cqo(b, p, r);
+    Grp3Reg(b, p, r, X_F7_IDIV, rs);
+  } else {
+    AluRegReg(b, p, r, 0x31, X_DX, X_DX);          /* xor rdx, rdx: zero the high half */
+    Grp3Reg(b, p, r, X_F7_DIV, rs);
+  }
+  if (want_rem) MovRegReg(b, p, r, X_ACC, X_DX);
 }
 
 /* Shift group 0xD3 by CL: /4 = shl, /5 = shr (logical), /7 = sar (arithmetic).
@@ -320,15 +371,24 @@ static void Call32(U8 *b, U8 **p, I64 *r, I64 target) {
 }
 static void Ret(U8 *b, U8 **p, I64 *r) { U8 o = 0xC3; Eb(b, p, r, &o, 1); }
 
-/* Condition codes (the low nibble of Jcc/SETcc). */
+/* Condition codes (the low nibble of Jcc/SETcc). The B/AE/BE/A set is the UNSIGNED family
+ * and the L/GE/LE/G set the signed one; x86 spells the distinction in the condition while
+ * RISC-V spells it in the instruction (sltu vs slt). Picking a signed code for an unsigned
+ * IC agrees for every value whose top bit is clear. */
+#define XCC_B  0x2
+#define XCC_AE 0x3
 #define XCC_E  0x4
 #define XCC_NE 0x5
+#define XCC_BE 0x6
+#define XCC_A  0x7
 #define XCC_L  0xC
 #define XCC_GE 0xD
 #define XCC_LE 0xE
 #define XCC_G  0xF
 
-static unsigned char g_seen[256];
+/* COUNTS, not flags. "IC_RAW_RV appears" and "IC_RAW_RV appears 141 times" are different
+ * facts about how much work a target is, and the second is the one that orders it. */
+static I64 g_seen[256];
 static int g_survey = -1;
 
 static int SurveyOn(void) {
@@ -370,11 +430,12 @@ static int X86EmitHelpers(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
   (void)cc; (void)buf; (void)pptr; (void)prip;   /* no out-of-line helpers on x86-64 yet */
   if (!SurveyOn()) return 0;
 
-  int n = 0;
-  for (int i = 0; i < 256; i++) n += g_seen[i] != 0;
-  fprintf(stderr, "holyc --target x86-64 IC survey: %d distinct IC(s) in this unit\n", n);
+  int n = 0; I64 total = 0;
+  for (int i = 0; i < 256; i++) { n += g_seen[i] != 0; total += g_seen[i]; }
+  fprintf(stderr, "holyc --target x86-64 IC survey: %d distinct IC(s), %lld occurrence(s)\n",
+          n, (long long)total);
   for (int i = 0; i < 256; i++)
-    if (g_seen[i]) fprintf(stderr, "  %#04x  %s\n", i, IcName(i));
+    if (g_seen[i]) fprintf(stderr, "  %#04x  %-18s %8lld\n", i, IcName(i), (long long)g_seen[i]);
   fprintf(stderr,
           "survey only: nothing was emitted and no object was written.\n");
   return 1;
@@ -397,6 +458,70 @@ static void PopVal(U8 *b, U8 **p, I64 *r, I64 *psd, int rd) {
 static void PushVal(U8 *b, U8 **p, I64 *r, I64 *psd, int rd) {
   PushReg(b, p, r, rd);
   (*psd)++;
+}
+
+/* Compound assignment (`x op= v`). The eval stack holds [..., lvalue ADDRESS, rhs] -- the
+ * parser pushes the address, see EnsureLvalueAddressPushed -- so: load through the address,
+ * apply, store back, and leave the new value in ACC and pushed, because an assignment is an
+ * expression. Mirrors EmitCompoundAssign.
+ *
+ * `pty` is the WIDTH OF THE DESTINATION and is not decoration. The RISC-V version was
+ * width-blind at first, and a `+=` on a narrow struct field became a 64-bit
+ * read-modify-write that wrote over the NEIGHBOURING field (host/parser.c's
+ * CompoundStoreType records how that was found). The arithmetic stays 64-bit; only the load
+ * and the store narrow. */
+static void X86CompoundAssign(U8 *b, U8 **p, I64 *r, I64 *psd, U8 ic_code, U8 pty) {
+  if (!pty) pty = RT_I64;
+  if (*psd >= 2) PopVal(b, p, r, psd, X_SCR1);        /* rhs                               */
+  else           MovRegReg(b, p, r, X_SCR1, X_ACC);   /* rhs never pushed: it is in acc    */
+  PopReg(b, p, r, X_SCR0);                            /* lvalue address                    */
+  if (*psd > 0) (*psd)--;                             /* RV decrements only if nonzero     */
+  LoadMem(b, p, r, X_ACC, X_SCR0, 0, pty);
+  switch (ic_code) {
+    case IC_ADD_EQU: AluRegReg(b, p, r, 0x01, X_ACC, X_SCR1); break;
+    case IC_SUB_EQU: AluRegReg(b, p, r, 0x29, X_ACC, X_SCR1); break;
+    case IC_AND_EQU: AluRegReg(b, p, r, 0x21, X_ACC, X_SCR1); break;
+    case IC_OR_EQU:  AluRegReg(b, p, r, 0x09, X_ACC, X_SCR1); break;
+    case IC_XOR_EQU: AluRegReg(b, p, r, 0x31, X_ACC, X_SCR1); break;
+    case IC_MUL_EQU: ImulRegReg(b, p, r, X_ACC, X_SCR1);      break;
+    case IC_DIV_EQU: DivideAcc(b, p, r, X_SCR1, TRUE, FALSE); break;
+    case IC_MOD_EQU: DivideAcc(b, p, r, X_SCR1, TRUE, TRUE);  break;
+    default:
+      /* IC_SHL_EQU / IC_SHR_EQU. The count goes in CL and nowhere else. RV uses RV_R_SRA
+       * for SHR_EQU, so this is the ARITHMETIC shift -- the same reasoning as IC_SHR, and
+       * the same blind spot: shr and sar differ only on a negative destination. */
+      MovRegReg(b, p, r, X_CX, X_SCR1);
+      ShiftRegCl(b, p, r, ic_code == IC_SHL_EQU ? X_SHL : X_SAR, X_ACC);
+      break;
+  }
+  StoreMem(b, p, r, X_SCR0, 0, X_ACC, pty);
+  PushVal(b, p, r, psd, X_ACC);
+}
+
+/* ++ and -- : IC_PP_/IC_MM_ are the PRE forms and IC__PP/IC__MM the POST ones. The underscore
+ * is the OPERAND's position, so the spelling does say which is which -- `++_` is pre and `_++`
+ * is post (host/holyc_compiler.h:72-75 names them). The operand ADDRESS arrives in
+ * ACC unpushed -- IC_LEA leaves it there and the parser retracts the auto-deref -- and the
+ * result goes to ACC and onto the eval stack like IC_DEREF.
+ *
+ * Typed load and store, for the reason EmitIncDec records: CDoc has a U32 `cur_bin_num`
+ * next to an I64 `max_entries`, and a 64-bit read-modify-write on `member++` corrupts the
+ * neighbour. `delta` is a POINTER STEP for a pointer, so it can be a whole struct's size --
+ * larger than an imm32 for a big enough struct, hence the second path. */
+static void X86IncDec(U8 *b, U8 **p, I64 *r, I64 *psd, I64 delta, Bool post, U8 pty) {
+  if (!pty) pty = RT_I64;
+  MovRegReg(b, p, r, X_SCR0, X_ACC);                  /* address                           */
+  LoadMem(b, p, r, X_SCR1, X_SCR0, 0, pty);           /* old value                         */
+  MovRegReg(b, p, r, X_ACC, X_SCR1);
+  if (delta >= -0x7fffffffLL && delta <= 0x7fffffffLL)
+    AddRegImm(b, p, r, X_ACC, delta < 0 ? -delta : delta, delta < 0);
+  else {
+    MovRegImm(b, p, r, X_CX, delta);
+    AluRegReg(b, p, r, 0x01, X_ACC, X_CX);
+  }
+  StoreMem(b, p, r, X_SCR0, 0, X_ACC, pty);           /* store the NEW value ...           */
+  if (post) MovRegReg(b, p, r, X_ACC, X_SCR1);        /* ... but yield the OLD one         */
+  PushVal(b, p, r, psd, X_ACC);
 }
 
 /* The frame, mirroring EmitIC_ENTER exactly so the parser's frame-relative offsets land
@@ -427,7 +552,7 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
   U8 *b = buf; U8 **p = pptr; I64 *r = prip;
 
   if (SurveyOn()) {   /* record, emit nothing, let the walk continue */
-    g_seen[ic->ic_code] = 1;   /* ic_code is U8, so the array covers it by construction */
+    g_seen[ic->ic_code]++;     /* ic_code is U8, so the array covers it by construction */
     return 0;
   }
 
@@ -564,7 +689,7 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       break;
 
     /* ── arithmetic ─────────────────────────────────────────────────────────────────── */
-    case IC_ADD: case IC_SUB: case IC_MUL:
+    case IC_ADD: case IC_SUB: case IC_MUL: case IC_DIV: case IC_MOD:
     case IC_AND: case IC_OR:  case IC_XOR:
       /* The RISC-V bitwise/shift group promotes a lone acc onto the stack first (its `psd==1`
        * case); the arithmetic group does not, because IC_IMM_I64 has already pushed. Mirror
@@ -579,6 +704,8 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
         case IC_AND: AluRegReg(b, p, r, 0x21, X_ACC, X_SCR1); break;
         case IC_OR:  AluRegReg(b, p, r, 0x09, X_ACC, X_SCR1); break;
         case IC_XOR: AluRegReg(b, p, r, 0x31, X_ACC, X_SCR1); break;
+        case IC_DIV: DivideAcc(b, p, r, X_SCR1, TRUE, FALSE); break;
+        case IC_MOD: DivideAcc(b, p, r, X_SCR1, TRUE, TRUE);  break;
         default:     ImulRegReg(b, p, r, X_ACC, X_SCR1);      break;   /* IC_MUL */
       }
       PushVal(b, p, r, psd, X_ACC);
@@ -597,6 +724,51 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
                           : (ic->ic_code == IC_USHR ? X_SHR : X_SAR), X_ACC);
       PushVal(b, p, r, psd, X_ACC);
       break;
+
+    /* ── unsigned integer ops ───────────────────────────────────────────────────────────
+     * A SEPARATE IC GROUP because the signedness is in the OPERATION, not in the operands:
+     * every eval-stack slot is a raw 64-bit word and nothing about it says how to read the
+     * top bit. RISC-V routes these through EmitUnsignedOp, which promotes a lone acc first,
+     * exactly like the signed binary ops above. IC_USHR is handled with the shift group
+     * instead (x86's shr IS the logical shift), where RISC-V groups it here. */
+    case IC_UDIV: case IC_UMOD:
+    case IC_ULESS: case IC_ULESS_EQU: case IC_UGREATER: case IC_UGREATER_EQU: {
+      if (*psd == 1) PushVal(b, p, r, psd, X_ACC);
+      if (*psd < 2) return X86Refuse(ic, "unsigned op with fewer than 2 eval-stack operands");
+      PopVal(b, p, r, psd, X_SCR1);                         /* right                       */
+      PopVal(b, p, r, psd, X_ACC);                          /* left                        */
+      if (ic->ic_code == IC_UDIV || ic->ic_code == IC_UMOD) {
+        DivideAcc(b, p, r, X_SCR1, FALSE, ic->ic_code == IC_UMOD);
+      } else {
+        CmpRegReg(b, p, r, X_ACC, X_SCR1);
+        U8 ucc;
+        switch (ic->ic_code) {
+          case IC_ULESS:     ucc = XCC_B;  break;
+          case IC_UGREATER:  ucc = XCC_A;  break;
+          case IC_ULESS_EQU: ucc = XCC_BE; break;
+          default:           ucc = XCC_AE; break;           /* IC_UGREATER_EQU */
+        }
+        SetccAcc(b, p, r, ucc);
+      }
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+    }
+
+    /* ── compound assignment and ++/-- ─────────────────────────────────────────────────── */
+    case IC_ADD_EQU: case IC_SUB_EQU: case IC_MUL_EQU: case IC_DIV_EQU: case IC_MOD_EQU:
+    case IC_AND_EQU: case IC_OR_EQU:  case IC_XOR_EQU:
+    case IC_SHL_EQU: case IC_SHR_EQU:
+      /* The lvalue's address is always pushed by the time this is reached, so depth 0 means
+       * the IC stream is not the shape this lowering was written against -- refuse rather
+       * than pop the slot below the eval stack, which is what RISC-V would do here. */
+      if (*psd < 1) return X86Refuse(ic, "compound assignment with an empty eval stack");
+      X86CompoundAssign(b, p, r, psd, ic->ic_code, ic->arg1_type_pointed_to);
+      break;
+
+    case IC_PP_:  X86IncDec(b, p, r, psd,  (ic->ic_data ? ic->ic_data : 1), FALSE, ic->arg1_type_pointed_to); break;
+    case IC_MM_:  X86IncDec(b, p, r, psd, -(ic->ic_data ? ic->ic_data : 1), FALSE, ic->arg1_type_pointed_to); break;
+    case IC__PP:  X86IncDec(b, p, r, psd,  (ic->ic_data ? ic->ic_data : 1), TRUE,  ic->arg1_type_pointed_to); break;
+    case IC__MM:  X86IncDec(b, p, r, psd, -(ic->ic_data ? ic->ic_data : 1), TRUE,  ic->arg1_type_pointed_to); break;
 
     /* ── comparisons: leave 0/1 in acc, pushed ──────────────────────────────────────── */
     case IC_EQU_EQU: case IC_NOT_EQU:
@@ -623,8 +795,8 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     /* ── unary ──────────────────────────────────────────────────────────────────────── */
     case IC_UNARY_MINUS: case IC_NOT: case IC_COM:
       if (*psd > 0) PopVal(b, p, r, psd, X_ACC);
-      if (ic->ic_code == IC_UNARY_MINUS)      UnaryReg(b, p, r, 3, X_ACC);   /* neg */
-      else if (ic->ic_code == IC_COM)         UnaryReg(b, p, r, 2, X_ACC);   /* not */
+      if (ic->ic_code == IC_UNARY_MINUS)      Grp3Reg(b, p, r, X_F7_NEG, X_ACC);
+      else if (ic->ic_code == IC_COM)         Grp3Reg(b, p, r, X_F7_NOT, X_ACC);
       else { CmpRegImm(b, p, r, X_ACC, 0); SetccAcc(b, p, r, XCC_E); }       /* !x  */
       PushVal(b, p, r, psd, X_ACC);
       break;
