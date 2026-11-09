@@ -900,9 +900,12 @@ granular — so writing a source and building it inside the same second silently
 object. That happened during these very controls: a mutation was restored, the file verified,
 `make` re-run clean, and the **mutated compiler was still there**, failing two cases in a way
 that read as "the rewritten test is wrong". `ls -lT` showing the binary and `be_x86.c` in the
-same second is what ended it. The script now asserts the binary is strictly newer than every
-`host/**/*.{c,h,inc}` and touches + rebuilds otherwise; the existing "always rebuild, never
-`[ -x ] || make`" rule does not help, because make itself believes it is finished.
+same second is what ended it. `tests/scripts/assert_compiler_fresh.sh` now asserts the binary
+is strictly newer than every `host/**/*.{c,h,inc}` and touches + rebuilds otherwise, and
+**both** compiler-subject gates call it — `x86-exec-oracle` and `codegen-bytediff`. The second
+matters more: a stale binary there would compare the OLD bytes against the golden and **pass**,
+in the one gate the whole portable-backend refactor leans on. The existing "always rebuild,
+never `[ -x ] || make`" rule does not help, because make itself believes it is finished.
 
 
 ## 4. Per-ISA phases (P0–P4)

@@ -18,6 +18,12 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 HOLYC="$ROOT/holyc-riscv"
 CASES="$ROOT/tests/exec/cases"
 GOLDEN="$ROOT/tests/asm/codegen_rv64_golden.txt"
+# This gate's SUBJECT is the compiler, so it must not test a stale one. The Makefile's
+# `$(COMPILER_BIN)` prerequisite is not sufficient: make treats an EQUAL mtime as up to date
+# and mtimes are one-second granular, so a same-second edit+build leaves the old object and
+# this gate would compare the OLD bytes against the golden -- and pass. See the shared script.
+"$SCRIPT_DIR/assert_compiler_fresh.sh" codegen-bytediff "$ROOT" "$HOLYC" || exit 1
+
 TO=timeout; command -v gtimeout >/dev/null 2>&1 && TO=gtimeout
 JOBS="${BYTEDIFF_JOBS:-6}"
 TLIMIT="${BYTEDIFF_TIMEOUT:-60}"

@@ -44,31 +44,10 @@ done
 # compiler. It is incremental and costs nothing when nothing changed.
 make -C "$ROOT" holyc-riscv >/dev/null || exit 1
 
-# ... AND make's mtime comparison is not enough. `make` treats a prerequisite as up to date
-# when its mtime EQUALS the target's, and mtimes have one-second granularity: writing a source
-# and building it inside the same second leaves the old object in place, silently. That cost a
-# round of debugging here -- a mutation was "restored", make said nothing, and the mutated
-# compiler went on to fail two cases, which read exactly like the restore having been wrong.
-# So verify the binary is STRICTLY newer than every compiler source, and heal it if not.
-stale=$(python3 - "$HOLYC" "$ROOT/host" <<'EOF'
-import os, sys
-bin_path, root = sys.argv[1], sys.argv[2]
-try: bt = os.stat(bin_path).st_mtime
-except OSError: sys.exit(0)
-out = []
-for d, _, fs in os.walk(root):
-    for f in fs:
-        if f.endswith(('.c', '.h', '.inc')):
-            q = os.path.join(d, f)
-            if os.stat(q).st_mtime >= bt: out.append(q)
-print('\n'.join(out))
-EOF
-)
-if [ -n "$stale" ]; then
-  echo "x86-exec-oracle: compiler not strictly newer than its sources -- forcing a rebuild:" >&2
-  echo "$stale" | sed 's/^/    /' >&2
-  touch $stale && make -C "$ROOT" holyc-riscv >/dev/null || exit 1
-fi
+# ... AND make's mtime comparison is not enough: an equal mtime counts as up to date and
+# mtimes are one-second granular, so a same-second edit+build keeps the stale object. The
+# shared guard explains the class and heals it; it covers codegen-bytediff too.
+"$SCRIPT_DIR/assert_compiler_fresh.sh" x86-exec-oracle "$ROOT" "$HOLYC" || exit 1
 
 mkdir -p "$OUT"
 rm -f "$OUT"/*.elf "$OUT"/*.o "$OUT"/*.bin 2>/dev/null
