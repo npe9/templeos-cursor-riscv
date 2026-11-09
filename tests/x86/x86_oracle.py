@@ -211,7 +211,17 @@ def verify_block(name, hexs, labels, branches, tag, tmp):
         if len(dis[off][0].split()) != size:
             return ("branch decoded a different length than relaxation budgeted",
                     "%d bytes" % len(dis[off][0].split()), "%d bytes" % size)
-        # Minimality: if it grew, the previous class must genuinely not have reached.
+        # Minimality: if it grew, the narrower class must genuinely not have reached.
+        #
+        # HONESTLY UNEXERCISED, and provably so. Two things shadow it. (1) x86_encode always
+        # picks the SMALLEST matching form, so a branch budgeted at a wider class than its
+        # displacement needs fails x86_asm_finish's size-agreement check first -- which is
+        # what actually caught the "never reach at class 0, always grow" mutation. (2) Under
+        # monotone growth layouts never shrink, so distances are non-decreasing: once a
+        # branch needs the wide class it keeps needing it, and minimality holds BY
+        # CONSTRUCTION. Kept as a tripwire for the day either property changes (a backend
+        # that honours a budgeted width, or a non-monotone relaxation), and labelled rather
+        # than counted as coverage.
         if cls > 0 and prev_size > 0:
             rel = labels[lab] - off - prev_size
             bits = 8 if prev_size <= 2 else 32

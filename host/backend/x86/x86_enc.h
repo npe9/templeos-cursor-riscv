@@ -5,8 +5,13 @@
  * 2026-11-08) for why x86 is generated rather than hand-written.
  *
  * STANDALONE, exactly as host/backend/relax.c is: NOT in COMPILER_SOURCES. Wiring it behind
- * the TargetBackend vtable needs M4c-core. Verified by `make x86-asm-stress`, which diffs
- * every emitted form against clang + `otool -s __TEXT __text`.
+ * the TargetBackend vtable needs M4c-core.
+ *
+ * Verified by `make x86-asm-stress`, which does NOT diff bytes against clang: equal-length
+ * alternate encodings make that report non-defects. It runs both sides through the same
+ * DISASSEMBLER and compares the decoded text (docs/MULTIARCH.md §3e), pins 26 encodings by
+ * hand, requires 10 instructions to be REFUSED, and checks 16 branch blocks against our own
+ * resolved layout rather than against clang at all (§3g).
  *
  * Form selection follows Compiler/Asm.HC's AsmInsOpcode: try every form whose operand kinds
  * the actual operands satisfy, keep the shortest. The BYTE-LEVEL rules (REX, ModRM, SIB,

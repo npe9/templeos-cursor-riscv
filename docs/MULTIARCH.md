@@ -636,6 +636,23 @@ Six mutations fail it: dropping the end-of-instruction convention from `reaches`
 `relax_run` after one pass, sorting the size classes widest-first, pinning `max_class` to 0,
 an off-by-one displacement, and removing the `!`-flag rule.
 
+**The minimality check is unexercised, and provably cannot fire.** Stated here rather than
+counted as coverage. Two properties shadow it: `x86_encode` always picks the smallest matching
+form, so a branch budgeted wider than it needs trips the size-agreement check first — that is
+what caught the "never reach at class 0" mutation — and under **monotone growth layouts never
+shrink**, so distances are non-decreasing and a branch that once needed the wide class keeps
+needing it. Minimality therefore holds *by construction*. The check stays as a tripwire for the
+day either property changes (a backend that honours a budgeted width, or a non-monotone
+relaxation engine).
+
+**`x86_asm.c` is not reentrant.** `RelaxArch`'s callbacks take no context pointer, so the
+instance in flight is reachable through a file-static for the duration of `relax_run`. It is
+set and cleared inside one call and never outlives it, but two threads relaxing at once would
+collide — and relying on it once already cost a silently-dead diagnostic (the `LOOP` message
+called `rx_reaches` after the static was cleared, took the null guard, and never fired). This
+is a **second** instance of exactly the global codegen state M4d's `Em` context exists to
+remove; when M4d lands, `RelaxArch` should grow a `void *`.
+
 **One bug this found in itself**, worth recording because no static reading would have: the
 branch-kind cache held the caller's `const char *mn`, which pointed into a reused stack
 buffer — so a `JMP` matched the slot a `JZ` had registered and took its size classes

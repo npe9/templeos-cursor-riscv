@@ -157,8 +157,12 @@ int x86_asm_finish(X86Asm *a, uint8_t *out, int cap, int *passes)
   p = relax_run(a->frags, a->n_frag, &arch);
   g_relaxing = NULL;
   if (p < 0) {
+    /* relax_run returns -1 for a missing label OR a model that never settles. The
+     * missing-label case also has a dedicated message in the emit loop below, but it
+     * cannot be reached through here -- relax_run rejects the branch first. */
     snprintf(a->err, sizeof a->err,
-             "relaxation did not settle (missing label, or a branch model bug)");
+             "relaxation did not settle: branch to an unbound label, or a branch size model "
+             "that never converges");
     return -1;
   }
   if (passes) *passes = p;
