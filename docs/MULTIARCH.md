@@ -1034,6 +1034,93 @@ So the honest ordering for the REPL is: `IC_FN_ADDR` + `IC_CALL_INDIRECT` + the
 frameless-expression prologue (which is what `X86EmitExprPrologue` still refuses), then F64,
 then the 984 `asm{}` words — and that last group is not a lowering job at all.
 
+*(The counts above are as of this milestone. 3l lands `IC_FN_ADDR`, `IC_CALL_INDIRECT`,
+`IC_CHAIN_CMP` and `IC_PC`, taking 67 to 71 and leaving 33 — so the last row of the table is
+gone and the import row is down to `IC_CALL_INDIRECT2` alone.)*
+
+### 3l. Function pointers, chained comparison, and a prologue with no caller (2026-11-09)
+
+`IC_FN_ADDR` (491 occurrences in the REPL unit), `IC_CALL_INDIRECT` (149), `IC_CHAIN_CMP` (190)
+and `IC_PC` now lower: **71 of the REPL image's 104 ICs**, 33 left over 3,111 occurrences.
+`x_fnptr.hc` covers them with 19 assertions, all firing, and 8 controls.
+
+**The a0 coincidence, fifth instance.** RISC-V's `IC_CALL_INDIRECT` loads the target pointer
+into `t1`, then for a one-argument call pops the argument into `a0` with the note that "the
+pointer load above clobbered a0". On x86 the target, ACC and ARG0 are three different places,
+so the pointer must be popped somewhere that argument setup cannot destroy: SCR0 = R10, which
+is caller-saved, not an argument register and not RDX. Popping it into ACC instead is control
+M below and the guest never returns — the call goes to whatever the first argument was.
+
+**`$$` is the one value in this suite that cannot cross ISAs.** It is an address, and the two
+harnesses load their blobs at different places, so the case asserts only RELATIONS: that it is
+nonzero, and that a later `$$` exceeds an earlier one. x86 has no "read the PC" instruction, so
+where RISC-V says `auipc a0, 0` this is a RIP-relative `lea` whose target is the instruction's
+own address — RIP is already 7 bytes past, so the displacement is -7.
+
+**Chained comparison is HolyC, not C.** `a < b < c` means `(a<b) && (b<c)`; C reads the same
+text as `((a<b) < c)`. The lowering is odd-looking for a good reason: `b` is used TWICE, so
+`IC_CHAIN_CMP` pops `b` and `a`, pushes its result, pushes `b` AGAIN, and leaves `b` in ACC for
+the comparison that follows — net depth change zero. **The AND is not part of it:** an ordinary
+`IC_AND` follows the second comparison and combines the two results. That was read off the
+rv64 stream, not assumed, which is also why `IC_CHAIN_AND` stays REFUSED: nothing in the REPL
+image emits it, and an untested lowering is worse than a refusal that names itself.
+
+The five chain expectations in the case were MEASURED on rv64 before being written, because
+"what C would do" is the wrong answer here and an assertion derived from it would be wrong on
+BOTH sides — which is exactly the class this differential cannot see (limit #33, 3k).
+
+#### The frameless-expression prologue is implemented and UNEXERCISED BY CONSTRUCTION
+
+`X86EmitExprPrologue` no longer refuses. It is `IC_ENTER` with n=0 and l=0 — the same three
+instructions and the same slot assignment, so the expression path and the function path share
+one frame shape. `IC_RET` is the matching epilogue, mirroring `IC_LEAVE` with f=16, and emits
+nothing when `is_function` (a function's epilogue is `IC_LEAVE`; a stray `ret` after it would
+be unreachable bytes).
+
+**No gate can reach these bytes, and the reason is structural, not an oversight:**
+
+- `CompileAOT` computes `is_function` over the **whole** IC stream — any `IC_ENTER` anywhere
+  sets it. A file's own top-level statements are wrapped in a module-entry function that has
+  `IC_ENTER`, measured on both `I64 Five(){…} Five()+1;` and a file with no definition at all.
+  So **no `.hc` file can produce a frameless stream.**
+- The only caller that would is `CompileExpression`, and **nothing in the host reaches it**:
+  its call sites are all under `bootstrap/archive/` and `tests/c/`, neither of which any make
+  target builds.
+- The REPL's actual JIT is the **guest** compiler (the `Compiler/` HolyC tree) with its own
+  backend. This hook is the host's half of that story, not the REPL's.
+
+What gating it would take, concretely — worth writing down because it is three things, not one:
+
+1. **An absolute-address call path.** A frameless expression only gets a prologue when it makes
+   a call (`has_call`), and a call in an expression compiled separately from its callee reaches
+   `IC_CALL_INDIRECT2` with a host pointer rather than a label. x86 refuses that branch today.
+   It is `mov r10, imm64; mov r10, [r10]; call r10` — and it is a REAL JIT requirement, not a
+   test fixture: that is how a REPL calls a function it compiled a minute ago.
+2. **A driver**, because there is no CLI path: `HOLYC_ARCH=x86-64` plus `CompilerNewBuf` +
+   `ParseStatement` + `CompileAOT`, writing the bytes out. `tests/c/test_compile_call_args.c`
+   is the existing shape of this.
+3. **A harness slot at a known address** for the callee, since the expression's call target
+   would be an absolute address and the bare-metal harness has no loader.
+
+Until those exist, the prologue's bytes are asserted by nothing. Saying "the REPL/JIT shape now
+compiles" would be the overclaim this file keeps warning about.
+
+#### Controls
+
+| mutation | signature |
+|---|---|
+| M indirect-call target popped into ACC instead of SCR0 | guest never returns — no ORACLE line |
+| N indirect call does not publish its result | `0x186f90` instead of `0x7ffff` |
+| O `IC_FN_ADDR` does not push the address | no ORACLE line |
+| P `IC_FN_ADDR` off by one slot (`lb->addr + 8`) | no ORACLE line |
+| Q `IC_PC` uses a fixed target, so two `$$` compare equal | `0x3ffff` — exactly the `p2 > p1` bit lost |
+| R chained compare does not push the middle operand back | `0x80000` — the chain results become garbage |
+| S chained compare uses `<=` where `<` belongs | `0x6ffff` — exactly the `2 < 2 <= 2` bit lost |
+| T `call r/m64` encoded `/3` (far call) instead of `/2` | no ORACLE line |
+
+Q and S are the two that name a single bit, which is the signature worth predicting in advance:
+a control that merely "fails" could be failing for any reason, including a broken harness.
+
 
 ## 4. Per-ISA phases (P0–P4)
 

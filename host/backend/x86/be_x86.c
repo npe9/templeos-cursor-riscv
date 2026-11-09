@@ -7,12 +7,17 @@
  * set is done": IC_FN_ADDR, IC_CHAIN_CMP, IC_PC and IC_BLOCK_COPY are integer ICs and are
  * still refused.
  *
+ * Also function pointers (IC_FN_ADDR / IC_CALL_INDIRECT), HolyC's chained comparison and `$$`.
+ * Still refused: IC_CHAIN_AND and IC_BLOCK_COPY among the integer ICs.
+ *
  * The subset is chosen by measurement, not taste. `HOLYC_X86_SURVEY=1` reports the ICs a unit
  * needs with a COUNT for each: across the 113-unit exec corpus 13 ICs appear in ~110 units
  * while the tail is long and mostly F64, and on the unit `make hc-repl` actually builds
- * (tests/exec/cases/kernel_repl_exepubs_demo.hc) the demand is 104 distinct ICs. What is left
- * after this milestone is F64, the system/`asm{}` intrinsics, try/throw, and indirect and
- * import calls -- grouped with their costs in docs/MULTIARCH.md 3k.
+ * (tests/exec/cases/kernel_repl_exepubs_demo.hc) the demand is 104 distinct ICs, of which 71
+ * lower here. What is left is F64, the system/`asm{}` intrinsics, try/throw and import calls
+ * -- grouped with their counts in docs/MULTIARCH.md 3k and 3l. The largest single item is
+ * IC_RAW_RV at 984 occurrences: pre-assembled RISC-V instruction words, which no x86 lowering
+ * can express.
  *
  * WHY REFUSE RATHER THAN EMIT NOTHING. An unimplemented IC that silently emitted zero
  * bytes would produce a blob that assembles, links, boots and is wrong — and this tree has
@@ -371,6 +376,18 @@ static void Call32(U8 *b, U8 **p, I64 *r, I64 target) {
 }
 static void Ret(U8 *b, U8 **p, I64 *r) { U8 o = 0xC3; Eb(b, p, r, &o, 1); }
 
+/* call r64 -- `FF /2`. No REX.W: in long mode the near-call operand is 64-bit by default and
+ * REX.W is not merely redundant but absent from the encoding space, which is the opposite of
+ * the rule for the ALU forms above. REX.B is still needed to reach r8-r15, and SCR0 is R10,
+ * so this emitter is never exercised without it. */
+static void CallReg(U8 *b, U8 **p, I64 *r, int rd) {
+  U8 o[3]; int n = 0;
+  if (rd & 8) o[n++] = 0x41;
+  o[n++] = 0xFF;
+  o[n++] = (U8)(0xC0 | (2 << 3) | (rd & 7));
+  Eb(b, p, r, o, n);
+}
+
 /* Condition codes (the low nibble of Jcc/SETcc). The B/AE/BE/A set is the UNSIGNED family
  * and the L/GE/LE/G set the signed one; x86 spells the distinction in the condition while
  * RISC-V spells it in the instruction (sltu vs slt). Picking a signed code for an unsigned
@@ -402,17 +419,37 @@ static int SurveyOn(void) {
 static void X86BeginCompile(Compiler *cc) { (void)cc; }
 static void X86BeginPass(Compiler *cc) { (void)cc; }
 
-/* Runs BEFORE the IC walk, so this is the FIRST thing to refuse for a frameless expression
- * that makes a call -- the REPL/JIT shape. It refuses rather than returning silently: once
- * ICs do lower, a silent prologue would emit an expression that never saved the return
- * address, which is the blob-with-a-hole this interface exists to prevent. */
+/* Runs BEFORE the IC walk, for a frameless expression that makes a call -- the REPL/JIT
+ * shape, where the whole IC stream is one expression and there is no IC_ENTER.
+ *
+ * This is IC_ENTER with n=0 and l=0, i.e. f=16, deliberately: the same three instructions and
+ * the same slot assignment, so the expression path and the function path have ONE frame shape
+ * to reason about. [FP-16] is RISC-V's return-address slot and stays unused here too, because
+ * x86's CALL pushes the return address itself -- which is also why nothing in this prologue
+ * saves it. RISC-V MUST (`sd ra, 8(sp)`), and it stores ra and s0 in the opposite order from
+ * its own IC_ENTER; copying that order would have given x86 two frame layouts for no reason.
+ *
+ * WHAT IS NOT CLAIMED: this is UNEXERCISED. `CompileAOT` computes is_function over the WHOLE
+ * IC stream, so any file containing a function -- and a file's own top-level statements are
+ * wrapped in a module-entry function that has IC_ENTER -- never takes this path. The only
+ * caller that would is `CompileExpression`, which NOTHING in the host reaches (its callers are
+ * all under bootstrap/archive/ and tests/c/, neither of which any make target builds). So no
+ * oracle case can reach these bytes, and the differential cannot cover them. They are here
+ * because the refusal they replace would fire the moment a caller appears, and because the
+ * REPL's real JIT is the GUEST compiler (the Compiler/ HolyC tree) with its own backend -- this hook is
+ * the host's half of that story, not the REPL's. See docs/MULTIARCH.md 3l.
+ *
+ * `*pcf` is NOT set, because the hook is not given it: the IC walk starts with cur_frame = -1,
+ * so IC_END_EXP takes its counter-based fallback. RISC-V behaves identically and its comment
+ * names this exact case ("frameless JIT fragments ... where s0 still belongs to the caller"). */
 static int X86EmitExprPrologue(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
-  (void)cc; (void)buf; (void)pptr; (void)prip;
+  (void)cc;
+  U8 *b = buf; U8 **p = pptr; I64 *r = prip;
   if (SurveyOn()) return 0;   /* surveying: let the walk reach the ICs */
-  fprintf(stderr,
-          "holyc: --target x86-64: no frameless-expression prologue (the return address\n"
-          "  would go unsaved). Not implemented yet; the compile stops here.\n");
-  return 1;
+  AddRegImm(b, p, r, X_SP, 16, 1);                        /* sub rsp, 16                  */
+  StoreMem(b, p, r, X_SP, 8, X_BP, RT_I64);               /* mov [rsp+8], rbp             */
+  LeaReg(b, p, r, X_BP, X_SP, 16);                        /* lea rbp, [rsp+16]            */
+  return 0;
 }
 
 /* ── Survey mode (HOLYC_X86_SURVEY=1) ────────────────────────────────────────────────────
@@ -524,6 +561,37 @@ static void X86IncDec(U8 *b, U8 **p, I64 *r, I64 *psd, I64 delta, Bool post, U8 
   PushVal(b, p, r, psd, X_ACC);
 }
 
+/* HolyC's CHAINED comparison, `a < b < c`, which means (a<b) && (b<c) and not C's ((a<b)<c).
+ *
+ * The trick in the IC stream is that `b` is used TWICE, so this IC leaves BOTH its result and
+ * `b` behind: pop b and a, compute a?b, push the result, push b again, and leave b in ACC for
+ * the comparison that follows. Net depth change is zero. The AND is NOT done here -- an
+ * ordinary IC_AND follows the second comparison and combines the two results (measured on the
+ * rv64 stream; `IC_CHAIN_AND` exists for a different shape and nothing in the REPL image emits
+ * it, so it stays refused rather than becoming an untested lowering).
+ *
+ * `which` is the comparison IC the chain link carries in its data. RISC-V has to SWAP the
+ * operands for `>` and `<=` because it only has slt; x86 says all four directly, so this is
+ * the same relation expressed, not a transliteration. */
+static void X86ChainCmp(U8 *b, U8 **p, I64 *r, I64 *psd, int which) {
+  if (*psd == 1) PushVal(b, p, r, psd, X_ACC);
+  if (*psd < 2) return;                     /* RV returns silently here; mirror that exactly */
+  PopVal(b, p, r, psd, X_SCR1);                                   /* b                       */
+  PopVal(b, p, r, psd, X_SCR0);                                   /* a                       */
+  CmpRegReg(b, p, r, X_SCR0, X_SCR1);
+  U8 ccc;
+  switch (which) {
+    case IC_LESS:     ccc = XCC_L;  break;
+    case IC_GREATER:  ccc = XCC_G;  break;
+    case IC_LESS_EQU: ccc = XCC_LE; break;
+    default:          ccc = XCC_GE; break;                        /* IC_GREATER_EQU          */
+  }
+  SetccAcc(b, p, r, ccc);                                         /* acc = (a ? b)           */
+  PushVal(b, p, r, psd, X_ACC);                                   /* the link's result       */
+  PushVal(b, p, r, psd, X_SCR1);                                  /* ... and b, used again   */
+  MovRegReg(b, p, r, X_ACC, X_SCR1);                              /* acc = b for the next op */
+}
+
 /* The frame, mirroring EmitIC_ENTER exactly so the parser's frame-relative offsets land
  * where the compiler already decided they would:
  *
@@ -548,7 +616,6 @@ static I64 X86Frame(CIntermediateCode *ic, I64 *n_out) {
 static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
                         I64 *prip, I64 *psd, I64 *pcf, I64 data_base,
                         Bool is_function, Bool has_call) {
-  (void)is_function; (void)has_call;
   U8 *b = buf; U8 **p = pptr; I64 *r = prip;
 
   if (SurveyOn()) {   /* record, emit nothing, let the walk continue */
@@ -629,6 +696,29 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       PushVal(b, p, r, psd, X_ACC);
       break;
     }
+
+    case IC_FN_ADDR: {
+      /* The address of a function, pushed like an immediate. `lb->addr` is a BLOB OFFSET that
+       * the two-pass convergence fills in, so this is RIP-relative for the same reason
+       * IC_STR_CONST is: the blob must not care where it is loaded. RISC-V spells it
+       * auipc+addi (EmitLabelAddr) and does not check for a null label; this does, because a
+       * null here would silently take the address of the blob's own base. */
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return X86Refuse(ic, "function address with no label");
+      LeaRip(b, p, r, X_ACC, lb->addr);
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+    }
+
+    case IC_PC:
+      /* `$$` -- the address of THIS instruction. RISC-V's `auipc a0, 0` says it in one word;
+       * x86 has no "current PC" register, so it is a RIP-relative lea whose target is the
+       * instruction's own address: RIP is already past the 7 bytes, so the displacement is
+       * -7 and the result is where the instruction began. Passing *r as the target is what
+       * makes LeaRip compute that, in both passes. */
+      LeaRip(b, p, r, X_ACC, *r);
+      PushVal(b, p, r, psd, X_ACC);
+      break;
 
     case IC_PUSH_ARG:
       /* Publish acc onto the eval stack. Not specific to calls despite the name: IC_LEA and
@@ -792,6 +882,10 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       break;
     }
 
+    case IC_CHAIN_CMP:
+      X86ChainCmp(b, p, r, psd, (int)ic->ic_data);
+      break;
+
     /* ── unary ──────────────────────────────────────────────────────────────────────── */
     case IC_UNARY_MINUS: case IC_NOT: case IC_COM:
       if (*psd > 0) PopVal(b, p, r, psd, X_ACC);
@@ -895,6 +989,33 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       break;
     }
 
+    case IC_CALL_INDIRECT: {
+      /* Call through a POINTER that is on top of the eval stack, above the arguments.
+       *
+       * The pointer is popped FIRST, into SCR0 -- not into ACC. That is the a0 coincidence a
+       * fifth time: RISC-V loads the pointer into t1 and then, for a one-argument call, pops
+       * the argument into a0 and notes that "the pointer load above clobbered a0". On x86 the
+       * pointer must land somewhere that is neither ACC nor an argument register, or setting
+       * up the arguments destroys the target. SCR0 is R10: caller-saved, not an argument
+       * register, and not RDX, so nothing below has to spill it. */
+      I64 argc = ic->ic_flags;
+      if (argc > X86_NARG)
+        return X86Refuse(ic, "indirect call passes more than 6 arguments in registers");
+      if (*psd < 1) return X86Refuse(ic, "indirect call with no target on the eval stack");
+      PopVal(b, p, r, psd, X_SCR0);
+      if (argc == 1) {
+        PopVal(b, p, r, psd, X_DI);
+      } else if (argc >= 2) {
+        for (I64 k = 0; k < argc; k++)
+          LoadMem(b, p, r, kArg[k], X_SP, (argc - 1 - k) * 8, RT_I64);
+        AddRegImm(b, p, r, X_SP, argc * 8, 0);
+        *psd -= argc;
+      }
+      CallReg(b, p, r, X_SCR0);
+      PushVal(b, p, r, psd, X_ACC);     /* same convention as IC_CALL -- a call is a value */
+      break;
+    }
+
     case IC_RETURN_VAL: case IC_RETURN_VAL2:
       if (*psd > 0) PopVal(b, p, r, psd, X_ACC);            /* return value in acc = RAX   */
       /* CONVERT TO THE DECLARED RETURN TYPE, after the pop. Mirrors the RISC-V case, whose
@@ -924,6 +1045,23 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
        * and later slot offsets were wrong -- Fib only survived it because the following
        * IC_LABEL happened to carry a recorded depth to restore from. */
       *psd = 0;
+      break;
+
+    case IC_RET:
+      /* Only a frameless expression ends here: a function's epilogue is IC_LEAVE, and RISC-V
+       * emits nothing for IC_RET when is_function, so this must not either -- a stray `ret`
+       * after IC_LEAVE would be unreachable bytes at best. The epilogue mirrors IC_LEAVE with
+       * f=16, matching the prologue above; `has_call` is what decided whether that prologue
+       * ran, so it decides whether this unwinds. UNEXERCISED for the same reason as the
+       * prologue: no host entry point produces a frameless stream. */
+      if (!is_function) {
+        if (has_call) {
+          LeaReg(b, p, r, X_SP, X_BP, -16);                 /* rsp = frame base            */
+          LoadMem(b, p, r, X_BP, X_SP, 8, RT_I64);          /* restore caller rbp          */
+          AddRegImm(b, p, r, X_SP, 16, 0);                  /* rsp = entry rsp             */
+        }
+        Ret(b, p, r);
+      }
       break;
 
     /* ── statement boundaries ───────────────────────────────────────────────────────── */
