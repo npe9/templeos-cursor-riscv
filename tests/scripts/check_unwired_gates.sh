@@ -33,7 +33,7 @@ rc=0
 # removing hifive_unmatched from the cfs-plat-agree recipe then FAILED TO FAIL this check,
 # because the target fell through to a regex that welcomed it. The board-only targets are
 # named individually below instead; there are four and they do not change often.
-ALLOW_RE='(-controls|-interactive|-demo|-run|-repl|-rebuild|-pty|menuconfig)'
+ALLOW_RE='(-controls|-interactive|-demo|-run|-repl|-rebuild|-record|-pty|menuconfig)'
 
 # Extra per-name exemptions with their reason, for cases the regex above should not widen to.
 declare -a EXEMPT_NAMES=()
@@ -47,6 +47,9 @@ exempt "repl-unmatched-cpr-smoke"    "physical FU740: cursor-position report ove
 exempt "repl-unmatched-ctrlc-smoke"  "physical FU740: needs the board's UART0 IRQ 39 to deliver the break"
 exempt "unmatched-takeover-smoke"    "physical FU740: OpenOCD/JTAG takeover of a running hart"
 exempt "hello-unmatched-smoke"       "physical FU740: minimal image loaded over JTAG"
+# A TOMBSTONE, not a gate: the recipe prints "retired" and exits 2 on purpose (the
+# worry_dream C guest was deleted). Wiring it would make every suite fail by design.
+exempt "repl-regression"             "retired tombstone -- the recipe deliberately exits 2; use repl-holyc-regression"
 # kernel-cfs-<machine>-smoke is NOT exempted by name: it is VERIFIED below against the
 # machine list cfs-plat-agree actually passes. An earlier version of this file exempted
 # kernel-cfs-unmatched-smoke as "for the physical board", which was simply false -- that
@@ -66,7 +69,18 @@ while IFS= read -r _t; do
 # cases, relax-test among them -- M3's own gate, which docs/MULTIARCH.md describes as
 # "unit-tested via `make relax-test`" while nothing ran it. Six targets match the two new
 # suffixes; three were already wired.
-done < <(grep -oE '^[a-z0-9][a-z0-9_-]*(-smoke|-check|-agree|-stress|-test):' "$MK" | sed 's/:$//' | sort -u)
+# Then on 2026-11-09 the SAME blind spot bit again, one suffix over: `codegen-bytediff`
+# -- the RV64 byte-identity gate the whole portable-backend refactor leans on -- was not
+# a candidate either, and had been RED in-tree since 2026-10-09 with nobody told. Its
+# golden was recorded from the pre-fix compiler and committed in the same commit as the
+# codegen fix that moved those bytes (limit #29), so the gate shipped broken.
+# The lesson is that enumerating suffixes one failure at a time IS the bug: so the
+# candidate set was derived instead by listing every rule in the Makefile and reading
+# off the gate-shaped names it did not already match (14 of them). `-record` joined
+# ALLOW_RE at the same time: codegen-bytediff-record REWRITES the golden, so it is a
+# deliberate update, not a gate -- wiring it into a suite would make the gate unfailable.
+done < <({ grep -oE '^[a-z0-9][a-z0-9_-]*(-smoke|-check|-agree|-stress|-test|-prop|-oracle|-diff|-bytediff|-regression|-cmp|-lint):' "$MK"; \
+            grep -oE '^(compliance|compliance-exec|verify-p0):' "$MK"; } | sed 's/:$//' | sort -u)
 [ "${#targets[@]}" -gt 0 ] || { echo "FAIL unwired-gates — found no gate targets in $MK at all" >&2; exit 1; }
 
 # A kernel-plat-<machine>-smoke target is covered when the matrix SCRIPT runs that machine.

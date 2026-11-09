@@ -13,6 +13,18 @@
 # kernel-plat-matrix), or move it into check_unwired_gates.sh's exempt list WITH the reason it
 # must be hand-run. The check FAILS if a name here has become wired or no longer exists, so
 # this list can only shrink, and it cannot rot into a stale claim.
+# Added 2026-11-09 when the candidate set was rebuilt from EVERY Makefile rule instead of
+# one suffix at a time (see check_unwired_gates.sh). codegen-bytediff and relax-test came
+# out of this batch WIRED into `make ci` rather than recorded here.
+#   compliance-exec      the --exec arm of the compliance suite. `compliance` (parse-only)
+#                        is wired; whether this adds coverage over the wired exec-oracle is
+#                        UNREVIEWED -- do not read its presence here as "redundant".
+#   repl-cmp             builds build/repl-cmp.elf via kernel-repl-exepubs-smoke. AGENTS.md
+#                        says a3-flip-check runs it, but that target shells out to
+#                        run_a3_flip_check.sh, so the $(MAKE) edge this script looks for is
+#                        absent; the script may or may not cover it. UNVERIFIED either way.
+#   verify-p0            the formal P0 (OK-PATH + SEED-BUG) demo under verify/p0_rv_i.
+#                        Carries its own negative control, so it is self-checking when typed.
 # Added 2026-11-08 when check_unwired_gates.sh learned to see `-stress` and `-test`
 #   misaligned-emu-test  emulator misaligned-access probe; typed when a board's
 #                        alignment behaviour is in question.
@@ -30,6 +42,7 @@ a3-flip-check
 baremetal-smoke
 bios-smoke
 call-asm-smoke
+compliance-exec
 dbg-smoke
 firmware-smoke
 hwdbg-smoke
@@ -43,12 +56,13 @@ kernel-win-zorder-smoke
 known-good-check
 misaligned-emu-test
 mux-smoke
-relax-test
+repl-cmp
 repl-cmp-smoke
 repl-smoke
 rvc-asm-smoke
 trap-smoke
 trzsz-smoke
+verify-p0
 x86-asm-stress
 x86-p0-smoke
 zmodem-smoke

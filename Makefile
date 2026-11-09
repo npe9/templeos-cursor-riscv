@@ -196,6 +196,15 @@ ci: $(COMPILER_BIN)
 	@$(MAKE) fmt-check
 	@$(MAKE) asm-stress
 	@$(MAKE) asm-prop
+	# RV64 byte-identity, 981 outputs across the opt matrix in ~10s. The gate the whole
+	# portable-backend refactor leans on, and it was in NO aggregate target: its golden had
+	# been recorded from the PRE-fix compiler and committed in the same commit as the codegen
+	# fix that moved those bytes (limit #29), so it sat red in-tree from 2026-10-09 with
+	# nobody told. A gate that guards a refactor has to run before the refactor, not after.
+	@$(MAKE) codegen-bytediff
+	# M3's branch-relaxation unit test. docs/MULTIARCH.md called M3 "unit-tested via
+	# `make relax-test`" while nothing ran it; x86's branches now consume that engine.
+	@$(MAKE) relax-test
 	@$(MAKE) qemu-integration
 
 compliance-exec: $(COMPILER_BIN)
