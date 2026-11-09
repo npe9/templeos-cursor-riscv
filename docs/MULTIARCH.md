@@ -981,8 +981,8 @@ so; this is the first instance.
 
 #### Controls, and the one that did not fire
 
-Thirteen mutations, each run with `make x86-exec-oracle CASE=<name>` and each with a predicted
-signature:
+Twelve new mutations plus a re-run of 3j's, each run with `make x86-exec-oracle CASE=<name>`
+and each with a predicted signature:
 
 | mutation | signature |
 |---|---|

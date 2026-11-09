@@ -71,10 +71,13 @@ oracle_line() {   # stdin: emulator output -> the hex after "ORACLE ", or empty
 
 pass=0; fail=0; ran=0
 # ONE case at a time with `make x86-exec-oracle CASE=call` (or run_x86_exec_oracle.sh call):
-# a negative control has to be run once per mutation, and 7 cases x 2 emulator boots each is
+# a negative control has to be run once per mutation, and 13 cases x 2 emulator boots each is
 # minutes per control, which is how controls quietly stop being run. The unfiltered default is
 # what CI uses; a filter that matched nothing would silently pass, so the zero-case guard at
-# the end of this script covers that.
+# the end of this script covers that. (The count moves as cases are added -- it is the ORDER OF
+# MAGNITUDE that matters: one case is seconds, the whole suite is minutes, and a control run
+# once per mutation across a dozen mutations is the difference between controls that get run
+# and controls that quietly stop being run.)
 SEL="${1:-}"
 for f in "$CASES"/x_${SEL:+${SEL}}*.hc; do
   [ -f "$f" ] || continue
