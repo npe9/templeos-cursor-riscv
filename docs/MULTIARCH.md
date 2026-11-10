@@ -2751,6 +2751,30 @@ With this the integer surface is complete on both pair arms: **arm32 agrees on e
 the corpus**, and m68k on every case but `x_params_addr.hc`, which it refuses by name because
 `q = &v` is a genuine escape.
 
+**THE CONTROLS ARE A TARGET NOW, AND THE RUNNER LIED THREE WAYS BEFORE IT DID NOT.**
+`make pair-arm-controls` breaks one thing at a time in the two backends and requires the named
+case to go red on the named arm — thirteen controls, hand-run like every other `*-controls`
+target because it reports failures on purpose. Writing it cost three separate wrong verdicts,
+each now in the script's header:
+
+* **Restoring with `git checkout --` deleted an uncommitted lowering** between control 1 and
+  control 2. Every control after it honestly reported "MUTATION DID NOT APPLY" — for a reason
+  a hundred lines from where I was looking. It snapshots to a temp directory now, so the suite
+  is safe to run on a dirty tree.
+* **The verdict was read from the run's FIRST LINE, not from the mutated case's.** The oracle's
+  `CASE` filter is a prefix glob, so `params` also selects `x_params_addr.hc` — which m68k
+  refuses by design. Two parameter-width mutations were credited as "fires" on the strength of
+  a refusal that had nothing to do with them. Measured properly, `k-blind-8-byte-copy` takes
+  `x_params.hc` from `0x1FFF` to `0x3C0`: the four I64 rows survive and all nine narrow ones
+  fall, which is the paragraph above turned into a number. Its sibling
+  `k-lea-width-always-i64` fires as a REFUSAL rather than a wrong answer — the forced `I64`
+  then disagrees with what an `IC_MOV` on the same slot says, and the scan's own
+  "two accesses disagree" check catches it. Worth stating because the two controls look alike
+  and only one of them exercises the prologue's copy.
+* **Control 0 was missing.** A suite whose every result is "it failed" is equally consistent
+  with a runner that can only ever report failure — the same defect X0's controls had (§3w),
+  arrived at again by a different route, which is why it is now the first thing in the file.
+
 
 ## 4. Per-ISA phases (P0–P4)
 
