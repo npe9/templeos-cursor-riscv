@@ -2043,9 +2043,11 @@ slot's own address gets the **top byte of the high half**, which is 0 for every 
 value and so would pass a corpus made of small positive values. That is why `KTypedLoad` puts
 the high half at `+0` (§3t above) and why M8 must carry each parameter's **width**, not just its
 index. Stated as what it is: a disassembly of
-arm64's working code plus the frontend's shape. **m68k has not run a function with parameters
-yet** — `IC_ENTER` refuses — so this is a prediction the M8 case will confirm or correct, not a
-measurement of m68k.
+arm64's working code plus the frontend's shape. **Confirmed by M8 (§3w)**: m68k now runs
+functions with parameters, and forcing its prologue back to a blind 8-byte copy kills exactly
+the narrow rows and nothing else (`0xbc07`). The correction to the prediction is the slot size
+— m68k's is **8 bytes** (`g_slot`), big-endian `{hi@+0, lo@+4}`, so the low byte is at **+7**
+and a body reading one byte at the slot's own address gets the top byte of the HIGH half.
 
 ### 3u. Which ICs are x86-isms, measured — and what the first counts got wrong (2026-11-10)
 
@@ -2215,7 +2217,7 @@ all-caps name becomes a dropped line instead of an error.
 So **L2 and L3 are a defect of loudness, not of silence** — the record exists and nothing gates
 it — and **L4 is the same mistake as an inherited x86-ism, committed by this port.**
 
-#### X0 — make the record a gate (it already is a report)
+#### X0 — make the record a gate (it already is a report) — **DONE 2026-11-10**
 
 The first version of this plan said "none of it is reported". That was wrong:
 `HOLYC_ASM_SKIPS=1` has printed file, line and construct for every drop since the registry
@@ -2232,13 +2234,29 @@ The note said "asm block(s) **skipped**" until `3dfe519f` reworded it to "constr
 day**, twelve hours later. The one gate wired to the registry has never printed a row, and the
 reason it reads plausibly is that it was copied from a world that had ended that morning.
 
-* **Deliverable** fix the predicate, then `make asm-skip-manifest`: one row per dropped construct
-  (file, line, text, and whether it is a *known* x86 opcode or an *unknown* all-caps line) with a
-  per-unit total pinned in a `.tsv`. The hc-repl unit's total is **15** today.
-* **Gate** the total may only go **down**; a new drop in a gated unit fails.
-* **Controls** two, because the bug above is exactly a gate that could not fail: (1) the predicate
-  fix must make rows appear on an *unchanged* tree — if it does not, it is still broken; (2) add a
-  `WBINVD` to a gated unit and the count must rise and the gate must fail.
+**What was built**, which differs from this plan's first draft in three places:
+
+* `make asm-skip-manifest` pins **the SET, not a count** — `tests/asm_skips.tsv`, 28 rows across
+  two units, keyed on unit + file + construct + label and never on line number. A count ceiling
+  passes on the day one drop is fixed and another appears, which is the regression it is for.
+* **Both directions fail**, named differently: a row not pinned is a REGRESSION, a pinned row
+  that no longer happens is PROGRESS whose row must be deleted. The second fails on purpose,
+  because a manifest that keeps stale rows would welcome the drop back in silence.
+* **No known/unknown column.** It would be a second copy of `host/parser.c`'s opcode list, in a
+  file this session may not edit, and a copy that cannot be checked against its original is a
+  claim rather than data.
+* **The self-test runs first** (three fixtures, 0/1/2 known drops) and demands the compiler's own
+  header count equal the rows this script parsed. Two components agreeing about a number is the
+  cheapest check that they are still talking about the same thing — and its absence is exactly
+  what let the broken predicate live.
+* **Five controls** (`make asm-skip-controls`), on scratch copies, never the tracked tree. The
+  first version had only four and **two of them were vacuous**: their scratch manifests held
+  absolute paths while the gate normalises against its root, so no row could match and a tree
+  that agreed perfectly was reported as both REGRESSION and PROGRESS. That is why **control 0
+  now asserts the gate PASSES a tree that agrees** — until something passes, no "it failed"
+  result means anything.
+* The smoke's predicate is fixed, and the control for the fix is the real unchanged report: the
+  old predicate prints nothing on it, the new one prints all 16 lines.
 * **Why first** it needs no change to the off-limits parser, and every later phase is scored
   against its number. For a student it is the honest first page: *here is exactly what your
   compiler is pretending not to see.*
@@ -2489,20 +2507,53 @@ that fails to apply runs the suite on clean code and comes back green ([[mutatio
 verified-applied]]), and the two backends were restored from pre-mutation copies and diffed
 afterwards rather than trusted.
 
+**AND THE WIDTH SCAN HAD AN rv64-SHAPED DEPENDENCE, FOUND BY RUNNING IT WITH O1 OFF.**
+`IC_MOV` is **not emitted by the frontend at all**: `IcOptFrameAccess` REWRITES `IC_LEA +
+IC_DEREF` into it, carrying the type across — and only when O1 is on **and** the offset fits
+RISC-V's 12-bit `ld` displacement. A first version of `KParamWidth` looked only for `IC_MOV`,
+which made **this arm's entire argument layout depend on an rv64-shaped optimisation**: under
+`HOLYC_NO_OPT=1` — the codegen-bisect flag [AGENTS.md](../AGENTS.md) tells people to reach for —
+m68k refused *every* function with parameters, and on a large frame it would have refused
+anyway. Reading the pair the optimiser *would have* fused removes the dependence. The frontend's
+own predicate for a frame-slot marker (`IcHoldsLocalMarker`, `host/parser.c:2160`) is `IC_LEA`
+or an `ICF_FRAME_SLOT` `IC_ASSIGN`, so the closed set covers it and adds the IC that appears
+later.
+
+**What still refuses with O1 off**: a function that **assigns to** a parameter. Without
+`IcOptFrameAccess`'s second mode the store is `IC_LEA`, the RHS, then a plain `IC_ASSIGN` with
+the address on the eval stack — the width is recoverable only by tracking that stack, which is
+the fusion's own job. Reads of every width work. No gate is affected: `codegen-bytediff` runs
+its `HOLYC_NO_OPT=1` arm on **rv64 only**.
+
+**AND THE NEXT IC WILL WIDEN THIS.** `a++` on a parameter goes through `IC_LEA` followed by
+`IC__PP`, not `IC_DEREF`, so m68k refuses it **at `IC_ENTER`, before `IC__PP` is even reached**
+— measured, not predicted. arm32 refuses at `IC__PP`. So the moment `IC__PP` lands (it is one
+of the four remaining first-refusals), **m68k will refuse every function that modifies a
+parameter** while arm32 compiles it. The fix belongs with that IC: `IC__PP` on a frame slot
+carries its own type, so it joins the closed set rather than falling through to the
+address-taken refusal.
+
 **THE TWO REFUSALS, CHECKED BY HAND**, since a refusing row would cost its whole case:
 `Nine(...)` refuses on both pair arms with the `n <= 8` message, and a parameter whose address
 is taken refuses on m68k alone — arm32 compiles it, which is right, because its 8-byte copy is
 correct for every width.
 
-**WHERE THE ARMS STAND** (`make cross-exec-oracle`, now **20** cases):
+**WHERE THE ARMS STAND** (`make cross-exec-oracle`, now **21** cases):
 
 | Arm | Agreeing | Refused | Floor | Change |
 |-----|---------:|--------:|------:|--------|
-| rv32 | **20/20** | 0 | 20 | +2 (the new cases) |
-| arm64 | **20/20** | 0 | 20 | +2 |
-| x86-64 | 19/20 | 1 | 19 | +1; `x_call_args8` refuses by name at a seventh argument |
-| **m68k** | **15/20** | 5 | 15 | **+4**: `x_call`, `x_str`, and both new cases |
-| **arm32** | **14/20** | 6 | 14 | **+3**: `x_call` and both new cases |
+| rv32 | **21/21** | 0 | 21 | +3 (the three new cases) |
+| arm64 | **21/21** | 0 | 21 | +3 |
+| x86-64 | 20/21 | 1 | 20 | +2; `x_call_args8` refuses by name at a seventh argument |
+| **m68k** | **16/21** | 5 | 16 | **+5**: `x_call`, `x_str`, and all three new cases |
+| **arm32** | **15/21** | 6 | 15 | **+4**: `x_call` and all three new cases |
+
+`make x86-exec-oracle` reports the same 20/21 for that arm, which is worth one line because
+the two runners sharing a tally is exactly how this table was briefly wrong: run CONCURRENTLY
+they destroy each other's harness objects in `build/execoracle` and report 53 disagreements and
+five arms below floor. The tell was an impossible number — `x86-64 31/21 agree` — not any
+per-case row. When a gate's summary cannot be arithmetic, suspect the harness; when it blames
+every arm at once, suspect something shared.
 
 `x_call` had been refusing at `IC_ENTER` since the pair arms were registered, so none of its
 thirteen rows had ever run on either. m68k also picked up `x_str`; **arm32 did not**, and the
@@ -2516,6 +2567,16 @@ The first-refusal tally is four ICs and one message, the same on both arms:
 IC_ADD_EQU (x_compound)   IC_DIV (x_div)   IC_CALL_INDIRECT (x_fnptr)   IC__PP (x_incdec)
 x_narrow: "narrowing a RETURN value to its declared type needs the pair's high half recomputed"
 ```
+
+**A VARIADIC CALLEE WAS A COMMENT, AND IS NOW A CASE.** Both backends' `IC_CALL` comment says
+that popping in the caller "is what lets one convention serve a callee whose argument count only
+the caller knows" — written before any varargs call had been compiled for those arms.
+`x_varargs.hc` is the evidence: **0x7D7 on all five arms**, with two call sites of *different*
+arity, because a caller that pops a fixed count instead of its own `argc` is right for every
+call of one arity and wrong the moment two meet. (HolyC lowers a variadic callee to synthetic
+`argc`/`argv` parameters and the caller stores the extras in a temp, so the block needs no
+special case — which is exactly the kind of "needs no special case" worth running once rather
+than believing.)
 
 **AND X0 LANDED BESIDE IT** (§3v). `make asm-skip-manifest` pins the SET of dropped x86
 constructs — 28 rows across two units — keyed on unit + file + construct + label, never on line
@@ -2681,7 +2742,7 @@ Help speak board + `MEM_*`, not “we are QEMU.”
 | First non-RV64 ISA | **RV32** — already at P0/P1 via `host/rv32_lift.c`, retired into the real backend at M9 |
 | Order | **Milestone-driven, not an ISA queue** (§3): M4c-core/M4d → M4e → M5 → AArch64 → x86-64 → ARM32 → Thumb-2 → x86-32. PPC was dropped in the 2026-10-08 rewrite; it is a Tier A re-admit, unscheduled. |
 | Admitting a new ISA | By the §3a **axis rule**: floor cost always, plus one shared milestone per axis it adds that no admitted ISA has |
-| Big-endian | ~~No planned target is BE~~ — **stale since 2026-11-10**: m68k is registered, runs, and agrees on 11 of 18 exec-oracle cases (§3n, §3q–§3t). A **probe** rather than a scheduled product arm, but the axis is live and has already paid for itself four times over (§6's row). M12 remains unbuilt for s390x, SPARC, PPC BE, MIPS BE |
+| Big-endian | ~~No planned target is BE~~ — **stale since 2026-11-10**: m68k is registered, runs, and agrees on **16 of 21** exec-oracle cases (§3n, §3q–§3w). A **probe** rather than a scheduled product arm, but the axis is live and has already paid for itself four times over (§6's row). M12 remains unbuilt for s390x, SPARC, PPC BE, MIPS BE |
 | Blocking gate | ~~**M4c-core + M4d**~~ — **superseded 2026-11-09** (§3h). The claim "no second backend can start before it, because reentrancy is a precondition" conflated two consumers: reentrancy (M4d) gates two LIVE backends in one process, i.e. the heterogeneous JIT. A `--target <isa>` cross-compiler needs one backend per invocation, which the landed vtable provides. Booting a REPL on a new ISA is therefore NOT blocked on M4d |
 | The expensive part | **Not the encoder** — the 20-row C platform seam (§3c), which every ISA otherwise re-pays |
 | Exhaustive `-M` lists | Tentative inventory only |

@@ -528,7 +528,19 @@ static int KTypedStore(U8 *b, U8 **p, I64 *r, int lo, int hi, int an, I64 d, U8 
  * frame slot. The set of such ICs is CLOSED and listed here: IC_MOV (a load), IC_ASSIGN with
  * ICF_FRAME_SLOT (a store), and IC_LEA (the address). Anything else uses ic_data for something
  * that is not a frame offset -- IC_IMM_I64 keeps a VALUE there -- so matching on ic_data alone
- * would collide with an immediate that happens to equal the offset.
+ * would collide with an immediate that happens to equal the offset. The frontend's own
+ * predicate for "this IC carries a frame-slot marker" is IC_LEA or an ICF_FRAME_SLOT IC_ASSIGN
+ * (`IcHoldsLocalMarker`, host/parser.c), so the set above covers it and adds the one IC that
+ * appears later.
+ *
+ * AND IT READS THE UNFUSED PAIR, WHICH IS NOT AN OPTIMISATION. `IC_MOV` is not emitted by the
+ * frontend at all: `IcOptFrameAccess` REWRITES `IC_LEA + IC_DEREF` into it, carrying the type
+ * across from the DEREF -- and it does that only when O1 is on AND the offset fits RISC-V's
+ * 12-bit `ld` displacement. So a version of this that looked only for `IC_MOV` made THIS ARM'S
+ * ENTIRE ARGUMENT LAYOUT depend on an rv64-shaped optimisation: with `HOLYC_NO_OPT=1` -- the
+ * codegen-bisect flag AGENTS.md tells people to reach for -- m68k refused every function with
+ * parameters, and on a large frame it would have refused anyway. Measured, not reasoned about.
+ * Reading the pair the optimiser would have fused removes the dependency entirely.
  *
  * IT REFUSES RATHER THAN GUESSES in the two cases where the stream does not say:
  *   - the address is taken (IC_LEA): the body will read through a pointer whose pointee width
@@ -549,7 +561,16 @@ static U8 KParamWidth(CIntermediateCode *enter, I64 d) {
       default: continue;
     }
     if (!addresses_slot || q->ic_data != d) continue;
-    if (q->ic_code == IC_LEA) return K_PW_UNKNOWN;
+    if (q->ic_code == IC_LEA) {
+      /* The pair IcOptFrameAccess fuses: the DEREF carries the type the fused IC_MOV would. */
+      if (q->next && q->next->ic_code == IC_DEREF) {
+        U8 dt = q->next->arg1_type_pointed_to ? q->next->arg1_type_pointed_to : RT_I64;
+        if (any && dt != seen) return K_PW_UNKNOWN;
+        seen = dt; any = 1;
+        continue;
+      }
+      return K_PW_UNKNOWN;   /* a genuine address-take: the width is the POINTEE's */
+    }
     { U8 ty = q->arg1_type_pointed_to ? q->arg1_type_pointed_to : RT_I64;
       if (any && ty != seen) return K_PW_UNKNOWN;
       seen = ty; any = 1; }
