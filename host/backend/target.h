@@ -42,7 +42,7 @@ typedef struct holyc_target {
                               * IT SAID "Drives pointer TypeSize". IT DOES NOT: this field has
                               * ZERO readers, and PrimitiveTypeSize (host/parser.c) takes no
                               * target -- a pointer is 8 bytes on every target, rv32 included.
-                              * rv32 still agrees with rv64 on all 14 exec-oracle cases because
+                              * rv32 still agrees with rv64 on every exec-oracle case because
                               * the model the port actually implements is an 8-byte SLOT whose
                               * low 4 bytes are the address. A new ILP32 arm must follow that,
                               * not this number (and on a BIG-ENDIAN arm the significant half is

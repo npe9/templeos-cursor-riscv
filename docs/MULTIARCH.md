@@ -1543,7 +1543,7 @@ backend prints a catalog of `<hex>\t<GNU as source>` rows through a new `TargetB
 (`--encoder-catalog <arm>`), and `tests/scripts/check_encoder_catalog.sh` assembles each row's
 text with that arm's `as` and diffs the bytes. It is a hook rather than a name test in
 `main_stub` so that it dispatches through the table that already exists — the §3m hack has one
-fewer place to reappear. **138 rows across three arms** (arm64 70, arm32 32, m68k 32), and it
+fewer place to reappear. **138 rows across three arms** (arm64 74, arm32 32, m68k 32), and it
 earned its place on the first run:
 
 | What it caught | How it would otherwise have surfaced |
@@ -1578,10 +1578,16 @@ encoders, and the IC switch, and anything added later, with no signature to matc
 may still have a row and several do, because a row is the only place a sequence's intended
 *order* is written down in text: `A64CompoundAssign`'s `-=` row would catch `sub x9, x11, x9`
 for `sub x9, x9, x11`, which every helper here accepts silently since all its registers are
-plain `int`. Both directions are controlled: a one-line function that packs a word and has no
-row fails; a one-line composite with no row passes; and a wrong width in the dispatcher (so
-that `RT_I16` reaches the 8-bit encoder) fails on the dispatcher's own row while every leaf row
-stays green.
+plain `int`.
+
+**Four controls, and the one that matters is the one the first fix would have failed.** An
+inline `A64W`/`A32W`/`M68W` inside *each* arm's IC switch now fails, naming the switch and the
+line — run on all three arms, because that is the shape the gate was built for and the shape no
+earlier version of it could see. Then: a one-line function that packs a word and has no row
+fails; a one-line composite with no row passes (this is the control that exposed the first
+fix's body extraction running on into the *next* function, so a composite was failed for its
+neighbour's words); and a wrong width in the dispatcher — `RT_I16` reaching the 8-bit encoder —
+fails on the dispatcher's own rows while every leaf row stays green.
 
 **THE SIZING PASS MUST NOT REFUSE ON A VALUE IT CANNOT KNOW YET.** The first arm64 compile died
 with `branch target 1 is not 4-byte aligned from 172`: during the sizing passes an unresolved
@@ -1674,16 +1680,34 @@ the line above.
 | x86-64 | **16/16** | 0 | 16 | — |
 | rv32 | **16/16** | 0 | 16 | — |
 | arm64 | **16/16** | 0 | 16 | — |
-| arm32 | 2/16 | 14 | 2 | `IC_LEA` and the frame group: every case that touches a local |
-| m68k | 2/16 | 14 | 2 | the same, plus no argument registers at all |
+| arm32 | 2/16 | 14 | 2 | most of the IC set: see the tally below |
+| m68k | 2/16 | 14 | 2 | the same tally, instruction for instruction |
 
 arm64 went from 0 to the whole corpus in one increment: markers, the frame, immediates, the
 eval-stack push/pop pair, `IC_LEA`/`IC_DEREF`/`IC_ADDR`/`IC_STR_CONST`/`IC_FN_ADDR`, the
 arithmetic and logical group, shifts, the signed *and* unsigned comparison sets (`LT`/`GT` vs
 `LO`/`HI`, which rv64's `slt`/`sltu` split differently), division and modulo via `sdiv`+`msub`,
 the compound-assign group, `++`/`--` in all four spellings, direct and indirect calls, chained
-comparison and `$$`. The two 32-bit arms are held at the pair-argument wall below, which is
-`IC_ENTER` refusing by name rather than a lowering that half works.
+comparison and `$$`.
+
+**THIS INCREMENT ADVANCED arm64 ALONE, and the two 32-bit arms are not held by one thing.** The
+first refusal per case, counted rather than assumed (`--target arm32` and `--target m68k` over
+the 16 cases, identical on both arms):
+
+```
+4 IC_LEA   3 IC_BR_GREATER_EQU   1 each: IC_BR_LESS IC_EQU_EQU IC_UGREATER
+                                         IC_DIV IC_SHL IC_STR_CONST IC_FN_ADDR
+```
+
+So what the pair arms lower today is the **constant-return path** — the frame, immediates, the
+eval-stack pair, pair add/sub and negate, `IC_RETURN_VAL` — and what they refuse is the local /
+memory group, every comparison, every branch, division and shifts. **M8, the pair-aware
+argument layout, is a *later* wall, not the current one**: it is what `x_call.hc` needs, and
+`IC_ENTER` on both arms refuses a function with parameters by name, but no case in this corpus
+reaches that refusal first. An earlier draft of this section said M8 was the single wall; the
+tally above says the local/memory/compare group comes first and should be lowered on both arms
+together before it. Both arms also still want the trap printer arm64 just gained, for the
+reason the alignment fault above gives.
 
 The floors in `tests/exec_oracle_floor.tsv` are raised to those counts in the same commit: a
 lowering that goes from agreeing to **refusing** — the quiet direction — then fails the gate,
