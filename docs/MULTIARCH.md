@@ -2034,8 +2034,12 @@ already emits for a narrow parameter: the prologue spills the whole register
 (`stur x0, [x29,#-16]`) and the body reads one byte **at the same address**
 (`ldurb w9, [x29,#-16]`). That only agrees because the low byte of a little-endian 8-byte slot
 is at offset 0. On m68k the low byte of a 4-byte slot is at **+3**, so the same shape reads the
-wrong byte — which is why `KTypedLoad` puts the high half at `+0` (§3t above) and why M8 must
-carry each parameter's **width**, not just its index. Stated as what it is: a disassembly of
+wrong byte. m68k's slot is **8 bytes** (`g_slot = 8` in `be_m68k.c`), big-endian, `{hi@+0,
+lo@+4}` — so the low byte of a parameter is at **+7**, and a body that reads one byte at the
+slot's own address gets the **top byte of the high half**, which is 0 for every small positive
+value and so would pass a corpus made of small positive values. That is why `KTypedLoad` puts
+the high half at `+0` (§3t above) and why M8 must carry each parameter's **width**, not just its
+index. Stated as what it is: a disassembly of
 arm64's working code plus the frontend's shape. **m68k has not run a function with parameters
 yet** — `IC_ENTER` refuses — so this is a prediction the M8 case will confirm or correct, not a
 measurement of m68k.
@@ -2053,34 +2057,67 @@ than no number.**
 | Group | Names | Verdict |
 |-------|-------|---------|
 | shared by all five ISAs | `IC_MOV` `IC_SHL` `IC_SHR` `IC_JMP` `IC_RET` `IC_CALL` | keep — rv has `mv`/`j`/`ret`, m68k `move`/`bra`/`rts`, ARM `mov`/`b`/`bl` |
-| **x86-only** | `IC_LEA` `IC_CLI` `IC_STI` `IC_PUSHFD` `IC_POPFD` `IC_PAUSE` `IC_HLT` | **7 names, and the step that renames them is X-L0** |
+| **x86-only** | `IC_LEA` `IC_RBP` `IC_INT` `IC_CLI` `IC_STI` `IC_PUSHFD` `IC_POPFD` `IC_PAUSE` `IC_HLT` | **9 names, and the step that renames them is X-L0** |
 | **RISC-V-only** | `IC_RAW_RV` | **this port's own ISA-ism**, the same mistake inherited from the other direction |
+
+That table is what reading all 132 names gives. A **regex** gives seven: the first pass pattern
+had no register names, so it missed `IC_RBP` — an x86-64 register — and `IC_INT`, x86's
+software-interrupt mnemonic, both of which a reader spots immediately. A name audit done by
+grep misses exactly the names whose spelling you did not already suspect.
 
 `IC_LEA`'s *operation* really is neutral — `acc = fp + frame_offset`, which every arm lowers, and
 `lea` is **m68k's own mnemonic** for exactly that. That is why the first version of this section
 concluded "a name, not an x86-ism" and stopped. It is also the weakest member of the list, and
 stopping there missed the larger naming surface: **`rip` (332) and `prip` (194) — 526
-occurrences in neutral host code**, in every emitter signature on all five arms. There is no
-m68k register called `rip`.
+occurrences in neutral host code**, for the emit pointer. There is no x86-64 register in this
+compiler and no m68k register called `rip`.
+
+**Where those 526 are matters, and "every emitter signature on all five arms" is wrong**:
+
+```
+497  host/compiler.c          7  be_x86.c   7  be_arm64.c   6  be_m68k.c   6  be_arm32.c
+  3  backend/target_backend.h  1 each: rv32_lift.{c,h}, lexer.c
+```
+
+**94% of it is `host/compiler.c`**, the rv64 emitter that descends from the x86 one. The four
+newer backends carry six or seven each, and their own helpers (`A64W`, `A32AdrAdd`, `M68W`) take
+`r`. So this is one file's rename plus a seam, not a five-arm sweep — a materially smaller and
+better-targeted job than the first count implied.
 
 **THE SOURCE LANGUAGE ADMITS x86 STATEMENTS**, so `host/parser.c:5418` maps the barewords `CLI`,
 `STI`, `PUSHFD`, `POPFD`, `HLT`, `PAUSE` and `NOP` straight to ICs. Two different numbers get
 confused here and only one of them is a fact about the port:
 
-| statement | `grep -rw` over `Kernel/`+`Compiler/`+`Adam/` |
-|-----------|----------------------------------------------:|
-| `CLI`     | 109 |
-| `POPFD`   | 107 |
-| `PUSHFD`  |  89 |
-| `PAUSE`   |  38 |
-| `STI`     |  35 |
-| `HLT`     |  16 |
+Counted by **walking the `.hc`/`.hh` sources**, skipping `asm{}` bodies and `//` comments, over
+`Kernel/`+`Compiler/`+`Adam/` (`tests/scripts/` has no copy of this; the walker is 30 lines):
 
-These are **upper bounds, not sites**: the trees include `Compiler/OpCodes.DD`'s opcode table,
-comments, and the bodies of x86 `asm{}` blocks this port already drops whole. The first version
-of this section printed `CLI` as 106 from a grep **without `-w`**, which also matched `CLICK` and
-`CLIP` — 227 against 109, more than double. A text count over a tree that contains an assembler's
-own opcode table cannot be a count of statements.
+| word | **statement** | inside an `asm{}` body | in a comment |
+|------|--------------:|----------------------:|-------------:|
+| `CLI`    | **113** | 16 | 1 |
+| `POPFD`  | **113** | 14 | 0 |
+| `PUSHFD` |  **98** | 11 | 0 |
+| `PAUSE`  |  **39** |  2 | 0 |
+| `HLT`    |   **6** |  2 | 7 |
+| `STI`    |   **1** |  5 | 0 |
+| `NOP`    |   **1** |  0 | 3 |
+
+**371 statements**, and the distribution is the interesting part: `POPFD` equals `CLI` exactly,
+`STI` occurs **once**, and `HLT` six times. The kernel does not re-enable interrupts with `STI`;
+it restores them with `POPFD`. A plan that treated the six barewords as comparable work would
+have been planning mostly for `CLI`/`POPFD`/`PUSHFD`.
+
+**`grep` gets this wrong in BOTH directions and the first version of this section was caught by
+both.** Too high, because the trees hold `Compiler/OpCodes.DD` — the x86 **opcode table**, where
+`STI` is the FPU stack register `ST(i)` — plus comments and the bodies of dropped x86 blocks.
+And too **low**, because many `.HC` files are DolDoc and contain control bytes, so `grep` calls
+them binary and collapses each to one line: `grep -rw PUSHFD` gives **89** where `grep -arw`
+gives **110**. `Compiler/Compiler.BIN`, a compiled binary, matches too.
+
+The first version's retraction was also wrong about which grep was at fault. `CLI` as 106 was a
+`-w` count over `Kernel/`+`Compiler/`+`Adam/`; 109 is the same `-w` count **with `Demo/` added**.
+The grep that lacked `-w` — and so matched `CLICK` and `CLIP` — was the **adjacency** one below.
+Correcting a number is not the same as correcting the reason, and getting the reason wrong leaves
+the next measurement exposed to the same mistake.
 
 **THE NUMBER THAT IS A FACT IS THE COMPILE-TIME ONE.** `HOLYC_ASM_SKIPS=1` on the unit
 `make hc-repl` builds drops **15** constructs, by file and line:
@@ -2107,12 +2144,29 @@ group, and it has nothing to do with the name.**
 so what the pair *means* decides whether it is portable at all. Counting statement sites with
 comments stripped and the following statement resolved across lines:
 
-* **109** `PUSHFD` statement sites in `Kernel/`+`Compiler/`+`Adam/`.
-* **99** are immediately followed by `CLI`.
-* Of the **10** that are not, **8 are inside x86 `asm{}` blocks this port already drops**
-  (`Sched.HC:58`, `PCIBIOS.HC:83`/`:125`, `KTask.HC:145`/`:158`, `Mem/MAllocFree.HC:29`/`:263`).
-* The **2** real HolyC exceptions are `Kernel/Job.HC:88` and `:135` — the same save/disable/restore
-  idiom with statements in between, **including a `Spawn()` call**.
+* **98** `PUSHFD` **statements** (`asm{}` bodies and comments excluded).
+* **96** are immediately followed by `CLI`.
+* The **2** exceptions are `Kernel/Job.HC:88` and `:135` — the same save/disable/restore idiom
+  with statements in between, **including a `Spawn()` call**.
+
+An intermediate version of this count said 109 and 99, from a walker that stripped comments but
+**not** `asm{}` bodies; the 10 non-`CLI` sites it reported were 8 x86 asm bodies plus these 2.
+Same answer, worse denominator.
+
+**AND THE SHAPE PER FUNCTION, WHICH DECIDES WHETHER A FRAME TEMP WORKS.** Of 7,039 top-level
+blocks, exactly **96** hold the pair:
+
+| shape | functions |
+|-------|----------:|
+| 1 `PUSHFD`, 1 `POPFD` | 79 |
+| 1 `PUSHFD`, **2** `POPFD` | 15 |
+| 2 `PUSHFD`, 2 `POPFD` | 2 |
+
+**Zero functions hold a `POPFD` with no `PUSHFD`**, so the token never crosses a frame; the two
+double-`PUSHFD` functions (`Kernel/KMisc.HC:99`, `Adam/Ctrls/CtrlsA.HC:58`) are **sequential, not
+nested**, so one slot per frame is enough everywhere. And the 15 one-push-two-exit functions are
+the positive argument for a frame temp over a stack push: a temp is **idempotent** across several
+exits where a pop is not, which is the exact hazard `FnParksFlags` was written to dodge.
 
 Two design facts fall out, both measured: nothing reads the flags word **as a value**, so the pair
 can be an *opaque interrupt-state token*; and the token must **survive a call**, which is exactly
@@ -2141,11 +2195,11 @@ grep artefacts):
 
 | # | Layer | What it is | Measured |
 |---|-------|-----------|---------|
-| L0 | IC and emitter **names** | 7 x86-only IC names, 1 RISC-V-only (`IC_RAW_RV`), and `rip`/`prip` in every emitter signature on all five arms | 8 names + **526** sites |
-| L1 | System **statements** → ICs | `CLI` `STI` `PUSHFD` `POPFD` `HLT` `PAUSE` `NOP`: portable operations under x86 names, **already lowered on rv64** | 109 `PUSHFD` sites, 99 critical sections |
+| L0 | IC and emitter **names** | 9 x86-only IC names, 1 RISC-V-only (`IC_RAW_RV`), and `rip`/`prip` for the emit pointer — 94% of it in `host/compiler.c` | 10 names + **526** sites |
+| L1 | System **statements** → ICs | `CLI` `STI` `PUSHFD` `POPFD` `HLT` `PAUSE` `NOP`: portable operations under x86 names, **already lowered on rv64** | **371** statements; 96 of 98 `PUSHFD` are critical sections |
 | L2 | x86 barewords **dropped by name** | `CLD` `STD` `WBINVD` `INVD` `MOV_RAX_CR2/3` `MOV_CR2/3_RAX` — semantics discarded, but **recorded** | 8 spellings; 3 sites + 12 blocks in the hc-repl unit |
 | L3 | The **all-caps catch-all** | an unknown ALL-CAPS name at statement start, under three guards; also recorded | bounded — see below |
-| L4 | `asm{}` → `IC_RAW_RV` | **RISC-V** words planted in the *neutral* IC stream | 984 words, of which **only 72 are privileged** |
+| L4 | `asm{}` → `IC_RAW_RV` | **RISC-V** words planted in the *neutral* IC stream | 984 words / 100 blocks; **72 words privileged**, **63 blocks candidate-convertible** |
 
 **L3 IS NOT UNBOUNDED.** The first version of this plan said it was, from a `sed` that stopped
 mid-branch at `host/parser.c:5440`. Read whole (5437–5486), the catch-all fires only when the
@@ -2167,8 +2221,13 @@ landed (`host/main_stub.c:315`), and `docs/ASM_PORTABILITY.md` documents it.
 **What is actually broken is its one consumer.** `tests/scripts/run_repl_unmatched_smoke.sh:282`
 captures the output and then prints it only `if grep -qi 'skip'` — and **no line of that output
 contains the word "skip"**. The header says "dropped"; the rows say "asm{} block", "CLD",
-"MOV_RAX_CR2". Measured: `grep -ci skip` on the real 16-line output is **0**. The one gate wired
-to the registry has never printed a row.
+"MOV_RAX_CR2". Measured: `grep -ci skip` on the real 16-line output is **0**.
+
+**It has never been able to match, and that is from the history rather than from today's tree.**
+The note said "asm block(s) **skipped**" until `3dfe519f` reworded it to "construct(s)
+**dropped**" at 06:50 on 2026-09-26; the predicate was written in `3fefabc3` at 19:00 **the same
+day**, twelve hours later. The one gate wired to the registry has never printed a row, and the
+reason it reads plausibly is that it was copied from a world that had ended that morning.
 
 * **Deliverable** fix the predicate, then `make asm-skip-manifest`: one row per dropped construct
   (file, line, text, and whether it is a *known* x86 opcode or an *unknown* all-caps line) with a
@@ -2184,16 +2243,19 @@ to the registry has never printed a row.
 #### X-L0 — rename what is named after one machine
 
 Asked for by name, and the step the first version of this plan declined. Three names with
-neutral semantics was the wrong count; the measured surface is 8 names and 526 `rip`/`prip`
-sites.
+neutral semantics was the wrong count; reading all 132 IC names gives **9** x86-only ones, plus
+`IC_RAW_RV` from the other direction, plus 526 `rip`/`prip` sites concentrated in one file.
 
-* **ICs** `IC_LEA`→`IC_FRAME_ADDR`, `IC_CLI`/`IC_STI`→`IC_IRQ_DISABLE`/`IC_IRQ_ENABLE`,
+* **ICs** `IC_LEA`→`IC_FRAME_ADDR`, `IC_RBP`→`IC_FRAME_PTR`, `IC_INT`→`IC_TRAP`,
+  `IC_CLI`/`IC_STI`→`IC_IRQ_DISABLE`/`IC_IRQ_ENABLE`,
   `IC_PUSHFD`/`IC_POPFD`→`IC_IRQ_STATE_PUSH`/`IC_IRQ_STATE_POP`, `IC_HLT`→`IC_WAIT_FOR_IRQ`,
   `IC_PAUSE`→`IC_SPIN_HINT`, `IC_RAW_RV`→`IC_ASM_WORD`. `host/ic_names.inc` is the single mapping
   table, so the IC half is one header plus a mechanical `sed`.
-* **Emitters** `rip`/`prip` → `pc`/`ppc`, 526 sites across neutral host code and all five
-  backends. This is the half that matters for reading the code: a reader of `be_m68k.c` who finds
-  `rip` in every signature has been told something false about the machine.
+* **Emitters** `rip`/`prip` → `pc`/`pcp` (*not* `ppc`, which reads as PowerPC), 526 sites — but
+  **497 of them are `host/compiler.c`** and the four newer backends hold six or seven each
+  (§3u). So this is one file's rename plus the `target_backend.h` seam, not a five-arm sweep. It
+  is still the half that matters for reading the code: there is no register called `rip` on any
+  machine this compiler targets.
 * **Gate** `codegen-bytediff`'s 891 rows and `make encoder-check`'s 205 rows must **not move**. A
   rename that changes a byte is not a rename.
 * **Note, kept from the earlier objection:** six of the fourteen mnemonic-named ICs (`MOV` `SHL`
@@ -2213,13 +2275,14 @@ spelling, and **removing the parking**.
 * **The x86 barewords stay as source-level aliases.** The language *has* x86 instruction
   statements; a port that deletes them is less honest, not more portable. Not one line of HolyC
   changes.
-* **`IRQ_STATE_PUSH`/`POP` carries an opaque token** — measured in §3u, not chosen: 99 of 109
-  sites are a critical-section bracket, the other 10 are accounted for one by one, and nothing
-  reads the value. Each arm picks its own token (`mstatus.MIE`, `DAIF`, `SR`), **nothing may
-  inspect it**, and it must **survive a call** (`Kernel/Job.HC:88`).
-* **The measurable is that `FnParksFlags` disappears.** Replace the `sp` parking with a compiler
-  temp in the frame and the untracked-stack-slot hazard that ate `Spawn`'s saved `mstatus` stops
-  existing. A lowering that keeps the parking has not done the portable thing.
+* **`IRQ_STATE_PUSH`/`POP` carries an opaque token** — measured in §3u, not chosen: 96 of 98
+  statements are a critical-section bracket, the 2 that are not are the same idiom spread out, and
+  nothing reads the value. Each arm picks its own token (`mstatus.MIE`, `DAIF`, `SR`), **nothing
+  may inspect it**, and it must **survive a call** (`Kernel/Job.HC:88`).
+* **The measurable is that `FnParksFlags` disappears**, and §3u's per-function census says one
+  frame temp is enough to do it: no function nests the pair, none holds a `POPFD` without a
+  `PUSHFD`, and the 15 one-push-two-exit functions are precisely where a temp beats a pop. A
+  lowering that keeps the parking has not done the portable thing.
 * Delete `IC_PUSH_REGS` / `IC_POP_REGS`: dead, present only in `ic_names.inc`.
 * **Gate** extend `make arch-neutral-check` — which already forbids `tgt->arch ==` — to forbid an
   x86 mnemonic as an IC *name* in neutral code, which also locks X-L0 in.
@@ -2252,16 +2315,49 @@ do changes the plan:
 | FP-OP | 75 | | **FENCE** | **3** |
 | LOAD | 65 | | LUI / AUIPC | 4 |
 
-**Only 72 words (7.3%) are privileged or atomic.** The other 912 are ordinary computation —
-HolyC that was written in assembly. The same holds per file, counting source lines inside
-`asm{}` by mnemonic class: `Kernel/KUtilsRV.HC` 631 lines / **8** privileged,
-`bootstrap/boot_runtime.hc` 585 / **91**, `bootstrap/seed/csr.hc` 343 / **67**,
-`bootstrap/seed/trap.hc` 197 / **24** — **190 privileged of 1,756 lines, 10.8%**.
+**Only 72 words (7.3%) are privileged or atomic.** But *what an opcode is* does not say whether
+a **block** can be HolyC — a trap entry is sixty `sd`/`ld` and one `mret`, and none of it can be.
+So the blocks were walked too, over the unit's real include closure (**284 files**, resolved the
+way the compiler resolves `"/Kernel/…"` and extension-less `.PRJ` includes):
 
-* **Deliverable** move the ordinary 89% into HolyC and let five backends compile it. No new
-  assembler, measurable commit by commit (lines moved, `IC_RAW_RV` count down), and each move is
-  checkable against the bytes it replaces.
-* **Gated on M8.** arm32 and m68k must be able to compile ordinary HolyC before 912 words of it
+| | blocks | source lines | privileged lines |
+|---|------:|-------------:|-----------------:|
+| x86-majority blocks (dropped, or guarded out) | 16 | 2,771 | — |
+| **RISC-V blocks** | **100** | **899** | **67 (7.5%)** |
+
+899 source lines against 984 emitted words is the pseudo-instruction expansion (`li` of a wide
+value, `la`), and the two methods agreeing on the privileged share — 7.3% of words, 7.5% of
+lines — is the cross-check that the classification is not an artefact of either.
+
+**Per block**, requiring *no privileged or atomic op* **and** *a last instruction of `ret`/`jr`/
+`jalr`* — a necessary condition, not a sufficient one — the candidates are **63 blocks / 590
+lines, 66% of the RISC-V asm**, and they are concentrated:
+
+| file | lines | blocks | privileged | candidate |
+|------|------:|-------:|-----------:|----------:|
+| `Kernel/KUtilsRV.HC` | 631 | 64 | 17 | **54 blocks / 538 lines** |
+| `Kernel/RVWinSerial.HC` | 157 | 4 | **45** | **0** |
+| `Kernel/StrA_RV.HC` | 40 | 6 | 0 | 6 blocks / 40 lines |
+| 13 others | 71 | 26 | 5 | 3 blocks / 12 lines |
+
+`RVWinSerial.HC` is the counterexample that keeps the test honest: 157 lines, 45 of them
+privileged, **nothing convertible**. And `KUtilsRV.HC` is 91% of the opportunity, so X2a is
+really one file.
+
+An earlier version of this section put the per-file table over `KUtilsRV.HC`,
+`bootstrap/boot_runtime.hc`, `bootstrap/seed/csr.hc` and `bootstrap/seed/trap.hc` — 1,756 lines,
+**190 privileged**. Those `bootstrap/` files contribute **nothing to this unit**: the table was
+measured over a different corpus than the 984 words it was explaining, and three of its four
+files are in a tree another session owns. It also claimed "89% is HolyC written in assembly",
+which is the opcode share, not the block share. **66%, by a stated per-block test, is the number
+that means what the sentence says.**
+
+* **Deliverable** move the candidate 590 lines into HolyC and let five backends compile it, one
+  block at a time, `KUtilsRV.HC` first. No new assembler, measurable commit by commit (blocks
+  moved, `IC_RAW_RV` count down), and each move checkable against the bytes it replaces. A block
+  that passes the test and still cannot be HolyC — because it reads `sp`, or depends on a
+  register ABI HolyC does not expose — is a finding to record, not a failure of the step.
+* **Gated on M8.** arm32 and m68k must be able to compile ordinary HolyC before 590 lines of it
   can move there — this step buys portability only once the arms that need it exist.
 * **Gate** `codegen-bytediff` on rv64 for the functions that change, and the exec oracle for the
   rest.
@@ -2270,14 +2366,21 @@ HolyC that was written in assembly. The same holds per file, counting source lin
 
 Trap entry and exit, context switch and the CSR sequences cannot be HolyC. For those:
 
-* `asm{}` grows a **target selector**, and a block the target does not provide **refuses by
-  name**, with file and line. It does not silently skip: X0's rule applied to the hatch itself.
+* `asm{}` grows a **target selector**. A block that **names this target** and will not assemble
+  **refuses by name**, with file and line — X0's rule applied to the hatch itself.
+* **A block with no variant for this target keeps today's behaviour: dropped and recorded.**
+  Saying "refuses" without that distinction would stop the kernel compiling the moment it landed,
+  because the 12 stock x86 blocks rv64 drops today name no target at all. The difference between
+  the two cases is the whole content of the selector: *I was asked for this machine and failed*
+  is a bug; *nobody wrote this machine's version* is a row in X0's manifest.
 * **There is no "five assemblers", and the first version of this plan was wrong to build on one.**
   It claimed the block could be "assembled at emit time by the target's own assembler, which every
   backend now has". Measured: x86 has a text assembler (`host/backend/x86/x86_asm.c`), RISC-V's
   lives in `host/parser.c`, and **arm64, arm32 and m68k have encoder functions plus a 205-row
   catalog and cannot parse a mnemonic at all**. Writing three more text assemblers is a larger
-  project than this port needs and should not be a plan's centrepiece.
+  project than this port needs and should not be a plan's centrepiece. The residue after X2a is
+  **~309 lines across 37 blocks**, most of it one serial driver and the CSR sequences, which is a
+  small enough target to hand-write per arm.
 * **Gate** rv64's bytes must not move while the path changes underneath them —
   `codegen-bytediff`, 891 rows, exists for exactly this.
 
@@ -2301,7 +2404,7 @@ X0 first: it is the only step needing no parser change, and it is the number eve
 scored against. X-L0 and X1 next and in that order, back to back, because both visit
 `host/parser.c` and a rename must never share a commit with a behaviour change. X3 immediately
 after X1, because a privileged lowering with no witness is a claim, not a result. X2a waits for
-M8 — it has nowhere to move 912 words of computation until arm32 and m68k can compile ordinary
+M8 — it has nowhere to move 590 lines of computation until arm32 and m68k can compile ordinary
 HolyC. X2b is M5. X4 last, because it presents what the others established.
 
 **What this is not:** a product track for TempleOS-on-x86 (§8); or a reason to remove x86
@@ -2444,7 +2547,7 @@ Help speak board + `MEM_*`, not “we are QEMU.”
 | **Artifact names** | Arch-qualified BINs and smoke targets (`kernel-*-aarch64-smoke`, …). |
 | **TempleOS x86 (the PRODUCT)** | Reference tree in `tos/`; [TOS_X86_PARITY.md](../templeos-riscv/TOS_X86_PARITY.md) maps subsystems for the **RV** port. No `ARCH_X86` *product* track here — we do not ship TempleOS-on-x86. |
 | **x86 (the TARGET)** | **In scope** since 2026-10-08: M7 emits x86-64, M11 x86-32, bare-metal, GNU-verifiable. Encoder is the in-tree TempleOS assembler (`Compiler/OpCodes.DD` + `Asm.HC`), ported rather than reinvented. Read the row above as "no x86 OS", not "no x86 emit". |
-| **x86-isms in the compiler** | Four layers, measured in §3u and planned in §3v — and §3u's own first counts were grep artefacts, corrected there. **Names**: 7 x86-only IC names plus `rip`/`prip` in 526 neutral sites get renamed (X-L0); the 6 mnemonics all five ISAs share do not. **Statements**: the x86 barewords stay as source aliases over a neutral system-op group (M13) — rv64 already lowers them, four arms do not, and the real wart is `PUSHFD` parking a slot the frame does not track. **Drops**: recorded since the registry landed, but the one gate wired to the record could never print a row — X0 fixes and pins it (15 in the hc-repl unit). **`asm{}`**: `IC_RAW_RV` is this port's OWN ISA-ism, and only 72 of its 984 words are privileged — 912 are HolyC written in assembly (X2a), the residue is M5. |
+| **x86-isms in the compiler** | Four layers, measured in §3u and planned in §3v — and §3u's own first counts were grep artefacts, corrected there. **Names**: 9 x86-only IC names (a regex found 7; reading all 132 found `IC_RBP` and `IC_INT`) plus `rip`/`prip` in 526 sites, 94% of them in `host/compiler.c`, get renamed (X-L0); the 6 mnemonics all five ISAs share do not. **Statements**: the x86 barewords stay as source aliases over a neutral system-op group (M13) — rv64 already lowers them, four arms do not, and the real wart is `PUSHFD` parking a slot the frame does not track. **Drops**: recorded since the registry landed, but the one gate wired to the record could never print a row — X0 fixes and pins it (15 in the hc-repl unit). **`asm{}`**: `IC_RAW_RV` is this port's OWN ISA-ism; 72 of its 984 words are privileged, and per BLOCK (which is what convertibility is a property of) 63 of 100 blocks / 590 of 899 lines could be HolyC — 91% of that in `Kernel/KUtilsRV.HC` (X2a). The residue is M5. |
 | **Guest runtime** | HolyC only (§2); host `holyc-riscv` stays as bootstrap AOT, not a C OS API layer |
 | **ISAs not in §3** | Admitted by the §3a axis rule, not by being named. An ISA adding no new axis is a floor-cost port; one adding an axis waits for that axis's milestone. |
 
