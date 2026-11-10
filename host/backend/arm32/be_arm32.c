@@ -205,6 +205,32 @@ static int A32MemImm(U8 *b, U8 **p, I64 *r, int rt, int rn, I64 off, int load) {
 
 /* push/pop a register MASK (stmdb sp!, {..} / ldmia sp!, {..}) — one instruction for the whole
  * prologue save, which has no equivalent on the other arms. */
+/* ldrb/strb — THE SAME ENCODING CLASS as ldr/str, with bit 22 selecting the byte width. */
+static int A32MemByte(U8 *b, U8 **p, I64 *r, int rt, int rn, I64 off, int load) {
+  U32 u = off >= 0 ? (1u << 23) : 0;
+  I64 a = off >= 0 ? off : -off;
+  if (a > 0xFFF) return 1;
+  A32W(b, p, r, (load ? 0xE5500000u : 0xE5400000u) | u | ((U32)rn << 16) | ((U32)rt << 12) | (U32)a);
+  return 0;
+}
+
+/* ldrh / ldrsh / ldrsb / strh — AND THESE ARE A DIFFERENT CLASS AGAIN, not the byte form with
+ * another size bit: the offset is only 8 bits and it is SPLIT into two nibbles either side of
+ * the operation field. So this arm needs THREE memory encoders for what rv64 does with one
+ * funct3 and arm64 with one size field, and the widths do not even share a range: +-4095 for
+ * byte and word, +-255 here. `sh` is the bits-7-4 field: 0xB halfword, 0xD signed byte,
+ * 0xF signed halfword (with `load` clear, 0xB is `strh`). There is NO signed-byte or
+ * signed-halfword STORE, because a store does not extend. */
+enum { A32_SH_H = 0xB, A32_SH_SB = 0xD, A32_SH_SH = 0xF };
+static int A32MemHalf(U8 *b, U8 **p, I64 *r, int rt, int rn, I64 off, int load, U32 sh) {
+  U32 u = off >= 0 ? (1u << 23) : 0;
+  I64 a = off >= 0 ? off : -off;
+  if (a > 0xFF) return 1;
+  A32W(b, p, r, 0xE1400000u | u | ((U32)load << 20) | ((U32)rn << 16) | ((U32)rt << 12) |
+                ((U32)((a >> 4) & 0xF) << 8) | (sh << 4) | (U32)(a & 0xF));
+  return 0;
+}
+
 static void A32PushMask(U8 *b, U8 **p, I64 *r, U32 mask) { A32W(b, p, r, 0xE92D0000u | mask); }
 static void A32PopMask(U8 *b, U8 **p, I64 *r, U32 mask)  { A32W(b, p, r, 0xE8BD0000u | mask); }
 
@@ -227,13 +253,19 @@ static int A32Branch(U8 *b, U8 **p, I64 *r, int cond, I64 target, int link) {
 }
 
 /* add Rd, pc, #imm — a PC-relative address, same +8 bias. */
+/* rd = pc + d, or pc - d: `add`/`sub` against r15, which is readable as a GPR on this arm
+ * alone. A string literal sits AFTER the code and a function's entry usually BEFORE it, so
+ * both directions are needed and a one-directional version refuses half the real cases.
+ *
+ * IT ALWAYS EMITS. During the sizing passes `target` may still be a label sentinel, so a pass
+ * that emits nothing on an unrepresentable value changes the size of everything after it
+ * (§3q). The out-of-range condition is REPORTED and the caller refuses only when `buf` is
+ * non-NULL, which is the final pass. */
 static int A32AdrAdd(U8 *b, U8 **p, I64 *r, int rd, I64 target) {
   I64 d = target - (*r + 8);
-  if (d < 0) return 1;
-  int f = A32Imm12((U32)d);
-  if (f < 0) return 1;
-  A32W(b, p, r, 0xE28F0000u | ((U32)rd << 12) | (U32)f);
-  return 0;
+  int f = A32Imm12((U32)(d < 0 ? -d : d));
+  A32W(b, p, r, (d < 0 ? 0xE24F0000u : 0xE28F0000u) | ((U32)rd << 12) | (U32)(f < 0 ? 0 : f));
+  return f < 0;
 }
 
 /* Forward declarations so the catalog can hold rows for the COMPOSITE sequences below -- the
@@ -337,6 +369,17 @@ static int A32Catalog(void) {
   /* the two amount constants the pair shift computes with */
   CatBegin(); rc |= CatEnd("and r6, r6, #63",  A32DpImm(CB, A32_AL, A32_AND, 0, M_SCR0, M_SCR0, 63));
   CatBegin(); rc |= CatEnd("rsb r12, r6, #32", A32RsbImm(CB, M_SCR2, M_SCR0, 32, 0, 0));
+  /* the three memory classes this arm needs for five widths, both directions */
+  CatBegin(); rc |= CatEnd("ldrb r4, [r6]",        A32MemByte(CB, M_ACC, M_SCR0, 0, 1));
+  CatBegin(); rc |= CatEnd("strb r4, [r11, #-8]",  A32MemByte(CB, M_ACC, M_FP, -8, 0));
+  CatBegin(); rc |= CatEnd("ldrh r4, [r6]",        A32MemHalf(CB, M_ACC, M_SCR0, 0, 1, A32_SH_H));
+  CatBegin(); rc |= CatEnd("ldrsb r4, [r11, #-8]", A32MemHalf(CB, M_ACC, M_FP, -8, 1, A32_SH_SB));
+  CatBegin(); rc |= CatEnd("ldrsh r4, [r11, #255]",A32MemHalf(CB, M_ACC, M_FP, 255, 1, A32_SH_SH));
+  CatBegin(); rc |= CatEnd("strh r4, [r11, #-8]",  A32MemHalf(CB, M_ACC, M_FP, -8, 0, A32_SH_H));
+  /* the sign of a narrow value's high half, and a PC-relative address BEHIND the instruction */
+  CatBegin(); A32DpShiftImm(CB, A32_AL, A32_MOV, 0, M_ACCHI, 0, M_ACC, A32_ASR, 31);
+  rc |= CatEnd("asr r5, r4, #31", 0);
+  CatBegin(); rc |= CatEnd("sub r4, pc, #16", A32AdrAdd(CB, M_ACC, -8));
   /* a CONDITIONAL branch, which is the fused compare-and-branch's whole point */
   CatBegin(); rc |= CatEnd("blt . + 16", A32Branch(CB, A32_LT, 16, 0));
   CatBegin(); rc |= CatEnd("bne . - 8",  A32Branch(CB, A32_NE, -8, 0));
@@ -399,6 +442,45 @@ static void A32PopPair(U8 *b, U8 **p, I64 *r, I64 *psd, int lo, int hi) {
 static void A32MovImm64(U8 *b, U8 **p, I64 *r, int lo, int hi, I64 v) {
   A32MovImm(b, p, r, lo, (U32)((U64)v & 0xFFFFFFFFu));
   A32MovImm(b, p, r, hi, (U32)(((U64)v >> 32) & 0xFFFFFFFFu));
+}
+
+/* ── A TYPED ACCESS, WIDENED INTO A PAIR ──────────────────────────────────────────────────
+ *
+ * HolyC loads and stores a narrow object at its own width and keeps the value in a register
+ * as a full 64-bit quantity — two registers here, so every narrow LOAD has a second half to
+ * produce and every narrow STORE has one to drop. The high half is the sign of the low one
+ * (`asr #31`) or zero, and getting that wrong is invisible for small positive values, which
+ * is most of a corpus: `tests/x86/exec/x_narrow.hc` is the case that reads it.
+ *
+ * A STORE WRITES THE LOW HALF ONLY, and that is not a shortcut — assigning an I64 to an I32
+ * object truncates, which is the same thing. */
+static int A32TypedLoad(U8 *b, U8 **p, I64 *r, int lo, int hi, int rn, I64 off, U8 pty) {
+  int rc, sgn;
+  switch (pty) {
+    case 0: case RT_I64: case RT_U64:
+      return A32MemImm(b, p, r, lo, rn, off, 1) || A32MemImm(b, p, r, hi, rn, off + 4, 1);
+    case RT_I8:  rc = A32MemHalf(b, p, r, lo, rn, off, 1, A32_SH_SB); sgn = 1; break;
+    case RT_U8:  rc = A32MemByte(b, p, r, lo, rn, off, 1);            sgn = 0; break;
+    case RT_I16: rc = A32MemHalf(b, p, r, lo, rn, off, 1, A32_SH_SH); sgn = 1; break;
+    case RT_U16: rc = A32MemHalf(b, p, r, lo, rn, off, 1, A32_SH_H);  sgn = 0; break;
+    case RT_I32: rc = A32MemImm(b, p, r, lo, rn, off, 1);             sgn = 1; break;
+    case RT_U32: rc = A32MemImm(b, p, r, lo, rn, off, 1);             sgn = 0; break;
+    default: return 1;
+  }
+  if (rc) return 1;
+  if (sgn) A32DpShiftImm(b, p, r, A32_AL, A32_MOV, 0, hi, 0, lo, A32_ASR, 31);
+  else     A32MovImm(b, p, r, hi, 0);
+  return 0;
+}
+static int A32TypedStore(U8 *b, U8 **p, I64 *r, int lo, int hi, int rn, I64 off, U8 pty) {
+  switch (pty) {
+    case 0: case RT_I64: case RT_U64:
+      return A32MemImm(b, p, r, lo, rn, off, 0) || A32MemImm(b, p, r, hi, rn, off + 4, 0);
+    case RT_I8:  case RT_U8:  return A32MemByte(b, p, r, lo, rn, off, 0);
+    case RT_I16: case RT_U16: return A32MemHalf(b, p, r, lo, rn, off, 0, A32_SH_H);
+    case RT_I32: case RT_U32: return A32MemImm(b, p, r, lo, rn, off, 0);
+    default: return 1;
+  }
 }
 
 static I64 A32Frame(CIntermediateCode *ic, I64 *n_out) {
@@ -549,19 +631,16 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     case IC_ASSIGN:
       if (ic->ic_flags & ICF_ASSIGN_ZERO)
         return A32Refuse("ICF_ASSIGN_ZERO is set by the RISC-V backend only", ic->ic_code);
-      if (pty != RT_I64 && pty != RT_U64)
-        return A32Refuse("narrow store width not lowered yet (only I64/U64)", ic->ic_code);
       if (ic->ic_flags & ICF_FRAME_SLOT) {
         if (*psd) A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);
-        if (A32MemImm(b, p, r, M_ACC, M_FP, ic->ic_data, 0) ||
-            A32MemImm(b, p, r, M_ACCHI, M_FP, ic->ic_data + 4, 0))
-          return A32Refuse("frame-slot offset beyond +-4095", ic->ic_code);
+        if (A32TypedStore(b, p, r, M_ACC, M_ACCHI, M_FP, ic->ic_data, pty))
+          return A32Refuse("frame-slot store width or offset is not lowered", ic->ic_code);
       } else {
         if (*psd < 2) return A32Refuse("assignment without [address, value] on the eval stack", ic->ic_code);
         A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);
         A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);   /* the address: only the LOW half is one */
-        A32MemImm(b, p, r, M_ACC, M_SCR0, 0, 0);
-        A32MemImm(b, p, r, M_ACCHI, M_SCR0, 4, 0);
+        if (A32TypedStore(b, p, r, M_ACC, M_ACCHI, M_SCR0, 0, pty))
+          return A32Refuse("store width through an address is not lowered", ic->ic_code);
       }
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
       break;
@@ -569,11 +648,8 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     case IC_MOV:
       if (ic->ic_flags & ICF_REG_LOCAL)
         return A32Refuse("promoted register local: lowers_reg_local is 0 for this arm", ic->ic_code);
-      if (pty != RT_I64 && pty != RT_U64)
-        return A32Refuse("narrow load width not lowered yet (only I64/U64)", ic->ic_code);
-      if (A32MemImm(b, p, r, M_ACC, M_FP, ic->ic_data, 1) ||
-          A32MemImm(b, p, r, M_ACCHI, M_FP, ic->ic_data + 4, 1))
-        return A32Refuse("local's frame offset beyond +-4095", ic->ic_code);
+      if (A32TypedLoad(b, p, r, M_ACC, M_ACCHI, M_FP, ic->ic_data, pty))
+        return A32Refuse("local's load width or frame offset is not lowered", ic->ic_code);
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
       break;
 
@@ -704,6 +780,53 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
       break;
 
+
+    case IC_LEA:
+      /* acc = fp + offset, AND THE HIGH HALF MUST BE ZEROED. A pointer occupies the whole
+       * 8-byte slot with the address in its LOW half (§3p), so leaving the high half as
+       * whatever was there still DEREFERENCES correctly — the deref reads the low half — while
+       * every pointer comparison and the pair add that implements `ptr + n` reads garbage.
+       * That is the shape of bug this arm exists to expose, so it is written out rather than
+       * left to the next lowering to discover. */
+      if (A32AddSubImm(b, p, r, M_ACC, M_FP, ic->ic_data, 0))
+        return A32Refuse("a local's frame offset does not fit an add/sub immediate", ic->ic_code);
+      A32MovImm(b, p, r, M_ACCHI, 0);
+      break;
+
+    case IC_DEREF:
+      /* THE ADDRESS IS MOVED OUT OF THE WAY FIRST. It arrives in the accumulator's LOW half,
+       * which is also where the loaded value's low half goes — so an 8-byte load would use a
+       * base register the first of its two loads has already overwritten. A single-register
+       * arm cannot have this bug. */
+      A32MovReg(b, p, r, M_SCR0, M_ACC);
+      if (A32TypedLoad(b, p, r, M_ACC, M_ACCHI, M_SCR0, 0, pty))
+        return A32Refuse("load of this pointed-to type is not lowered yet", ic->ic_code);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+
+    case IC_STR_CONST: {
+      /* The literal's bytes follow the code and its address is PC-relative, so the blob stays
+       * position-independent. `sl->offset` is already a blob offset. */
+      StringLiteral *sl = (StringLiteral *)ic->ic_data;
+      if (!sl) return A32Refuse("string constant with no literal", ic->ic_code);
+      if (A32AdrAdd(b, p, r, M_ACC, sl->offset) && b)
+        return A32Refuse("string literal beyond a rotated PC-relative immediate", ic->ic_code);
+      A32MovImm(b, p, r, M_ACCHI, 0);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+    }
+
+    case IC_FN_ADDR: {
+      /* A function's address, PC-relative for the same reason. `lb->addr` is a blob offset the
+       * two-pass convergence fills in, so the range check waits for the final pass. */
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return A32Refuse("function address with no label", ic->ic_code);
+      if (A32AdrAdd(b, p, r, M_ACC, lb->addr) && b)
+        return A32Refuse("function beyond a rotated PC-relative immediate", ic->ic_code);
+      A32MovImm(b, p, r, M_ACCHI, 0);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+    }
 
     case IC_SHL: case IC_SHR: case IC_USHR: {
       /* A 64-BIT SHIFT BY A VARIABLE AMOUNT, WITHOUT A BRANCH.

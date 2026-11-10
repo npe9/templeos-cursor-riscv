@@ -1,0 +1,17 @@
+# tests/exec_oracle_differs.tsv — cases whose answer is a property of the ARM, not of the
+# lowering, stated per arm with its reason.
+#
+# The cross-ISA oracle compares every arm with rv64 hex for hex, and that model cannot express
+# a fact that is CORRECTLY different on one arm. Byte order is the one in hand: this port
+# deliberately carries a big-endian arm, so a 16-bit store of 0x1234 leaves 0x12 at +0 on m68k
+# and 0x34 at +0 on every other arm. Weakening the case to an order-independent assertion
+# would lose the little-endian claim on the four arms where it holds, so the difference is
+# STATED here instead.
+#
+# A ROW IS A CLAIM IN BOTH DIRECTIONS, NOT A WAIVER:
+#   - the stated value is compared exactly, so any OTHER deviation on that arm still fails;
+#   - a row whose value equals rv64's own answer fails as stale, which is what happens when
+#     the case changes underneath it or an arm starts agreeing.
+#
+# case          arm     expected                reason
+x_mem.hc	m68k	000000000003fcff	a 16-bit store of 0x1234 puts 0x12 at +0 on a BIG-ENDIAN arm, so x_mem's two little-endian rows (bits 8-9) are correctly 0 here

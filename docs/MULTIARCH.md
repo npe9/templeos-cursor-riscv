@@ -1921,10 +1921,111 @@ first-refusal tally is down to one group:
 6 IC_LEA   1 each: IC_DIV IC_FN_ADDR IC_STR_CONST
 ```
 
-The local / memory group is now the only wall worth a batch: `IC_LEA`, `IC_DEREF`, the narrow
-widths in assignment, `IC_STR_CONST` and `IC_FN_ADDR` together unblock six cases on both arms,
-and division (which needs a software 64-bit divide on both — rv32 appends a helper for exactly
-this) and M8 are behind it.
+The local / memory group is the next batch: `IC_LEA`, `IC_DEREF`, the narrow widths in
+assignment, `IC_STR_CONST` and `IC_FN_ADDR`. **An earlier draft of this paragraph said that
+group unblocks six cases. It unblocks two** — see §3t: the count came from which ICs each case
+*contains*, and three of the six refuse inside an IC that is already handled (`IC_ENTER`, for a
+function with parameters), which no IC survey can see.
+
+### 3t. The memory group, and three things the corpus could not see (2026-11-10)
+
+`IC_LEA`, `IC_DEREF`, `IC_STR_CONST`, `IC_FN_ADDR` and the five access widths in `IC_MOV` /
+`IC_ASSIGN`, on arm32 and m68k together. The lowering is the smaller half of this increment;
+what it turned up is the larger.
+
+**THREE MEMORY ENCODERS FOR FIVE WIDTHS ON arm32.** `ldr`/`str` and `ldrb`/`strb` are one
+class (bit 22 is the width, offset ±4095); `ldrh`/`ldrsh`/`ldrsb`/`strh` are a **different**
+class whose offset is only ±255 and is **split into two nibbles** either side of the operation
+field; and there is no signed-byte or signed-halfword *store*, because a store does not extend.
+rv64 does all five with one `funct3` and arm64 with one size field. m68k needs one encoder and
+three opcode constants that are **not in size order** — byte 0x1000, long 0x2000, word 0x3000 —
+and, more importantly, **has no zero-extending load at all**: a byte or word move into a data
+register leaves the rest of the register untouched, so an unsigned narrow load must clear the
+register first (`moveq #0`) and a signed one must follow the move with `extb.l` or `ext.l`.
+Three arms, three shapes, one question.
+
+**A POINTER'S HIGH HALF MUST BE ZEROED, AND THE BUG IT HIDES IS NOT THE DEREFERENCE.** A
+pointer occupies a whole 8-byte slot with the address in its **low** half (§3p). `IC_LEA` that
+leaves the high half as whatever was there still *dereferences* correctly — the deref reads the
+low half — while every pointer comparison, and the pair add that implements `ptr + n`, reads
+garbage. It is written out in both backends rather than left for the next lowering to find.
+
+**AND THE DEREF HAS A HAZARD A ONE-REGISTER ARM CANNOT HAVE.** The address arrives in the
+accumulator's low half, which is also where the loaded value's low half goes — so an 8-byte
+load would use a base register that its own first load has already overwritten. arm32 moves the
+address to a scratch first; m68k gets it for free, because the address has to be moved into an
+**address register** to be dereferenced at all (M15 again).
+
+**THE SIZING RULE CAUGHT TWO MORE ENCODERS.** `A32AdrAdd` and `M68LeaPC` both returned a
+refusal *without emitting* when the displacement did not fit. During the sizing passes a label
+is still a sentinel, so that silently changes the size of everything after it (§3q). Both now
+always emit and only *report*, and `A32AdrAdd` also gained the backward direction (`sub rd, pc,
+#imm`): a string literal is after the code and a function entry usually before it, so a
+one-directional version refuses half the real cases.
+
+**FINDING 1: THE ORACLE'S ONE-REFERENCE MODEL CANNOT EXPRESS A PER-ARM FACT, AND BYTE ORDER IS
+ONE.** `x_mem.hc` asserts that a 16-bit store of `0x1234` leaves `0x34` at `+0` — true on four
+arms and **false on m68k by design**, which is the whole reason a big-endian arm is in this
+port. m68k returned `0x3fcff` against rv64's `0x3ffff`, differing in exactly the two
+little-endian rows. Weakening the case to an order-independent assertion would have thrown away
+the little-endian claim on the four arms where it holds, so the difference is **stated**
+instead, in `tests/exec_oracle_differs.tsv`, and the runner prints `ok*` for a case that agrees
+with its own stated answer rather than with rv64.
+
+It is a claim in **both** directions, not a waiver: the stated value is compared exactly, so any
+other deviation on that arm still fails, and a row whose value equals rv64's own answer fails as
+**stale** — which is what happens when the case changes underneath the row or the arm stops
+differing. Both controls were run: a row stating rv64's value prints `STALE-ROW`, and a row
+stating a wrong value fails naming both numbers.
+
+**FINDING 2: THE SIGNED NARROW LOAD WAS EXECUTED BY NOTHING, ON ANY ARM.** `x_narrow.hc` covers
+narrow *return* types and `x_mem.hc` covers a store's *width* and the neighbours it must not
+touch — but every narrow value either case reads back is small and positive, so the
+sign-**extension** half of a typed load was never run. Measured, not guessed: making every
+signed narrow load zero-extend on both pair arms left `x_mem` and `x_probe` **green**. A path
+that three backends implement and nothing executes is a path that is right by assumption, so
+`tests/x86/exec/x_narrow_load.hc` now asks — every width through a pointer and through a
+**frame slot**, with the narrow type's sign bit set, each checked against the same bytes read
+unsigned, and the last two rows arithmetic (`*bp + 1 == 0`, `*wp >> 1 == -1`) because an
+extension that stops at the low word still *looks* negative there.
+
+**FINDING 3: AND IT IMMEDIATELY FAILED ON THE ARM THAT WAS 17/17.** arm64 refused the new case
+at `IC_ASSIGN`. `A64MemNarrow` only ever encoded the **scaled, unsigned** immediate form, whose
+offset cannot be negative — and every local's offset from `fp` is negative. So **a narrow local
+had never worked on arm64**, while every narrow access through a pointer (offset 0) did, and the
+corpus contained no narrow local at all. `A64MemImm` has carried the `ldur`/`stur` fallback
+since the first increment; the narrow encoder said "the unscaled signed forms are a second
+encoding; not needed yet" and was wrong about which offsets exist. Seven new catalog rows, and
+the arm64 refusal before the fix is the control.
+
+**Where the arms stand** (`make cross-exec-oracle`, now **18** cases):
+
+| Arm | Agreeing | Refused | Floor |
+|-----|---------:|--------:|------:|
+| x86-64 | **18/18** | 0 | 18 |
+| rv32 | **18/18** | 0 | 18 |
+| arm64 | **18/18** | 0 | 18 |
+| arm32 | 11/18 | 7 | 11 |
+| m68k | 11/18 | 7 | 11 |
+
+`IC_STR_CONST` and `IC_FN_ADDR` are **catalog-checked and not executed**: the cases that need
+them (`x_str`, `x_fnptr`) refuse earlier, at `IC_ENTER` and `IC_CALL_INDIRECT`. They are stated
+here as unrun rather than counted as working, and one is already known to be incomplete —
+arm32's `add rd, pc, #imm` holds only a rotated 8-bit value, so an arbitrary string offset will
+need a fixed-size two- or three-instruction form the moment M8 lets `x_str` through.
+
+The first-refusal tally, re-measured, is now **M8 and three singles**:
+
+```
+3 IC_ENTER (a function WITH PARAMETERS -- M8)   1 each: IC_ADD_EQU IC_CALL_INDIRECT IC__PP IC_DIV
+```
+
+So M8 has become the wall it was predicted to be two increments early, and **the prediction was
+right for the wrong reason**: it is the wall now because the memory group moved out of the way,
+not because the first-refusal tally ever said so. The tally cannot see it at all — `IC_ENTER`
+is a *handled* IC that refuses on a condition, and an IC survey only knows which ICs a case
+contains. Every "what is left" count in §3q and §3s was measured that way, which is why one of
+them said six cases and meant two.
 
 ## 4. Per-ISA phases (P0–P4)
 

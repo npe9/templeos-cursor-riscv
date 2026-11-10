@@ -174,7 +174,23 @@ static int A64MemNarrow(U8 *b, U8 **p, I64 *r, int rt, int rn, I64 off, int load
     A64W(b, p, r, size | op | ((U32)(off / scale) << 10) | ((U32)rn << 5) | (U32)rt);
     return 0;
   }
-  return 1;   /* the unscaled signed forms are a second encoding; not needed yet */
+  /* THE UNSCALED FORM, AND IT IS NOT AN OPTIMISATION -- IT IS THE ONLY FORM A FRAME SLOT CAN
+   * USE. The scaled immediate above is UNSIGNED, and every local's offset from fp is negative,
+   * so without this a narrow LOCAL refused on this arm while every narrow access through a
+   * POINTER (offset 0) worked. That is why it went unnoticed for an increment that reported
+   * 17/17: `x_mem.hc` reaches its buffer through pointers and `x_narrow.hc` never stores a
+   * narrow value to a frame slot, so the corpus contained no narrow local at all until
+   * `x_narrow_load.hc`. A64MemImm has carried this same fallback since the first increment;
+   * this encoder said "not needed yet" and was wrong about which offsets exist.
+   *
+   * `ldur`/`stur` are the scaled opcodes with bit 24 CLEAR and a signed 9-bit offset moved to
+   * bits 12-20 -- the same three operations at the same three sizes. */
+  if (off >= -256 && off <= 255) {
+    A64W(b, p, r, size | (op & ~(1u << 24)) | ((U32)(off & 0x1FF) << 12) |
+                  ((U32)rn << 5) | (U32)rt);
+    return 0;
+  }
+  return 1;
 }
 
 static void A64Ret(U8 *b, U8 **p, I64 *r) { A64W(b, p, r, 0xD65F03C0u); }
@@ -949,6 +965,15 @@ static int A64Catalog(void) {
   CatBegin(); rc |= CatEnd("ldrsb x9, [x10]",  A64MemNarrow(CB, A_ACC, A_SCR0, 0, 1, 8, 1));
   CatBegin(); rc |= CatEnd("ldrsh x9, [x10, #2]", A64MemNarrow(CB, A_ACC, A_SCR0, 2, 1, 16, 1));
   CatBegin(); rc |= CatEnd("ldrsw x9, [x10, #4]", A64MemNarrow(CB, A_ACC, A_SCR0, 4, 1, 32, 1));
+  /* ... and the UNSCALED forms, which are the only ones a frame slot at a NEGATIVE offset
+   * can use: all three widths, both directions, and the signed loads */
+  CatBegin(); rc |= CatEnd("sturb w9, [x29, #-8]", A64MemNarrow(CB, A_ACC, A_FP, -8, 0, 8, 0));
+  CatBegin(); rc |= CatEnd("ldurb w9, [x29, #-8]", A64MemNarrow(CB, A_ACC, A_FP, -8, 1, 8, 0));
+  CatBegin(); rc |= CatEnd("ldursb x9, [x29, #-8]", A64MemNarrow(CB, A_ACC, A_FP, -8, 1, 8, 1));
+  CatBegin(); rc |= CatEnd("sturh w9, [x29, #-8]", A64MemNarrow(CB, A_ACC, A_FP, -8, 0, 16, 0));
+  CatBegin(); rc |= CatEnd("ldursh x9, [x29, #-8]", A64MemNarrow(CB, A_ACC, A_FP, -8, 1, 16, 1));
+  CatBegin(); rc |= CatEnd("stur w9, [x29, #-8]", A64MemNarrow(CB, A_ACC, A_FP, -8, 0, 32, 0));
+  CatBegin(); rc |= CatEnd("ldursw x9, [x29, #-255]", A64MemNarrow(CB, A_ACC, A_FP, -255, 1, 32, 1));
   /* THE WIDTH DISPATCH ITSELF. Each narrow form above is pinned on its own, so a row here
    * adds exactly one thing: that a pointed-to TYPE picks the form that type means. A
    * mapping typo (RT_I16 reaching the 8-bit encoder) would leave every row above green. */

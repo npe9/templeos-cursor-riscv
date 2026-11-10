@@ -114,6 +114,36 @@ static int M68LoadDFromDisp(U8 *b, U8 **p, I64 *r, int dn, int an, I64 d) {
   return 0;
 }
 
+/* THE SIZE FIELD, which here is part of the `move` OPCODE rather than an operand suffix — and
+ * the three values are NOT in size order: byte is 0x1000, LONG is 0x2000 and word is 0x3000.
+ * The obvious guess (1/2/3 = b/w/l) assembles to something legal and wrong for two of the
+ * three, so these came from `as`. */
+enum { K_SZ_B = 0x1000u, K_SZ_L = 0x2000u, K_SZ_W = 0x3000u };
+static void M68MoveSz(U8 *b, U8 **p, I64 *r, U32 sz, int dst_mode, int dst_reg, int src_ea) {
+  M68W(b, p, r, sz | ((U32)KREG(dst_reg) << 9) | ((U32)dst_mode << 6) | (U32)src_ea);
+}
+static int M68LoadSzFromDisp(U8 *b, U8 **p, I64 *r, U32 sz, int dn, int an, I64 d) {
+  if (d < -32768 || d > 32767) return 1;
+  if (d == 0) { M68MoveSz(b, p, r, sz, 0, dn, EA_AIND(an)); return 0; }
+  M68MoveSz(b, p, r, sz, 0, dn, EA_ADISP(an));
+  M68W(b, p, r, (U32)(d & 0xFFFF));
+  return 0;
+}
+static int M68StoreSzToDisp(U8 *b, U8 **p, I64 *r, U32 sz, int dn, int an, I64 d) {
+  if (d < -32768 || d > 32767) return 1;
+  if (d == 0) { M68MoveSz(b, p, r, sz, 2, KREG(an), EA_D(dn)); return 0; }
+  M68MoveSz(b, p, r, sz, 5, KREG(an), EA_D(dn));
+  M68W(b, p, r, (U32)(d & 0xFFFF));
+  return 0;
+}
+
+/* ext.w (byte->word), ext.l (word->long) and extb.l (byte->long). THREE instructions for one
+ * question, and `ext.w` is the one that is never what this port wants: a value in a register
+ * is 64 bits here, so a byte widens straight to a long. */
+static void M68ExtW(U8 *b, U8 **p, I64 *r, int dn)  { M68W(b, p, r, 0x4880u | (U32)KREG(dn)); }
+static void M68ExtL(U8 *b, U8 **p, I64 *r, int dn)  { M68W(b, p, r, 0x48C0u | (U32)KREG(dn)); }
+static void M68ExtbL(U8 *b, U8 **p, I64 *r, int dn) { M68W(b, p, r, 0x49C0u | (U32)KREG(dn)); }
+
 /* move.l #imm32,Dn — and moveq for the small signed cases, which is one word instead of three.
  * The size therefore depends on the VALUE, which is safe for a constant and not for an address
  * (M68MoveAddrToD below is the fixed-size form). */
@@ -223,12 +253,13 @@ static void M68JsrInd(U8 *b, U8 **p, I64 *r, int an) {
 }
 /* lea (d16,PC),An — the PC-relative address form; the displacement's base is the EXTENSION
  * word's address, i.e. the instruction + 2, same as a branch. */
+/* IT ALWAYS EMITS, for the same reason A32AdrAdd does: during the sizing passes `target` may
+ * still be a label sentinel, and a pass that emits nothing moves everything after it (§3q). */
 static int M68LeaPC(U8 *b, U8 **p, I64 *r, int an, I64 target) {
   I64 d = target - (*r + 2);
-  if (d < -32768 || d > 32767) return 1;
   M68W(b, p, r, 0x41C0u | ((U32)KREG(an) << 9) | (U32)EA_PCDISP);
   M68W(b, p, r, (U32)(d & 0xFFFF));
-  return 0;
+  return d < -32768 || d > 32767;
 }
 
 /* move.l An,(d16,An2) and back — the frame pointer's save and restore. An address register is
@@ -346,6 +377,16 @@ static int M68Catalog(void) {
   /* the two amount constants the pair shift computes with */
   CatBegin(); M68SubiL(CB, K_SCR0HI, 32);  rc |= CatEnd("subi.l #32,%d2", 0);
   CatBegin(); M68AndiL(CB, K_SCR0LO, 63);  rc |= CatEnd("andi.l #63,%d3", 0);
+  /* the narrow widths, both directions, with and without a displacement */
+  CatBegin(); rc |= CatEnd("move.b (%a0),%d1",   M68LoadSzFromDisp(CB, K_SZ_B, K_D1, K_A0, 0));
+  CatBegin(); rc |= CatEnd("move.w -8(%a6),%d1", M68LoadSzFromDisp(CB, K_SZ_W, K_D1, K_A6, -8));
+  CatBegin(); rc |= CatEnd("move.b %d1,(%a0)",   M68StoreSzToDisp(CB, K_SZ_B, K_D1, K_A0, 0));
+  CatBegin(); rc |= CatEnd("move.w %d1,-8(%a6)", M68StoreSzToDisp(CB, K_SZ_W, K_D1, K_A6, -8));
+  CatBegin(); M68MoveSz(CB, K_SZ_W, 0, K_D1, EA_AIND(K_A0)); rc |= CatEnd("move.w (%a0),%d1", 0);
+  /* the three sign-extenders, all of them, so the unused one cannot rot unnoticed */
+  CatBegin(); M68ExtbL(CB, K_D1); rc |= CatEnd("extb.l %d1", 0);
+  CatBegin(); M68ExtL(CB, K_D1);  rc |= CatEnd("ext.l %d1", 0);
+  CatBegin(); M68ExtW(CB, K_D1);  rc |= CatEnd("ext.w %d1", 0);
   /* the frame pointer's save and restore: an ADDRESS register to and from memory */
   CatBegin(); rc |= CatEnd("move.l %a6,8(%sp)",   M68StoreAToDisp(CB, K_A6, K_A7, 8));
   CatBegin(); rc |= CatEnd("movea.l 8(%sp),%a6",  M68LoadAFromDisp(CB, K_A6, K_A7, 8));
@@ -416,6 +457,60 @@ static void KPopPair(U8 *b, U8 **p, I64 *r, I64 *psd, int hi, int lo) {
 static void KMovImm64(U8 *b, U8 **p, I64 *r, int hi, int lo, I64 v) {
   M68MoveImmToD(b, p, r, hi, (U32)(((U64)v >> 32) & 0xFFFFFFFFu));
   M68MoveImmToD(b, p, r, lo, (U32)((U64)v & 0xFFFFFFFFu));
+}
+
+/* ── A TYPED ACCESS, WIDENED INTO A PAIR ──────────────────────────────────────────────────
+ *
+ * The same job as arm32's pair of helpers and three facts make it a different sequence:
+ *
+ *   - A BYTE OR WORD MOVE INTO A DATA REGISTER LEAVES THE REST OF THAT REGISTER UNTOUCHED.
+ *     There is no zero-extending load on this arm at all, so an UNSIGNED narrow load has to
+ *     clear the register first (`moveq #0` is one word) and a SIGNED one has to follow the
+ *     move with `extb.l` or `ext.l`. arm32 has `ldrb` and `ldrsb` and needs neither.
+ *   - THE HIGH HALF IS A SHIFT BY 31, which the immediate shift form cannot express (it holds
+ *     1 to 8), so the amount goes through a register — `K_SCR1`, which is free during a load.
+ *   - THE HIGH HALF IS AT THE LOWER ADDRESS. This arm is big-endian, so an 8-byte access puts
+ *     `hi` at +0 and `lo` at +4 — the opposite of arm32, and the one ordering fact that cannot
+ *     be copied between the two pair arms (§3p).
+ *
+ * A narrow store writes the low half only, which is what truncation means. */
+static int KTypedLoad(U8 *b, U8 **p, I64 *r, int lo, int hi, int an, I64 d, U8 pty) {
+  U32 wsz; int sgn;
+  switch (pty) {
+    case 0: case RT_I64: case RT_U64:
+      return M68LoadSzFromDisp(b, p, r, K_SZ_L, hi, an, d) ||
+             M68LoadSzFromDisp(b, p, r, K_SZ_L, lo, an, d + 4);
+    case RT_I8:  wsz = K_SZ_B; sgn = 1; break;
+    case RT_U8:  wsz = K_SZ_B; sgn = 0; break;
+    case RT_I16: wsz = K_SZ_W; sgn = 1; break;
+    case RT_U16: wsz = K_SZ_W; sgn = 0; break;
+    case RT_I32: wsz = K_SZ_L; sgn = 1; break;
+    case RT_U32: wsz = K_SZ_L; sgn = 0; break;
+    default: return 1;
+  }
+  if (!sgn && wsz != K_SZ_L) M68MoveImmToD(b, p, r, lo, 0);   /* no zero-extending load exists */
+  if (M68LoadSzFromDisp(b, p, r, wsz, lo, an, d)) return 1;
+  if (sgn && wsz == K_SZ_B) M68ExtbL(b, p, r, lo);
+  if (sgn && wsz == K_SZ_W) M68ExtL(b, p, r, lo);
+  if (!sgn) { M68MoveImmToD(b, p, r, hi, 0); return 0; }
+  M68MoveDD(b, p, r, hi, lo);
+  M68MoveImmToD(b, p, r, K_SCR1, 31);
+  M68ShiftL(b, p, r, K_SH_AS, 0, 0, K_SCR1, hi);
+  return 0;
+}
+static int KTypedStore(U8 *b, U8 **p, I64 *r, int lo, int hi, int an, I64 d, U8 pty) {
+  U32 wsz;
+  switch (pty) {
+    case 0: case RT_I64: case RT_U64:
+      return M68StoreSzToDisp(b, p, r, K_SZ_L, hi, an, d) ||
+             M68StoreSzToDisp(b, p, r, K_SZ_L, lo, an, d + 4);
+    case RT_I8:  case RT_U8:  wsz = K_SZ_B; break;
+    case RT_I16: case RT_U16: wsz = K_SZ_W; break;
+    case RT_I32: case RT_U32: wsz = K_SZ_L; break;
+    default: return 1;
+  }
+  (void)hi;
+  return M68StoreSzToDisp(b, p, r, wsz, lo, an, d);
 }
 
 static I64 KFrame(CIntermediateCode *ic, I64 *n_out) {
@@ -553,24 +648,19 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
     case IC_ASSIGN:
       if (ic->ic_flags & ICF_ASSIGN_ZERO)
         return KRefuse("ICF_ASSIGN_ZERO is set by the RISC-V backend only", ic->ic_code);
-      if (pty != RT_I64 && pty != RT_U64)
-        return KRefuse("narrow store width not lowered yet (only I64/U64)", ic->ic_code);
+      /* THE HIGH HALF GOES AT THE LOWER ADDRESS on this arm; that fact now lives in
+       * KTypedStore, along with the five narrow widths. */
       if (ic->ic_flags & ICF_FRAME_SLOT) {
         if (*psd) KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);
-        /* THE HIGH HALF GOES AT THE LOWER ADDRESS. On a little-endian arm this line reads
-         * +4 for the high half; getting it the wrong way round here produces a value with
-         * its halves swapped, which x_imm_wide.hc names and a small constant would not. */
-        if (M68StoreDToDisp(b, p, r, K_ACCHI, K_A6, ic->ic_data) ||
-            M68StoreDToDisp(b, p, r, K_ACCLO, K_A6, ic->ic_data + 4))
-          return KRefuse("frame-slot offset beyond a 16-bit displacement", ic->ic_code);
+        if (KTypedStore(b, p, r, K_ACCLO, K_ACCHI, K_FP, ic->ic_data, pty))
+          return KRefuse("frame-slot store width or offset is not lowered", ic->ic_code);
       } else {
         if (*psd < 2) return KRefuse("assignment without [address, value] on the eval stack", ic->ic_code);
         KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);       /* the value */
         KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);     /* the address: its LOW half */
         M68MoveDToA(b, p, r, K_A0, K_SCR0LO);
-        if (M68StoreDToDisp(b, p, r, K_ACCHI, K_A0, 0) ||
-            M68StoreDToDisp(b, p, r, K_ACCLO, K_A0, 4))
-          return KRefuse("store through an address register failed to encode", ic->ic_code);
+        if (KTypedStore(b, p, r, K_ACCLO, K_ACCHI, K_A0, 0, pty))
+          return KRefuse("store width through an address is not lowered", ic->ic_code);
       }
       KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
       break;
@@ -578,11 +668,8 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
     case IC_MOV:
       if (ic->ic_flags & ICF_REG_LOCAL)
         return KRefuse("promoted register local: lowers_reg_local is 0 for this arm", ic->ic_code);
-      if (pty != RT_I64 && pty != RT_U64)
-        return KRefuse("narrow load width not lowered yet (only I64/U64)", ic->ic_code);
-      if (M68LoadDFromDisp(b, p, r, K_ACCHI, K_A6, ic->ic_data) ||
-          M68LoadDFromDisp(b, p, r, K_ACCLO, K_A6, ic->ic_data + 4))
-        return KRefuse("local's frame offset beyond a 16-bit displacement", ic->ic_code);
+      if (KTypedLoad(b, p, r, K_ACCLO, K_ACCHI, K_FP, ic->ic_data, pty))
+        return KRefuse("local's load width or frame offset is not lowered", ic->ic_code);
       KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
       break;
 
@@ -713,6 +800,55 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
       break;
 
+
+    case IC_LEA:
+      /* acc = fp + offset, in the LOW half, WITH THE HIGH HALF ZEROED (see arm32's note: the
+       * deref still works without it and every pointer comparison does not).
+       *
+       * And the address is computed in an ADDRESS register, because `lea` has no data-register
+       * form -- then moved across to the data pair, because the eval stack is data. M15 is
+       * unavoidable in this IC: the two register classes are not interchangeable and the move
+       * between them is a third opcode again (`move.l %a0,%d1`, not `movea.l`). */
+      if (M68LeaDisp(b, p, r, K_A0, K_FP, ic->ic_data))
+        return KRefuse("a local's frame offset beyond a 16-bit displacement", ic->ic_code);
+      M68MoveAToD(b, p, r, K_ACCLO, K_A0);
+      M68MoveImmToD(b, p, r, K_ACCHI, 0);
+      break;
+
+    case IC_DEREF:
+      /* The address arrives in the accumulator's low half and has to be in an ADDRESS register
+       * to be dereferenced at all -- which also moves it clear of the result, the hazard
+       * arm32 has to avoid by hand. */
+      M68MoveDToA(b, p, r, K_A0, K_ACCLO);
+      if (KTypedLoad(b, p, r, K_ACCLO, K_ACCHI, K_A0, 0, pty))
+        return KRefuse("load of this pointed-to type is not lowered yet", ic->ic_code);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+
+    case IC_STR_CONST: {
+      /* PC-relative so the blob stays position-independent. `sl->offset` is a blob offset. */
+      StringLiteral *sl = (StringLiteral *)ic->ic_data;
+      if (!sl) return KRefuse("string constant with no literal", ic->ic_code);
+      if (M68LeaPC(b, p, r, K_A0, sl->offset) && b)
+        return KRefuse("string literal beyond a 16-bit PC displacement", ic->ic_code);
+      M68MoveAToD(b, p, r, K_ACCLO, K_A0);
+      M68MoveImmToD(b, p, r, K_ACCHI, 0);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+    }
+
+    case IC_FN_ADDR: {
+      /* `lb->addr` is filled in by the two-pass convergence, so the range check waits for the
+       * final pass. */
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return KRefuse("function address with no label", ic->ic_code);
+      if (M68LeaPC(b, p, r, K_A0, lb->addr) && b)
+        return KRefuse("function beyond a 16-bit PC displacement", ic->ic_code);
+      M68MoveAToD(b, p, r, K_ACCLO, K_A0);
+      M68MoveImmToD(b, p, r, K_ACCHI, 0);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+    }
 
     case IC_SHL: case IC_SHR: case IC_USHR: {
       /* THE SAME BRANCHLESS PAIR SHIFT AS arm32, PAID FOR DIFFERENTLY. The algebra is in

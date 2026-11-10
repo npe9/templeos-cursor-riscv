@@ -252,6 +252,16 @@ ran=0; fail=0
 # Per-arm tallies kept in files: /bin/bash is 3.2 and `make` runs scripts through the shebang,
 # so associative arrays are not available (they pass by hand under PATH bash 5 and die under
 # make -- a split this tree has been bitten by before).
+# ── A CASE WHOSE ANSWER DEPENDS ON THE ARM ──────────────────────────────────────────────────
+# `tests/exec_oracle_differs.tsv` names, per case and arm, an expected value that is NOT
+# rv64's -- because the answer is a property of the ARM rather than of the lowering. See that
+# file for why that is not the same as a waiver, and for the one case that needs it.
+DIFFERS="$ROOT/tests/exec_oracle_differs.tsv"
+expect_for() {            # <case> <arm> -> the stated hex, or nothing
+  [ -f "$DIFFERS" ] || return 0
+  awk -F'\t' -v c="$1" -v a="$2" '$1 == c && $2 == a { print $3; exit }' "$DIFFERS"
+}
+
 for a in $ARMS; do : > "$OUT/.agree.$a"; : > "$OUT/.refuse.$a"; done
 
 for f in "$CASES"/x_${SEL:+${SEL}}*.hc; do
@@ -286,14 +296,32 @@ for f in "$CASES"/x_${SEL:+${SEL}}*.hc; do
     hex="$(run_arm "$a")" || {
       echo "FAIL $name — $a link error:"; sed 's/^/    /' "$OUT/$a.link" | head -4
       fail=$((fail + 1)); line="$line | $a LINK"; continue; }
+    stated="$(expect_for "$name" "$a")"
+    want="$rv_hex"
+    if [ -n "$stated" ]; then
+      if [ "$stated" = "$rv_hex" ]; then
+        echo "FAIL $name — the exec_oracle_differs row for $a states rv64's OWN answer ($stated):"
+        echo "     the case changed under the row, or this arm no longer differs. A row that"
+        echo "     claims a difference must state a different value."
+        fail=$((fail + 1)); line="$line | $a STALE-ROW"; continue
+      fi
+      want="$stated"
+    fi
     if [ -z "$hex" ]; then
       # A compile that produced a blob and then printed nothing is a FAILURE, never a skip:
       # that is the shape of a blob with a hole in it.
-      echo "FAIL $name — $a compiled but printed no ORACLE line (expected $rv_hex)"
+      echo "FAIL $name — $a compiled but printed no ORACLE line (expected $want)"
       fail=$((fail + 1)); line="$line | $a SILENT"
-    elif [ "$hex" != "$rv_hex" ]; then
-      echo "FAIL $name — $a $hex != rv64 $rv_hex"
+    elif [ "$hex" != "$want" ]; then
+      if [ -n "$stated" ]; then
+        echo "FAIL $name — $a $hex != $want, its STATED per-arm answer (rv64 says $rv_hex)"
+      else
+        echo "FAIL $name — $a $hex != rv64 $rv_hex"
+      fi
       fail=$((fail + 1)); line="$line | $a $hex"
+    elif [ -n "$stated" ]; then
+      line="$line | $a ok*"            # agrees with its own stated answer, not with rv64
+      echo "$name" >> "$OUT/.agree.$a"
     else
       line="$line | $a ok"
       echo "$name" >> "$OUT/.agree.$a"
@@ -338,4 +366,5 @@ if [ "$below" -ne 0 ]; then
   echo "exec-oracle: FAIL — an arm agrees on fewer cases than its committed floor" >&2
   exit 1
 fi
-echo "exec-oracle: OK — $ran case(s), every non-refused arm agrees with rv64 hex for hex"
+echo "exec-oracle: OK — $ran case(s), every non-refused arm agrees hex for hex with rv64, or"
+echo "  (marked ok*) with the per-arm answer tests/exec_oracle_differs.tsv states for it"
