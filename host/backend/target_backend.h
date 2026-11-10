@@ -132,6 +132,7 @@ extern const TargetBackend rv_backend;      /* rv64 and rv32 (one lowering, xlen
 extern const TargetBackend x86_64_backend;  /* host/backend/x86/be_x86.c */
 extern const TargetBackend arm64_backend;   /* host/backend/arm64/be_arm64.c — skeleton */
 extern const TargetBackend arm32_backend;   /* host/backend/arm32/be_arm32.c — skeleton */
+extern const TargetBackend m68k_backend;    /* host/backend/m68k/be_m68k.c — big-endian probe */
 
 /* ── The target table ─────────────────────────────────────────────────────────────────────
  *

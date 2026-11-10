@@ -19,11 +19,12 @@
 # accumulator, which is the return value, how wide an eval-stack slot is, and whether an I64
 # fits in a register at all:
 #
-#   arm      ACC   ARG0   RET0        eval slot   arg regs   notes
-#   rv64     a0    a0     a0          8 bytes     8          one register is all three roles
-#   x86-64   rax   rdi    rax         8 bytes     6          ACC == RET0
-#   arm64    x9    x0     x0          16 bytes    8          all three differ; sp stays 16-aligned
-#   arm32    r4    r0     r0:r1       8 bytes     4          an I64 is a register PAIR
+#   arm      ACC     ARG0   RET0        eval slot        arg regs   notes
+#   rv64     a0      a0     a0          8 bytes          8          one register is all three roles
+#   x86-64   rax     rdi    rax         8 bytes          6          ACC == RET0
+#   rv32     a0:a1   a0     a0:a1       8 {lo@+0,hi@+4}  8 pairs    an I64 is a PAIR, lifted per word
+#   arm64    x9      x0     x0          16 bytes         8          all three differ; sp stays 16-aligned
+#   arm32    r4      r0     r0:r1       8 bytes          4          an I64 is a PAIR, and nothing lifts it
 #
 # WHAT IT CANNOT CATCH. A defect in the SHARED part -- the parser, the IC stream, the
 # optimizer -- produces the same wrong answer on every arm and agrees. That is not
@@ -40,6 +41,9 @@
 # stops working -- from agreeing to refusing, the quiet direction -- a failure, while a
 # lowering that has not been written yet is merely reported. A pinned exact count would rot
 # every time a case is added; a floor does not.
+#
+# The floor is checked only on an UNFILTERED run -- see the note at the tally -- because a
+# subset legitimately agrees on fewer cases than the whole corpus.
 #
 # ONE CASE AT A TIME with `make cross-exec-oracle CASE=call` (or `run_exec_oracle.sh call`), and one
 # arm at a time with `ARMS=arm64 make cross-exec-oracle`: a negative control has to be run once per
@@ -59,12 +63,13 @@ XH="$ROOT/tests/x86/harness"
 AH64="$ROOT/tests/arm64/harness"
 AH32="$ROOT/tests/arm32/harness"
 
-ARMS="${ARMS:-x86-64 arm64 arm32}"
+ARMS="${ARMS:-x86-64 rv32 arm64 arm32}"
 RPREFIX="${RISCV_PREFIX:-riscv64-unknown-elf-}"
 XPREFIX="${X86_PREFIX:-x86_64-elf-}"
 A64PREFIX="${ARM64_PREFIX:-aarch64-elf-}"
 A32PREFIX="${ARM32_PREFIX:-arm-none-eabi-}"
 QEMU_RV="${QEMU_SYSTEM_RISCV:-qemu-system-riscv64}"
+QEMU_RV32="${QEMU_SYSTEM_RV32:-qemu-system-riscv32}"
 QEMU_X86="${QEMU_SYSTEM_X86:-qemu-system-x86_64}"
 QEMU_A64="${QEMU_SYSTEM_ARM64:-qemu-system-aarch64}"
 QEMU_A32="${QEMU_SYSTEM_ARM32:-qemu-system-arm}"
@@ -79,9 +84,14 @@ need "${RPREFIX}gcc"; need "$QEMU_RV"
 for a in $ARMS; do
   case "$a" in
     x86-64) need "${XPREFIX}gcc" "brew install x86_64-elf-gcc"; need "$QEMU_X86" ;;
+    rv32)   need "$QEMU_RV32" ;;   # same toolchain as rv64; only the emulator differs
     arm64)  need "${A64PREFIX}gcc" "brew install aarch64-elf-gcc"; need "$QEMU_A64" ;;
     arm32)  need "${A32PREFIX}gcc" "brew install arm-none-eabi-gcc"; need "$QEMU_A32" ;;
-    *)      echo "exec-oracle: unknown arm '$a' (x86-64 arm64 arm32)" >&2; exit 1 ;;
+    # m68k is REGISTERED in the compiler but is not an arm here, and must not become one by
+    # accident: it is big-endian, the AOT writer is not (docs/MULTIARCH.md §3n), and there is
+    # no m68k toolchain installed. Naming it explicitly so the message says why.
+    m68k)   echo "exec-oracle: m68k is a probe, not an arm: the compiler refuses it before the IC walk (big-endian, M12)" >&2; exit 1 ;;
+    *)      echo "exec-oracle: unknown arm '$a' (x86-64 rv32 arm64 arm32)" >&2; exit 1 ;;
   esac
 done
 
@@ -114,6 +124,11 @@ for a in $ARMS; do
                    -o "$OUT/exec_arm64.o" || exit 1 ;;
     arm32)  "${A32PREFIX}gcc" -ffreestanding -nostdlib -c "$AH32/exec_arm32.S" \
                    -o "$OUT/exec_arm32.o" || exit 1 ;;
+    # rv32's harness already exists and already prints the PAIR: crt0_rv32.S reports
+    # "ORACLE <a1><a0>", a1 being the high word. It predates this gate by months (see
+    # tests/scripts/run_rv32_oracles.sh, the rv32 P1 progress meter).
+    rv32)   "${RPREFIX}gcc" -march=rv32ima_zicsr -mabi=ilp32 -ffreestanding -nostdlib \
+                   -c "$RH/crt0_rv32.S" -o "$OUT/crt0_rv32.o" || exit 1 ;;
   esac
 done
 
@@ -149,6 +164,13 @@ run_arm() {
              -o "$a.elf" exec_arm64.o blob_in.o ) >"$OUT/$a.link" 2>&1 || return 1
       $TO "$TSEC" "$QEMU_A64" -M virt -cpu cortex-a57 -nographic \
           -kernel "$OUT/$a.elf" </dev/null 2>&1 | oracle_line ;;
+    rv32)
+      ( cd "$OUT" && cp "$a.bin" blob.bin \
+        && "${RPREFIX}objcopy" -I binary -O elf32-littleriscv blob.bin blob_in.o \
+        && "${RPREFIX}ld" -m elf32lriscv -T "$RH/link_rv32.ld" -nostdlib --no-warn-mismatch \
+             -o "$a.elf" crt0_rv32.o blob_in.o ) >"$OUT/$a.link" 2>&1 || return 1
+      $TO "$TSEC" "$QEMU_RV32" -M virt -bios none -kernel "$OUT/$a.elf" -nographic \
+          </dev/null 2>&1 | oracle_line ;;
     arm32)
       ( cd "$OUT" && cp "$a.bin" blob.bin \
         && "${A32PREFIX}objcopy" -I binary -O elf32-littlearm blob.bin blob_in.o \
@@ -164,6 +186,50 @@ floor_for() {   # <arm> -> the committed lower bound, or 0 if the file does not 
   n="$(grep -v '^#' "$FLOOR" | awk -v a="$1" '$1 == a { print $2 }' | head -1)"
   [ -n "$n" ] && echo "$n" || echo 0
 }
+
+# ── HARNESS SELF-TEST (HARNESS_SELFTEST=1, i.e. `make arm-harness-check`) ───────────────────
+#
+# Push a HAND-ASSEMBLED blob of known value through the SAME link-and-run recipe above, and
+# require the harness to print it. For an arm whose backend refuses every IC, that recipe is
+# otherwise never executed at all -- the gate reports `REFUSED` for every case and says nothing
+# about whether the link map, the UART writes or the hex printer work. Then the first lowering
+# to land would have two suspect halves at once, and a wrong ORACLE line could be any of four
+# things.
+#
+# It reuses run_arm rather than repeating the recipe: a second copy of the link command is a
+# second thing to keep correct, and the copy that is not under test is the one that rots.
+if [ -n "${HARNESS_SELFTEST:-}" ]; then
+  want="12345678deadbeef"
+  st_fail=0; st_ran=0
+  for a in $ARMS; do
+    case "$a" in
+      arm64) sdir="$AH64"; pfx="$A64PREFIX" ;;
+      arm32) sdir="$AH32"; pfx="$A32PREFIX" ;;
+      # x86-64 and rv32 lower real cases, so their recipes are exercised by the oracle itself;
+      # a stand-in blob would add a second thing to maintain and check nothing new.
+      *)     echo "exec-oracle selftest: $a has no stand-in blob (its recipe runs real cases)"; continue ;;
+    esac
+    [ -f "$sdir/selftest_blob.S" ] || { echo "exec-oracle selftest: FAIL — $sdir/selftest_blob.S missing" >&2; st_fail=1; continue; }
+    st_ran=$((st_ran + 1))
+    "${pfx}gcc" -ffreestanding -nostdlib -c "$sdir/selftest_blob.S" -o "$OUT/st_$a.o" || { st_fail=1; continue; }
+    "${pfx}objcopy" -O binary "$OUT/st_$a.o" "$OUT/$a.bin" || { st_fail=1; continue; }
+    hex="$(run_arm "$a")" || { echo "exec-oracle selftest: FAIL — $a link error:" >&2
+                               sed 's/^/    /' "$OUT/$a.link" | head -4 >&2; st_fail=1; continue; }
+    if [ "$hex" = "$want" ]; then
+      echo "exec-oracle selftest: ok $a — harness printed ORACLE $hex from a hand-assembled blob"
+    else
+      echo "exec-oracle selftest: FAIL — $a printed '${hex:-<nothing>}', want $want" >&2
+      st_fail=1
+    fi
+  done
+  if [ "$st_ran" -eq 0 ]; then
+    echo "exec-oracle selftest: FAIL — no arm had a stand-in blob (a check that runs nothing passes by never running)" >&2
+    exit 1
+  fi
+  [ "$st_fail" -eq 0 ] || exit 1
+  echo "exec-oracle selftest: OK — $st_ran harness(es) carry a blob end to end"
+  exit 0
+fi
 
 SEL="${1:-}"
 ran=0; fail=0
@@ -232,7 +298,14 @@ for a in $ARMS; do
   refuse=$(wc -l < "$OUT/.refuse.$a" | tr -d ' ')
   fl=$(floor_for "$a")
   note=""
-  if [ "$agree" -lt "$fl" ]; then
+  # THE FLOOR ONLY MEANS ANYTHING OVER THE WHOLE CORPUS. With CASE= set, `agree` counts the
+  # cases that MATCHED, so `CASE=call` gave 1/1 against a floor of 14 and the gate failed with
+  # "BELOW FLOOR: a lowering that used to agree no longer does" on perfectly good code. That
+  # is the form this script's own header recommends for negative controls, so the ratchet
+  # would have spuriously failed every control run and been worked around within a day.
+  if [ -n "$SEL" ]; then
+    note="  (floor $fl not checked: CASE=$SEL selects a subset)"
+  elif [ "$agree" -lt "$fl" ]; then
     note="  <-- BELOW FLOOR $fl: a lowering that used to agree no longer does"
     below=1
   elif [ "$agree" -gt "$fl" ]; then

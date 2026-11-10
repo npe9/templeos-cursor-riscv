@@ -25,6 +25,7 @@ typedef enum {
   HOLYC_ARCH_X86_64 = 2,
   HOLYC_ARCH_ARM64 = 3,
   HOLYC_ARCH_ARM32 = 4,
+  HOLYC_ARCH_M68K = 5,
 } HolyArch;
 
 /* NOTHING OUTSIDE host/backend/<isa>/ MAY TEST THIS ENUM. It exists to identify a target in
@@ -81,5 +82,11 @@ extern const holyc_target holyc_target_x86_64;
  * per AAPCS rather than 16, and the only admitted arm on which an I64 needs a register pair. */
 extern const holyc_target holyc_target_arm64;
 extern const holyc_target holyc_target_arm32;
+/* m68k: the ONE registered target with little_endian == 0, and a PROBE rather than a
+ * scheduled arm (docs/MULTIARCH.md §3n). CompileAOT refuses it before the IC walk, because
+ * the neutral AOT writer emits the import trailer and every initialised global in HOST byte
+ * order -- axis M12, unbuilt. It is registered so that limitation is stated by the compiler
+ * rather than discovered by whoever tries a big-endian ISA first. */
+extern const holyc_target holyc_target_m68k;
 
 #endif /* HOLYC_TARGET_H */

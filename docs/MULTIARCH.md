@@ -392,7 +392,9 @@ list rots and says nothing about cost. Every ISA costs a **floor**, and then one
 | variable-length encoding | `emit_bytes` + the relaxation table | x86-64 | M7 (wires M3) |
 | register pairs for `I64` | one shared expander, not per-ISA | ARM32 | M8 |
 | mixed 2/4-byte encoding | relaxation **size classes** | Thumb-2 | M10 |
-| **big-endian** | byte order in the stream **and** struct/field layout | **nothing** | **M12 — unbuilt** |
+| **big-endian** | byte order in the stream **and** struct/field layout | m68k (probe, §3n) | **M12 — unbuilt** |
+| **split register classes** | a role's physical NUMBER is ambiguous without its class | m68k (probe, §3n) | **M15 — unbuilt, found 2026-11-10** |
+| **no argument registers at all** | every argument goes on the stack | m68k (probe, §3n) | within the call lowering |
 | **branch delay slots** | relaxation must fill or `nop` the successor | **nothing** | **M13 — unbuilt** |
 | **register windows** | prologue/epilogue and the whole ABI | **nothing** | **M14 — unbuilt** |
 | sub-32-bit word size | every `I64` operation becomes a libcall | — | **non-goal** |
@@ -401,6 +403,11 @@ list rots and says nothing about cost. Every ISA costs a **floor**, and then one
 §6 already lists endianness as a pitfall. Worth stating plainly: **not one of
 the seven planned targets is big-endian**, so M12 is entirely unbuilt and every
 BE ISA is gated behind it.
+
+**Updated 2026-11-10 (§3n).** m68k is now *registered* — not ported — precisely to test that
+claim, and it held: the compiler refuses a big-endian target before walking a single IC,
+because the neutral AOT writer emits data in host byte order. The probe also added the "split
+register classes" row above, which this table did not have.
 
 ### Candidate ISAs by axes added
 
@@ -429,7 +436,7 @@ stay priced-but-unscheduled.
 |-----|------|------|
 | **MIPS32 / MIPS64 (LE)** | branch delay slots | M13 |
 | **s390x** | big-endian (variable-length already from M7) | M12 |
-| **m68k** | big-endian (variable-length already from M7) | M12 |
+| **m68k** | big-endian **and** split data/address register files (variable-length already from M7) | M12 + M15 |
 | **PPC32 / PPC64 BE, MIPS BE** | big-endian | M12 |
 | **Xtensa** | variable-length 2/3-byte from M7/M10; windowed-register variants need M14 | M14 if windowed |
 
@@ -760,7 +767,8 @@ the label. **Route open, not settled.**
 HolyC compiled with `--target x86-64` now RUNS on QEMU and computes the same answers as
 rv64. The deliverable is not the instruction selection, it is the oracle that holds it down.
 
-**The subset was chosen by measurement.** `HOLYC_X86_SURVEY=1` makes the backend record every
+**The subset was chosen by measurement.** `HOLYC_IC_SURVEY=1` (then `HOLYC_X86_SURVEY`, before
+it was hoisted into the neutral driver — §3m) makes the compiler record every
 distinct IC a unit needs and report the set instead of stopping at the first missing one — the
 difference between "what is the first gap" and "how much is there". Across the 113-unit exec
 corpus: **90 distinct ICs**, of which 13 appear in ~110 units and the tail is long and mostly
@@ -910,7 +918,7 @@ never `[ -x ] || make`" rule does not help, because make itself believes it is f
 ### 3k. The integer surface: division, compound assignment, ++/-- (2026-11-09)
 
 **The refusal list is not the measurement.** §3j's next step was read off the switch statement,
-which says what is missing but not what is NEEDED. `HOLYC_X86_SURVEY=1` on the unit `make
+which says what is missing but not what is NEEDED. `HOLYC_IC_SURVEY=1` on the unit `make
 hc-repl` actually builds (`tests/exec/cases/kernel_repl_exepubs_demo.hc`) reports the demand
 instead: **104 distinct ICs**. This milestone takes the integer ARITHMETIC part of that list —
 division and remainder signed and unsigned, the four unsigned comparisons, all ten compound
@@ -1146,10 +1154,19 @@ size classes) rather than as another row in `holyc_targets[]`.
 | arm | state after this increment |
 |-----|---------------------------|
 | rv64 | reference. 981 byte-identical codegen outputs, 14/14 exec oracle |
-| rv32 | P0 subset, registered since M0; wide `I64` refused by construction |
+| rv32 | **14/14**, measured here for the first time — a working ILP32 **pair** arm, not a P0 subset |
 | x86-64 | 71 of 104 ICs (§3k, §3l); **14/14** agreeing with rv64 hex for hex |
 | **arm64** | registered: descriptor, role map, exec harness, **0 ICs lowered** |
 | **arm32** | registered: descriptor, role map, exec harness, **0 ICs lowered** |
+| m68k | a PROBE, not an arm: registered and refused before the IC walk (big-endian) — §3n |
+
+**rv32 belongs in the differential, and nobody had put it there.** It was registered at M0 and
+gated by its own progress meter (`run_rv32_oracles.sh`, against the rv64 manifest), but it had
+never been compared against rv64 on the cases written for the backend seam. It compiles all 14
+and agrees on all 14, which makes it the SECOND independent non-reference arm and the only one
+today where an `I64` does not fit in a register. The first draft of this section said rv32
+"refuses wide `I64` by construction" — that was simply wrong, and it was wrong in the direction
+that would have let an ILP32 assumption through unexamined.
 
 Both new arms refuse every IC by name and write no artifact. That is the whole of their
 behaviour, and saying so plainly matters more than the two new directories: `--target arm64`
@@ -1203,19 +1220,26 @@ their own copies.
    the arm that would have disagreed is a real board, months later, in the company of the
    other six board-only bug classes QEMU cannot show. Writing the lowering first and the
    harness second would have buried this decision inside working-under-QEMU code.
-2. **`RegFile` cannot express a register pair.** On ARM32 an `I64` is `(r0, r1)`, and the role
-   map has one physical register per role. `ROLE_RET0`/`ROLE_RET1` happen to describe the
-   AAPCS 64-bit return only because two roles already existed for an unrelated reason;
-   `ROLE_ACC` cannot name `(r4, r5)` at all. That is a finding about the vtable, and it says
-   the pair expander (axis M8) belongs ABOVE the backends — shared by ARM32 and rv32, which
-   are in the same position — rather than inside `be_arm32.c`, where it would be exactly the
-   per-ISA hack these arms exist to catch.
+2. **`RegFile` cannot express a register pair, and rv32's solution does not transfer.** On
+   ARM32 an `I64` is `(r0, r1)` and the role map has one physical register per role;
+   `ROLE_RET0`/`ROLE_RET1` describe the AAPCS 64-bit return only because two roles already
+   existed for an unrelated reason, and `ROLE_ACC` cannot name `(r4, r5)` at all. The obvious
+   move — "reuse what rv32 does" — is wrong, and seeing why took having both arms registered:
+   rv32 lifts **per word, below the IC walker** (`host/rv32_lift.c`: compiler.c still emits
+   rv64 words, and each is rewritten into rv32 words with lo/hi pairs a0:a1, t0:t3, …, keeping
+   the 8-byte slot stride as {lo @+0, hi @+4}). That works only because rv32 and rv64 are the
+   SAME ISA, so a 64-bit word stream exists to rewrite. ARM32 has no 64-bit sibling stream, so
+   its pairs must be produced at the IC level — precisely where the one-phys-per-role map
+   bites. What transfers from rv32 is convention, not code: the slot layout, call arguments as
+   pairs, and the sizing invariant that an expansion's word count may depend only on
+   opcode/registers/shift amount and never on an immediate.
 3. **The arms now disagree about every register role, on purpose.**
 
    | arm | ACC | ARG0 | RET0 | eval slot | arg regs | stack align |
    |-----|-----|------|------|-----------|----------|-------------|
    | rv64 | `a0` | `a0` | `a0` | 8 | 8 | 16 |
    | x86-64 | `rax` | `rdi` | `rax` | 8 | 6 | 16 |
+   | rv32 | `a0:a1` | `a0` | `a0:a1` | 8, {lo@+0, hi@+4} | 8 pairs | 16 |
    | arm64 | `x9` | `x0` | `x0` | **16** | 8 | 16 |
    | arm32 | `r4` | `r0` | `r0:r1` | 8 | 4 | **8** |
 
@@ -1261,6 +1285,71 @@ does not bring the REPL one instruction closer to booting on any of them.
 integer add/sub — then diff the arm64 and x86 lowerings of it. Sequencing that is identical
 apart from register numbers and encoder calls is neutral and should be lifted out; that is a
 decision to make from the diff, not in advance.
+
+### 3n. The 68k, as a sanity check (2026-11-10)
+
+Asked for in those words: *also do the 68k as a sanity check.* Not a port — m68k is Tier B in
+§3a and gated behind an unbuilt milestone — but a **probe**, and the right one, because every
+arm admitted so far is little-endian, keeps its arithmetic in one undifferentiated register
+file, and passes at least four arguments in registers. m68k is none of those. Writing down its
+descriptor and role map therefore asks the shared code a question no scheduled arm can:
+*does it assume any of that?* It does, in three places, all measured rather than argued.
+
+**1. `holyc_target.little_endian` had ZERO readers.** The field has been in the descriptor
+since M0, documented as "1 = LE (all current targets)", and nothing in `host/` consulted it.
+A descriptor field that describes nothing is worse than a missing one: it reads as though the
+question has been handled.
+
+**2. The import directory trailer is written little-endian by construction.** In `CompileAOT`:
+
+```c
+U64 slot = (U64)(data_base + g->data_addr_rip);
+for (int k = 0; k < 8; k++) dp[k] = (U8)(slot >> (8 * k));      /* and again for cnt, magic */
+```
+
+Three words — the slot address, the import count and the `HOFYIMP1` magic — each emitted
+low-byte-first. A big-endian loader reading them natively gets them byte-reversed, including
+the magic, so the trailer would not even be recognised. (`HOFYIMP1` is the only witness that a
+missing symbol was filled by the runtime, so losing it loses that check too.)
+
+**3. Initialised globals are a raw byte copy out of HOST memory.**
+
+```c
+U8 *src = g->data_addr, *dst = buffer + data_base + g->data_addr_rip;
+for (I64 k = 0; k < sz; k++) dst[k] = src ? src[k] : 0;
+```
+
+`g->data_addr` points at the value as the *compiler's own machine* laid it out. For an LE
+target that is correct by coincidence of agreement; for a BE target every multi-byte scalar in
+the data section is reversed. This is the half of M12 that is easy to forget: not byte order in
+the instruction stream, which each backend owns anyway, but **data layout**, which is neutral
+code's job. A big-endian blob could have perfectly lowered code and wrong constants — a blob
+that links, boots and is quietly wrong, which is the failure mode this tree has paid for more
+than once.
+
+**So the compiler now refuses a big-endian target before it walks a single IC**, naming the
+reason and M12. That guard is `little_endian`'s first reader; it asks the *target*, not the
+arch, so a second BE ISA inherits it and `make arch-neutral-check` would have rejected the
+version that named m68k. Negative control: flipping m68k's descriptor to `little_endian = 1`
+makes the guard stop firing and the ordinary per-IC refusal take over (`IC_ENTER`), so the two
+refusals are distinguishable and it is the guard that fires, not something else.
+
+**And the probe found an axis this document did not have.** m68k has two register *files* —
+`d0`-`d7` for arithmetic, `a0`-`a7` for memory bases, with `a7` the stack pointer — and they
+are not interchangeable. In the encoding each file is numbered 0-7 in its own field, so
+`RegFile.phys[role] == 1` is **ambiguous on this ISA**: it means `d1` or `a1` depending on the
+instruction that consumes it. A neutral path taking `ROLE_SCR0` as an addend and `ROLE_SCR1`
+as a memory base would be right about one and wrong about the other, and nothing in the type
+would object. That is the new **M15 (split register classes)** row in §3a, and it is a second
+finding about `RegFile` from the same day as the register-pair one (§3m) — both are the role
+map claiming to be more portable than it is. m68k also has **no argument registers at all**
+(SysV m68k passes everything on the stack), which no admitted arm has, and no link register,
+like x86.
+
+**What was NOT done, deliberately.** No encoder, no harness, no `m68k-elf-gcc` (not installed;
+`qemu-system-m68k` is). m68k is **not** in `cross-exec-oracle`'s arms and must not be: a
+missing toolchain is a failure there, not a skip. `--target m68k` is accepted and refuses with
+a stated structural reason, which is the whole of its behaviour and the whole of the claim.
 
 ## 4. Per-ISA phases (P0–P4)
 

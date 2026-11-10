@@ -10,5 +10,6 @@
 #
 # arm      min agreeing cases
 x86-64     14
+rv32       14
 arm64      0
 arm32      0

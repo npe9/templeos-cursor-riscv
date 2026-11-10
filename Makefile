@@ -21,6 +21,7 @@ COMPILER_SOURCES = \
 	$(HOST_DIR)/backend/x86/be_x86.c \
 	$(HOST_DIR)/backend/arm64/be_arm64.c \
 	$(HOST_DIR)/backend/arm32/be_arm32.c \
+	$(HOST_DIR)/backend/m68k/be_m68k.c \
 	$(HOST_DIR)/backend/emit.c \
 	$(HOST_DIR)/rv32_lift.c \
 	$(HOST_DIR)/hash_table.c \
@@ -116,7 +117,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check
+.PHONY: codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check arm-harness-check
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -177,6 +178,14 @@ cross-exec-oracle:
 x86-exec-oracle:
 	@chmod +x tests/scripts/run_exec_oracle.sh
 	@ARMS=x86-64 tests/scripts/run_exec_oracle.sh $(CASE)
+
+# The arm64/arm32 harnesses carry a HAND-ASSEMBLED blob of known value end to end, through the
+# same link-and-run recipe cross-exec-oracle uses for a compiled blob. Those arms refuse every
+# IC today, so without this their link map, UART writes and hex printer are never executed by
+# any gate -- and the first lowering to land would have two suspect halves at once.
+arm-harness-check:
+	@chmod +x tests/scripts/run_exec_oracle.sh
+	@HARNESS_SELFTEST=1 ARMS="arm64 arm32" tests/scripts/run_exec_oracle.sh
 
 # Neutral code must not branch on WHICH ISA it is compiling for: per-target behaviour is a
 # holyc_target FIELD or a TargetBackend hook, never a test of the target's identity. One such
@@ -249,6 +258,11 @@ ci: $(COMPILER_BIN)
 	@$(MAKE) osal-xlat-smoke
 	@$(MAKE) osal-printf-smoke
 	@$(MAKE) portability-seam-check
+	# Neutral code must not branch on WHICH ISA it compiles for. Pure grep, no toolchain, so
+	# it belongs in the aggregate: host/backend/target.h SAYS this gate fails the build, and a
+	# gate that runs nowhere is a claim, not a check (the lesson unwired-gates-check above
+	# exists for). It caught nothing new when added -- the one instance was already fixed.
+	@$(MAKE) arch-neutral-check
 	@$(MAKE) compliance
 	@$(MAKE) fmt-test
 	@$(MAKE) fmt-check

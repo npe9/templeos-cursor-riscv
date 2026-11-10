@@ -5,20 +5,27 @@
  * host/backend/arm64/be_arm64.c for why the arms are registered together before any of them
  * is finished.
  *
- * THIS IS THE ARM THAT COSTS SOMETHING. The other three (rv64, rv32, x86-64) and AArch64 all
- * hold an `I64` in one register. ARM32 does not: every 64-bit value is a register PAIR, which
- * is axis M8 in docs/MULTIARCH.md §3a and the one axis none of the admitted arms covers. Two
- * consequences are already visible without writing a single instruction:
+ * THIS IS THE ARM THAT COSTS SOMETHING, AND rv32 IS NOT THE PRECEDENT IT LOOKS LIKE.
+ * rv64, x86-64 and AArch64 hold an `I64` in one register. ARM32 does not: every 64-bit value
+ * is a register PAIR, which is axis M8 in docs/MULTIARCH.md §3a. rv32 is ILP32 too and solves
+ * it ALREADY — it agrees with rv64 on all 14 cross-ISA oracle cases — but it solves it in a
+ * way this arm cannot borrow:
  *
- *   1. `RegFile` cannot express a pair (host/backend/arm32/regs.h records why, and which
- *      register is the low half of each role). That is a finding about the vtable.
- *   2. rv32 is in the same position and has been registered since M0 — it reaches `P0` and
- *      refuses wide `I64` by construction (`holyc_target_rv32`), so the pair expander, when
- *      it is written, is SHARED work between two arms and not an ARM detail. Writing it
- *      inside this file would be exactly the kind of per-ISA hack these arms exist to catch.
+ *   rv32 lifts PER WORD, below the IC walker. host/compiler.c still lowers ICs to rv64 words;
+ *   `Rv32Lift` rewrites each word into rv32 words with lo/hi register pairs (a0:a1, t0:t3,
+ *   t1:t4, t2:t5) and keeps the 8-byte slot stride as {lo @+0, hi @+4}. That trick exists
+ *   only because rv32 and rv64 ARE THE SAME ISA: there is a 64-bit word stream to rewrite.
+ *   ARM32 has no 64-bit sibling stream, so its pairs have to be produced at the IC level —
+ *   which is exactly where `RegFile`'s one-physical-register-per-role bites (see regs.h).
  *
- * So this arm stays a skeleton on purpose until the expander exists above the backends, and
- * `HOLYC_IC_SURVEY=1` plus the refusal are what order that work.
+ * What DOES transfer from rv32 is convention, not code: the slot layout {lo @+0, hi @+4}, call
+ * arguments as pairs, and the sizing invariant that an expansion's WORD COUNT may depend only
+ * on opcode/registers/shift amount, never on an immediate — break that and the AOT sizing pass
+ * and the emit pass disagree. Writing an ARM-shaped pair expander inside this file is still the
+ * wrong move; the point is that it is not rv32's expander either.
+ *
+ * So this arm stays a skeleton on purpose, and `HOLYC_IC_SURVEY=1` plus the refusal are what
+ * order the work.
  */
 #include "holyc_compiler.h"
 #include "backend/target_backend.h"

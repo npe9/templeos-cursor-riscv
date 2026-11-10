@@ -163,6 +163,18 @@ const holyc_target holyc_target_arm32 = {
   /*lowers_reg_local*/0,
 };
 
+/* m68k (Motorola 68000) — a PROBE, not a scheduled arm. The only registered target with
+ * little_endian == 0, and the only one with two register FILES (d0-d7 data, a0-a7 address) and
+ * NO argument registers at all (SysV m68k passes everything on the stack). It exists to make
+ * the shared code's assumptions visible; see host/backend/m68k/regs.h and docs/MULTIARCH.md
+ * §3n. stack_align is 2: the 68000 takes an address error on a word or long access through an
+ * odd address, and claiming 4 (68020's preference) would be inventing a constraint. */
+const holyc_target holyc_target_m68k = {
+  HOLYC_ARCH_M68K, "m68k", /*xlen*/32, /*ptr_width*/4, /*slot_size*/8,
+  /*stack_align*/2, /*little_endian*/0, /*ld_funct3*/0, /*sd_funct3*/0,
+  /*lowers_reg_local*/0,
+};
+
 /* ── The target TABLE: the one place a target name, a descriptor and a backend meet ───────
  *
  * There were TWO such places (CompilerNewBuf's strcmp ladder and main_stub's validation
@@ -176,6 +188,7 @@ const HolyTargetEntry holyc_targets[] = {
   { &holyc_target_x86_64, &x86_64_backend },
   { &holyc_target_arm64,  &arm64_backend  },
   { &holyc_target_arm32,  &arm32_backend  },
+  { &holyc_target_m68k,   &m68k_backend   },   /* big-endian probe; refused before the IC walk */
   { NULL, NULL },
 };
 
@@ -2807,6 +2820,29 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
                     "CompilerNewBuf\n", cc->be ? "target" : "backend");
     return NULL;
   }
+  /* BIG-ENDIAN TARGETS ARE REFUSED HERE, and this is `little_endian`'s FIRST reader -- the
+   * field has been in the descriptor since M0 and nothing consulted it, which is its own small
+   * lesson about descriptor fields that describe nothing.
+   *
+   * The refusal is not about codegen. Below, this function writes the import directory trailer
+   * with `dp[k] = (U8)(slot >> (8 * k))` -- little-endian by construction, three times (slot,
+   * count, magic) -- and copies every initialised global into the data section as a raw byte
+   * run from HOST memory, which is the compiler's own byte order. On a big-endian target the
+   * CODE could be perfectly lowered and the DATA would still be byte-reversed: a blob that
+   * links, boots, and is wrong in its constants. That is axis M12 in docs/MULTIARCH.md §3a and
+   * it is unbuilt, so the honest thing is to say so before emitting anything.
+   *
+   * It asks the TARGET, not the arch: a second big-endian ISA inherits the guard for free, and
+   * `make arch-neutral-check` would reject the version of this that named m68k. */
+  if (!cc->tgt->little_endian) {
+    fprintf(stderr,
+            "HOLYC AOT: --target %s is big-endian, and the AOT writer is not: the import "
+            "trailer and every initialised global go into the blob in HOST byte order "
+            "(docs/MULTIARCH.md M12). Refusing rather than emitting byte-reversed data.\n",
+            cc->tgt->name);
+    return NULL;
+  }
+
   cc->be->begin_compile(cc);
   // Check if this is a function or expression
   CIntermediateCode *ic = cc->ic_head;

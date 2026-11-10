@@ -1,0 +1,60 @@
+/* host/backend/m68k/regs.h — Motorola 68000 register numbers and the role map.
+ *
+ * WHY THIS ARM EXISTS: IT IS A SANITY CHECK, NOT A SCHEDULED TARGET. Every arm admitted so
+ * far is little-endian, holds its arithmetic in one undifferentiated register file, and passes
+ * at least four arguments in registers. m68k is none of those things, so writing its role map
+ * answers a question the other arms cannot: does the seam ASSUME any of that? It does, in
+ * three measured places -- see docs/MULTIARCH.md §3n. It is registered so `--target m68k`
+ * refuses for a stated structural reason instead of being a target nobody has tried.
+ *
+ * TWO REGISTER FILES, AND THE ROLE MAP CANNOT SAY WHICH. m68k has d0-d7 (data: arithmetic,
+ * logic, shifts) and a0-a7 (address: memory bases, with a7 the stack pointer). The two are
+ * NOT interchangeable -- `add.l d1,d0` and `move.l (a1),d0` need different KINDS of register
+ * -- and in the instruction encoding each file is numbered 0-7 in its own field. So
+ * `RegFile.phys[role]` holding `1` is ambiguous on this ISA: it means d1 or a1 depending on
+ * the instruction that consumes it. A neutral path that took ROLE_SCR0 as an addend and
+ * ROLE_SCR1 as a memory base would be right about one and wrong about the other, and nothing
+ * in the type would object. That is a NEW AXIS, absent from §3a's table before this arm:
+ * "split register classes". It is recorded below by setting the data roles to d-numbers and
+ * the address-bearing roles to 8+n, a convention THIS FILE invents because the interface has
+ * no way to express it -- which is the finding, not a fix.
+ *
+ * NO ARGUMENT REGISTERS AT ALL. The System V m68k ABI passes every argument on the stack and
+ * returns in d0 (d0:d1 for a 64-bit value). ARG0..ARG7 are therefore all absent, where rv64
+ * and arm64 have eight, x86-64 six and arm32 four. An admitted arm has never had zero.
+ *
+ * NO LINK REGISTER, like x86: `bsr`/`jsr` push the return address on the stack.
+ * NO HARDWIRED ZERO, like x86 and ARM.
+ */
+#ifndef HOST_BACKEND_M68K_REGS_H
+#define HOST_BACKEND_M68K_REGS_H
+#include "backend/target_backend.h"
+
+/* Data registers 0-7; address registers as 8+n, a local convention (see the header note). */
+enum {
+  K_D0 = 0, K_D1, K_D2, K_D3, K_D4, K_D5, K_D6, K_D7,
+  K_A0 = 8, K_A1, K_A2, K_A3, K_A4, K_A5, K_A6, K_A7,
+};
+
+#define K_ACC   K_D0    /* accumulator; also the ABI's return register, as on x86-64 */
+#define K_SCR0  K_D1
+#define K_SCR1  K_D2
+#define K_SCR2  K_A1    /* an ADDRESS scratch -- a different kind from SCR0/SCR1      */
+#define K_FP    K_A6
+#define K_SP    K_A7
+
+static const RegFile m68k_regfile = { .phys = {
+  [ROLE_ACC]   = K_ACC,
+  [ROLE_SCR0]  = K_SCR0, [ROLE_SCR1] = K_SCR1,
+  [ROLE_SCR2]  = K_SCR2,                              /* address class, unlike SCR0/SCR1 */
+  [ROLE_ARG0]  = -1,     [ROLE_ARG1] = -1, [ROLE_ARG2] = -1, [ROLE_ARG3] = -1,
+  [ROLE_ARG4]  = -1,     [ROLE_ARG5] = -1, [ROLE_ARG6] = -1, [ROLE_ARG7] = -1,
+                                                      /* SysV m68k: ALL arguments on the stack */
+  [ROLE_SP]    = K_SP,   [ROLE_FP]   = K_FP,
+  [ROLE_LR]    = -1,                                  /* bsr/jsr push the return address  */
+  [ROLE_RET0]  = K_D0,   [ROLE_RET1] = K_D1,          /* a 64-bit return is the pair      */
+  [ROLE_ZERO]  = -1,
+  [ROLE_FSCR0] = -1,     [ROLE_FSCR1] = -1,
+} };
+
+#endif /* HOST_BACKEND_M68K_REGS_H */
