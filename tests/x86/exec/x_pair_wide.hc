@@ -21,6 +21,9 @@
 //     32x32 multiply (`umull` / `mulu.l`), and the cross terms have to be added in.
 //   - A SHIFT COUNT OF 0, 32 AND MORE THAN 32. Each is a different branch of a pair shift, and
 //     a count of 0 or exactly 32 is where the arithmetic on `32 - count` goes wrong.
+//   - A LOGICAL RIGHT SHIFT, which an `I64` row cannot reach: `>>` on a signed value is the
+//     ARITHMETIC shift, so the logical one is a third sequence that no amount of `I64`
+//     coverage executes. It needs a `U64` with the top bit set.
 //   - A BOOLEAN'S HIGH HALF. A comparison must produce 0 or 1 in the WHOLE pair; leaving the
 //     high half as whatever the compare left behind makes `(a < b) * 4` enormous.
 //
@@ -30,7 +33,7 @@
 // the right answer and disagreed with me. A differential cannot catch that shape, because the
 // arms agree with each other; it shows up only as a bit that NEVER sets, which is also exactly
 // what a check that cannot pass looks like. So the value below is stated: a fully passing run
-// returns 0x0FFFFFFF, and a bit that is 0 means that one check failed and nothing else.
+// returns 0x1FFFFFFFFF, and a bit that is 0 means that one check failed and nothing else.
 I64 main()
 {
   I64 r = 0, a, b, t, n, hi, lo;
@@ -127,6 +130,40 @@ I64 main()
   r = r + (hi == 0x11223344) * 0x2000000;
   r = r + (lo == 0x55667788) * 0x4000000;
   r = r + (((hi << 32) + lo) == a) * 0x8000000;
+
+  // ── A LOGICAL right shift, which NO row above reaches ───────────────────────────────────
+  // Every shift so far is on an `I64`, so the compiler emits IC_SHR (arithmetic) and IC_SHL
+  // and never IC_USHR -- on a pair arm that is a THIRD sequence, and it would have shipped
+  // unexecuted. These rows are `U64` with the top bit SET, which is the only way the logical
+  // and arithmetic forms can tell each other apart.
+  {
+    U64 ua;
+    ua = 0x89ABCDEF12345678;
+    n = 0;
+    r = r + ((ua >> n) == 0x89ABCDEF12345678) * 0x10000000;
+    n = 1;
+    r = r + ((ua >> n) == 0x44D5E6F7891A2B3C) * 0x20000000;
+    n = 31;
+    r = r + ((ua >> n) == 0x113579BDE) * 0x40000000;
+    n = 32;
+    r = r + ((ua >> n) == 0x89ABCDEF) * 0x80000000;
+    n = 33;
+    r = r + ((ua >> n) == 0x44D5E6F7) * 0x100000000;
+    n = 63;
+    r = r + ((ua >> n) == 1) * 0x200000000;
+  }
+
+  // ── and the ARITHMETIC right shift where the SELECTED half is not all sign ──────────────
+  // `-16 >> 32` is -1 whichever half the lowering picks, so it cannot distinguish a correct
+  // select from one that fills with the sign. These counts make the answer's low half carry
+  // real bits taken from the old HIGH half.
+  b = -81985529216486896;              // 0xFEDCBA9876543210
+  n = 31;
+  r = r + ((b >> n) == -38177488) * 0x400000000;
+  n = 33;
+  r = r + ((b >> n) == -9544372) * 0x800000000;
+  n = 63;
+  r = r + ((b >> n) == -1) * 0x1000000000;
 
   return r;
 }

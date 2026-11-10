@@ -1835,6 +1835,97 @@ shifts behind it and division behind that; M8 is still later than all of them. T
 stands at **170 rows** (arm64 74, arm32 49, m68k 47) — every word-packing encoder on all three
 arms, checked against that arm's own `as`.
 
+### 3s. The branchless pair shift, and the one form that needs a select (2026-11-10)
+
+A 64-bit shift by a **variable** amount on a 32-bit arm. Each half of the answer is an OR of up
+to three terms, and the terms that must not contribute are made to vanish **on their own**
+rather than being branched around:
+
+```
+    hi' = (hi << n) | (lo >> (32-n)) | (lo << (n-32));    lo' = lo << n
+    lo' = (lo >> n) | (hi << (32-n)) | (hi >> (n-32));    hi' = hi >> n
+```
+
+n = 0, 31, 32, 33 and 63 each land on a different pair of surviving terms, which is why
+`x_pair_wide.hc` shifts by all five.
+
+**THE SAME ALGEBRA, THREE INCOMPATIBLE REASONS IT WORKS.** The vanishing depends entirely on
+what the ISA does with an out-of-range shift amount, and no two of these arms agree:
+
+| Arm | Amount taken from | A term shifted by 32..63 | A NEGATIVE amount |
+|-----|-------------------|--------------------------|-------------------|
+| arm32 | the low **byte** of Rs | 0 (LSL/LSR), sign (ASR) | low byte ≥ 0xE0, so also ≥ 32 |
+| m68k | the register **modulo 64** | every bit shifted out | low six bits, so also ≥ 32 |
+| RISC-V | masked to **5 bits** | *impossible to express* | wraps into 0..31 — wrong |
+
+So rv32's lifter has to **branch** on `n < 32` and emit fixed-size blocks for both sides
+(`host/rv32_lift.c`), and the branchless form is simply not available to it. Three arms, three
+rules, one algebra — derived per arm, with nothing shared. This is the clearest instance so far
+of what running the ISAs together is *for*: had arm32 been written by transliterating rv32's
+sequence it would have inherited a branch it does not need, and had rv32 been written from
+arm32's it would be wrong for every amount ≥ 32.
+
+**THE ARITHMETIC RIGHT SHIFT IS THE ONE FORM THAT CANNOT BE DONE THIS WAY.** Its low half is
+`(lo >> n) | (hi << (32-n))` for n < 32 and `hi ASR (n-32)` for n ≥ 32 — and that second
+candidate is **not zero when it should be silent**, it is all sign bits. So both are computed
+and one is selected, branchlessly:
+
+```
+    sel = -((n >> 5) & 1)         0 when n < 32, -1 when n >= 32
+    lo' = A ^ ((A ^ B) & sel)
+```
+
+The *high* half needs no select: `hi ASR n` with n ≥ 32 already saturates to the sign on both
+arms. And the mask is built with `n >> 5` plus a negate rather than "shift bit 5 up to bit 31
+and shift it back arithmetically", because **m68k's immediate shift amount holds 1 to 8 only**
+and that trick is unencodable there — so arm32 is written the portable way instead of its own.
+
+The amount is masked to 63 **first**, which is RISC-V's `sll`/`srl` rule and therefore HolyC's:
+it is what rv64 does, and rv64 is what the differential compares against.
+
+**WHAT THE TWO ARMS PAY.** arm32 spends 8 instructions on a left shift and 13 on the
+arithmetic right, because every data-processing instruction there can shift its second operand
+— `orr r3, r3, r4, lsr r12` is one term for free. m68k spends 14 and 19: no shifted operand, so
+every term is its own instruction with its own temporary, and only `d0`–`d4` are available. The
+value's reused half is copied to the scratch register **before anything else**, because three
+of the four terms read it and the first shift destroys it. The amount arrives as a pair whose
+high half is dead, and that dead half is where both intermediate counts live — so no fifth
+register is needed.
+
+**THE CASE HAD TO BE EXTENDED BEFORE IT COULD WITNESS ANY OF THIS.** Every shift row in
+`x_pair_wide.hc` was on an `I64`, so the compiler emitted `IC_SHL` and `IC_SHR` and **never
+`IC_USHR`** — the entire logical branch would have shipped unexecuted on both arms while the
+case passed. It now carries `U64` rows with the top bit set at n = 0, 1, 31, 32, 33, 63, which
+is the only way the logical and arithmetic forms can tell each other apart, plus arithmetic
+rows at n = 31, 33, 63 on `0xFEDCBA9876543210`: `-16 >> 32` is `-1` whichever candidate a
+broken select picks, so the old rows could not see a select at all. Measured, not assumed —
+`HOLYC_IC_SURVEY` reports **IC_SHL 6, IC_SHR 8, IC_USHR 6** for the case.
+
+**Three mutation controls, both arms.** Each deletes one term and the failing bits name exactly
+the rows that term feeds:
+
+| Mutation | arm32 | m68k | The bits that went out |
+|----------|-------|------|------------------------|
+| drop the select's `and` | `0x1BFFBFFFFF` | `0x1BFFBFFFFF` | the two n < 32 arithmetic rows — without the mask the select always takes `B` |
+| drop the logical third term | `0x1CFFFFFFFF` | `0x1C8FFFFFFF` | `U64 >> 33` and `>> 63` |
+| drop the left third term | `0x1FFFFDFFFF` | `0x1FFFF93FFF` | `I64 << 33` |
+
+A passing run returns `0x1FFFFFFFFF`, which the case states in its own header — the §3r lesson
+about a bit that never setting looking exactly like a check that cannot pass.
+
+**Both pair arms are now 8/17** (`x_pair_wide`, `x_shift` and `x_unsign` gained together),
+floors raised to 8, and the catalog is at **182 rows** (arm64 74, arm32 55, m68k 53). The
+first-refusal tally is down to one group:
+
+```
+6 IC_LEA   1 each: IC_DIV IC_FN_ADDR IC_STR_CONST
+```
+
+The local / memory group is now the only wall worth a batch: `IC_LEA`, `IC_DEREF`, the narrow
+widths in assignment, `IC_STR_CONST` and `IC_FN_ADDR` together unblock six cases on both arms,
+and division (which needs a software 64-bit divide on both — rv32 appends a helper for exactly
+this) and M8 are behind it.
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in

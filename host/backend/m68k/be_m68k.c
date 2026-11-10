@@ -177,6 +177,25 @@ static void M68AndiL(U8 *b, U8 **p, I64 *r, int dn, U32 imm) {
   M68L(b, p, r, imm);
 }
 
+/* asr.l/lsr.l/lsl.l Dn or #count, Dn. ONE encoding serves both amount forms and all four shift
+ * types; `dir` is 1 for left. The amount in a register is taken MODULO 64, so a count of 32 or
+ * more shifts every bit out (0 for LS, the sign for AS) and a NEGATIVE count arrives as its
+ * low six bits -- which is what makes the branchless pair shift below work here as well as on
+ * ARM, by a different rule. The immediate form holds 1-8 only, which is why the select mask is
+ * built with a shift of 5 and not of 31. Layout checked against `as`: lsl.l %d3,%d1 = e7a9. */
+enum { K_SH_AS = 0, K_SH_LS = 1, K_SH_ROX = 2, K_SH_RO = 3 };
+static void M68ShiftL(U8 *b, U8 **p, I64 *r, int type, int dir, int imm, int cnt, int dn) {
+  M68W(b, p, r, 0xE000u | ((U32)(imm ? (cnt & 7) : KREG(cnt)) << 9) | ((U32)dir << 8) |
+                (2u << 6) | ((U32)(imm ? 0 : 1) << 5) | ((U32)type << 3) | (U32)KREG(dn));
+}
+
+/* subi.l #imm32,Dn — needed because the pair shift's second amount is `n - 32` and `sub.l`
+ * takes no immediate. */
+static void M68SubiL(U8 *b, U8 **p, I64 *r, int dn, U32 imm) {
+  M68W(b, p, r, 0x0480u | (U32)EA_D(dn));
+  M68L(b, p, r, imm);
+}
+
 /* mulu.l/muls.l Dy,Dh:Dl (wide) or Dy,Dl (32-bit). The 68020 added both, and the WIDE form is
  * what makes a 64-bit product reachable at all on a 32-bit arm: it is the only instruction
  * here that produces more bits than a register holds. Extension word layout taken from `as`
@@ -319,6 +338,14 @@ static int M68Catalog(void) {
   CatBegin(); M68JsrInd(CB, K_A0);         rc |= CatEnd("jsr (%a0)", 0);
   CatBegin(); rc |= CatEnd("lea (. + 16,%pc),%a0", M68LeaPC(CB, K_A0, 16));
   CatBegin(); M68Rts(CB);                  rc |= CatEnd("rts", 0);
+  /* the shifts: a register amount in both directions, both types, and the immediate form */
+  CatBegin(); M68ShiftL(CB, K_SH_LS, 1, 0, K_SCR0LO, K_ACCHI); rc |= CatEnd("lsl.l %d3,%d0", 0);
+  CatBegin(); M68ShiftL(CB, K_SH_LS, 0, 0, K_SCR0HI, K_ACCLO); rc |= CatEnd("lsr.l %d2,%d1", 0);
+  CatBegin(); M68ShiftL(CB, K_SH_AS, 0, 0, K_SCR0HI, K_ACCHI); rc |= CatEnd("asr.l %d2,%d0", 0);
+  CatBegin(); M68ShiftL(CB, K_SH_LS, 0, 1, 5, K_SCR0HI);       rc |= CatEnd("lsr.l #5,%d2", 0);
+  /* the two amount constants the pair shift computes with */
+  CatBegin(); M68SubiL(CB, K_SCR0HI, 32);  rc |= CatEnd("subi.l #32,%d2", 0);
+  CatBegin(); M68AndiL(CB, K_SCR0LO, 63);  rc |= CatEnd("andi.l #63,%d3", 0);
   /* the frame pointer's save and restore: an ADDRESS register to and from memory */
   CatBegin(); rc |= CatEnd("move.l %a6,8(%sp)",   M68StoreAToDisp(CB, K_A6, K_A7, 8));
   CatBegin(); rc |= CatEnd("movea.l 8(%sp),%a6",  M68LoadAFromDisp(CB, K_A6, K_A7, 8));
@@ -685,6 +712,71 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       M68MoveDD(b, p, r, K_ACCHI, K_SCR1);                       /* acc = (SCR1, xlo)         */
       KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
       break;
+
+
+    case IC_SHL: case IC_SHR: case IC_USHR: {
+      /* THE SAME BRANCHLESS PAIR SHIFT AS arm32, PAID FOR DIFFERENTLY. The algebra is in
+       * host/backend/arm32/be_arm32.c; what changes here is that this arm has no shifted
+       * operand, so every term is its own instruction and needs its own temporary, and the
+       * only registers available are d0-d4. That is what forces the order below: `lo` is
+       * copied to SCR1 before anything, because three of the four terms read it and the first
+       * shift destroys it.
+       *
+       * The amount register arrives as a PAIR whose high half is dead, which is where the
+       * two intermediate counts (32 - n and n - 32) live -- no fifth register is needed.
+       *
+       * The select mask is the one sequence that is the SAME on both arms -- `n >> 5` and then
+       * a negate -- and it is the same for a reason worth recording: the immediate shift form
+       * here holds a count of 1 to 8 only, so the obvious "shift bit 5 up to bit 31 and shift
+       * it back arithmetically" is not encodable on m68k at all, and arm32 is written the
+       * portable way rather than its own. */
+      int lft = ic->ic_code == IC_SHL, arith = ic->ic_code == IC_SHR;
+      if (*psd == 1) KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      if (*psd < 2) return KRefuse("shift with fewer than 2 eval-stack operands", ic->ic_code);
+      KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);     /* the AMOUNT: d3 = n, d2 is free      */
+      KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);       /* the value: (d0, d1)                 */
+      M68AndiL(b, p, r, K_SCR0LO, 63);                                   /* n &= 63          */
+      M68MoveDD(b, p, r, K_SCR1, lft ? K_ACCLO : K_ACCHI);               /* the half read 3x */
+      M68MoveImmToD(b, p, r, K_SCR0HI, 32);
+      M68AddSubDD(b, p, r, K_SCR0HI, K_SCR0LO, 1);                       /* SCR0HI = 32 - n  */
+      if (lft) {
+        M68ShiftL(b, p, r, K_SH_LS, 1, 0, K_SCR0LO, K_ACCHI);            /* hi <<= n         */
+        M68ShiftL(b, p, r, K_SH_LS, 0, 0, K_SCR0HI, K_ACCLO);            /* lo >>= 32-n      */
+        M68LogicDD(b, p, r, K_LOG_OR, K_ACCHI, K_ACCLO);
+        M68MoveDD(b, p, r, K_SCR0HI, K_SCR0LO);
+        M68SubiL(b, p, r, K_SCR0HI, 32);                                 /* SCR0HI = n - 32  */
+        M68MoveDD(b, p, r, K_ACCLO, K_SCR1);
+        M68ShiftL(b, p, r, K_SH_LS, 1, 0, K_SCR0HI, K_ACCLO);            /* lo <<= n-32      */
+        M68LogicDD(b, p, r, K_LOG_OR, K_ACCHI, K_ACCLO);                 /* hi' complete     */
+        M68MoveDD(b, p, r, K_ACCLO, K_SCR1);
+        M68ShiftL(b, p, r, K_SH_LS, 1, 0, K_SCR0LO, K_ACCLO);            /* lo' = lo << n    */
+      } else {
+        M68ShiftL(b, p, r, K_SH_LS, 0, 0, K_SCR0LO, K_ACCLO);            /* lo >>= n         */
+        M68ShiftL(b, p, r, K_SH_LS, 1, 0, K_SCR0HI, K_ACCHI);            /* hi <<= 32-n      */
+        M68LogicDD(b, p, r, K_LOG_OR, K_ACCLO, K_ACCHI);                 /* ACCLO = A        */
+        M68MoveDD(b, p, r, K_SCR0HI, K_SCR0LO);
+        M68SubiL(b, p, r, K_SCR0HI, 32);                                 /* SCR0HI = n - 32  */
+        M68MoveDD(b, p, r, K_ACCHI, K_SCR1);                             /* hi again         */
+        if (arith) {
+          M68ShiftL(b, p, r, K_SH_AS, 0, 0, K_SCR0HI, K_ACCHI);          /* B = hi >>a n-32  */
+          M68LogicDD(b, p, r, K_LOG_EOR, K_ACCHI, K_ACCLO);              /* A ^ B            */
+          M68MoveDD(b, p, r, K_SCR0HI, K_SCR0LO);
+          M68ShiftL(b, p, r, K_SH_LS, 0, 1, 5, K_SCR0HI);                /* n >> 5           */
+          M68NegL(b, p, r, K_SCR0HI);                                    /* sel = 0 or -1    */
+          M68LogicDD(b, p, r, K_LOG_AND, K_ACCHI, K_SCR0HI);
+          M68LogicDD(b, p, r, K_LOG_EOR, K_ACCLO, K_ACCHI);              /* lo'              */
+          M68MoveDD(b, p, r, K_ACCHI, K_SCR1);
+          M68ShiftL(b, p, r, K_SH_AS, 0, 0, K_SCR0LO, K_ACCHI);          /* hi' = hi >>a n   */
+        } else {
+          M68ShiftL(b, p, r, K_SH_LS, 0, 0, K_SCR0HI, K_ACCHI);          /* hi >>= n-32      */
+          M68LogicDD(b, p, r, K_LOG_OR, K_ACCLO, K_ACCHI);               /* lo' complete     */
+          M68MoveDD(b, p, r, K_ACCHI, K_SCR1);
+          M68ShiftL(b, p, r, K_SH_LS, 0, 0, K_SCR0LO, K_ACCHI);          /* hi' = hi >> n    */
+        }
+      }
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+    }
 
     case IC_EQU_EQU: case IC_NOT_EQU:
     case IC_LESS: case IC_GREATER: case IC_LESS_EQU: case IC_GREATER_EQU:

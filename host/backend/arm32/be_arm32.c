@@ -128,6 +128,31 @@ static int A32DpImm(U8 *b, U8 **p, I64 *r, int cond, U32 opc, int s, int rd, int
   return 0;
 }
 
+/* THE SHIFT TYPE, which on this arm is a FIELD OF AN OPERAND rather than an instruction. Every
+ * data-processing instruction can shift its second register operand, so `lsl r3, r5, r6` is a
+ * `mov` whose operand is shifted and `orr r3, r3, r4, lsr r12` folds a shift into the OR. That
+ * is why a pair shift is eight instructions here and fourteen on m68k, where every term needs
+ * its own instruction and its own temporary. */
+enum { A32_LSL = 0, A32_LSR = 1, A32_ASR = 2, A32_ROR = 3 };
+
+/* The shift amount in a REGISTER. ARM takes it from the low BYTE of Rs, so an amount of 32 or
+ * more yields 0 for LSL/LSR and the sign for ASR. THE BRANCHLESS PAIR SHIFT BELOW IS BUILT ON
+ * THAT RULE, AND THE RULE IS NOT PORTABLE: RISC-V masks the amount to 5 bits, which is why
+ * rv32's lift has to BRANCH on n < 32 (host/rv32_lift.c), and m68k reaches ARM's answer by a
+ * third rule again (modulo 64). Three arms, three rules, one algebra -- derived per arm. */
+static void A32DpShiftReg(U8 *b, U8 **p, I64 *r, int cond, U32 opc, int s,
+                          int rd, int rn, int rm, int sht, int rs) {
+  A32W(b, p, r, ((U32)cond << 28) | (opc << 21) | ((U32)s << 20) | ((U32)rn << 16) |
+                ((U32)rd << 12) | ((U32)rs << 8) | ((U32)sht << 5) | (1u << 4) | (U32)rm);
+}
+
+/* ... and the same operand with a 5-bit IMMEDIATE amount (0-31). */
+static void A32DpShiftImm(U8 *b, U8 **p, I64 *r, int cond, U32 opc, int s,
+                          int rd, int rn, int rm, int sht, int imm5) {
+  A32W(b, p, r, ((U32)cond << 28) | (opc << 21) | ((U32)s << 20) | ((U32)rn << 16) |
+                ((U32)rd << 12) | ((U32)imm5 << 7) | ((U32)sht << 5) | (U32)rm);
+}
+
 /* umull RdLo, RdHi, Rn, Rm — the 32x32 -> 64 multiply that makes a 64-bit product reachable at
  * all on this arm. RdLo and RdHi must be DIFFERENT registers; the caller picks them. */
 static void A32Umull(U8 *b, U8 **p, I64 *r, int rdlo, int rdhi, int rn, int rm) {
@@ -300,6 +325,18 @@ static int A32Catalog(void) {
   /* the 32x32 -> 64 multiply and the accumulating cross terms */
   CatBegin(); A32Umull(CB, M_SCR2, M_SCR3, M_ACC, M_SCR0); rc |= CatEnd("umull r12, r3, r4, r6", 0);
   CatBegin(); A32Mla(CB, M_SCR3, M_ACC, M_SCR1, M_SCR3);   rc |= CatEnd("mla r3, r4, r7, r3", 0);
+  /* the shifted-operand forms, register amount and immediate amount */
+  CatBegin(); A32DpShiftReg(CB, A32_AL, A32_MOV, 0, M_SCR3, 0, M_ACCHI, A32_LSL, M_SCR0);
+  rc |= CatEnd("lsl r3, r5, r6", 0);
+  CatBegin(); A32DpShiftReg(CB, A32_AL, A32_ORR, 0, M_SCR3, M_SCR3, M_ACC, A32_LSR, M_SCR2);
+  rc |= CatEnd("orr r3, r3, r4, lsr r12", 0);
+  CatBegin(); A32DpShiftReg(CB, A32_AL, A32_MOV, 0, M_ACCHI, 0, M_ACCHI, A32_ASR, M_SCR0);
+  rc |= CatEnd("asr r5, r5, r6", 0);
+  CatBegin(); A32DpShiftImm(CB, A32_AL, A32_MOV, 0, M_SCR2, 0, M_SCR0, A32_LSR, 5);
+  rc |= CatEnd("lsr r12, r6, #5", 0);
+  /* the two amount constants the pair shift computes with */
+  CatBegin(); rc |= CatEnd("and r6, r6, #63",  A32DpImm(CB, A32_AL, A32_AND, 0, M_SCR0, M_SCR0, 63));
+  CatBegin(); rc |= CatEnd("rsb r12, r6, #32", A32RsbImm(CB, M_SCR2, M_SCR0, 32, 0, 0));
   /* a CONDITIONAL branch, which is the fused compare-and-branch's whole point */
   CatBegin(); rc |= CatEnd("blt . + 16", A32Branch(CB, A32_LT, 16, 0));
   CatBegin(); rc |= CatEnd("bne . - 8",  A32Branch(CB, A32_NE, -8, 0));
@@ -666,6 +703,69 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       A32MovReg(b, p, r, M_ACCHI, M_SCR3);
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
       break;
+
+
+    case IC_SHL: case IC_SHR: case IC_USHR: {
+      /* A 64-BIT SHIFT BY A VARIABLE AMOUNT, WITHOUT A BRANCH.
+       *
+       * Each half of the answer is an OR of up to three terms, and the terms that should not
+       * contribute are made to vanish ON THEIR OWN rather than being branched around: ARM
+       * reads the amount from the low byte of the register, so a term shifted by `32 - n` or
+       * `n - 32` is exactly 0 whenever that count is >= 32 or negative (negative values have a
+       * low byte of 0xE0 or more). For a left shift:
+       *
+       *     hi' = (hi << n) | (lo >> (32-n)) | (lo << (n-32));   lo' = lo << n
+       *
+       * and n = 0, 31, 32, 33 and 63 each land on a different pair of surviving terms, which
+       * is why tests/x86/exec/x_pair_wide.hc shifts by all five.
+       *
+       * THE ARITHMETIC RIGHT SHIFT IS THE ONE THAT CANNOT BE DONE THIS WAY. Its low half is
+       * `lo >> n | hi << (32-n)` for n < 32 but `hi ASR (n-32)` for n >= 32, and that second
+       * form is NOT zero when it should be silent -- it is all sign bits. So the two candidates
+       * are both computed and SELECTED with a mask, which is branchless as well:
+       *
+       *     sel = -((n >> 5) & 1)        0 when n < 32, -1 when n >= 32
+       *     lo' = A ^ ((A ^ B) & sel)
+       *
+       * The high half needs no select: `hi ASR n` with n >= 32 already saturates to the sign.
+       *
+       * The amount is masked to 63 FIRST, which is RISC-V's `sll`/`srl` rule and therefore
+       * HolyC's -- it is what rv64 does and so what the differential compares against. */
+      int lft = ic->ic_code == IC_SHL, arith = ic->ic_code == IC_SHR;
+      if (*psd == 1) A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      if (*psd < 2) return A32Refuse("shift with fewer than 2 eval-stack operands", ic->ic_code);
+      A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);        /* the AMOUNT; its high half is unused */
+      A32PopPair(b, p, r, psd, M_ACC,  M_ACCHI);       /* the value                           */
+      A32DpImm(b, p, r, A32_AL, A32_AND, 0, M_SCR0, M_SCR0, 63);
+      A32RsbImm(b, p, r, M_SCR2, M_SCR0, 32, 0, 0);                        /* SCR2 = 32 - n   */
+      if (lft) {
+        A32DpShiftReg(b, p, r, A32_AL, A32_MOV, 0, M_SCR3, 0,      M_ACCHI, A32_LSL, M_SCR0);
+        A32DpShiftReg(b, p, r, A32_AL, A32_ORR, 0, M_SCR3, M_SCR3, M_ACC,   A32_LSR, M_SCR2);
+        A32AddSubImm(b, p, r, M_SCR2, M_SCR0, 32, 1);                      /* SCR2 = n - 32   */
+        A32DpShiftReg(b, p, r, A32_AL, A32_ORR, 0, M_SCR3, M_SCR3, M_ACC,   A32_LSL, M_SCR2);
+        A32DpShiftReg(b, p, r, A32_AL, A32_MOV, 0, M_ACC,  0,      M_ACC,   A32_LSL, M_SCR0);
+        A32MovReg(b, p, r, M_ACCHI, M_SCR3);
+      } else {
+        A32DpShiftReg(b, p, r, A32_AL, A32_MOV, 0, M_SCR3, 0,      M_ACC,   A32_LSR, M_SCR0);
+        A32DpShiftReg(b, p, r, A32_AL, A32_ORR, 0, M_SCR3, M_SCR3, M_ACCHI, A32_LSL, M_SCR2);
+        A32AddSubImm(b, p, r, M_SCR2, M_SCR0, 32, 1);                      /* SCR2 = n - 32   */
+        if (arith) {
+          A32DpShiftReg(b, p, r, A32_AL, A32_MOV, 0, M_SCR1, 0, M_ACCHI, A32_ASR, M_SCR2);
+          A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_SCR1, M_SCR1, M_SCR3);   /* A ^ B           */
+          A32DpShiftImm(b, p, r, A32_AL, A32_MOV, 0, M_SCR2, 0, M_SCR0, A32_LSR, 5);
+          A32RsbImm(b, p, r, M_SCR2, M_SCR2, 0, 0, 0);                     /* sel = 0 or -1   */
+          A32DpReg(b, p, r, A32_AL, A32_AND, 0, M_SCR1, M_SCR1, M_SCR2);
+          A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_SCR3, M_SCR3, M_SCR1);   /* lo'             */
+          A32DpShiftReg(b, p, r, A32_AL, A32_MOV, 0, M_ACCHI, 0, M_ACCHI, A32_ASR, M_SCR0);
+        } else {
+          A32DpShiftReg(b, p, r, A32_AL, A32_ORR, 0, M_SCR3, M_SCR3, M_ACCHI, A32_LSR, M_SCR2);
+          A32DpShiftReg(b, p, r, A32_AL, A32_MOV, 0, M_ACCHI, 0, M_ACCHI, A32_LSR, M_SCR0);
+        }
+        A32MovReg(b, p, r, M_ACC, M_SCR3);
+      }
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+    }
 
     case IC_EQU_EQU: case IC_NOT_EQU:
     case IC_LESS: case IC_GREATER: case IC_LESS_EQU: case IC_GREATER_EQU:
