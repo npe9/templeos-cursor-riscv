@@ -14,15 +14,45 @@
  * This harness therefore follows AAPCS64 and reads x0, deliberately, rather than being
  * written to agree with whatever the backend happens to leave behind.
  *
- * NO MODE TRAMPOLINE. Unlike x86, there is nothing to set up: QEMU enters at EL1 (or above)
- * in 64-bit state with the MMU off, and a flat binary loaded at the base of RAM runs as-is.
+ * THE MMU IS TURNED ON BEFORE THE BLOB RUNS, AND THAT IS NOT OPTIONAL. This file used to say
+ * there was nothing to set up because QEMU enters at EL1 with the MMU off and a flat binary
+ * runs as-is. That is true of every instruction the backend emits and false of the memory
+ * model: with the MMU off, AArch64 treats ALL of memory as Device-nGnRnE, and a Device access
+ * must be naturally aligned. HolyC packs classes with no padding, so `class CPair { U32 lo;
+ * I64 hi; }` puts an I64 at offset 4 and `p.hi` is an 8-byte access to a 4-aligned address --
+ * which faults (ESR 0x96000061, DFSC 0x21 = alignment) rather than returning a value. rv64
+ * and x86-64 do not care, so the cross-ISA differential sees arm64 print NOTHING for the two
+ * cases with a packed class in them and nothing else, which reads exactly like a codegen bug.
+ *
+ * So: an identity map of the low 4 GiB -- the first GiB Device (the PL011 is at 0x09000000),
+ * the rest Normal write-back -- then SCTLR_EL1.M. Unaligned access to Normal memory is
+ * permitted when SCTLR_EL1.A is clear, which is the state this leaves. This is a REAL
+ * PORTING CONSTRAINT and not a harness detail: a TempleOS kernel on AArch64 must have the
+ * MMU on with Normal memory before it runs HolyC code at all (docs/MULTIARCH.md §3q).
+ *
  * `sp` is set 16-byte aligned and KEPT so -- see the SCTLR_EL1.SA note in
  * host/backend/arm64/be_arm64.c for why that is a correctness requirement on a real board
- * and unobservable under QEMU.
+ * and unobservable under QEMU. SCTLR_EL1.SA stays SET below for that reason: the alignment
+ * rule this relaxes is the one for DATA, not the one for the stack pointer.
+ *
+ * AND A TRAP VECTOR, for the same reason crt0.S installs one on RISC-V: without it a fault
+ * jumps to VBAR 0, which is not code, and the symptom is silence. A silent arm is the one
+ * failure shape this differential cannot interpret -- it looks like a refusal that forgot to
+ * print. The vector prints ESR/ELR/FAR and, when the faulting PC is inside the blob, the
+ * blob-relative offset, which is what names the IC that went wrong.
  */
   .set PL011_BASE, 0x09000000       /* -M virt UART0 (DR at +0x00, FR at +0x18)         */
   .set PL011_FR_TXFF, 0x20          /* transmit FIFO full                               */
   .set USER_BLOB, 0x40800000        /* fixed blob address; see link_exec_arm64.ld        */
+
+  /* L1 block descriptors, 1 GiB each (4 KiB granule, T0SZ=25 => the walk starts at L1).
+   * AF | SH=inner-shareable | AttrIndx | valid-block. AP=00 is RW at EL1, PXN/UXN clear
+   * because the blob is executed from Normal memory here. */
+  .set BLK_NORMAL, 0x701            /* AttrIndx=0 -> MAIR attr0 = Normal WB RWA          */
+  .set BLK_DEVICE, 0x405            /* AttrIndx=1 -> MAIR attr1 = Device-nGnRnE          */
+  .set MAIR_VAL,   0x00FF           /* attr0 = 0xFF Normal WB, attr1 = 0x00 Device       */
+  /* T0SZ=25 (39-bit VA) | IRGN0=WB | ORGN0=WB | SH0=inner | TG0=4K | EPD1 (no TTBR1) */
+  .set TCR_VAL,    0x803519
 
   .section .text
   .globl _start
@@ -30,6 +60,23 @@ _start:
   ldr   x0, =stack_top              /* 16-byte aligned by the link script and .balign 16 */
   mov   sp, x0
   mov   x29, xzr                    /* no caller frame                                   */
+
+  ldr   x0, =vectors                /* a fault must print, not jump into nothing         */
+  msr   vbar_el1, x0
+  isb
+
+  /* Only EL1 is handled. QEMU -M virt without virtualization enters there, and the fault
+   * log above was taken "from EL1 to EL1" -- but an EL2 entry would make every system
+   * register write below describe a translation regime that is not the one in use, and the
+   * blob would then fault for a reason this harness had already claimed to have fixed. Say
+   * so out loud instead. */
+  mrs   x0, CurrentEL
+  lsr   x0, x0, #2
+  and   x0, x0, #3
+  cmp   x0, #1
+  b.ne  not_el1
+
+  bl    mmu_on
 
   ldr   x1, =USER_BLOB
   blr   x1                          /* the HolyC blob: I64 (*)(void), result in x0        */
@@ -39,6 +86,53 @@ _start:
 hang:
   wfi
   b     hang
+
+not_el1:
+  adr   x0, msg_not_el1
+  bl    puts_asciz
+  b     hang
+
+/* mmu_on: identity-map the low 4 GiB and enable the MMU. Clobbers x0-x5. */
+mmu_on:
+  ldr   x2, =pgtbl
+  mov   x3, xzr
+pt_loop:
+  mov   x4, xzr                     /* default: an invalid descriptor above 4 GiB         */
+  cmp   x3, #4
+  b.hs  pt_store
+  cbnz  x3, pt_normal
+  mov   x4, #BLK_DEVICE             /* 0 .. 1 GiB: the PL011 lives here                   */
+  b     pt_store
+pt_normal:
+  lsl   x5, x3, #30                 /* the block's physical address                       */
+  mov   x4, #BLK_NORMAL
+  orr   x4, x4, x5
+pt_store:
+  str   x4, [x2, x3, lsl #3]
+  add   x3, x3, #1
+  cmp   x3, #512
+  b.lo  pt_loop
+
+  mov   x4, #MAIR_VAL
+  msr   mair_el1, x4
+  ldr   x4, =TCR_VAL
+  msr   tcr_el1, x4
+  msr   ttbr0_el1, x2
+  dsb   sy
+  tlbi  vmalle1
+  ic    iallu
+  dsb   sy
+  isb
+
+  mrs   x4, sctlr_el1
+  orr   x4, x4, #(1 << 0)           /* M: translation on                                  */
+  orr   x4, x4, #(1 << 2)           /* C: data cacheable                                  */
+  orr   x4, x4, #(1 << 12)          /* I: instruction cacheable                           */
+  bic   x4, x4, #(1 << 1)           /* A: no strict ALIGNMENT checking for data            */
+  orr   x4, x4, #(1 << 3)           /* SA: keep stack-pointer alignment CHECKED            */
+  msr   sctlr_el1, x4
+  isb
+  ret
 
 /* putc_pl011: byte in w0. Waits for the TX FIFO to have room -- QEMU is always ready, a
  * board is not, and this harness should also run on one. Clobbers x1, x2. */
@@ -51,28 +145,27 @@ putc_pl011:
   str   w0, [x1]
   ret
 
-/* oracle_report: value in x0. Prints exactly what tests/exec/harness/oracle_out.c prints --
- * "ORACLE " + 16 lowercase hex digits + '\n' -- because the oracle compares the lines
- * verbatim. Uses callee-saved registers for its own state and saves them, so this routine is
- * AAPCS64-correct rather than correct-by-luck. */
-  .globl oracle_report
-oracle_report:
-  stp   x29, x30, [sp, #-48]!
-  stp   x19, x20, [sp, #16]
-  stp   x21, x22, [sp, #32]
-  mov   x29, sp
-  mov   x19, x0                     /* the value                                          */
-
-  adr   x20, oracle_prefix
+/* puts_asciz: NUL-terminated string at x0. Clobbers x0-x3, x9. */
+puts_asciz:
+  mov   x9, x30
+  mov   x3, x0
 2:
-  ldrb  w0, [x20], #1
+  ldrb  w0, [x3], #1
   cbz   w0, 3f
   bl    putc_pl011
   b     2b
 3:
-  mov   x21, #60                    /* nibble shift, most significant first               */
+  mov   x30, x9
+  ret
+
+/* put_hex64: 16 lowercase hex digits of x0, most significant first. Clobbers x0-x3, x9,
+ * x10, x11. The ORACLE line is compared VERBATIM with rv64's, so the width is fixed. */
+put_hex64:
+  mov   x9, x30
+  mov   x10, x0
+  mov   x11, #60
 4:
-  lsr   x0, x19, x21
+  lsr   x0, x10, x11
   and   x0, x0, #0xF
   cmp   x0, #10
   b.lo  5f
@@ -82,22 +175,138 @@ oracle_report:
   add   w0, w0, #'0'
 6:
   bl    putc_pl011
-  subs  x21, x21, #4
+  subs  x11, x11, #4
   b.ge  4b
+  mov   x30, x9
+  ret
 
+/* oracle_report: value in x0. Prints exactly what tests/exec/harness/oracle_out.c prints --
+ * "ORACLE " + 16 lowercase hex digits + '\n' -- because the oracle compares the lines
+ * verbatim. Uses callee-saved registers for its own state and saves them, so this routine is
+ * AAPCS64-correct rather than correct-by-luck. */
+  .globl oracle_report
+oracle_report:
+  stp   x29, x30, [sp, #-32]!
+  stp   x19, x20, [sp, #16]
+  mov   x29, sp
+  mov   x19, x0                     /* the value                                          */
+
+  adr   x0, oracle_prefix
+  bl    puts_asciz
+  mov   x0, x19
+  bl    put_hex64
   mov   w0, #'\n'
   bl    putc_pl011
 
-  ldp   x21, x22, [sp, #32]
   ldp   x19, x20, [sp, #16]
-  ldp   x29, x30, [sp], #48
+  ldp   x29, x30, [sp], #32
   ret
+
+/* ── the trap vector ────────────────────────────────────────────────────────────────────
+ *
+ * Every entry lands in one handler: this harness has nothing to service, so the only useful
+ * thing any exception can do is describe itself. It prints
+ *
+ *   TRAP esr=0x... elr=0x... far=0x... blob+0x...
+ *
+ * which mirrors the rv64 harness's `TRAP mcause=... mepc=... mtval=... blob+...` line
+ * (tests/exec/harness/oracle_out.c) so one reflex reads both. It runs on its OWN stack,
+ * because the faulting sp may be exactly what is broken, and it does not return. */
+  .balign 2048
+vectors:
+  .balign 128
+  b trap_entry                      /* 0x000  sync,   current EL with SP_EL0              */
+  .balign 128
+  b trap_entry                      /* 0x080  irq                                         */
+  .balign 128
+  b trap_entry                      /* 0x100  fiq                                         */
+  .balign 128
+  b trap_entry                      /* 0x180  serror                                      */
+  .balign 128
+  b trap_entry                      /* 0x200  sync,   current EL with SP_ELx  <-- ours     */
+  .balign 128
+  b trap_entry                      /* 0x280  irq                                         */
+  .balign 128
+  b trap_entry                      /* 0x300  fiq                                         */
+  .balign 128
+  b trap_entry                      /* 0x380  serror                                      */
+  .balign 128
+  b trap_entry                      /* 0x400  sync,   lower EL, AArch64                   */
+  .balign 128
+  b trap_entry                      /* 0x480  irq                                         */
+  .balign 128
+  b trap_entry                      /* 0x500  fiq                                         */
+  .balign 128
+  b trap_entry                      /* 0x580  serror                                      */
+  .balign 128
+  b trap_entry                      /* 0x600  sync,   lower EL, AArch32                   */
+  .balign 128
+  b trap_entry                      /* 0x680  irq                                         */
+  .balign 128
+  b trap_entry                      /* 0x700  fiq                                         */
+  .balign 128
+  b trap_entry                      /* 0x780  serror                                      */
+
+trap_entry:
+  ldr   x20, =trap_stack_top
+  mov   sp, x20
+  mrs   x19, esr_el1
+  mrs   x21, elr_el1
+  mrs   x22, far_el1
+
+  adr   x0, trap_prefix
+  bl    puts_asciz
+  mov   x0, x19
+  bl    put_hex64
+  adr   x0, trap_elr
+  bl    puts_asciz
+  mov   x0, x21
+  bl    put_hex64
+  adr   x0, trap_far
+  bl    puts_asciz
+  mov   x0, x22
+  bl    put_hex64
+
+  /* ... and where in the BLOB it faulted, which is what names the IC. */
+  ldr   x0, =_binary_blob_bin_start
+  ldr   x1, =_binary_blob_bin_end
+  cmp   x21, x0
+  b.lo  7f
+  cmp   x21, x1
+  b.hs  7f
+  sub   x23, x21, x0
+  adr   x0, trap_blob
+  bl    puts_asciz
+  mov   x0, x23
+  bl    put_hex64
+7:
+  adr   x0, trap_halted
+  bl    puts_asciz
+  b     hang
 
   .section .rodata
 oracle_prefix:
   .asciz "ORACLE "
+trap_prefix:
+  .asciz "\nTRAP esr=0x"
+trap_elr:
+  .asciz " elr=0x"
+trap_far:
+  .asciz " far=0x"
+trap_blob:
+  .asciz " blob+0x"
+trap_halted:
+  .asciz "\nTRAP halted\n"
+msg_not_el1:
+  .asciz "\nHARNESS: not entered at EL1 -- the MMU setup would describe the wrong regime\n"
 
   .section .bss
+  .balign 4096
+pgtbl:
+  .space 4096                       /* 512 L1 block descriptors = the low 512 GiB of VA   */
+  .balign 16
+  .space 4096
+trap_stack_top:
   .balign 16
   .space 16384
 stack_top:

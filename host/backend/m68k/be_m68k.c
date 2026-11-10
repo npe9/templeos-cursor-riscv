@@ -34,6 +34,254 @@
 
 const RegFile *m68k_regfile_get(void) { return &m68k_regfile; }
 
+/* ── M68K ENCODERS ─────────────────────────────────────────────────────────────────────────
+ *
+ * THREE THINGS ARE DIFFERENT HERE FROM EVERY OTHER ARM IN THIS TREE, and all three are in the
+ * first instruction this file emits:
+ *
+ *   1. INSTRUCTIONS ARE BIG-ENDIAN, and variable length: an opcode word, then 0..n extension
+ *      words, each written HIGH BYTE FIRST. `M68W` is therefore the only writer, and it is
+ *      the opposite of A64W/A32W -- which is exactly the kind of difference that a single
+ *      "emit a word" helper shared between arms would have hidden.
+ *   2. OPERAND ORDER IN THE ASSEMBLY IS `op src,dst`, the reverse of A64/A32 and of this
+ *      file's own encoder arguments. The catalog rows below are written in the assembler's
+ *      order, so a row reads backwards from the call next to it on purpose.
+ *   3. THE REGISTER FILES ARE SEPARATE (M15). An `ea` field names a data register or an
+ *      address register by MODE, not by number, so these encoders take an explicit mode and
+ *      the role map's 8+n convention never reaches an encoding.
+ *
+ * Only 68000 base instructions are used, so the result runs on everything from a 68000 to the
+ * 68040 that `qemu-system-m68k -M virt` provides.
+ */
+static void M68W(U8 *b, U8 **p, I64 *r, U32 w) {           /* ONE 16-bit word, BIG-endian */
+  U8 o[2] = { (U8)(w >> 8), (U8)w };
+  emit_bytes(b, p, r, o, 2);
+}
+static void M68L(U8 *b, U8 **p, I64 *r, U32 v) {           /* a 32-bit extension, BIG-endian */
+  U8 o[4] = { (U8)(v >> 24), (U8)(v >> 16), (U8)(v >> 8), (U8)v };
+  emit_bytes(b, p, r, o, 4);
+}
+
+/* Effective-address field: mode in bits 5-3, register in bits 2-0. The modes used here.
+ *
+ * `KREG` IS WHERE M15 STOPS. regs.h records an address register as 8+n, because `RegFile` has
+ * nowhere to put a register's CLASS and the number alone cannot say whether 1 means d1 or a1.
+ * That convention is for the role map and NOTHING ELSE: an encoding field is three bits and
+ * the class is already in the mode. The first version of these encoders passed `K_A7` (which
+ * is 15) straight into the field and produced `lea -48(%sp),%a7` as nonsense -- found by the
+ * first catalog run. Every encoder below masks, once, at the boundary. */
+#define KREG(n)     ((n) & 7)
+#define EA_D(n)     (0x00 | KREG(n))      /* Dn                                   */
+#define EA_A(n)     (0x08 | KREG(n))      /* An                                   */
+#define EA_AIND(n)  (0x10 | KREG(n))      /* (An)                                 */
+#define EA_ADISP(n) (0x28 | KREG(n))      /* (d16,An)  -- one extension word      */
+#define EA_PCDISP   (0x3A)                /* (d16,PC)  -- one extension word      */
+#define EA_IMM      (0x3C)                /* #imm      -- one or two ext words    */
+
+/* lea (d16,An),Ad  —  the frame pointer and stack adjustments both use this. */
+static int M68LeaDisp(U8 *b, U8 **p, I64 *r, int ad, int an, I64 d) {
+  if (d < -32768 || d > 32767) return 1;
+  M68W(b, p, r, 0x41C0u | ((U32)KREG(ad) << 9) | (U32)EA_ADISP(an));
+  M68W(b, p, r, (U32)(d & 0xFFFF));
+  return 0;
+}
+
+/* move.l <src ea>,<dst ea>. The destination is encoded as a register+mode pair, not an ea
+ * field, which is why this takes them apart. */
+static void M68MoveL(U8 *b, U8 **p, I64 *r, int dst_mode, int dst_reg, int src_ea) {
+  M68W(b, p, r, 0x2000u | ((U32)KREG(dst_reg) << 9) | ((U32)dst_mode << 6) | (U32)src_ea);
+}
+
+/* move.l Dn,(d16,An) and the reverse — the two the frame needs. */
+/* A ZERO DISPLACEMENT TAKES THE REGISTER-INDIRECT MODE, not (0,An). Both are legal and mean
+ * the same thing, but they are different instructions -- two words against one -- and the
+ * catalog's first m68k run found the difference by disagreeing with `as`, which picks the short
+ * form. Matching the assembler is worth doing for its own sake here: every frame save in a
+ * leaf function is at displacement 0, so this is one word off the common case, and the size
+ * still depends only on a constant that both sizing passes see. */
+static int M68StoreDToDisp(U8 *b, U8 **p, I64 *r, int dn, int an, I64 d) {
+  if (d < -32768 || d > 32767) return 1;
+  if (d == 0) { M68MoveL(b, p, r, 2, KREG(an), EA_D(dn)); return 0; }
+  M68MoveL(b, p, r, 5, KREG(an), EA_D(dn));
+  M68W(b, p, r, (U32)(d & 0xFFFF));
+  return 0;
+}
+static int M68LoadDFromDisp(U8 *b, U8 **p, I64 *r, int dn, int an, I64 d) {
+  if (d < -32768 || d > 32767) return 1;
+  if (d == 0) { M68MoveL(b, p, r, 0, dn, EA_AIND(an)); return 0; }
+  M68MoveL(b, p, r, 0, dn, EA_ADISP(an));
+  M68W(b, p, r, (U32)(d & 0xFFFF));
+  return 0;
+}
+
+/* move.l #imm32,Dn — and moveq for the small signed cases, which is one word instead of three.
+ * The size therefore depends on the VALUE, which is safe for a constant and not for an address
+ * (M68MoveAddrToD below is the fixed-size form). */
+static void M68MoveImmToD(U8 *b, U8 **p, I64 *r, int dn, U32 v) {
+  I32 sv = (I32)v;
+  if (sv >= -128 && sv <= 127) { M68W(b, p, r, 0x7000u | ((U32)dn << 9) | (v & 0xFF)); return; }
+  M68MoveL(b, p, r, 0, dn, EA_IMM);
+  M68L(b, p, r, v);
+}
+static void M68MoveAddrToD(U8 *b, U8 **p, I64 *r, int dn, U32 v) {
+  M68MoveL(b, p, r, 0, dn, EA_IMM);
+  M68L(b, p, r, v);
+}
+/* movea.l #imm32,An — an address register is a different opcode, not a different number. */
+static void M68MoveImmToA(U8 *b, U8 **p, I64 *r, int an, U32 v) {
+  M68W(b, p, r, 0x2040u | ((U32)KREG(an) << 9) | (U32)EA_IMM);
+  M68L(b, p, r, v);
+}
+
+/* add.l/sub.l Dy,Dx and their carry-consuming partners addx.l/subx.l, which is how a 64-bit
+ * value is added on a 32-bit arm. Note the ASSEMBLY order is `add.l src,dst`. */
+static void M68AddSubDD(U8 *b, U8 **p, I64 *r, int dst, int src, int sub) {
+  M68W(b, p, r, (sub ? 0x9080u : 0xD080u) | ((U32)dst << 9) | (U32)EA_D(src));
+}
+static void M68AddSubXDD(U8 *b, U8 **p, I64 *r, int dst, int src, int sub) {
+  M68W(b, p, r, (sub ? 0x9180u : 0xD180u) | ((U32)dst << 9) | (U32)src);
+}
+
+/* neg.l / negx.l / not.l on a data register. A 64-bit negate is `neg.l` on the LOW half --
+ * which sets X on a borrow -- followed by `negx.l` on the high half; the order is forced by
+ * that flag. `not.l` is per-half and carries nothing. */
+static void M68NegL(U8 *b, U8 **p, I64 *r, int dn)  { M68W(b, p, r, 0x4480u | (U32)EA_D(dn)); }
+static void M68NegXL(U8 *b, U8 **p, I64 *r, int dn) { M68W(b, p, r, 0x4080u | (U32)EA_D(dn)); }
+static void M68NotL(U8 *b, U8 **p, I64 *r, int dn)  { M68W(b, p, r, 0x4680u | (U32)EA_D(dn)); }
+
+static void M68Rts(U8 *b, U8 **p, I64 *r) { M68W(b, p, r, 0x4E75u); }
+
+/* bra.w / bsr.w: a 16-bit displacement from the instruction's address + 2. ALWAYS the .w form,
+ * never the one-word .b form, so the size does not depend on a distance pass 1 has not fixed. */
+static int M68Branch(U8 *b, U8 **p, I64 *r, I64 target, int link) {
+  I64 d = target - (*r + 2);
+  if (d < -32768 || d > 32767) return 1;
+  M68W(b, p, r, link ? 0x6100u : 0x6000u);
+  M68W(b, p, r, (U32)(d & 0xFFFF));
+  return 0;
+}
+static void M68JsrInd(U8 *b, U8 **p, I64 *r, int an) {
+  M68W(b, p, r, 0x4E80u | (U32)EA_AIND(an));
+}
+/* lea (d16,PC),An — the PC-relative address form; the displacement's base is the EXTENSION
+ * word's address, i.e. the instruction + 2, same as a branch. */
+static int M68LeaPC(U8 *b, U8 **p, I64 *r, int an, I64 target) {
+  I64 d = target - (*r + 2);
+  if (d < -32768 || d > 32767) return 1;
+  M68W(b, p, r, 0x41C0u | ((U32)KREG(an) << 9) | (U32)EA_PCDISP);
+  M68W(b, p, r, (U32)(d & 0xFFFF));
+  return 0;
+}
+
+/* move.l An,(d16,An2) and back — the frame pointer's save and restore. An address register is
+ * a different OPERAND KIND, not a different number (M15), so it needs its own helpers rather
+ * than a register argument to the data ones. */
+static int M68StoreAToDisp(U8 *b, U8 **p, I64 *r, int an, int base, I64 d) {
+  if (d < -32768 || d > 32767) return 1;
+  if (d == 0) { M68MoveL(b, p, r, 2, KREG(base), EA_A(an)); return 0; }
+  M68MoveL(b, p, r, 5, KREG(base), EA_A(an));
+  M68W(b, p, r, (U32)(d & 0xFFFF));
+  return 0;
+}
+static int M68LoadAFromDisp(U8 *b, U8 **p, I64 *r, int an, int base, I64 d) {
+  if (d < -32768 || d > 32767) return 1;
+  /* movea.l (d16,base),An — destination mode 001 for an address register */
+  if (d == 0) { M68W(b, p, r, 0x2040u | ((U32)KREG(an) << 9) | (U32)EA_AIND(base)); return 0; }
+  M68W(b, p, r, 0x2040u | ((U32)KREG(an) << 9) | (U32)EA_ADISP(base));
+  M68W(b, p, r, (U32)(d & 0xFFFF));
+  return 0;
+}
+/* move.l Dn,Dm */
+static void M68MoveDD(U8 *b, U8 **p, I64 *r, int dst, int src) {
+  M68MoveL(b, p, r, 0, dst, EA_D(src));
+}
+/* move.l An,Dn — an address becomes a value. The one direction that matters for this port:
+ * a PC-relative `lea` lands in an address register and the eval stack wants it in the pair's
+ * low half. */
+static void M68MoveAToD(U8 *b, U8 **p, I64 *r, int dn, int an) {
+  M68MoveL(b, p, r, 0, dn, EA_A(an));
+}
+/* movea.l Dn,An — the other direction, and the reason M15 matters in practice: a pointer that
+ * arrives on the eval stack is in a DATA register, and no m68k instruction can use a data
+ * register as a memory base. It has to be moved to an address register first, and that move
+ * is a different opcode from the data-to-data one. On every other arm in this tree the same
+ * value would simply have been used where it sat. */
+static void M68MoveDToA(U8 *b, U8 **p, I64 *r, int an, int dn) {
+  M68W(b, p, r, 0x2040u | ((U32)KREG(an) << 9) | (U32)EA_D(dn));
+}
+
+/* Forward declarations so the catalog can hold rows for the composite sequences: the pair
+ * push/pop, whose rows record that the HIGH half is at +0 on this big-endian arm -- the one
+ * thing rv32's {lo@+0, hi@+4} convention gets backwards here. */
+static void KPushPair(U8 *b, U8 **p, I64 *r, I64 *psd, int hi, int lo);
+static void KPopPair(U8 *b, U8 **p, I64 *r, I64 *psd, int hi, int lo);
+static void KMovImm64(U8 *b, U8 **p, I64 *r, int hi, int lo, I64 v);
+
+/* ── THE ENCODER CATALOG (see target_backend.h's hook note) ───────────────────────────────── */
+static U8  g_cat[64];
+static U8 *g_cat_p;
+static I64 g_cat_r;
+#define CB g_cat, &g_cat_p, &g_cat_r
+static void CatBegin(void) { g_cat_p = g_cat; g_cat_r = 0; }
+static int CatEnd(const char *text, int enc_rc) {
+  int n = (int)(g_cat_p - g_cat);
+  if (enc_rc) { fprintf(stderr, "catalog: encoder REFUSED a row it must encode: %s\n", text); return 1; }
+  if (!n)     { fprintf(stderr, "catalog: row emitted no bytes: %s\n", text); return 1; }
+  for (int i = 0; i < n; i++) printf("%02x", g_cat[i]);
+  printf("\t%s\n", text);
+  return 0;
+}
+
+static int M68Catalog(void) {
+  int rc = 0;
+  /* frame: the stack adjustment and the frame pointer, both via lea */
+  CatBegin(); rc |= CatEnd("lea -48(%sp),%sp", M68LeaDisp(CB, K_A7, K_A7, -48));
+  CatBegin(); rc |= CatEnd("lea 48(%sp),%a6",  M68LeaDisp(CB, K_A6, K_A7, 48));
+  /* the frame saves and reloads, at a negative and a zero displacement */
+  CatBegin(); rc |= CatEnd("move.l %d0,(%sp)",    M68StoreDToDisp(CB, K_D0, K_A7, 0));
+  CatBegin(); rc |= CatEnd("move.l %d1,-8(%a6)",  M68StoreDToDisp(CB, K_D1, K_A6, -8));
+  CatBegin(); rc |= CatEnd("move.l (%sp),%d0",    M68LoadDFromDisp(CB, K_D0, K_A7, 0));
+  CatBegin(); rc |= CatEnd("move.l -8(%a6),%d1",  M68LoadDFromDisp(CB, K_D1, K_A6, -8));
+  /* A DATA operand against an ADDRESS operand: the same number, two different opcodes (M15) */
+  CatBegin(); M68MoveImmToD(CB, K_D0, 0x11223344u); rc |= CatEnd("move.l #0x11223344,%d0", 0);
+  CatBegin(); M68MoveImmToA(CB, K_A0, 0x11223344u); rc |= CatEnd("movea.l #0x11223344,%a0", 0);
+  /* immediates: the one-word small form and the three-word general form */
+  CatBegin(); M68MoveImmToD(CB, K_D0, (U32)-2);     rc |= CatEnd("moveq #-2,%d0", 0);
+  CatBegin(); M68MoveAddrToD(CB, K_D0, 0x80000u);   rc |= CatEnd("move.l #0x80000,%d0", 0);
+  /* 64-bit arithmetic: the low half sets the carry, the high half consumes it */
+  CatBegin(); M68AddSubDD(CB, K_D0, K_D2, 0);       rc |= CatEnd("add.l %d2,%d0", 0);
+  CatBegin(); M68AddSubXDD(CB, K_D1, K_D3, 0);      rc |= CatEnd("addx.l %d3,%d1", 0);
+  CatBegin(); M68AddSubDD(CB, K_D0, K_D2, 1);       rc |= CatEnd("sub.l %d2,%d0", 0);
+  CatBegin(); M68AddSubXDD(CB, K_D1, K_D3, 1);      rc |= CatEnd("subx.l %d3,%d1", 0);
+  /* control flow: both branch directions, the indirect call, and a PC-relative address */
+  CatBegin(); rc |= CatEnd("bra.w . + 16", M68Branch(CB, 16, 0));
+  CatBegin(); rc |= CatEnd("bsr.w . - 8",  M68Branch(CB, -8, 1));
+  CatBegin(); M68JsrInd(CB, K_A0);         rc |= CatEnd("jsr (%a0)", 0);
+  CatBegin(); rc |= CatEnd("lea (. + 16,%pc),%a0", M68LeaPC(CB, K_A0, 16));
+  CatBegin(); M68Rts(CB);                  rc |= CatEnd("rts", 0);
+  /* the frame pointer's save and restore: an ADDRESS register to and from memory */
+  CatBegin(); rc |= CatEnd("move.l %a6,8(%sp)",   M68StoreAToDisp(CB, K_A6, K_A7, 8));
+  CatBegin(); rc |= CatEnd("movea.l 8(%sp),%a6",  M68LoadAFromDisp(CB, K_A6, K_A7, 8));
+  CatBegin(); rc |= CatEnd("movea.l (%sp),%a6",   M68LoadAFromDisp(CB, K_A6, K_A7, 0));
+  CatBegin(); M68MoveDD(CB, K_D2, K_D0);          rc |= CatEnd("move.l %d0,%d2", 0);
+  /* the generic EA form every typed move above is built from: mode 0 (Dn), src EA = %d0 */
+  CatBegin(); M68MoveL(CB, 0, K_D2, 0 | KREG(K_D0)); rc |= CatEnd("move.l %d0,%d2", 0);
+  CatBegin(); M68MoveAToD(CB, K_D1, K_A0);        rc |= CatEnd("move.l %a0,%d1", 0);
+  CatBegin(); M68MoveDToA(CB, K_A0, K_D1);        rc |= CatEnd("movea.l %d1,%a0", 0);
+  CatBegin(); M68NegL(CB, K_D1);                  rc |= CatEnd("neg.l %d1", 0);
+  CatBegin(); M68NegXL(CB, K_D0);                 rc |= CatEnd("negx.l %d0", 0);
+  CatBegin(); M68NotL(CB, K_D1);                  rc |= CatEnd("not.l %d1", 0);
+  /* the composites. Read the two store offsets: d0 (the HIGH half) goes to +0. */
+  { I64 sd = 0;
+    CatBegin(); KPushPair(CB, &sd, K_ACCHI, K_ACCLO);
+    rc |= CatEnd("lea -8(%sp),%sp; move.l %d0,(%sp); move.l %d1,4(%sp)", 0);
+    CatBegin(); KPopPair(CB, &sd, K_ACCHI, K_ACCLO);
+    rc |= CatEnd("move.l (%sp),%d0; move.l 4(%sp),%d1; lea 8(%sp),%sp", 0);
+    CatBegin(); KMovImm64(CB, K_ACCHI, K_ACCLO, 0x1122334455667788LL);
+    rc |= CatEnd("move.l #0x11223344,%d0; move.l #0x55667788,%d1", 0); }
+  return rc;
+}
+
 static void KBeginCompile(Compiler *cc) { (void)cc; }
 static void KBeginPass(Compiler *cc)    { (void)cc; }
 
@@ -53,11 +301,239 @@ static int KEmitHelpers(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
   return 0;
 }
 
+/* ── THE PAIR, BIG-ENDIAN ──────────────────────────────────────────────────────────────────
+ *
+ * An `I64` is (d0 HIGH, d1 LOW) -- the SysV m68k return pair, and the opposite order from
+ * arm32's (r0 low, r1 high). In memory the high half is at +0 because the machine is
+ * big-endian, so an 8-byte slot is {hi@+0, lo@+4}: rv32's {lo@+0, hi@+4} convention is a
+ * little-endian fact and does NOT transfer here (docs/MULTIARCH.md §3p).
+ *
+ * THERE IS NO LINK REGISTER. `jsr`/`bsr` push the return address, so this arm's frame follows
+ * x86-64's shape rather than AArch64's: the prologue saves only the caller's frame pointer,
+ * and `rts` pops the address the caller pushed.
+ */
+static I64 g_slot = 8;
+
+static void KPushPair(U8 *b, U8 **p, I64 *r, I64 *psd, int hi, int lo) {
+  M68LeaDisp(b, p, r, K_A7, K_A7, -g_slot);
+  M68StoreDToDisp(b, p, r, hi, K_A7, 0);          /* big-endian: the HIGH half is at +0 */
+  M68StoreDToDisp(b, p, r, lo, K_A7, 4);
+  (*psd)++;
+}
+static void KPopPair(U8 *b, U8 **p, I64 *r, I64 *psd, int hi, int lo) {
+  M68LoadDFromDisp(b, p, r, hi, K_A7, 0);
+  M68LoadDFromDisp(b, p, r, lo, K_A7, 4);
+  M68LeaDisp(b, p, r, K_A7, K_A7, g_slot);
+  (*psd)--;
+}
+static void KMovImm64(U8 *b, U8 **p, I64 *r, int hi, int lo, I64 v) {
+  M68MoveImmToD(b, p, r, hi, (U32)(((U64)v >> 32) & 0xFFFFFFFFu));
+  M68MoveImmToD(b, p, r, lo, (U32)((U64)v & 0xFFFFFFFFu));
+}
+
+static I64 KFrame(CIntermediateCode *ic, I64 *n_out) {
+  I64 n = ic->ic_data & 0xffffffff, l = ic->ic_data >> 32;
+  I64 rp = n > 8 ? 8 : n;
+  if (n_out) *n_out = n;
+  return 16 + rp * 8 + l;
+}
+
 static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I64 *prip,
                       I64 *psd, I64 *pcf, I64 data_base, Bool is_function, Bool has_call) {
-  (void)cc; (void)buf; (void)pptr; (void)prip; (void)psd; (void)pcf; (void)data_base;
+  U8 *b = buf; U8 **p = pptr; I64 *r = prip;
+  U8 pty = ic->arg1_type_pointed_to ? ic->arg1_type_pointed_to : RT_I64;
   (void)is_function; (void)has_call;
-  return KRefuse("no lowering yet for", ic->ic_code);
+
+  switch (ic->ic_code) {
+    case IC_NOP1: case IC_NOP2:
+    case IC_PUSH_RES:
+    case IC_CALL_START: case IC_CALL_END:
+      break;
+
+    case IC_LABEL: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (lb) lb->addr = *r;
+      if (lb && lb->sd_set) *psd = lb->sd;
+      break;
+    }
+
+    case IC_ENTER: {
+      I64 n = 0, f = KFrame(ic, &n);
+      I64 fa = (f + 1) & ~(I64)1;              /* the ISA wants 2-byte alignment, no more */
+      if (n > 0)
+        return KRefuse("a function with parameters: this ABI passes EVERY argument on the "
+                       "stack and an I64 is a register pair, so the frontend's "
+                       "one-register-per-argument layout does not map yet (M8)", ic->ic_code);
+      if (M68LeaDisp(b, p, r, K_A7, K_A7, -fa))
+        return KRefuse("frame larger than a 16-bit displacement", ic->ic_code);
+      /* No return address to save -- jsr pushed it. Only the caller's frame pointer, at the
+       * same +8 the x86-64 backend uses, for the same reason. */
+      if (M68StoreAToDisp(b, p, r, K_A6, K_A7, 8))
+        return KRefuse("frame-pointer save beyond a 16-bit displacement", ic->ic_code);
+      if (M68LeaDisp(b, p, r, K_A6, K_A7, fa))
+        return KRefuse("frame larger than a 16-bit displacement", ic->ic_code);
+      *pcf = fa;
+      break;
+    }
+
+    case IC_LEAVE: {
+      I64 f = KFrame(ic, NULL);
+      I64 fa = (f + 1) & ~(I64)1;
+      *pcf = -1;
+      if (M68LeaDisp(b, p, r, K_A7, K_A6, -fa))
+        return KRefuse("frame larger than a 16-bit displacement", ic->ic_code);
+      if (M68LoadAFromDisp(b, p, r, K_A6, K_A7, 8))
+        return KRefuse("frame-pointer restore beyond a 16-bit displacement", ic->ic_code);
+      if (M68LeaDisp(b, p, r, K_A7, K_A7, fa))
+        return KRefuse("frame larger than a 16-bit displacement", ic->ic_code);
+      M68Rts(b, p, r);
+      break;
+    }
+
+    case IC_IMM_I64: {
+      I64 goff = 0;
+      if (ic->ic_flags == ICF_GLBL_ADDR &&
+          HolyAotGlobalBlobOff(cc, ic->ic_data, data_base, &goff)) {
+        /* The address of a global, PC-relative so the blob stays position-independent:
+         * `lea (d16,%pc),%a0` then move it into the pair's LOW half, with the high half
+         * zeroed -- an address is 32 bits here, so it is not sign-extended. */
+        if (M68LeaPC(b, p, r, K_A0, goff) && b)
+          return KRefuse("the data section is further than a 16-bit PC displacement from the "
+                         "reference", ic->ic_code);
+        M68MoveAToD(b, p, r, K_ACCLO, K_A0);
+        M68MoveImmToD(b, p, r, K_ACCHI, 0);
+        KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+        break;
+      }
+      KMovImm64(b, p, r, K_ACCHI, K_ACCLO, ic->ic_data);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+    }
+
+    case IC_PUSH_ARG: KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO); break;
+    case IC_POP_ARG:  KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO); break;
+
+    case IC_ASSIGN:
+      if (ic->ic_flags & ICF_ASSIGN_ZERO)
+        return KRefuse("ICF_ASSIGN_ZERO is set by the RISC-V backend only", ic->ic_code);
+      if (pty != RT_I64 && pty != RT_U64)
+        return KRefuse("narrow store width not lowered yet (only I64/U64)", ic->ic_code);
+      if (ic->ic_flags & ICF_FRAME_SLOT) {
+        if (*psd) KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+        /* THE HIGH HALF GOES AT THE LOWER ADDRESS. On a little-endian arm this line reads
+         * +4 for the high half; getting it the wrong way round here produces a value with
+         * its halves swapped, which x_imm_wide.hc names and a small constant would not. */
+        if (M68StoreDToDisp(b, p, r, K_ACCHI, K_A6, ic->ic_data) ||
+            M68StoreDToDisp(b, p, r, K_ACCLO, K_A6, ic->ic_data + 4))
+          return KRefuse("frame-slot offset beyond a 16-bit displacement", ic->ic_code);
+      } else {
+        if (*psd < 2) return KRefuse("assignment without [address, value] on the eval stack", ic->ic_code);
+        KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);       /* the value */
+        KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);     /* the address: its LOW half */
+        M68MoveDToA(b, p, r, K_A0, K_SCR0LO);
+        if (M68StoreDToDisp(b, p, r, K_ACCHI, K_A0, 0) ||
+            M68StoreDToDisp(b, p, r, K_ACCLO, K_A0, 4))
+          return KRefuse("store through an address register failed to encode", ic->ic_code);
+      }
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+
+    case IC_MOV:
+      if (ic->ic_flags & ICF_REG_LOCAL)
+        return KRefuse("promoted register local: lowers_reg_local is 0 for this arm", ic->ic_code);
+      if (pty != RT_I64 && pty != RT_U64)
+        return KRefuse("narrow load width not lowered yet (only I64/U64)", ic->ic_code);
+      if (M68LoadDFromDisp(b, p, r, K_ACCHI, K_A6, ic->ic_data) ||
+          M68LoadDFromDisp(b, p, r, K_ACCLO, K_A6, ic->ic_data + 4))
+        return KRefuse("local's frame offset beyond a 16-bit displacement", ic->ic_code);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+
+    case IC_JMP: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return KRefuse("jump with no label", ic->ic_code);
+      lb->sd = *psd; lb->sd_set = true;
+      { int rcb = M68Branch(b, p, r, lb->addr, 0);
+        if (b && rcb) return KRefuse("branch beyond a 16-bit displacement", ic->ic_code); }
+      break;
+    }
+
+    case IC_CALL: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      I64 argc = ic->ic_flags;
+      if (!lb) return KRefuse("call target is an import or indirect; not wired yet", ic->ic_code);
+      if (argc > 0)
+        return KRefuse("passing arguments needs the stack-argument layout IC_ENTER refuses "
+                       "(M8)", ic->ic_code);
+      { int rcb = M68Branch(b, p, r, lb->addr, 1);
+        if (b && rcb) return KRefuse("call beyond a 16-bit displacement", ic->ic_code); }
+      /* The result is already in (d0 high, d1 low), which IS this arm's ACC pair -- the one
+       * place m68k gets for free what AArch64 needs two moves for. */
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+    }
+
+    case IC_RETURN_VAL: case IC_RETURN_VAL2:
+      if (*psd > 0) KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      if (ic->ic_data && ic->ic_data != RT_I64 && ic->ic_data != RT_U64 &&
+          ic->ic_data != RT_I0 && ic->ic_data != RT_U0)
+        return KRefuse("narrowing a return value to its declared type needs the pair's high "
+                       "half recomputed from the low one's sign; not lowered yet", ic->ic_code);
+      /* ACC IS ALREADY (d0, d1) = the ABI's return pair, so there is nothing to move. Stated
+       * rather than left silent: it is the coincidence this arm has and arm32 does not. */
+      *psd = 0;
+      break;
+
+    case IC_END_EXP:
+      if (*psd > 0) {
+        M68LoadDFromDisp(b, p, r, K_ACCHI, K_A7, 0);
+        M68LoadDFromDisp(b, p, r, K_ACCLO, K_A7, 4);
+        if (*pcf >= 0) M68LeaDisp(b, p, r, K_A7, K_A6, -(*pcf));
+        else           M68LeaDisp(b, p, r, K_A7, K_A7, *psd * g_slot);
+      }
+      *psd = 0;
+      break;
+
+    case IC_EVAL_DROP: {
+      I64 slots = ic->ic_data / 8;
+      if (ic->ic_data % 8)
+        return KRefuse("IC_EVAL_DROP's byte count is not a whole number of slots", ic->ic_code);
+      if (slots) {
+        if (M68LeaDisp(b, p, r, K_A7, K_A7, slots * g_slot))
+          return KRefuse("eval-stack adjustment beyond a 16-bit displacement", ic->ic_code);
+        *psd -= slots;
+      }
+      break;
+    }
+
+    case IC_ADD: case IC_SUB:
+      /* The low half first, to set the carry (`add.l`/`sub.l`), then the high half with
+       * `addx.l`/`subx.l`. The ORDER is forced: the X flag is what carries between them. */
+      if (*psd == 1) KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      if (*psd < 2) return KRefuse("binary op with fewer than 2 eval-stack operands", ic->ic_code);
+      KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);     /* right */
+      KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);       /* left  */
+      M68AddSubDD(b, p, r, K_ACCLO, K_SCR0LO, ic->ic_code == IC_SUB);
+      M68AddSubXDD(b, p, r, K_ACCHI, K_SCR0HI, ic->ic_code == IC_SUB);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+
+    case IC_UNARY_MINUS: case IC_COM:
+      if (*psd > 0) KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      if (ic->ic_code == IC_UNARY_MINUS) {
+        M68NegL(b, p, r, K_ACCLO);        /* the low half first: it sets X */
+        M68NegXL(b, p, r, K_ACCHI);
+      } else {
+        M68NotL(b, p, r, K_ACCHI);
+        M68NotL(b, p, r, K_ACCLO);
+      }
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+
+    default:
+      return KRefuse("no lowering yet for", ic->ic_code);
+  }
+  return 0;
 }
 
 const TargetBackend m68k_backend = {
@@ -67,4 +543,5 @@ const TargetBackend m68k_backend = {
   /*emit_expr_prologue*/KEmitExprPrologue,
   /*emit_helpers*/      KEmitHelpers,
   /*emit_one_ic*/       KEmitOneIC,
+  /*emit_catalog*/      M68Catalog,
 };

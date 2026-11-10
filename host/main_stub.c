@@ -114,10 +114,11 @@ static void usage(const char *argv0) {
           "       %s --link -o out.bin [--base 0x80800000] a.bin b.bin...\n"
           "       %s --fmt [--stdout] <file.hc>...\n"
           "       %s --asm-dump <file.hc>\n"
+          "       %s --encoder-catalog <isa>   (bytes vs GNU as; see check_encoder_catalog.sh)\n"
           "   --target selects the codegen ISA, rv64 by default (also via HOLYC_ARCH): %s\n"
           "   Not all are finished; an unfinished arm refuses each IC it cannot lower, by\n"
           "   name. HOLYC_IC_SURVEY=1 reports what a unit demands without emitting.\n",
-          argv0, argv0, argv0, argv0, HolyTargetNames());
+          argv0, argv0, argv0, argv0, argv0, HolyTargetNames());
 }
 
 int main(int argc, char **argv) {
@@ -141,6 +142,20 @@ int main(int argc, char **argv) {
 
   if (argc >= 2 && strcmp(argv[1], "--link") == 0)
     return HolyAOTLink(argc - 1, argv + 1);
+
+  /* --encoder-catalog <isa>: print this arm's encoder rows as `<hex>\tGNU as source` for
+   * tests/scripts/check_encoder_catalog.sh to assemble and diff. Dispatches through the target
+   * table, so there is no name test here and no list to keep in step. */
+  if (argc >= 3 && strcmp(argv[1], "--encoder-catalog") == 0) {
+    const HolyTargetEntry *e = HolyTargetFind(argv[2]);
+    if (!e) { fprintf(stderr, "holyc: unknown target '%s' (have: %s)\n", argv[2], HolyTargetNames()); return 1; }
+    if (!e->be->emit_catalog) {
+      fprintf(stderr, "holyc: --target %s has no encoder catalog (its lowering is not written "
+                      "in this tree yet, or it emits through another arm's encoder)\n", argv[2]);
+      return 1;
+    }
+    return e->be->emit_catalog();
+  }
 
   const char *input = NULL;
   const char *output = "a.bin";

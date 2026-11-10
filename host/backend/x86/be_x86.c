@@ -1069,4 +1069,8 @@ const TargetBackend x86_64_backend = {
   /*emit_expr_prologue*/X86EmitExprPrologue,
   /*emit_helpers*/      X86EmitHelpers,
   /*emit_one_ic*/       X86EmitOneIC,
+  /* No catalog: these bytes are pinned by EXECUTION under the exec oracle and by nothing
+   * else -- as this file's header says, the generated table encoder is a separate encoder
+   * that is not compared against these emitters. A catalog here would be worth having. */
+  /*emit_catalog*/      NULL,
 };

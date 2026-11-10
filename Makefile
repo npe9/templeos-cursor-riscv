@@ -117,7 +117,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check arm-harness-check
+.PHONY: codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check arm-harness-check encoder-check
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -175,6 +175,10 @@ cross-exec-oracle:
 	# with a harness that cannot print. Proving the harness carries a known blob end to end
 	# before the cases run makes every later refusal attributable to the compiler.
 	@$(MAKE) arm-harness-check
+	# And the encoders before the lowerings, for the same reason one step further down: a
+	# wrong opcode bit and a wrong lowering are indistinguishable in a blob that prints
+	# nothing.
+	@$(MAKE) encoder-check
 	@tests/scripts/run_exec_oracle.sh $(CASE)
 
 # Alias kept because docs/MULTIARCH.md sections 3i-3l and this tree's negative-control notes
@@ -191,6 +195,16 @@ x86-exec-oracle:
 arm-harness-check:
 	@chmod +x tests/scripts/run_exec_oracle.sh
 	@HARNESS_SELFTEST=1 ARMS="arm64 arm32 m68k" tests/scripts/run_exec_oracle.sh
+
+# Every arm's ENCODERS, byte for byte against that ISA's own assembler (GNU as). Three encoder
+# sets were written at once from memory of the architecture manuals; this is what makes that
+# acceptable rather than reckless, and it earned its place immediately -- it caught a wrong
+# MOVZ shift field on arm64, an address-register class leaking into an m68k encoding field, and
+# a two-word displacement form where the assembler uses one. Without it each of those would
+# have surfaced as "the arm does not boot".
+encoder-check:
+	@chmod +x tests/scripts/check_encoder_catalog.sh
+	@tests/scripts/check_encoder_catalog.sh
 
 # Neutral code must not branch on WHICH ISA it is compiling for: per-target behaviour is a
 # holyc_target FIELD or a TargetBackend hook, never a test of the target's identity. One such
@@ -1582,7 +1596,8 @@ lint-sh:
 	  tests/scripts/run_compiler_stress.sh \
 	  tests/scripts/run_compiler_prop.sh \
 	  tests/scripts/run_exec_oracle.sh \
-	  tests/scripts/check_arch_neutral.sh; do \
+	  tests/scripts/check_arch_neutral.sh \
+	  tests/scripts/check_encoder_catalog.sh; do \
 	  shellcheck -S error -x "$$f"; \
 	done
 	@echo '✓ shellcheck (CI scripts)'
@@ -1659,6 +1674,7 @@ help:
 	@echo "  exec-oracle     - UART oracle tests only (tests/exec; needs RISC-V + qemu-system)"
 	@echo "  cross-exec-oracle - ONE source, EVERY arm (rv64 vs x86-64/rv32/arm64/arm32/m68k), ORACLE lines must match; ARMS=/CASE= to narrow"
 	@echo "  arm-harness-check - the arm64/arm32/m68k harnesses carry a hand-assembled blob end to end (run by cross-exec-oracle)"
+	@echo "  encoder-check   - every arm's encoders byte-for-byte against that ISA's own GNU as (run by cross-exec-oracle)"
 	@echo "  x86-exec-oracle - the x86 arm of cross-exec-oracle, alone (the fast form for an x86 control)"
 	@echo "  arch-neutral-check - neutral code must not branch on WHICH ISA it compiles for (a field or a hook, never tgt->arch ==)"
 	@echo "  qemu-integration - asm/compiler-stress + oracles + templeos + kernel smokes + plat/phase3 + HolyC REPL honesty (A3 Done)"

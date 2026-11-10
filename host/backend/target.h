@@ -38,8 +38,17 @@ typedef struct holyc_target {
   HolyArch    arch;
   const char *name;          /* "rv64", "rv32" — matches --target / HOLYC_ARCH */
   uint8_t     xlen;          /* 64 | 32 */
-  uint8_t     ptr_width;     /* pointer size in bytes: 8 | 4. Drives pointer
-                              * TypeSize — NOT I64, which stays 8 everywhere. */
+  uint8_t     ptr_width;     /* pointer size in bytes: 8 | 4.
+                              * IT SAID "Drives pointer TypeSize". IT DOES NOT: this field has
+                              * ZERO readers, and PrimitiveTypeSize (host/parser.c) takes no
+                              * target -- a pointer is 8 bytes on every target, rv32 included.
+                              * rv32 still agrees with rv64 on all 14 exec-oracle cases because
+                              * the model the port actually implements is an 8-byte SLOT whose
+                              * low 4 bytes are the address. A new ILP32 arm must follow that,
+                              * not this number (and on a BIG-ENDIAN arm the significant half is
+                              * at +4, not +0). Kept, not deleted: real 4-byte pointers are a
+                              * legitimate future model and this is where it would be said.
+                              * docs/MULTIARCH.md §3p. */
   uint8_t     slot_size;     /* EVAL-STACK slot bytes. 8 for rv64, rv32, x86-64 and m68k;
                               * 16 on arm64, where SCTLR_EL1.SA faults any load or store based
                               * on an `sp` that is not 16-byte aligned, so an 8-byte push is

@@ -126,6 +126,28 @@ typedef struct TargetBackend {
   int (*emit_one_ic)(struct Compiler *cc, struct CIntermediateCode *ic, U8 *buf, U8 **pptr,
                      I64 *prip, I64 *psd, I64 *pcf, I64 data_base,
                      Bool is_function, Bool has_call);
+
+  /* SELF-DESCRIBING ENCODER CATALOG, or NULL where a backend has none.
+   *
+   * Prints one row per line to stdout: `<hex bytes>\t<GNU as source>`, where the bytes are
+   * what THIS backend's encoder emits and the text is the same instruction as the ISA's own
+   * assembler spells it. `tests/scripts/check_encoder_catalog.sh` assembles the text with
+   * that arm's `as` and fails on any row whose bytes differ.
+   *
+   * WHY IT IS A HOOK AND NOT A `strcmp(name)` IN main_stub. Picking a catalog by target name
+   * would be the §3m hack in a new place (and `make arch-neutral-check` rejects that shape in
+   * neutral code). It dispatches through the table that already exists, so an arm either has a
+   * catalog or does not.
+   *
+   * WHY IT EXISTS AT ALL: three encoders were about to be written from recall at once --
+   * AArch64, ARM32 and m68k -- and a wrong opcode bit is indistinguishable from a wrong
+   * lowering once a blob fails to print. The ISA's assembler is the only oracle at hand that
+   * is independent of this compiler, which is the same role tests/asm/ plays for the RISC-V
+   * assembler. Rows are cheap, so a row goes in for every encoder AND for each boundary that
+   * has historically been got wrong: a branch's PC bias in both directions, a PC-relative
+   * address, register 31 meaning `sp`, an offset too large for the scaled form, and (on m68k)
+   * a data-register operand against an address-register one. */
+  int (*emit_catalog)(void);
 } TargetBackend;
 
 extern const TargetBackend rv_backend;      /* rv64 and rv32 (one lowering, xlen-switched) */

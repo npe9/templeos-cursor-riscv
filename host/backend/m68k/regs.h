@@ -41,9 +41,24 @@ enum {
   K_A0 = 8, K_A1, K_A2, K_A3, K_A4, K_A5, K_A6, K_A7,
 };
 
-#define K_ACC   K_D0    /* accumulator; also the ABI's return register, as on x86-64 */
-#define K_SCR0  K_D1
-#define K_SCR1  K_D2
+/* THE ACCUMULATOR IS A PAIR, AND IT ATE WHAT SCR0 USED TO BE. An `I64` needs two data
+ * registers, and the SysV m68k 64-bit return is specifically (d0 HIGH, d1 LOW) -- so d1 is
+ * not available as a scratch, and the role map's first draft had `ROLE_SCR0 = K_D1` sitting
+ * on top of the accumulator's own high half. Nothing in `RegFile` could have objected: it
+ * maps a role to ONE register and has no way to say that ROLE_ACC occupies two (M15's sibling
+ * finding, docs/MULTIARCH.md §3m). The pairs are therefore named here, and the role map keeps
+ * only the halves it can express.
+ *
+ * NOTE THE ORDER, which is the opposite of arm32's. m68k: d0 = high, d1 = low. AAPCS: r0 =
+ * low, r1 = high. Two 32-bit arms in the same differential that disagree about pair order is
+ * what makes a pair-order bug fail on exactly one of them. */
+#define K_ACCHI K_D0    /* the ABI's 64-bit return is (d0 high, d1 low)               */
+#define K_ACCLO K_D1
+#define K_ACC   K_ACCHI /* the role map's single-register view of the pair             */
+#define K_SCR0HI K_D2   /* the scratch PAIR, for a binary op's right-hand operand     */
+#define K_SCR0LO K_D3
+#define K_SCR0  K_SCR0HI
+#define K_SCR1  K_D4
 #define K_SCR2  K_A1    /* an ADDRESS scratch -- a different kind from SCR0/SCR1      */
 #define K_FP    K_A6
 #define K_SP    K_A7
@@ -58,6 +73,7 @@ static const RegFile m68k_regfile = { .phys = {
   [ROLE_SP]    = K_SP,   [ROLE_FP]   = K_FP,
   [ROLE_LR]    = -1,                                  /* bsr/jsr push the return address  */
   [ROLE_RET0]  = K_D0,   [ROLE_RET1] = K_D1,          /* a 64-bit return is the pair      */
+                                                      /* ... and so is ROLE_ACC: see above */
   [ROLE_ZERO]  = -1,
   [ROLE_FSCR0] = -1,     [ROLE_FSCR1] = -1,
 } };

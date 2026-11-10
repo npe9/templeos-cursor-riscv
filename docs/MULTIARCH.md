@@ -1478,6 +1478,225 @@ instead of teaching nine call sites a second number, and rv64's bytes cannot mov
 thirteen sites are in `host/parser.c`, which carries another session's uncommitted work, and
 because it must land as one change across producers and consumers.
 
+### 3p. `xlen` and `ptr_width`: who reads them, and what they actually mean (2026-11-10)
+
+Asked before writing the first lowering for the three refusing arms, because both fields are
+target FACTS that neutral code could be consulting for the wrong reason — the same shape as
+the `arch ==` hack in §3m. Every reader was classified, not sampled.
+
+**The IC stream is the same on every target.** `HOLYC_IC_SURVEY` over all 14 oracle cases for
+rv64, arm64, arm32 and m68k produces byte-identical output apart from the target's name in the
+header line. No arm gets an easier stream, and the frontend's width guards do not change which
+ICs a backend must lower. (Before measuring this it was reasonable to expect the ILP32 arms to
+diverge; they do not.)
+
+**Every `xlen` reader is RISC-V code that happens to live in a neutral file.**
+
+| Reader | What it is | Keyed correctly? |
+|--------|-----------|------------------|
+| `parser.c` `RvExpandLiGas32` / `RvExpandLi` | the RV inline assembler's `li` expansion: `addiw` vs `addi`, and the constant range | For RISC-V, yes — it is an ISA-variant fact. For `--target arm32` it would apply **rv32's** rules to `asm{}`, which only never happens because `IC_RAW_RV` is refused there |
+| `compiler.c` `RvEmitWord` (`g_xlen == 32 && !g_rv32_raw`) | **turns on the rv32 word lift** | NO — this is "the lift is active", not "the target is 32-bit" |
+| `compiler.c` `EmitRv32Helpers` (`g_xlen != 32`) | emits the rv32 divmod thunk | NO — same conflation |
+| `compiler.c` `RvBeginCompile` (`g_pp_on = optimize && g_xlen == 64`) | the RV **word-stream** peephole | NO — it means "rv64", and it is also process-global state (M4d) |
+
+So `g_xlen` is **RISC-V backend state wearing a target-width name**, and it is set only in
+`RvBeginCompile`, which is `rv_backend`'s hook. A non-RV compile never updates it and never
+reaches any of its readers. That makes today's behaviour correct and the *discriminator* wrong:
+arm32 and m68k are `xlen == 32` and would be handed rv32's lift if they ever did reach that
+code. `make arch-neutral-check` cannot see this — it rejects `arch ==` and `strcmp(name)`, and
+these are neither. The fix, when the RISC-V emitters are relocated out of `host/compiler.c`, is
+for the lift to be the RV backend's own state, not a width comparison.
+
+**`ptr_width` has ZERO readers, and the value it holds is contradicted by the one ILP32 arm
+that passes.** `host/backend/target.h` says the field "Drives pointer TypeSize"; nothing reads
+it, and `PrimitiveTypeSize` in `parser.c` takes **no target at all** — a pointer is 8 bytes on
+every target, rv32 included. rv32 nevertheless agrees with rv64 on all 14 cases, `x_mem.hc` and
+`x_probe.hc` among them, because its real model is:
+
+> a pointer occupies an **8-byte slot** of which the low 4 bytes are the address.
+
+That is a coherent ILP32 model and it is the one the port implements; `ptr_width == 4` is a
+claim about a model that does not exist yet. Two consequences for the arms being brought up:
+
+1. **arm32 should follow rv32's model, not its own declared `ptr_width`** — 8-byte pointer
+   slots, 32 significant bits — because that is what the frontend's type sizes require.
+2. **m68k cannot copy rv32's slot layout.** rv32 puts the significant half at **+0** because it
+   is little-endian; on big-endian m68k the low half of an 8-byte quantity is at **+4**. Any
+   "the pointer is the first word of the slot" shortcut is therefore an LE-only shortcut, and
+   it is the same class of mistake as the globals data section in §3n.
+
+Neither field is changed here: `ptr_width`'s field note is the only thing that was wrong (it
+promised a reader), and a width field with no reader is better left stated than quietly
+deleted, since an ILP32 arm with real 4-byte pointers is a legitimate future model. What is
+recorded is the **rule**: on these arms, trust `PrimitiveTypeSize` and the slot layout, not
+`ptr_width`.
+
+### 3q. First light on three arms, and the gate that made it safe (2026-11-10)
+
+Three instruction encoders — AArch64, ARM32 and m68k — written in one increment, from memory
+of the architecture manuals, because the arms are being brought up together. That is three sets
+of coin flips, and a wrong opcode bit is indistinguishable from a wrong lowering once a blob
+fails to print. So the encoders came with their own oracle first.
+
+**`make encoder-check`: every encoder, byte for byte against the ISA's own assembler.** Each
+backend prints a catalog of `<hex>\t<GNU as source>` rows through a new `TargetBackend` hook
+(`--encoder-catalog <arm>`), and `tests/scripts/check_encoder_catalog.sh` assembles each row's
+text with that arm's `as` and diffs the bytes. It is a hook rather than a name test in
+`main_stub` so that it dispatches through the table that already exists — the §3m hack has one
+fewer place to reappear. **138 rows across three arms** (arm64 70, arm32 32, m68k 32), and it
+earned its place on the first run:
+
+| What it caught | How it would otherwise have surfaced |
+|----------------|--------------------------------------|
+| arm64 `movz x9, #0` encoded with `hw = 3` (`#0, lsl #48`) — the right value, the wrong bytes | never: every test that returns 0 would still pass |
+| m68k passed `K_A7` (which is **15**, the 8+n role-map convention of §3n) straight into a 3-bit register field | a `lea` aimed at the wrong register, as "the arm does not boot" |
+| m68k emitted the two-word `(0,%an)` form where `as` uses the one-word `(%an)` | not a bug, but every leaf frame save is at displacement 0 |
+
+22 of arm64's first 23 rows were right; one was not; no execution test could have told them
+apart.
+
+**The gate's own blind spot, found the same day — and then found again, in the fix.** The byte
+diff checks what the catalog *declares*, and the first draft of arm32's `~x` packed an opcode
+word inline in the IC case, where no row could reach it. The first fix demanded that every
+`static … Name(U8 *b, …)` function be named in that backend's catalog, which flagged the
+composite helpers (push, pop, 64-bit immediate) — those deserved rows rather than an exemption,
+because a row for `sub sp, sp, #16; str x9, [sp]` pins **the slot size** in bytes the assembler
+agrees with, and m68k's pair row pins that the high half is at **+0**.
+
+That rule was **both too wide and too narrow, in the same sentence**. Too wide: a helper that
+only *calls* other encoders (the narrow-width dispatcher, the eval-stack composites) packs no
+bits of its own, so demanding a row for it demands a second spelling of rows that already
+exist. Too narrow, and this is the part that matters: it walked functions whose first parameter
+is `U8 *b`, and `A64EmitOneIC`'s first parameter is `Compiler *cc` — **so the rule written to
+catch an inline opcode word in an IC case could not see an inline opcode word in an IC case.**
+A check keyed on the shape of the containers it expects does not cover the container the bug
+was actually in.
+
+The rule is now keyed on **the word**: wherever a backend calls its raw word writer (`A64W`,
+`A32W`, `M68W`, `M68L`), the function containing that call must be named in the catalog — the
+encoders, and the IC switch, and anything added later, with no signature to match. A composite
+may still have a row and several do, because a row is the only place a sequence's intended
+*order* is written down in text: `A64CompoundAssign`'s `-=` row would catch `sub x9, x11, x9`
+for `sub x9, x9, x11`, which every helper here accepts silently since all its registers are
+plain `int`. Both directions are controlled: a one-line function that packs a word and has no
+row fails; a one-line composite with no row passes; and a wrong width in the dispatcher (so
+that `RT_I16` reaches the 8-bit encoder) fails on the dispatcher's own row while every leaf row
+stays green.
+
+**THE SIZING PASS MUST NOT REFUSE ON A VALUE IT CANNOT KNOW YET.** The first arm64 compile died
+with `branch target 1 is not 4-byte aligned from 172`: during the sizing passes an unresolved
+forward label holds a *sentinel*, and `lb->addr` was literally 1. A range or alignment check in
+that pass rejects valid programs. The rule, now in each backend: the encoder **always emits**
+(the instruction is a fixed size whatever the distance) and merely *reports* an out-of-range
+displacement; the caller refuses only when `buf != NULL`, which is the neutral discriminator
+for the final pass. x86-64 never hit this because its 32-bit displacement is wide enough to
+swallow a sentinel — luck, not design.
+
+**What the three arms disagree about, now that they run.**
+
+* **The eval slot.** arm64 is **16 bytes** (SCTLR_EL1.SA, §3n) with the value in the low 8;
+  arm32 and m68k are 8. `slot_size` finally has a reader — `A64BeginCompile` — and
+  `IC_EVAL_DROP`'s frontend byte count is rescaled through it, which is the conversion §3o
+  says has to exist somewhere.
+* **The pair's order.** arm32 returns an `I64` in **(r0 low, r1 high)**; m68k returns it in
+  **(d0 high, d1 low)**. Two 32-bit arms in one differential that disagree is what makes a
+  pair-order bug fail on exactly one of them — and `tests/x86/exec/x_imm_wide.hc` exists to
+  name which half went wrong, because its halves differ.
+* **The slot's layout in memory.** `{lo@+0, hi@+4}` on arm32, `{hi@+0, lo@+4}` on m68k. rv32's
+  convention is a little-endian fact and does not transfer (§3p).
+* **The link register.** m68k has none: `jsr` pushes the return address, so its frame follows
+  **x86-64's** shape (save only the caller's frame pointer, `rts` pops the address) while
+  arm64 and arm32 save a register. One IC, three genuinely different prologues.
+* **Carry.** A 64-bit add on arm32 is `adds` then `adc`; on m68k `add.l` then `addx.l`, low
+  half first because the X flag is what carries. Dropping the carry gives the right answer for
+  every operand below 2^32 — most of a test corpus.
+* **The accumulator ate a scratch register.** m68k's ACC pair is (d0, d1), and the role map's
+  first draft had `ROLE_SCR0 = d1` — on top of the accumulator's own half. `RegFile` maps a
+  role to one register and cannot object. The pairs are named in `regs.h` now; it is the same
+  finding as M15, from the other end.
+
+**Two new first-light cases, both deliberately hostile to a 32-bit arm:**
+`x_imm_wide.hc` returns `0x1122334455667788` (asymmetric halves, so a swap or a zeroed high
+half is named rather than hidden) and `x_imm_neg.hc` returns `-2` (the inverted-immediate
+encoder path — MOVN / MVN / `moveq` — and a negate that must carry the borrow between halves:
+`rsbs`+`rsc` on arm32, `neg.l`+`negx.l` on m68k). Neither perturbs `codegen-bytediff`, which
+reads a different corpus (`tests/exec/cases`) — checked, not assumed.
+
+**THE ARM THAT COMPILED EVERYTHING AND PRINTED NOTHING: HolyC NEEDS THE MMU ON, ON AArch64.**
+With every IC lowered, arm64 agreed on 14 of 16 cases and printed *nothing at all* for the
+other two — `x_compound` and `x_incdec`, which are precisely the two cases that had just
+gained a lowering. The obvious reading is a codegen bug in the new code, and it is wrong.
+
+Both cases contain `class CPair { U32 lo; I64 hi; }`. HolyC packs classes with **no padding**,
+so `hi` sits at offset **4**, and `p.hi` is an 8-byte access to a 4-byte-aligned address. The
+fault is an **alignment fault** (ESR `0x96000061`, DFSC `0x21`), and the reason is not the
+instruction and not the ISA: with the MMU off, AArch64 treats *all* of memory as
+**Device-nGnRnE**, and a Device access must be naturally aligned whatever `SCTLR_EL1.A` says.
+The harness said in a comment that there was "nothing to set up" because QEMU enters at EL1
+with the MMU off and a flat binary runs as-is — true of every instruction the backend emits,
+false of the memory model it runs in.
+
+`tests/arm64/harness/exec_arm64.S` now identity-maps the low 4 GiB (the first GiB Device for
+the PL011, the rest Normal write-back) and sets `SCTLR_EL1.M` before calling the blob, leaving
+`A` clear (unaligned data access permitted on Normal memory) and `SA` **set** (the stack
+pointer stays checked, which is the §3n invariant). Both cases then agree.
+
+This is a **porting constraint, not a harness detail**, and it is the first thing this exercise
+has found that a board will hit and QEMU's other arms will not: a TempleOS kernel on AArch64
+must bring up translation with Normal memory *before* it runs any HolyC code, because HolyC's
+own struct layout rules guarantee unaligned 8-byte accesses. rv64 and x86-64 never notice. The
+same mechanism is **latent on arm32** — ARMv7 with the MMU off is Strongly-ordered, which also
+requires alignment — but it cannot be demonstrated there yet (arm32 still refuses `IC_LEA`), so
+it is recorded as a prediction with its mechanism rather than fixed blind. m68k is unaffected:
+68020-and-later allow unaligned word and long accesses outright.
+
+**AND THE HARNESS NOW NAMES ITS OWN FAULTS.** The cost of the above was a bisect from "arm64
+printed nothing" down to a two-line probe, because a fault with `VBAR_EL1` at 0 jumps to an
+address that is not code and the symptom is silence — and silence is the one outcome this
+differential cannot interpret, since it looks exactly like a refusal that forgot to print. The
+arm64 harness installs a vector table whose single handler prints
+
+```
+TRAP esr=0x0000000096000045 elr=0x00000000408000f0 far=0x0000000500000000 blob+0x00000000000000f0
+```
+
+mirroring the rv64 harness's `TRAP mcause=… mepc=… mtval=… blob+…` so one reflex reads both,
+and running on its own stack because the faulting `sp` may be what is broken. The `blob+`
+offset is what names the IC. Controlled by a deliberate store through `0x500000000`, which is
+the line above.
+
+**Where the five arms stand on one source, after this increment** (`make cross-exec-oracle`,
+16 cases in `tests/x86/exec`, every arm's ORACLE line compared with rv64's hex for hex):
+
+| Arm | Agreeing | Refused | Floor | What the refusals are |
+|-----|---------:|--------:|------:|-----------------------|
+| rv64 | reference | — | — | the oracle's own answer |
+| x86-64 | **16/16** | 0 | 16 | — |
+| rv32 | **16/16** | 0 | 16 | — |
+| arm64 | **16/16** | 0 | 16 | — |
+| arm32 | 2/16 | 14 | 2 | `IC_LEA` and the frame group: every case that touches a local |
+| m68k | 2/16 | 14 | 2 | the same, plus no argument registers at all |
+
+arm64 went from 0 to the whole corpus in one increment: markers, the frame, immediates, the
+eval-stack push/pop pair, `IC_LEA`/`IC_DEREF`/`IC_ADDR`/`IC_STR_CONST`/`IC_FN_ADDR`, the
+arithmetic and logical group, shifts, the signed *and* unsigned comparison sets (`LT`/`GT` vs
+`LO`/`HI`, which rv64's `slt`/`sltu` split differently), division and modulo via `sdiv`+`msub`,
+the compound-assign group, `++`/`--` in all four spellings, direct and indirect calls, chained
+comparison and `$$`. The two 32-bit arms are held at the pair-argument wall below, which is
+`IC_ENTER` refusing by name rather than a lowering that half works.
+
+The floors in `tests/exec_oracle_floor.tsv` are raised to those counts in the same commit: a
+lowering that goes from agreeing to **refusing** — the quiet direction — then fails the gate,
+while an arm that has not reached a case yet is merely reported.
+
+**What the pair arms refuse, and why it is not a gap to paper over:** `IC_ENTER` on arm32 and
+m68k refuses any function **with parameters**. The frontend gives every argument one 8-byte
+slot and assumes argument *i* arrives in register *i*; an `I64` argument is a register pair on
+these arms, and m68k has no argument registers at all. Inventing a per-arm layout here would
+make the arm agree with rv64 for the wrong reason. The right answer is one pair-aware argument
+layout shared by both arms (M8), and it is the next thing to build, not a detail — it is what
+`x_call.hc` needs.
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in

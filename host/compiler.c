@@ -2804,6 +2804,9 @@ const TargetBackend rv_backend = {
   /*emit_expr_prologue*/RvEmitExprPrologue,
   /*emit_helpers*/      RvEmitHelpers,
   /*emit_one_ic*/       RvEmitOneIC,
+  /* No catalog: rv64's bytes are pinned by `codegen-bytediff` (every output in the exec
+   * corpus, byte-identical to a committed golden) and by tests/asm's assembler oracles. */
+  /*emit_catalog*/      NULL,
 };
 
 /* Write an 8-byte value into the blob in the TARGET's byte order.

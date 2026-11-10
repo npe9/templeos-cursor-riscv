@@ -52,7 +52,240 @@
  * lowering as it lands, and deleting it until then would lose the reasoning in regs.h. */
 const RegFile *arm64_regfile(void) { return &a64_regfile; }
 
-static void A64BeginCompile(Compiler *cc) { (void)cc; }   /* no per-compile state yet */
+/* ── A64 ENCODERS ──────────────────────────────────────────────────────────────────────────
+ *
+ * Every A64 instruction is one 32-bit little-endian word, including on a big-endian-data
+ * system: A64 instruction fetch is always little-endian. So all of these go out through one
+ * word writer, and `emit_bytes` advances rip by the real length, which is always 4.
+ *
+ * NOTHING HERE IS TRUSTED. Each encoder has a row in the catalog below, which
+ * `make encoder-check` assembles with `aarch64-*-as` and diffs byte for byte. These were
+ * written from memory of the ARM ARM; the gate is what makes that acceptable, and it caught
+ * real mistakes while they were being written (recorded in docs/MULTIARCH.md §3q).
+ */
+static void A64W(U8 *b, U8 **p, I64 *r, U32 w) {
+  U8 o[4] = { (U8)w, (U8)(w >> 8), (U8)(w >> 16), (U8)(w >> 24) };
+  emit_bytes(b, p, r, o, 4);
+}
+
+/* add/sub Xd, Xn, #imm (12-bit, or 12-bit shifted left 12). Returns 1 if it cannot be done. */
+static int A64AddSubImm(U8 *b, U8 **p, I64 *r, int rd, int rn, I64 imm, int sub) {
+  U32 base = sub ? 0xD1000000u : 0x91000000u;
+  if (imm < 0) { base = sub ? 0x91000000u : 0xD1000000u; imm = -imm; }
+  if (imm <= 0xFFF) { A64W(b, p, r, base | ((U32)imm << 10) | ((U32)rn << 5) | (U32)rd); return 0; }
+  if ((imm & 0xFFF) == 0 && imm <= 0xFFF000)
+    { A64W(b, p, r, base | (1u << 22) | ((U32)(imm >> 12) << 10) | ((U32)rn << 5) | (U32)rd); return 0; }
+  return 1;   /* caller materialises the constant and uses the register form */
+}
+
+/* add/sub Xd, Xn, Xm (shifted-register form, LSL #0) */
+static void A64AddSubReg(U8 *b, U8 **p, I64 *r, int rd, int rn, int rm, int sub) {
+  A64W(b, p, r, (sub ? 0xCB000000u : 0x8B000000u) | ((U32)rm << 16) | ((U32)rn << 5) | (U32)rd);
+}
+
+/* mov Xd, Xm — ORR Xd, XZR, Xm. Register 31 here is XZR (a data-processing form), which is
+ * exactly the aliasing regs.h refuses to put in the role map. */
+static void A64MovReg(U8 *b, U8 **p, I64 *r, int rd, int rm) {
+  A64W(b, p, r, 0xAA0003E0u | ((U32)rm << 16) | (U32)rd);
+}
+
+/* mov Xd, #imm64 as MOVZ/MOVN + MOVK. The word COUNT depends on the immediate's value, which
+ * is safe for a constant (both sizing passes see the same constant) and NOT safe for anything
+ * whose value is still unknown in pass 1 -- an address or a label. Those use A64MovAddr. */
+static void A64MovImm(U8 *b, U8 **p, I64 *r, int rd, I64 v) {
+  U64 u = (U64)v;
+  int first = 1;
+  /* Zero FIRST, and not as a special case for tidiness: the general loop below reached k == 3
+   * with nothing emitted and produced `movz x9, #0, lsl #48`, which is the right VALUE and the
+   * wrong bytes. `make encoder-check` caught it on its first run -- the one row in 23 that
+   * disagreed with `as` -- which is the entire argument for having the catalog. */
+  if (u == 0) { A64W(b, p, r, 0xD2800000u | (U32)rd); return; }
+  if (v < 0) {   /* MOVN inverts: start from the inverted value's low half */
+    U64 n = ~u;
+    int hw = 0;
+    while (hw < 3 && ((n >> (16 * hw)) & 0xFFFFu) == 0) hw++;   /* MOVN's non-zero half */
+    A64W(b, p, r, 0x92800000u | ((U32)hw << 21) | ((U32)((n >> (16 * hw)) & 0xFFFF) << 5) | (U32)rd);
+    for (int k = 0; k < 4; k++) {
+      if (k == hw) continue;
+      U32 h = (U32)((u >> (16 * k)) & 0xFFFF);
+      if (h == 0xFFFF) continue;                                 /* MOVN already put ones here */
+      A64W(b, p, r, 0xF2800000u | ((U32)k << 21) | (h << 5) | (U32)rd);
+    }
+    return;
+  }
+  for (int k = 0; k < 4; k++) {
+    U32 h = (U32)((u >> (16 * k)) & 0xFFFF);
+    if (h == 0 && !(first && k == 3 && u == 0)) {
+      if (first && k == 3) { A64W(b, p, r, 0xD2800000u | (U32)rd); first = 0; }   /* mov xd, #0 */
+      continue;
+    }
+    if (first) { A64W(b, p, r, 0xD2800000u | ((U32)k << 21) | (h << 5) | (U32)rd); first = 0; }
+    else       { A64W(b, p, r, 0xF2800000u | ((U32)k << 21) | (h << 5) | (U32)rd); }
+  }
+  if (first) A64W(b, p, r, 0xD2800000u | (U32)rd);               /* v == 0 */
+}
+
+/* mov Xd, #addr in a FIXED four words, whatever the value: used where the value is an address
+ * that pass 1 does not know yet, so the two passes must agree on the size. */
+static void A64MovAddr(U8 *b, U8 **p, I64 *r, int rd, I64 v) {
+  U64 u = (U64)v;
+  A64W(b, p, r, 0xD2800000u | ((U32)(u & 0xFFFF) << 5) | (U32)rd);
+  for (int k = 1; k < 4; k++)
+    A64W(b, p, r, 0xF2800000u | ((U32)k << 21) | ((U32)((u >> (16 * k)) & 0xFFFF) << 5) | (U32)rd);
+}
+
+/* str/ldr Xt, [Xn, #off]. Scaled unsigned form when it fits (off >= 0, 8-aligned, off/8 <=
+ * 4095), else the unscaled signed form STUR/LDUR (-256..255), else refuse: a frame deeper than
+ * 256 bytes BELOW the frame pointer is a real case (it is why this is reported and not
+ * silently truncated) and needs a materialised offset, which the first IC group does not have. */
+static int A64MemImm(U8 *b, U8 **p, I64 *r, int rt, int rn, I64 off, int load) {
+  if (off >= 0 && (off & 7) == 0 && (off >> 3) <= 0xFFF) {
+    A64W(b, p, r, (load ? 0xF9400000u : 0xF9000000u) | ((U32)(off >> 3) << 10) |
+                  ((U32)rn << 5) | (U32)rt);
+    return 0;
+  }
+  if (off >= -256 && off <= 255) {
+    A64W(b, p, r, (load ? 0xF8400000u : 0xF8000000u) | ((U32)(off & 0x1FF) << 12) |
+                  ((U32)rn << 5) | (U32)rt);
+    return 0;
+  }
+  return 1;
+}
+
+/* Narrow loads and stores. The scaled forms have their own size field (ldrb/ldrh/ldr w) and
+ * the SIGNED loads are different opcodes again (ldrsb/ldrsh/ldrsw), which is why the width and
+ * the signedness are both arguments: HolyC's narrowing comes from typed stores and the
+ * extending loads that follow them. */
+static int A64MemNarrow(U8 *b, U8 **p, I64 *r, int rt, int rn, I64 off, int load, int bits, int sgn) {
+  U32 size, op;
+  I64 scale;
+  switch (bits) {
+    case 8:  size = 0u << 30; scale = 1; break;
+    case 16: size = 1u << 30; scale = 2; break;
+    case 32: size = 2u << 30; scale = 4; break;
+    default: return 1;
+  }
+  if (!load)      op = 0x39000000u;                      /* strb/strh/str w                */
+  else if (!sgn)  op = 0x39400000u;                      /* ldrb/ldrh/ldr w (zero-extend)  */
+  else            op = 0x39800000u;    /* ldrsb/ldrsh/ldrsw -- the SAME opc for a 64-bit
+                                        * destination at all three widths; only `size`
+                                        * differs, and the catalog has a row for each */
+  if (off >= 0 && (off % scale) == 0 && (off / scale) <= 0xFFF) {
+    A64W(b, p, r, size | op | ((U32)(off / scale) << 10) | ((U32)rn << 5) | (U32)rt);
+    return 0;
+  }
+  return 1;   /* the unscaled signed forms are a second encoding; not needed yet */
+}
+
+static void A64Ret(U8 *b, U8 **p, I64 *r) { A64W(b, p, r, 0xD65F03C0u); }
+
+/* b / bl to an absolute target in the blob: imm26 counts WORDS from this instruction. */
+/* b / bl to an absolute target in the blob: imm26 counts WORDS from this instruction.
+ *
+ * IT ALWAYS EMITS, AND THE RANGE IS ONLY A REPORT. During the sizing passes an unresolved
+ * forward label holds a SENTINEL -- `lb->addr` was 1 for the very first function this arm
+ * compiled -- so a backend that refuses an out-of-range or unaligned distance while sizing
+ * rejects valid programs. (It did: `branch target 1 is not 4-byte aligned from 172`.) The
+ * instruction is four bytes whatever the distance, which is what the sizing pass needs; the
+ * caller checks the returned status only in the FINAL pass, where `buf` is non-NULL and the
+ * label is resolved. x86-64 sidesteps this by having a 32-bit displacement wide enough that
+ * garbage fits, which is luck rather than design. */
+static int A64Branch(U8 *b, U8 **p, I64 *r, I64 target, int link) {
+  I64 off = target - *r;
+  I64 d = off >> 2;
+  int bad = (off & 3) ? 2 : (d < -(1 << 25) || d > (1 << 25) - 1) ? 1 : 0;
+  A64W(b, p, r, (link ? 0x94000000u : 0x14000000u) | ((U32)d & 0x3FFFFFFu));
+  return bad;
+}
+
+static void A64Blr(U8 *b, U8 **p, I64 *r, int rn) {
+  A64W(b, p, r, 0xD63F0000u | ((U32)rn << 5));
+}
+
+/* The three-register logical ops, plus ORN, which is how `~x` is spelled (`mvn` is ORN with
+ * xzr). Register 31 is XZR in all of these -- a data-processing form -- which is the aliasing
+ * regs.h refuses to hide in the role map. */
+enum { A64_AND = 0x8A000000u, A64_ORR = 0xAA000000u, A64_EOR = 0xCA000000u, A64_ORN = 0xAA200000u };
+static void A64Logic(U8 *b, U8 **p, I64 *r, U32 op, int rd, int rn, int rm) {
+  A64W(b, p, r, op | ((U32)rm << 16) | ((U32)rn << 5) | (U32)rd);
+}
+/* neg Xd, Xm — SUB with xzr as the first operand. */
+static void A64Neg(U8 *b, U8 **p, I64 *r, int rd, int rm) { A64AddSubReg(b, p, r, rd, A_XZR_SP, rm, 1); }
+
+/* mul = MADD with xzr as the addend; the remainder needs MSUB after a divide. */
+static void A64Mul(U8 *b, U8 **p, I64 *r, int rd, int rn, int rm) {
+  A64W(b, p, r, 0x9B007C00u | ((U32)rm << 16) | ((U32)rn << 5) | (U32)rd);
+}
+static void A64Msub(U8 *b, U8 **p, I64 *r, int rd, int rn, int rm, int ra) {
+  A64W(b, p, r, 0x9B008000u | ((U32)rm << 16) | ((U32)ra << 10) | ((U32)rn << 5) | (U32)rd);
+}
+static void A64Div(U8 *b, U8 **p, I64 *r, int rd, int rn, int rm, int sgn) {
+  A64W(b, p, r, (sgn ? 0x9AC00C00u : 0x9AC00800u) | ((U32)rm << 16) | ((U32)rn << 5) | (U32)rd);
+}
+/* Variable shifts. IC_SHR is ARITHMETIC and IC_USHR is logical -- taken from the RISC-V
+ * encodings, not from the ICs' names, because the difference shows only on negative values. */
+enum { A64_LSL = 0x9AC02000u, A64_LSR = 0x9AC02400u, A64_ASR = 0x9AC02800u };
+static void A64ShiftReg(U8 *b, U8 **p, I64 *r, U32 op, int rd, int rn, int rm) {
+  A64W(b, p, r, op | ((U32)rm << 16) | ((U32)rn << 5) | (U32)rd);
+}
+
+/* cmp: SUBS with xzr as the destination, so only the flags change. */
+static int A64CmpImm(U8 *b, U8 **p, I64 *r, int rn, I64 imm) {
+  if (imm < 0 || imm > 0xFFF) return 1;
+  A64W(b, p, r, 0xF1000000u | ((U32)imm << 10) | ((U32)rn << 5) | (U32)A_XZR_SP);
+  return 0;
+}
+static void A64CmpReg(U8 *b, U8 **p, I64 *r, int rn, int rm) {
+  A64W(b, p, r, 0xEB000000u | ((U32)rm << 16) | ((U32)rn << 5) | (U32)A_XZR_SP);
+}
+
+/* AArch64 condition codes. */
+enum { A64_EQ = 0, A64_NE, A64_HS, A64_LO, A64_MI, A64_PL, A64_VS, A64_VC,
+       A64_HI, A64_LS, A64_GE, A64_LT, A64_GT, A64_LE, A64_AL };
+
+/* cset Xd, <cond> — CSINC Xd, xzr, xzr, INVERTED cond. The inversion is in the encoding, not
+ * in the caller: passing the condition you want and having to remember to flip it is exactly
+ * the kind of detail that produces an answer that is right for positive numbers only. */
+static void A64Cset(U8 *b, U8 **p, I64 *r, int rd, int cond) {
+  A64W(b, p, r, 0x9A9F07E0u | ((U32)(cond ^ 1) << 12) | (U32)rd);
+}
+
+/* b.<cond> — imm19 words, same "report, do not refuse" rule as A64Branch. */
+static int A64BCond(U8 *b, U8 **p, I64 *r, int cond, I64 target) {
+  I64 off = target - *r;
+  I64 d = off >> 2;
+  int bad = (off & 3) ? 2 : (d < -(1 << 18) || d > (1 << 18) - 1) ? 1 : 0;
+  A64W(b, p, r, 0x54000000u | ((U32)(d & 0x7FFFF) << 5) | (U32)cond);
+  return bad;
+}
+
+/* Sign/zero extension from a narrower width, as SBFM/UBFM. HolyC gets its narrowing from
+ * typed stores and the extending loads that follow, so this is what a RETURN of a declared
+ * narrow type needs -- the x86 backend's comment records the bug that omitting it caused. */
+static int A64Extend(U8 *b, U8 **p, I64 *r, int rd, int rn, int bits, int sgn) {
+  U32 imms;
+  switch (bits) { case 8: imms = 7; break; case 16: imms = 15; break; case 32: imms = 31; break;
+                  default: return 1; }
+  A64W(b, p, r, (sgn ? 0x93400000u : 0xD3400000u) | (imms << 10) | ((U32)rn << 5) | (U32)rd);
+  return 0;
+}
+
+/* adr Xd, target — PC-relative, +-1 MiB, byte granular. */
+static int A64Adr(U8 *b, U8 **p, I64 *r, int rd, I64 target) {
+  I64 d = target - *r;
+  int bad = (d < -(1 << 20) || d > (1 << 20) - 1) ? 1 : 0;   /* report, do not refuse: see A64Branch */
+  A64W(b, p, r, 0x10000000u | ((U32)(d & 3) << 29) | ((U32)((d >> 2) & 0x7FFFF) << 5) | (U32)rd);
+  return bad;
+}
+
+/* THE EVAL SLOT'S SIZE, READ FROM THE DESCRIPTOR -- `slot_size`'s first reader anywhere in the
+ * tree (docs/MULTIARCH.md §3o). It is 16 on this arm, not 8, and every place that converts
+ * between slots and bytes below goes through it: the push/pop pair, IC_END_EXP's unwind and
+ * IC_EVAL_DROP's rescale. A module static for the same reason the RISC-V backend has them --
+ * one backend is live per compile until the `Em` context lands (M4d). */
+static I64 g_slot = 16;
+
+static void A64BeginCompile(Compiler *cc) { g_slot = cc->tgt->slot_size; }
 static void A64BeginPass(Compiler *cc)    { (void)cc; }   /* no per-pass state yet    */
 
 static int A64Refuse(const char *why, U8 code) {
@@ -75,11 +308,698 @@ static int A64EmitHelpers(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
   return 0;   /* no out-of-line helpers on this arm */
 }
 
+/* The eval stack: one value per 16-byte slot, in the low 8 bytes, so `sp` is 16-aligned at
+ * every instruction boundary (see the SCTLR_EL1.SA note at the top of this file). */
+static void A64Push(U8 *b, U8 **p, I64 *r, I64 *psd, int rd) {
+  A64AddSubImm(b, p, r, A_SP, A_SP, g_slot, 1);
+  A64MemImm(b, p, r, rd, A_SP, 0, 0);
+  (*psd)++;
+}
+static void A64Pop(U8 *b, U8 **p, I64 *r, I64 *psd, int rd) {
+  A64MemImm(b, p, r, rd, A_SP, 0, 1);
+  A64AddSubImm(b, p, r, A_SP, A_SP, g_slot, 0);
+  (*psd)--;
+}
+
+/* Typed load and store through an address register, choosing the width from the IC's
+ * pointed-to type. The width is not decoration: a 64-bit read-modify-write on a narrow struct
+ * member corrupts its NEIGHBOUR, which is the bug the RISC-V and x86 backends both carry a
+ * note about. Returns nonzero if the width or the offset has no encoding here. */
+static int A64TypedMem(U8 *b, U8 **p, I64 *r, int rt, int rn, I64 off, int load, U8 pty) {
+  switch (pty) {
+    case 0: case RT_I64: case RT_U64: return A64MemImm(b, p, r, rt, rn, off, load);
+    case RT_I8:  return A64MemNarrow(b, p, r, rt, rn, off, load, 8, 1);
+    case RT_U8:  return A64MemNarrow(b, p, r, rt, rn, off, load, 8, 0);
+    case RT_I16: return A64MemNarrow(b, p, r, rt, rn, off, load, 16, 1);
+    case RT_U16: return A64MemNarrow(b, p, r, rt, rn, off, load, 16, 0);
+    case RT_I32: return A64MemNarrow(b, p, r, rt, rn, off, load, 32, 1);
+    case RT_U32: return A64MemNarrow(b, p, r, rt, rn, off, load, 32, 0);
+    default: return 1;
+  }
+}
+
+/* Compound assignment (`x op= v`). The eval stack holds [..., lvalue ADDRESS, rhs]: load
+ * through the address, apply, store back, and leave the new value in ACC and pushed, because
+ * an assignment is an expression. The arithmetic stays 64-bit; only the load and store narrow. */
+static int A64CompoundAssign(U8 *b, U8 **p, I64 *r, I64 *psd, U8 ic_code, U8 pty) {
+  if (*psd >= 2) A64Pop(b, p, r, psd, A_SCR1);          /* rhs                            */
+  else           A64MovReg(b, p, r, A_SCR1, A_ACC);     /* rhs was never pushed           */
+  A64MemImm(b, p, r, A_SCR0, A_SP, 0, 1);               /* the lvalue address             */
+  A64AddSubImm(b, p, r, A_SP, A_SP, g_slot, 0);
+  if (*psd > 0) (*psd)--;
+  if (A64TypedMem(b, p, r, A_ACC, A_SCR0, 0, 1, pty)) return 1;
+  switch (ic_code) {
+    case IC_ADD_EQU: A64AddSubReg(b, p, r, A_ACC, A_ACC, A_SCR1, 0); break;
+    case IC_SUB_EQU: A64AddSubReg(b, p, r, A_ACC, A_ACC, A_SCR1, 1); break;
+    case IC_AND_EQU: A64Logic(b, p, r, A64_AND, A_ACC, A_ACC, A_SCR1); break;
+    case IC_OR_EQU:  A64Logic(b, p, r, A64_ORR, A_ACC, A_ACC, A_SCR1); break;
+    case IC_XOR_EQU: A64Logic(b, p, r, A64_EOR, A_ACC, A_ACC, A_SCR1); break;
+    case IC_MUL_EQU: A64Mul(b, p, r, A_ACC, A_ACC, A_SCR1); break;
+    case IC_DIV_EQU: A64Div(b, p, r, A_ACC, A_ACC, A_SCR1, 1); break;
+    case IC_MOD_EQU: A64Div(b, p, r, A_SCR2, A_ACC, A_SCR1, 1);
+                     A64Msub(b, p, r, A_ACC, A_SCR2, A_SCR1, A_ACC); break;
+    default:
+      /* IC_SHL_EQU / IC_SHR_EQU. RISC-V emits an ARITHMETIC right shift for SHR_EQU, so this
+       * does too -- the difference shows only on a negative destination. */
+      A64ShiftReg(b, p, r, ic_code == IC_SHL_EQU ? A64_LSL : A64_ASR, A_ACC, A_ACC, A_SCR1);
+      break;
+  }
+  if (A64TypedMem(b, p, r, A_ACC, A_SCR0, 0, 0, pty)) return 1;
+  A64Push(b, p, r, psd, A_ACC);
+  return 0;
+}
+
+/* ++ and --. IC_PP_/IC_MM_ are the PRE forms and IC__PP/IC__MM the POST ones (the underscore
+ * marks the operand's side). The address arrives in ACC unpushed, and `delta` is a POINTER
+ * STEP, so for a pointer it can be a whole struct's size. */
+static int A64IncDec(U8 *b, U8 **p, I64 *r, I64 *psd, I64 delta, Bool post, U8 pty) {
+  A64MovReg(b, p, r, A_SCR0, A_ACC);                    /* address   */
+  if (A64TypedMem(b, p, r, A_SCR1, A_SCR0, 0, 1, pty)) return 1;   /* old value */
+  A64MovReg(b, p, r, A_ACC, A_SCR1);
+  if (A64AddSubImm(b, p, r, A_ACC, A_ACC, delta, 0)) {
+    A64MovImm(b, p, r, A_SCR2, delta);
+    A64AddSubReg(b, p, r, A_ACC, A_ACC, A_SCR2, 0);
+  }
+  if (A64TypedMem(b, p, r, A_ACC, A_SCR0, 0, 0, pty)) return 1;    /* store the NEW value */
+  if (post) A64MovReg(b, p, r, A_ACC, A_SCR1);                     /* yield the OLD one   */
+  A64Push(b, p, r, psd, A_ACC);
+  return 0;
+}
+
+/* The frame, in the frontend's layout -- NOT a layout of this backend's choosing. `IC_ENTER`'s
+ * operand gives the argument count and the locals' size, and `host/parser.c` has already
+ * assigned every local an offset relative to the FRAME POINTER using f = 16 + rp*8 + l. So
+ * those numbers are fixed; the only freedom here is the alignment of `sp`. */
+static I64 A64Frame(CIntermediateCode *ic, I64 *n_out) {
+  I64 n = ic->ic_data & 0xffffffff, l = ic->ic_data >> 32;
+  I64 rp = n > 8 ? 8 : n;
+  if (n_out) *n_out = n;
+  return 16 + rp * 8 + l;
+}
+
 static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I64 *prip,
                         I64 *psd, I64 *pcf, I64 data_base, Bool is_function, Bool has_call) {
-  (void)cc; (void)buf; (void)pptr; (void)prip; (void)psd; (void)pcf; (void)data_base;
+  U8 *b = buf; U8 **p = pptr; I64 *r = prip;
+  U8 pty = ic->arg1_type_pointed_to ? ic->arg1_type_pointed_to : RT_I64;
   (void)is_function; (void)has_call;
-  return A64Refuse("no lowering yet for", ic->ic_code);
+
+  switch (ic->ic_code) {
+    case IC_NOP1: case IC_NOP2:
+    case IC_PUSH_RES:                 /* a marker: it does NOT change the depth */
+    case IC_CALL_START: case IC_CALL_END:
+      break;
+
+    case IC_LABEL: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (lb) lb->addr = *r;                  /* two-pass convergence fills forward refs */
+      if (lb && lb->sd_set) *psd = lb->sd;
+      break;
+    }
+
+    case IC_ENTER: {
+      I64 n = 0, f = A64Frame(ic, &n);
+      I64 fa = (f + 15) & ~(I64)15;           /* sp must stay 16-aligned; f need not be */
+      if (n > 8) return A64Refuse("more than 8 register arguments (AAPCS64 has 8); the "
+                                  "stack-argument layout is not decided here yet", ic->ic_code);
+      if (A64AddSubImm(b, p, r, A_SP, A_SP, fa, 1))
+        return A64Refuse("frame larger than a 24-bit immediate", ic->ic_code);
+      A64MemImm(b, p, r, A_LR, A_SP, 0, 0);   /* [sp+0]  = return address  */
+      A64MemImm(b, p, r, A_FP, A_SP, 8, 0);   /* [sp+8]  = caller's frame  */
+      A64AddSubImm(b, p, r, A_FP, A_SP, fa, 0);   /* fp = the caller's sp  */
+      /* THE ARGUMENT SPILLS ARE FRAME-POINTER RELATIVE, not sp-relative as on x86 and RV.
+       * Both of those subtract exactly f, so `[sp + 16 + i*8]` is the same address as the
+       * frontend's `fp - (f - 16 - i*8)`. This arm rounds f UP for sp alignment, so the two
+       * stop agreeing -- and the frontend's number is the one that is right, because it is
+       * the one the function body's loads were computed from. */
+      for (I64 i = 0; i < n; i++)
+        if (A64MemImm(b, p, r, (int)i, A_FP, -(f - 16 - i * 8), 0))
+          return A64Refuse("argument spill offset out of range for the unscaled form", ic->ic_code);
+      *pcf = fa;
+      break;
+    }
+
+    case IC_LEAVE: {
+      I64 f = A64Frame(ic, NULL);
+      I64 fa = (f + 15) & ~(I64)15;
+      *pcf = -1;                              /* a stale frame size would aim the next unwind wrong */
+      A64AddSubImm(b, p, r, A_SP, A_FP, fa, 1);   /* sp = fp - fa = the frame base */
+      A64MemImm(b, p, r, A_LR, A_SP, 0, 1);
+      A64MemImm(b, p, r, A_FP, A_SP, 8, 1);
+      A64AddSubImm(b, p, r, A_SP, A_SP, fa, 0);
+      A64Ret(b, p, r);
+      break;
+    }
+
+    case IC_IMM_I64: {
+      I64 goff = 0;
+      if (ic->ic_flags == ICF_GLBL_ADDR &&
+          HolyAotGlobalBlobOff(cc, ic->ic_data, data_base, &goff)) {
+        if (A64Adr(b, p, r, A_ACC, goff) && b)
+          return A64Refuse("global is further than ADR's +-1 MiB from the reference", ic->ic_code);
+      } else {
+        A64MovImm(b, p, r, A_ACC, ic->ic_data);
+      }
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+    }
+
+    case IC_PUSH_ARG:
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+
+    case IC_POP_ARG:
+      A64Pop(b, p, r, psd, A_ACC);
+      break;
+
+    case IC_ASSIGN:
+      if (ic->ic_flags & ICF_ASSIGN_ZERO)
+        return A64Refuse("ICF_ASSIGN_ZERO is set by the RISC-V backend only", ic->ic_code);
+      if (ic->ic_flags & ICF_FRAME_SLOT) {
+        if (*psd) A64Pop(b, p, r, psd, A_ACC);
+        if (A64TypedMem(b, p, r, A_ACC, A_FP, ic->ic_data, 0, pty))
+          return A64Refuse("frame-slot store: width or offset has no encoding here", ic->ic_code);
+      } else {
+        if (*psd < 2) return A64Refuse("assignment without [address, value] on the eval stack", ic->ic_code);
+        A64Pop(b, p, r, psd, A_ACC);            /* the value   */
+        A64Pop(b, p, r, psd, A_SCR0);           /* the address */
+        if (A64TypedMem(b, p, r, A_ACC, A_SCR0, 0, 0, pty))
+          return A64Refuse("store through an address: width has no encoding here", ic->ic_code);
+      }
+      A64Push(b, p, r, psd, A_ACC);             /* an assignment is an expression */
+      break;
+
+    case IC_MOV:
+      /* A local read, folded from IC_LEA + IC_DEREF by the neutral O1 pass. ICF_REG_LOCAL is
+       * the rv64-only promotion to a callee-saved register, which `lowers_reg_local` keeps
+       * off for this arm (§3m) -- the refusal is a tripwire for that staying true. */
+      if (ic->ic_flags & ICF_REG_LOCAL)
+        return A64Refuse("promoted register local: lowers_reg_local is 0 for this arm, so the "
+                         "O1 promotion pass should not have run", ic->ic_code);
+      if (A64TypedMem(b, p, r, A_ACC, A_FP, ic->ic_data, 1, pty))
+        return A64Refuse("local's load: width or frame offset has no encoding here", ic->ic_code);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+
+    case IC_LEA:
+      /* acc = fp + offset, and it deliberately does NOT push: IC_PUSH_ARG or IC_DEREF does.
+       * The offset is a frame offset and is the same in both passes, so refusing here is
+       * safe (unlike a label's address -- see A64Branch). */
+      if (A64AddSubImm(b, p, r, A_ACC, A_FP, ic->ic_data, 0))
+        return A64Refuse("a local's frame offset does not fit an add/sub immediate", ic->ic_code);
+      break;
+
+    case IC_DEREF:
+      /* Load through the address in acc. The width comes from the IC's pointed-to type: a
+       * 64-bit load of a narrow object reads its NEIGHBOUR, which is the bug class the
+       * compound-assignment note in be_x86.c records. */
+      if (A64TypedMem(b, p, r, A_ACC, A_ACC, 0, 1, pty))
+        return A64Refuse("load of this pointed-to type is not lowered yet", ic->ic_code);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+
+    case IC_ADDR:
+      /* The address is already in acc: the parser retracted the auto-deref after IC_LEA. */
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+
+    case IC_STR_CONST: {
+      /* The literal's bytes follow the code and its address is PC-relative, so the blob stays
+       * position-independent. `sl->offset` is already a blob offset. */
+      StringLiteral *sl = (StringLiteral *)ic->ic_data;
+      if (!sl) return A64Refuse("string constant with no literal", ic->ic_code);
+      if (A64Adr(b, p, r, A_ACC, sl->offset) && b)
+        return A64Refuse("string literal beyond ADR's +-1 MiB", ic->ic_code);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+    }
+
+    case IC_FN_ADDR: {
+      /* A function's address, PC-relative for the same reason. `lb->addr` is a blob offset the
+       * two-pass convergence fills in, so the range check waits for the final pass. */
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return A64Refuse("function address with no label", ic->ic_code);
+      if (A64Adr(b, p, r, A_ACC, lb->addr) && b)
+        return A64Refuse("function beyond ADR's +-1 MiB", ic->ic_code);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+    }
+
+    case IC_JMP: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return A64Refuse("jump with no label", ic->ic_code);
+      lb->sd = *psd; lb->sd_set = true;
+      { int rcb = A64Branch(b, p, r, lb->addr, 0);
+        if (b && rcb) return A64Refuse(rcb == 2 ? "branch target is not 4-byte aligned"
+                                                : "branch beyond +-128 MiB", ic->ic_code); }
+      break;
+    }
+
+    case IC_CALL: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      I64 argc = ic->ic_flags;
+      if (!lb) return A64Refuse("call target is an import or indirect; not wired yet", ic->ic_code);
+      if (argc > 8) return A64Refuse("call passes more than 8 register arguments", ic->ic_code);
+      if (argc == 1) {
+        /* POP INTO x0. RISC-V passes nothing here because a0 is accumulator and ARG0 at once;
+         * on this arm ACC is x9 and ARG0 is x0, so the duplicate on the eval stack is the
+         * only trustworthy source -- the same correction x86-64 needed (§3j). */
+        A64Pop(b, p, r, psd, A_X0);
+      } else if (argc >= 2) {
+        for (I64 k = 0; k < argc; k++)
+          if (A64MemImm(b, p, r, (int)k, A_SP, (argc - 1 - k) * g_slot, 1))
+            return A64Refuse("argument load offset out of range", ic->ic_code);
+        A64AddSubImm(b, p, r, A_SP, A_SP, argc * g_slot, 0);
+        *psd -= argc;
+      }
+      { int rcb = A64Branch(b, p, r, lb->addr, 1);
+        if (b && rcb) return A64Refuse(rcb == 2 ? "call target is not 4-byte aligned"
+                                                : "call beyond +-128 MiB", ic->ic_code); }
+      /* THE RESULT ARRIVES IN x0 AND THE EVAL STACK WANTS IT IN ACC. x86 and RV both get this
+       * for free (ACC == RET0 there); here it is a move, and leaving it out would publish
+       * whatever x9 held before the call. */
+      A64MovReg(b, p, r, A_ACC, A_X0);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+    }
+
+    case IC_RETURN_VAL: case IC_RETURN_VAL2:
+      if (*psd > 0) A64Pop(b, p, r, psd, A_ACC);
+      /* CONVERT TO THE DECLARED RETURN TYPE, after the pop. HolyC narrows through typed
+       * stores and the extending loads that follow, so a value that never visits memory is
+       * never converted: on x86 omitting this made an I32 status come back zero-extended and
+       * `f() < 0` false for a negative code. One SBFM/UBFM does what x86 needs two shifts for. */
+      if (ic->ic_data) {
+        int bits = 0, sgn = 1;
+        switch (ic->ic_data) {
+          case RT_I8:  bits = 8;  sgn = 1; break;
+          case RT_U8:  bits = 8;  sgn = 0; break;
+          case RT_I16: bits = 16; sgn = 1; break;
+          case RT_U16: bits = 16; sgn = 0; break;
+          case RT_I32: bits = 32; sgn = 1; break;
+          case RT_U32: bits = 32; sgn = 0; break;
+          default: break;
+        }
+        if (bits && A64Extend(b, p, r, A_ACC, A_ACC, bits, sgn))
+          return A64Refuse("return-type extension width not encodable", ic->ic_code);
+      }
+      /* AND NOW INTO THE ABI'S RETURN REGISTER. This single move is the reason this arm is in
+       * the differential: ACC, ARG0 and RET0 are three different registers here, so a backend
+       * that returns "whatever I last computed" is wrong on exactly this arm. */
+      A64MovReg(b, p, r, A_X0, A_ACC);
+      *psd = 0;
+      break;
+
+    case IC_END_EXP:
+      /* Unwind from the FRAME POINTER when one is live, never by popping the counter: *psd is
+       * static and diverges from the real depth whenever a branch skips a push. */
+      if (*psd > 0) {
+        A64MemImm(b, p, r, A_ACC, A_SP, 0, 1);
+        if (*pcf >= 0) A64AddSubImm(b, p, r, A_SP, A_FP, *pcf, 1);
+        else           A64AddSubImm(b, p, r, A_SP, A_SP, *psd * g_slot, 0);
+      }
+      *psd = 0;
+      break;
+
+    case IC_EVAL_DROP: {
+      /* ic_data IS IN BYTES AT 8 PER SLOT, decided by the frontend (§3o). On an arm whose slot
+       * is 16 that number cannot be used as an sp adjustment: it is rescaled through the same
+       * slot count the other arms would compute. This is the conversion §3o says must exist. */
+      I64 slots = ic->ic_data / 8;
+      if (ic->ic_data % 8)
+        return A64Refuse("IC_EVAL_DROP's byte count is not a whole number of 8-byte frontend "
+                         "slots, so it cannot be rescaled to this arm's slot", ic->ic_code);
+      if (slots > 0) {
+        A64AddSubImm(b, p, r, A_SP, A_SP, slots * g_slot, 0);
+        *psd -= slots;
+      } else if (slots < 0) {
+        A64AddSubImm(b, p, r, A_SP, A_SP, (-slots) * g_slot, 1);
+        *psd -= slots;
+      }
+      break;
+    }
+
+    case IC_UDIV: case IC_UMOD:
+      /* A SEPARATE GROUP because the signedness is in the OPERATION: an eval-stack slot is a
+       * raw 64-bit word and nothing about it says how to read the top bit. */
+      if (*psd == 1) A64Push(b, p, r, psd, A_ACC);
+      if (*psd < 2) return A64Refuse("unsigned op with fewer than 2 eval-stack operands", ic->ic_code);
+      A64Pop(b, p, r, psd, A_SCR1);
+      A64Pop(b, p, r, psd, A_ACC);
+      if (ic->ic_code == IC_UDIV) {
+        A64Div(b, p, r, A_ACC, A_ACC, A_SCR1, 0);
+      } else {
+        A64Div(b, p, r, A_SCR0, A_ACC, A_SCR1, 0);
+        A64Msub(b, p, r, A_ACC, A_SCR0, A_SCR1, A_ACC);
+      }
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+
+    case IC_ADD_EQU: case IC_SUB_EQU: case IC_MUL_EQU:
+    case IC_DIV_EQU: case IC_MOD_EQU:
+    case IC_AND_EQU: case IC_OR_EQU:  case IC_XOR_EQU:
+    case IC_SHL_EQU: case IC_SHR_EQU:
+      if (*psd < 1) return A64Refuse("compound assignment with an empty eval stack", ic->ic_code);
+      if (A64CompoundAssign(b, p, r, psd, ic->ic_code, ic->arg1_type_pointed_to))
+        return A64Refuse("compound assignment: width or offset has no encoding here", ic->ic_code);
+      break;
+
+    case IC_PP_: case IC_MM_: case IC__PP: case IC__MM: {
+      I64 step = ic->ic_data ? ic->ic_data : 1;
+      I64 delta = (ic->ic_code == IC_MM_ || ic->ic_code == IC__MM) ? -step : step;
+      Bool post = (ic->ic_code == IC__PP || ic->ic_code == IC__MM);
+      if (A64IncDec(b, p, r, psd, delta, post, ic->arg1_type_pointed_to))
+        return A64Refuse("++/--: width or offset has no encoding here", ic->ic_code);
+      break;
+    }
+
+    case IC_CALL_INDIRECT: {
+      /* The target is on top of the eval stack, ABOVE the arguments, and it is popped into
+       * SCR0 rather than ACC: on this arm ACC is x9 and the argument registers are x0-x7, so
+       * a target left in either would be destroyed while the arguments are set up. */
+      I64 argc = ic->ic_flags;
+      if (argc > 8) return A64Refuse("indirect call passes more than 8 register arguments", ic->ic_code);
+      if (*psd < 1) return A64Refuse("indirect call with no target on the eval stack", ic->ic_code);
+      A64Pop(b, p, r, psd, A_SCR0);
+      if (argc == 1) {
+        A64Pop(b, p, r, psd, A_X0);
+      } else if (argc >= 2) {
+        for (I64 k = 0; k < argc; k++)
+          if (A64MemImm(b, p, r, (int)k, A_SP, (argc - 1 - k) * g_slot, 1))
+            return A64Refuse("argument load offset out of range", ic->ic_code);
+        A64AddSubImm(b, p, r, A_SP, A_SP, argc * g_slot, 0);
+        *psd -= argc;
+      }
+      A64Blr(b, p, r, A_SCR0);
+      A64MovReg(b, p, r, A_ACC, A_X0);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+    }
+
+    case IC_UNARY_MINUS: case IC_NOT: case IC_COM:
+      if (*psd > 0) A64Pop(b, p, r, psd, A_ACC);
+      if (ic->ic_code == IC_UNARY_MINUS)   A64Neg(b, p, r, A_ACC, A_ACC);
+      else if (ic->ic_code == IC_COM)      A64Logic(b, p, r, A64_ORN, A_ACC, A_XZR_SP, A_ACC);
+      else { A64CmpImm(b, p, r, A_ACC, 0); A64Cset(b, p, r, A_ACC, A64_EQ); }   /* !x */
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+
+    case IC_ADD: case IC_SUB: case IC_MUL: case IC_DIV: case IC_MOD:
+    case IC_AND: case IC_OR:  case IC_XOR:
+      /* The lone-accumulator promotion mirrors the other backends: IC_IMM_I64 has pushed, but
+       * the bitwise group can arrive with one operand still only in ACC. */
+      if (*psd == 1) A64Push(b, p, r, psd, A_ACC);
+      if (*psd < 2) return A64Refuse("binary op with fewer than 2 eval-stack operands", ic->ic_code);
+      A64Pop(b, p, r, psd, A_SCR1);            /* right */
+      A64Pop(b, p, r, psd, A_ACC);             /* left  */
+      switch (ic->ic_code) {
+        case IC_ADD: A64AddSubReg(b, p, r, A_ACC, A_ACC, A_SCR1, 0); break;
+        case IC_SUB: A64AddSubReg(b, p, r, A_ACC, A_ACC, A_SCR1, 1); break;
+        case IC_AND: A64Logic(b, p, r, A64_AND, A_ACC, A_ACC, A_SCR1); break;
+        case IC_OR:  A64Logic(b, p, r, A64_ORR, A_ACC, A_ACC, A_SCR1); break;
+        case IC_XOR: A64Logic(b, p, r, A64_EOR, A_ACC, A_ACC, A_SCR1); break;
+        case IC_DIV: A64Div(b, p, r, A_ACC, A_ACC, A_SCR1, 1); break;
+        case IC_MOD:
+          /* No remainder instruction: divide, then multiply back and subtract. */
+          A64Div(b, p, r, A_SCR0, A_ACC, A_SCR1, 1);
+          A64Msub(b, p, r, A_ACC, A_SCR0, A_SCR1, A_ACC);
+          break;
+        default:     A64Mul(b, p, r, A_ACC, A_ACC, A_SCR1); break;
+      }
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+
+    case IC_SHL: case IC_SHR: case IC_USHR:
+      /* IC_SHR is ARITHMETIC (RISC-V emits sra) and IC_USHR is logical. Taken from the
+       * encodings, not from the names: the difference appears only on negative values. */
+      if (*psd == 1) A64Push(b, p, r, psd, A_ACC);
+      if (*psd < 2) return A64Refuse("shift with fewer than 2 eval-stack operands", ic->ic_code);
+      A64Pop(b, p, r, psd, A_SCR1);            /* count */
+      A64Pop(b, p, r, psd, A_ACC);             /* value */
+      A64ShiftReg(b, p, r, ic->ic_code == IC_SHL ? A64_LSL
+                           : (ic->ic_code == IC_USHR ? A64_LSR : A64_ASR), A_ACC, A_ACC, A_SCR1);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+
+    case IC_EQU_EQU: case IC_NOT_EQU:
+    case IC_LESS: case IC_GREATER: case IC_LESS_EQU: case IC_GREATER_EQU:
+    case IC_ULESS: case IC_UGREATER: case IC_ULESS_EQU: case IC_UGREATER_EQU: {
+      if (*psd == 1) A64Push(b, p, r, psd, A_ACC);
+      if (*psd < 2) return A64Refuse("comparison with fewer than 2 eval-stack operands", ic->ic_code);
+      A64Pop(b, p, r, psd, A_SCR1);
+      A64Pop(b, p, r, psd, A_ACC);
+      A64CmpReg(b, p, r, A_ACC, A_SCR1);
+      int cond;
+      switch (ic->ic_code) {
+        case IC_EQU_EQU:       cond = A64_EQ; break;
+        case IC_NOT_EQU:       cond = A64_NE; break;
+        case IC_LESS:          cond = A64_LT; break;
+        case IC_GREATER:       cond = A64_GT; break;
+        case IC_LESS_EQU:      cond = A64_LE; break;
+        case IC_GREATER_EQU:   cond = A64_GE; break;
+        case IC_ULESS:         cond = A64_LO; break;   /* unsigned: LO/HI/LS/HS, not LT/GT */
+        case IC_UGREATER:      cond = A64_HI; break;
+        case IC_ULESS_EQU:     cond = A64_LS; break;
+        default:               cond = A64_HS; break;   /* IC_UGREATER_EQU */
+      }
+      A64Cset(b, p, r, A_ACC, cond);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+    }
+
+    case IC_PC:
+      /* `$$` -- the address of THIS instruction. `adr` is PC-relative to the instruction
+       * itself (unlike arm32, where the PC reads +8), so the target is simply *r and the
+       * displacement comes out zero in both passes. */
+      A64Adr(b, p, r, A_ACC, *r);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+
+    case IC_CHAIN_CMP: {
+      /* HolyC's `a < b < c`: ONE link of the chain. It leaves the link's boolean AND the
+       * right operand on the eval stack, because `b` is the left operand of the next link
+       * and the frontend does not re-evaluate it. */
+      if (*psd == 1) A64Push(b, p, r, psd, A_ACC);
+      if (*psd < 2) return A64Refuse("chained comparison with fewer than 2 eval-stack operands", ic->ic_code);
+      A64Pop(b, p, r, psd, A_SCR1);                     /* b */
+      A64Pop(b, p, r, psd, A_SCR0);                     /* a */
+      A64CmpReg(b, p, r, A_SCR0, A_SCR1);
+      int ccond;
+      switch ((int)ic->ic_data) {
+        case IC_LESS:     ccond = A64_LT; break;
+        case IC_GREATER:  ccond = A64_GT; break;
+        case IC_LESS_EQU: ccond = A64_LE; break;
+        default:          ccond = A64_GE; break;        /* IC_GREATER_EQU */
+      }
+      A64Cset(b, p, r, A_ACC, ccond);
+      A64Push(b, p, r, psd, A_ACC);                     /* the link's result   */
+      A64Push(b, p, r, psd, A_SCR1);                    /* ... and b, re-used  */
+      A64MovReg(b, p, r, A_ACC, A_SCR1);
+      break;
+    }
+
+    case IC_BR_ZERO: case IC_BR_NOT_ZERO: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return A64Refuse("branch with no label", ic->ic_code);
+      if (*psd > 0) A64Pop(b, p, r, psd, A_ACC);
+      lb->sd = *psd; lb->sd_set = true;
+      A64CmpImm(b, p, r, A_ACC, 0);
+      { int rcb = A64BCond(b, p, r, ic->ic_code == IC_BR_ZERO ? A64_EQ : A64_NE, lb->addr);
+        if (b && rcb) return A64Refuse("conditional branch out of range (+-1 MiB)", ic->ic_code); }
+      break;
+    }
+
+    case IC_BR_EQU_EQU: case IC_BR_NOT_EQU:
+    case IC_BR_LESS: case IC_BR_GREATER_EQU:
+    case IC_BR_GREATER: case IC_BR_LESS_EQU: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return A64Refuse("compare-and-branch with no label", ic->ic_code);
+      if (ic->ic_flags & ICF_CMP_IMM) {
+        if (*psd >= 1) A64Pop(b, p, r, psd, A_ACC);
+        A64MovImm(b, p, r, A_SCR1, ic->arg2.disp);
+      } else if (*psd >= 2) {
+        A64Pop(b, p, r, psd, A_SCR1);
+        A64Pop(b, p, r, psd, A_ACC);
+      } else if (*psd == 1) {
+        A64MovReg(b, p, r, A_SCR1, A_ACC);     /* rhs was never pushed */
+        A64Pop(b, p, r, psd, A_ACC);
+      } else {
+        return A64Refuse("compare-and-branch with an empty eval stack", ic->ic_code);
+      }
+      lb->sd = *psd; lb->sd_set = true;
+      A64CmpReg(b, p, r, A_ACC, A_SCR1);
+      int cond;
+      switch (ic->ic_code) {
+        case IC_BR_EQU_EQU:     cond = A64_EQ; break;
+        case IC_BR_NOT_EQU:     cond = A64_NE; break;
+        case IC_BR_LESS:        cond = A64_LT; break;
+        case IC_BR_GREATER:     cond = A64_GT; break;
+        case IC_BR_LESS_EQU:    cond = A64_LE; break;
+        default:                cond = A64_GE; break;   /* IC_BR_GREATER_EQU */
+      }
+      { int rcb = A64BCond(b, p, r, cond, lb->addr);
+        if (b && rcb) return A64Refuse("conditional branch out of range (+-1 MiB)", ic->ic_code); }
+      break;
+    }
+
+    default:
+      return A64Refuse("no lowering yet for", ic->ic_code);
+  }
+  return 0;
+}
+
+/* ── THE ENCODER CATALOG ────────────────────────────────────────────────────────────────────
+ *
+ * One row per encoder and per boundary, printed as `<hex>\t<GNU as source>`. A row's text may
+ * hold several instructions separated by "; "; the script writes them on their own lines, so
+ * the bytes compared are the concatenation. See the hook's note in target_backend.h.
+ */
+static U8  g_cat[64];
+static U8 *g_cat_p;
+static I64 g_cat_r;
+#define CB g_cat, &g_cat_p, &g_cat_r
+static void CatBegin(void) { g_cat_p = g_cat; g_cat_r = 0; }
+static int CatEnd(const char *text, int enc_rc) {
+  int n = (int)(g_cat_p - g_cat);
+  if (enc_rc) { fprintf(stderr, "catalog: encoder REFUSED a row it must encode: %s\n", text); return 1; }
+  if (!n)     { fprintf(stderr, "catalog: row emitted no bytes: %s\n", text); return 1; }
+  for (int i = 0; i < n; i++) printf("%02x", g_cat[i]);
+  printf("\t%s\n", text);
+  return 0;
+}
+
+static int A64Catalog(void) {
+  int rc = 0;
+  /* frame arithmetic, both directions and both immediate forms */
+  CatBegin(); rc |= CatEnd("sub sp, sp, #48",   A64AddSubImm(CB, A_SP, A_SP, 48, 1));
+  CatBegin(); rc |= CatEnd("add x29, sp, #48",  A64AddSubImm(CB, A_FP, A_SP, 48, 0));
+  CatBegin(); rc |= CatEnd("sub sp, sp, #4096", A64AddSubImm(CB, A_SP, A_SP, 4096, 1));
+  /* a NEGATIVE immediate must become the opposite opcode, not a huge unsigned field */
+  CatBegin(); rc |= CatEnd("add sp, sp, #48",   A64AddSubImm(CB, A_SP, A_SP, -48, 1));
+  /* register 31 as sp: `mov x9, sp` is ADD x9, sp, #0, because ORR with 31 means XZR. A row
+   * for it because confusing the two is silent -- it reads the stack pointer or zero. */
+  CatBegin(); rc |= CatEnd("mov x9, sp",        A64AddSubImm(CB, A_ACC, A_SP, 0, 0));
+  CatBegin(); A64AddSubReg(CB, A_ACC, A_SCR0, A_SCR1, 0); rc |= CatEnd("add x9, x10, x11", 0);
+  CatBegin(); A64AddSubReg(CB, A_ACC, A_SCR0, A_SCR1, 1); rc |= CatEnd("sub x9, x10, x11", 0);
+  CatBegin(); A64MovReg(CB, A_ACC, A_SCR0);               rc |= CatEnd("mov x9, x10", 0);
+  /* immediates: one half, four halves, and the inverted (negative) form */
+  CatBegin(); A64MovImm(CB, A_ACC, 0x1234);               rc |= CatEnd("movz x9, #0x1234", 0);
+  CatBegin(); A64MovImm(CB, A_ACC, 0x1122334455667788LL);
+  rc |= CatEnd("movz x9, #0x7788; movk x9, #0x5566, lsl #16; "
+               "movk x9, #0x3344, lsl #32; movk x9, #0x1122, lsl #48", 0);
+  CatBegin(); A64MovImm(CB, A_ACC, -2);                   rc |= CatEnd("movn x9, #1", 0);
+  CatBegin(); A64MovImm(CB, A_ACC, 0);                    rc |= CatEnd("movz x9, #0", 0);
+  /* the fixed four-word address form, whose SIZE may not depend on the value */
+  CatBegin(); A64MovAddr(CB, A_ACC, 0x40800000LL);
+  rc |= CatEnd("movz x9, #0x0; movk x9, #0x4080, lsl #16; "
+               "movk x9, #0x0, lsl #32; movk x9, #0x0, lsl #48", 0);
+  /* memory: the scaled form at 0, at 8, at its maximum, and the unscaled negative frame form */
+  CatBegin(); rc |= CatEnd("str x30, [sp]",          A64MemImm(CB, A_LR, A_SP, 0, 0));
+  CatBegin(); rc |= CatEnd("str x29, [sp, #8]",      A64MemImm(CB, A_FP, A_SP, 8, 0));
+  CatBegin(); rc |= CatEnd("ldr x9, [x10, #32760]",  A64MemImm(CB, A_ACC, A_SCR0, 32760, 1));
+  CatBegin(); rc |= CatEnd("ldur x9, [x29, #-8]",    A64MemImm(CB, A_ACC, A_FP, -8, 1));
+  CatBegin(); rc |= CatEnd("stur x9, [x29, #-256]",  A64MemImm(CB, A_ACC, A_FP, -256, 0));
+  /* branches in BOTH directions -- the PC bias is the thing most often got wrong, and a sign
+   * error shows up only in one of the two -- plus the indirect form and a PC-relative address */
+  CatBegin(); rc |= CatEnd("b . + 16",   A64Branch(CB, 16, 0));
+  CatBegin(); rc |= CatEnd("bl . - 8",   A64Branch(CB, -8, 1));
+  CatBegin(); A64Blr(CB, A_SCR0);        rc |= CatEnd("blr x10", 0);
+  CatBegin(); rc |= CatEnd("adr x9, . + 1029", A64Adr(CB, A_ACC, 1029));
+  CatBegin(); A64Ret(CB);                rc |= CatEnd("ret", 0);
+  /* logic, including the ORN that spells `~x`, and the SUB that spells `-x` */
+  CatBegin(); A64Logic(CB, A64_AND, A_ACC, A_SCR0, A_SCR1); rc |= CatEnd("and x9, x10, x11", 0);
+  CatBegin(); A64Logic(CB, A64_ORR, A_ACC, A_SCR0, A_SCR1); rc |= CatEnd("orr x9, x10, x11", 0);
+  CatBegin(); A64Logic(CB, A64_EOR, A_ACC, A_SCR0, A_SCR1); rc |= CatEnd("eor x9, x10, x11", 0);
+  CatBegin(); A64Logic(CB, A64_ORN, A_ACC, A_XZR_SP, A_SCR0); rc |= CatEnd("mvn x9, x10", 0);
+  CatBegin(); A64Neg(CB, A_ACC, A_SCR0);                    rc |= CatEnd("neg x9, x10", 0);
+  /* multiply, divide and the remainder's MSUB */
+  CatBegin(); A64Mul(CB, A_ACC, A_SCR0, A_SCR1);            rc |= CatEnd("mul x9, x10, x11", 0);
+  CatBegin(); A64Div(CB, A_ACC, A_SCR0, A_SCR1, 1);         rc |= CatEnd("sdiv x9, x10, x11", 0);
+  CatBegin(); A64Div(CB, A_ACC, A_SCR0, A_SCR1, 0);         rc |= CatEnd("udiv x9, x10, x11", 0);
+  CatBegin(); A64Msub(CB, A_ACC, A_SCR0, A_SCR1, A_SCR2);   rc |= CatEnd("msub x9, x10, x11, x12", 0);
+  /* the three variable shifts: LSR and ASR differ only on negative values */
+  CatBegin(); A64ShiftReg(CB, A64_LSL, A_ACC, A_SCR0, A_SCR1); rc |= CatEnd("lsl x9, x10, x11", 0);
+  CatBegin(); A64ShiftReg(CB, A64_LSR, A_ACC, A_SCR0, A_SCR1); rc |= CatEnd("lsr x9, x10, x11", 0);
+  CatBegin(); A64ShiftReg(CB, A64_ASR, A_ACC, A_SCR0, A_SCR1); rc |= CatEnd("asr x9, x10, x11", 0);
+  /* comparison and its flag readers */
+  CatBegin(); rc |= CatEnd("cmp x9, #7", A64CmpImm(CB, A_ACC, 7));
+  CatBegin(); A64CmpReg(CB, A_ACC, A_SCR0);                 rc |= CatEnd("cmp x9, x10", 0);
+  CatBegin(); A64Cset(CB, A_ACC, A64_EQ);                   rc |= CatEnd("cset x9, eq", 0);
+  CatBegin(); A64Cset(CB, A_ACC, A64_LT);                   rc |= CatEnd("cset x9, lt", 0);
+  CatBegin(); A64Cset(CB, A_ACC, A64_LO);                   rc |= CatEnd("cset x9, lo", 0);
+  CatBegin(); rc |= CatEnd("b.eq . + 16", A64BCond(CB, A64_EQ, 16));
+  CatBegin(); rc |= CatEnd("b.ne . - 8",  A64BCond(CB, A64_NE, -8));
+  /* the extensions a narrow return or load needs, both signs, all three widths */
+  CatBegin(); rc |= CatEnd("sxtb x9, w10", A64Extend(CB, A_ACC, A_SCR0, 8, 1));
+  CatBegin(); rc |= CatEnd("sxth x9, w10", A64Extend(CB, A_ACC, A_SCR0, 16, 1));
+  CatBegin(); rc |= CatEnd("sxtw x9, w10", A64Extend(CB, A_ACC, A_SCR0, 32, 1));
+  CatBegin(); rc |= CatEnd("ubfx x9, x10, #0, #8",  A64Extend(CB, A_ACC, A_SCR0, 8, 0));
+  CatBegin(); rc |= CatEnd("ubfx x9, x10, #0, #16", A64Extend(CB, A_ACC, A_SCR0, 16, 0));
+  CatBegin(); rc |= CatEnd("ubfx x9, x10, #0, #32", A64Extend(CB, A_ACC, A_SCR0, 32, 0));
+  /* THE EVAL SLOT ITSELF, as a sequence. A row for a composite is worth more than a row for
+   * its parts: this one pins the SLOT SIZE -- 16 bytes on this arm, not 8 -- in bytes the
+   * assembler agrees with, so a future "simplification" to 8 fails here and not in a blob
+   * that faults on an unaligned sp. */
+  /* the narrow memory forms, both directions and both signs */
+  CatBegin(); rc |= CatEnd("strb w9, [x10]",   A64MemNarrow(CB, A_ACC, A_SCR0, 0, 0, 8, 0));
+  CatBegin(); rc |= CatEnd("strh w9, [x10, #2]", A64MemNarrow(CB, A_ACC, A_SCR0, 2, 0, 16, 0));
+  CatBegin(); rc |= CatEnd("str w9, [x10, #4]",  A64MemNarrow(CB, A_ACC, A_SCR0, 4, 0, 32, 0));
+  CatBegin(); rc |= CatEnd("ldrb w9, [x10]",   A64MemNarrow(CB, A_ACC, A_SCR0, 0, 1, 8, 0));
+  CatBegin(); rc |= CatEnd("ldrh w9, [x10, #2]", A64MemNarrow(CB, A_ACC, A_SCR0, 2, 1, 16, 0));
+  CatBegin(); rc |= CatEnd("ldr w9, [x10, #4]",  A64MemNarrow(CB, A_ACC, A_SCR0, 4, 1, 32, 0));
+  CatBegin(); rc |= CatEnd("ldrsb x9, [x10]",  A64MemNarrow(CB, A_ACC, A_SCR0, 0, 1, 8, 1));
+  CatBegin(); rc |= CatEnd("ldrsh x9, [x10, #2]", A64MemNarrow(CB, A_ACC, A_SCR0, 2, 1, 16, 1));
+  CatBegin(); rc |= CatEnd("ldrsw x9, [x10, #4]", A64MemNarrow(CB, A_ACC, A_SCR0, 4, 1, 32, 1));
+  /* THE WIDTH DISPATCH ITSELF. Each narrow form above is pinned on its own, so a row here
+   * adds exactly one thing: that a pointed-to TYPE picks the form that type means. A
+   * mapping typo (RT_I16 reaching the 8-bit encoder) would leave every row above green. */
+  CatBegin(); rc |= CatEnd("ldr x9, [x10]",     A64TypedMem(CB, A_ACC, A_SCR0, 0, 1, RT_I64));
+  CatBegin(); rc |= CatEnd("ldrb w9, [x10]",    A64TypedMem(CB, A_ACC, A_SCR0, 0, 1, RT_U8));
+  CatBegin(); rc |= CatEnd("ldrsb x9, [x10]",   A64TypedMem(CB, A_ACC, A_SCR0, 0, 1, RT_I8));
+  CatBegin(); rc |= CatEnd("ldrh w9, [x10]",    A64TypedMem(CB, A_ACC, A_SCR0, 0, 1, RT_U16));
+  CatBegin(); rc |= CatEnd("ldrsh x9, [x10]",   A64TypedMem(CB, A_ACC, A_SCR0, 0, 1, RT_I16));
+  CatBegin(); rc |= CatEnd("ldr w9, [x10]",     A64TypedMem(CB, A_ACC, A_SCR0, 0, 1, RT_U32));
+  CatBegin(); rc |= CatEnd("ldrsw x9, [x10]",   A64TypedMem(CB, A_ACC, A_SCR0, 0, 1, RT_I32));
+  CatBegin(); rc |= CatEnd("strb w9, [x10]",    A64TypedMem(CB, A_ACC, A_SCR0, 0, 0, RT_U8));
+  CatBegin(); rc |= CatEnd("strh w9, [x10]",    A64TypedMem(CB, A_ACC, A_SCR0, 0, 0, RT_I16));
+  CatBegin(); rc |= CatEnd("str w9, [x10]",     A64TypedMem(CB, A_ACC, A_SCR0, 0, 0, RT_I32));
+  CatBegin(); rc |= CatEnd("str x9, [x10]",     A64TypedMem(CB, A_ACC, A_SCR0, 0, 0, RT_U64));
+  { I64 sd = 0;
+    CatBegin(); A64Push(CB, &sd, A_ACC); rc |= CatEnd("sub sp, sp, #16; str x9, [sp]", 0);
+    CatBegin(); A64Pop(CB, &sd, A_ACC);  rc |= CatEnd("ldr x9, [sp]; add sp, sp, #16", 0); }
+
+  /* THE COMPOSITE LOWERINGS, SPELLED OUT. The coverage rule below does not demand these --
+   * they pack no word of their own -- but a row is the only place the intended SEQUENCE is
+   * written in text, and that is where a transposed argument shows: every one of these
+   * helpers takes its registers and its selector as plain `int`, so `sub x9, x11, x9` for
+   * `sub x9, x9, x11` compiles, assembles, and is wrong only for the operators that do not
+   * commute. The exec oracle would catch it too, one case later and one bisect further away.
+   *
+   * SUB_EQU and SHR_EQU are chosen for that reason: `-=` names the operand order and `>>=`
+   * names both the ARITHMETIC shift and the register the count is read from. The narrow
+   * width is in the second row because a compound assignment on a narrow member must load
+   * and store narrow while the arithmetic stays 64-bit. */
+  { I64 sd = 2;
+    CatBegin(); A64CompoundAssign(CB, &sd, IC_SUB_EQU, RT_I64);
+    rc |= CatEnd("ldr x11, [sp]; add sp, sp, #16; ldr x10, [sp]; add sp, sp, #16; "
+                 "ldr x9, [x10]; sub x9, x9, x11; str x9, [x10]; "
+                 "sub sp, sp, #16; str x9, [sp]", 0);
+    sd = 2;
+    CatBegin(); A64CompoundAssign(CB, &sd, IC_SHR_EQU, RT_U32);
+    rc |= CatEnd("ldr x11, [sp]; add sp, sp, #16; ldr x10, [sp]; add sp, sp, #16; "
+                 "ldr w9, [x10]; asr x9, x9, x11; str w9, [x10]; "
+                 "sub sp, sp, #16; str x9, [sp]", 0);
+    /* `member++` on a U32 beside an I64: the POST form yields the OLD value, and the
+     * read-modify-write is 32 bits wide or it destroys the neighbour. */
+    sd = 0;
+    CatBegin(); A64IncDec(CB, &sd, 1, TRUE, RT_U32);
+    rc |= CatEnd("mov x10, x9; ldr w11, [x10]; mov x9, x11; add x9, x9, #1; "
+                 "str w9, [x10]; mov x9, x11; sub sp, sp, #16; str x9, [sp]", 0);
+    /* ... and a POINTER's ++ steps by the pointee's SIZE, which can be a whole class. */
+    sd = 0;
+    CatBegin(); A64IncDec(CB, &sd, 16, FALSE, RT_I64);
+    rc |= CatEnd("mov x10, x9; ldr x11, [x10]; mov x9, x11; add x9, x9, #16; "
+                 "str x9, [x10]; sub sp, sp, #16; str x9, [sp]", 0); }
+  return rc;
 }
 
 const TargetBackend arm64_backend = {
@@ -89,4 +1009,5 @@ const TargetBackend arm64_backend = {
   /*emit_expr_prologue*/A64EmitExprPrologue,
   /*emit_helpers*/      A64EmitHelpers,
   /*emit_one_ic*/       A64EmitOneIC,
+  /*emit_catalog*/      A64Catalog,
 };
