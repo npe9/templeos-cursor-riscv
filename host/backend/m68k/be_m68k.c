@@ -183,6 +183,7 @@ static void M68NotL(U8 *b, U8 **p, I64 *r, int dn)  { M68W(b, p, r, 0x4680u | (U
  * things per instruction: for a branch they are `bra` and `bsr`, for Scc they are "set true"
  * and "set false". Named for the branch, because that is where both are used. */
 enum { KC_T = 0, KC_F = 1, KC_HI = 2, KC_LS = 3, KC_CC = 4, KC_CS = 5, KC_NE = 6, KC_EQ = 7,
+       KC_PL = 10, KC_MI = 11,
        KC_GE = 12, KC_LT = 13, KC_GT = 14, KC_LE = 15 };
 
 /* and.l/or.l Dy,Dx and eor.l Dy,Dx. EOR IS NOT SYMMETRIC WITH THE OTHER TWO: it exists only
@@ -217,6 +218,21 @@ enum { K_SH_AS = 0, K_SH_LS = 1, K_SH_ROX = 2, K_SH_RO = 3 };
 static void M68ShiftL(U8 *b, U8 **p, I64 *r, int type, int dir, int imm, int cnt, int dn) {
   M68W(b, p, r, 0xE000u | ((U32)(imm ? (cnt & 7) : KREG(cnt)) << 9) | ((U32)dir << 8) |
                 (2u << 6) | ((U32)(imm ? 0 : 1) << 5) | ((U32)type << 3) | (U32)KREG(dn));
+}
+
+/* tst.l Dn -- N and Z from the register, nothing written. The divide needs the SIGN of an
+ * operand before it makes it positive, and `move.l dn,dn` would also set the codes; `tst` says
+ * what it is for. */
+static void M68TstL(U8 *b, U8 **p, I64 *r, int dn) {
+  M68W(b, p, r, 0x4A80u | (U32)EA_D(dn));
+}
+
+/* addq.l / subq.l #d,Dn -- one word for a constant of 1 to 8 (and 8 is encoded as 0). The
+ * divide uses both: `addq #1` plants the quotient bit, which is free because the bit was just
+ * shifted out of; `subq #1` counts the iterations AND sets the flags the loop branch reads, in
+ * one word where arm32 needs `subs`. */
+static void M68AddSubQL(U8 *b, U8 **p, I64 *r, int dn, int d, int sub) {
+  M68W(b, p, r, 0x5000u | ((U32)(d & 7) << 9) | ((U32)sub << 8) | (2u << 6) | (U32)EA_D(dn));
 }
 
 /* subi.l #imm32,Dn — needed because the pair shift's second amount is `n - 32` and `sub.l`
@@ -374,6 +390,14 @@ static int M68Catalog(void) {
   CatBegin(); M68ShiftL(CB, K_SH_LS, 0, 0, K_SCR0HI, K_ACCLO); rc |= CatEnd("lsr.l %d2,%d1", 0);
   CatBegin(); M68ShiftL(CB, K_SH_AS, 0, 0, K_SCR0HI, K_ACCHI); rc |= CatEnd("asr.l %d2,%d0", 0);
   CatBegin(); M68ShiftL(CB, K_SH_LS, 0, 1, 5, K_SCR0HI);       rc |= CatEnd("lsr.l #5,%d2", 0);
+  /* the divide loop's own words: the rotate THROUGH X that makes the 128-bit shift four
+   * instructions, the quick add and subtract, and the sign test. */
+  CatBegin(); M68ShiftL(CB, K_SH_ROX, 1, 1, 1, K_ACCHI);      rc |= CatEnd("roxl.l #1,%d0", 0);
+  CatBegin(); M68ShiftL(CB, K_SH_LS,  1, 1, 1, K_ACCLO);      rc |= CatEnd("lsl.l #1,%d1", 0);
+  CatBegin(); M68AddSubQL(CB, K_ACCLO, 1, 0);                 rc |= CatEnd("addq.l #1,%d1", 0);
+  CatBegin(); M68AddSubQL(CB, K_D7, 1, 1);                    rc |= CatEnd("subq.l #1,%d7", 0);
+  CatBegin(); M68TstL(CB, K_ACCHI);                           rc |= CatEnd("tst.l %d0", 0);
+  CatBegin(); M68Branch(CB, KC_PL, 8);                        rc |= CatEnd("bpl.w . + 8", 0);
   /* the two amount constants the pair shift computes with */
   CatBegin(); M68SubiL(CB, K_SCR0HI, 32);  rc |= CatEnd("subi.l #32,%d2", 0);
   CatBegin(); M68AndiL(CB, K_SCR0LO, 63);  rc |= CatEnd("andi.l #63,%d3", 0);
@@ -542,13 +566,79 @@ static int KTypedStore(U8 *b, U8 **p, I64 *r, int lo, int hi, int an, I64 d, U8 
  * parameters, and on a large frame it would have refused anyway. Measured, not reasoned about.
  * Reading the pair the optimiser would have fused removes the dependency entirely.
  *
+ * AN IC_LEA IS RESOLVED THROUGH THE ACCESS THAT CONSUMES IT (KLeaConsumerWidth above), which
+ * is how `v++` and `v op= x` on a parameter get a width at all: the frontend emits the address
+ * and the access as separate ICs with the right-hand side in between.
+ *
  * IT REFUSES RATHER THAN GUESSES in the two cases where the stream does not say:
- *   - the address is taken (IC_LEA): the body will read through a pointer whose pointee width
- *     this IC does not carry. Correct for an 8-byte parameter, silently wrong for a narrow one,
+ *   - the address ESCAPES -- stored (`q = &v`), passed to a call, or consumed by an IC that
+ *     scan does not classify. The body will then read through a pointer whose pointee width
+ *     no IC here carries: correct for an 8-byte parameter, silently wrong for a narrow one,
  *     and nothing here can tell which.
- *   - two reads disagree about the width.
+ *   - two accesses disagree about the width.
  * A parameter NOTHING references gets the 8-byte copy, which is right because nothing reads it. */
 #define K_PW_UNKNOWN 0xFF
+
+/* THE WIDTH OF THE ACCESS THAT CONSUMES AN IC_LEA'S ADDRESS.
+ *
+ * The frontend does not put a parameter's declared type anywhere a backend can read it:
+ * `IC_ENTER` carries counts, and `CHashFun` records argument COUNT, variadic-ness and the F64
+ * mask but not the widths. So the width is read off the access -- and the access is not always
+ * the next IC. `v++` is `IC_LEA` + `IC__PP` with a NOP between them; `v += d` puts the whole
+ * right-hand side in between.
+ *
+ * THE SCAN IS DELIBERATELY SHORT-SIGHTED, BECAUSE THE FAILURE IS SILENT. Matching the wrong
+ * access gives a plausible width and a prologue that copies the wrong byte -- no refusal, no
+ * crash, a wrong answer on exactly the big-endian arm nobody runs first. So only four things
+ * may stand between an address and its consumer, every one of which pushes a value and
+ * consumes nothing, and ANYTHING ELSE ENDS THE SCAN AS UNKNOWN:
+ *
+ *   IC_NOP1        -- what IcOptFrameAccess leaves where it rewrote an IC_LEA
+ *   IC_PUSH_ARG    -- the address being pushed, which is not a consumer
+ *   IC_IMM_I64     -- a literal operand, EXCEPT with ICF_GLBL_ADDR, which pushes an ADDRESS
+ *                     and so would give the next IC_DEREF something else to consume
+ *   IC_MOV         -- a local's value, with its IC_DEREF if one FOLLOWS IT IMMEDIATELY: that
+ *                     deref consumes the MOV's value, not ours. `v += *p` is the shape --
+ *                     skipping the MOV but matching its deref would read `*p`'s width as `v`'s.
+ *                     A non-adjacent deref (`v += *(p + 1)`) puts an IC_ADD in between, which
+ *                     is not on this list, so it refuses rather than guesses.
+ *
+ * What this costs is real and stated: `v += a + b` refuses, and so does an assignment to a
+ * parameter with `HOLYC_NO_OPT=1`, where the frontend has not fused `IC_LEA` + `IC_ASSIGN`
+ * into the frame-slot form. Both are refusals, which is the direction this arm must fail in.
+ * The fix for both is to match the consumer by EVAL-STACK DEPTH rather than by pattern, which
+ * needs the per-IC stack effect the emit switch knows and a standalone scan does not. */
+static U8 KLeaConsumerWidth(CIntermediateCode *lea) {
+  for (CIntermediateCode *s = lea->next; s; s = s->next) {
+    switch (s->ic_code) {
+      case IC_NOP1: case IC_PUSH_ARG:
+        continue;
+      case IC_IMM_I64:
+        if (s->ic_flags == ICF_GLBL_ADDR) return K_PW_UNKNOWN;
+        continue;
+      case IC_MOV:
+        if (s->next && s->next->ic_code == IC_DEREF) s = s->next;
+        continue;
+      /* The accesses that consume an address AND carry the width they consume it at. */
+      case IC_DEREF:
+      case IC__PP: case IC__MM: case IC_PP_: case IC_MM_:
+      case IC_ADD_EQU: case IC_SUB_EQU: case IC_MUL_EQU:
+      case IC_DIV_EQU: case IC_MOD_EQU:
+      case IC_AND_EQU: case IC_OR_EQU:  case IC_XOR_EQU:
+      case IC_SHL_EQU: case IC_SHR_EQU:
+        return s->arg1_type_pointed_to ? s->arg1_type_pointed_to : RT_I64;
+      case IC_ASSIGN:
+        /* A store THROUGH the address carries its width; a frame-slot store does not consume
+         * an address at all, so reaching one means ours was stored -- `q = &v`, an escape. */
+        if (s->ic_flags & ICF_FRAME_SLOT) return K_PW_UNKNOWN;
+        return s->arg1_type_pointed_to ? s->arg1_type_pointed_to : RT_I64;
+      default:
+        return K_PW_UNKNOWN;
+    }
+  }
+  return K_PW_UNKNOWN;
+}
+
 static U8 KParamWidth(CIntermediateCode *enter, I64 d) {
   U8 seen = 0;
   int any = 0;
@@ -562,20 +652,114 @@ static U8 KParamWidth(CIntermediateCode *enter, I64 d) {
     }
     if (!addresses_slot || q->ic_data != d) continue;
     if (q->ic_code == IC_LEA) {
-      /* The pair IcOptFrameAccess fuses: the DEREF carries the type the fused IC_MOV would. */
-      if (q->next && q->next->ic_code == IC_DEREF) {
-        U8 dt = q->next->arg1_type_pointed_to ? q->next->arg1_type_pointed_to : RT_I64;
-        if (any && dt != seen) return K_PW_UNKNOWN;
-        seen = dt; any = 1;
-        continue;
-      }
-      return K_PW_UNKNOWN;   /* a genuine address-take: the width is the POINTEE's */
+      U8 dt = KLeaConsumerWidth(q);
+      if (dt == K_PW_UNKNOWN) return K_PW_UNKNOWN;
+      if (any && dt != seen) return K_PW_UNKNOWN;
+      seen = dt; any = 1;
+      continue;
     }
     { U8 ty = q->arg1_type_pointed_to ? q->arg1_type_pointed_to : RT_I64;
       if (any && ty != seen) return K_PW_UNKNOWN;
       seen = ty; any = 1; }
   }
   return any ? seen : RT_I64;
+}
+
+/* ── 64-BIT DIVISION: THE SAME ALGEBRA AS arm32, FROM A DIFFERENT FLAG ────────────────────
+ *
+ * `divs.l`/`divu.l` arrived with the 68020 and reach 64/32; a 64/64 divide is a loop here as
+ * it is on arm32, and for a reason stated in that backend. What differs is the 128-bit shift
+ * that moves one quotient bit per iteration:
+ *
+ *   arm32  adds/adcs -- DOUBLING a register, with the bit that fell out in C and shifted back
+ *          in at the bottom of the next one.
+ *   m68k   lsl.l #1 then three roxl.l #1 -- a rotate THROUGH the X flag, which is a real
+ *          instruction here and has no left-hand form on ARM at all (`rrx` goes right).
+ *
+ * Four instructions either way, by rules that have nothing to do with each other. The tell
+ * that these were derived and not transliterated is that X, not C, is what chains them: on
+ * this arm the two flags are SEPARATE, and `subx`/`addx` further down read X while the loop's
+ * branch reads C from the same subtraction.
+ *
+ * THE RESTORE IS AN ADD-BACK, because this arm cannot predicate. arm32 computes the trial
+ * difference into scratch and keeps it with three conditional instructions; m68k subtracts in
+ * place and adds the divisor back when the borrow says it should not have. Two branches
+ * inside the loop -- their displacements are arithmetic over FIXED-SIZE instructions, and the
+ * two `KRefuse`s below check that arithmetic against what was actually emitted rather than
+ * trusting it.
+ *
+ * `x / 0` and INT64_MIN / -1 are undefined here, as on arm32 and for the reason x_div.hc
+ * states. */
+static int KDivMod(U8 *b, U8 **p, I64 *r, I64 *psd, int want_rem, int is_signed) {
+  I64 loop, skip, restore, next;
+  KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);    /* divisor  d2:d3                        */
+  KPopPair(b, p, r, psd, K_ACCHI,  K_ACCLO);     /* dividend d0:d1, which BECOMES the quotient */
+
+  if (is_signed) {
+    /* Parked below a7, not pushed: `psd` accounts for every eval-stack slot, and eight bytes
+     * taken and given back between two ICs are invisible to it where a push would not be. */
+    if (M68LeaDisp(b, p, r, K_A7, K_A7, -8) ||
+        M68StoreDToDisp(b, p, r, K_ACCHI, K_A7, 0))
+      return KRefuse("the divide's sign slots are beyond a 16-bit displacement", IC_DIV);
+    M68MoveDD(b, p, r, K_SCR1, K_ACCHI);
+    M68LogicDD(b, p, r, K_LOG_EOR, K_SCR1, K_SCR0HI);      /* the quotient's sign          */
+    if (M68StoreDToDisp(b, p, r, K_SCR1, K_A7, 4))
+      return KRefuse("the divide's sign slots are beyond a 16-bit displacement", IC_DIV);
+    M68TstL(b, p, r, K_ACCHI);
+    skip = *r + 8;                               /* bcc.w is 4 bytes, neg/negx one word each */
+    M68Branch(b, p, r, KC_PL, skip);
+    M68NegL(b, p, r, K_ACCLO);                   /* neg.l sets X ...                        */
+    M68NegXL(b, p, r, K_ACCHI);                  /* ... and negx.l consumes it              */
+    if (*r != skip) return KRefuse("internal: the divide's negate is not two words", IC_DIV);
+    M68TstL(b, p, r, K_SCR0HI);
+    skip = *r + 8;
+    M68Branch(b, p, r, KC_PL, skip);
+    M68NegL(b, p, r, K_SCR0LO);
+    M68NegXL(b, p, r, K_SCR0HI);
+    if (*r != skip) return KRefuse("internal: the divide's negate is not two words", IC_DIV);
+  }
+
+  M68MoveImmToD(b, p, r, K_SCR3HI, 0);           /* remainder d5:d6, which starts empty   */
+  M68MoveImmToD(b, p, r, K_SCR3LO, 0);
+  M68MoveImmToD(b, p, r, K_D7, 64);              /* one iteration per bit of the quotient */
+  loop = *r;
+  M68ShiftL(b, p, r, K_SH_LS,  1, 1, 1, K_ACCLO);   /* lsl.l  #1,d1 : X = the bit leaving  */
+  M68ShiftL(b, p, r, K_SH_ROX, 1, 1, 1, K_ACCHI);   /* roxl.l #1,d0 : ... and so on up     */
+  M68ShiftL(b, p, r, K_SH_ROX, 1, 1, 1, K_SCR3LO);  /* roxl.l #1,d6                        */
+  M68ShiftL(b, p, r, K_SH_ROX, 1, 1, 1, K_SCR3HI);  /* roxl.l #1,d5                        */
+  M68AddSubDD(b, p, r, K_SCR3LO, K_SCR0LO, 1);      /* sub.l  d3,d6                        */
+  M68AddSubXDD(b, p, r, K_SCR3HI, K_SCR0HI, 1);     /* subx.l d2,d5 : C = borrow           */
+  restore = *r + 10;                                /* bcs.w 4 + addq 2 + bra.w 4          */
+  M68Branch(b, p, r, KC_CS, restore);
+  M68AddSubQL(b, p, r, K_ACCLO, 1, 0);              /* the quotient bit; bit 0 is clear    */
+  next = *r + 8;                                    /* bra.w 4 + add 2 + addx 2            */
+  M68Branch(b, p, r, KC_T, next);
+  if (*r != restore) return KRefuse("internal: the divide loop's restore offset is wrong", IC_DIV);
+  M68AddSubDD(b, p, r, K_SCR3LO, K_SCR0LO, 0);      /* add.l  d3,d6 -- put it back         */
+  M68AddSubXDD(b, p, r, K_SCR3HI, K_SCR0HI, 0);     /* addx.l d2,d5                        */
+  if (*r != next) return KRefuse("internal: the divide loop's join offset is wrong", IC_DIV);
+  M68AddSubQL(b, p, r, K_D7, 1, 1);                 /* subq.l #1,d7 -- and it sets Z       */
+  M68Branch(b, p, r, KC_NE, loop);
+
+  if (want_rem) {
+    M68MoveDD(b, p, r, K_ACCHI, K_SCR3HI);
+    M68MoveDD(b, p, r, K_ACCLO, K_SCR3LO);
+  }
+  if (is_signed) {
+    /* `/` takes the XOR of the two signs, `%` the DIVIDEND's -- which is what makes
+     * -17 % 5 == -2 and 17 % -5 == 2, the pair x_div.hc checks in both directions. */
+    if (M68LoadDFromDisp(b, p, r, K_SCR1, K_A7, want_rem ? 0 : 4) ||
+        M68LeaDisp(b, p, r, K_A7, K_A7, 8))
+      return KRefuse("the divide's sign slots are beyond a 16-bit displacement", IC_DIV);
+    M68TstL(b, p, r, K_SCR1);
+    skip = *r + 8;
+    M68Branch(b, p, r, KC_PL, skip);
+    M68NegL(b, p, r, K_ACCLO);
+    M68NegXL(b, p, r, K_ACCHI);
+    if (*r != skip) return KRefuse("internal: the divide's negate is not two words", IC_DIV);
+  }
+  KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+  return 0;
 }
 
 static I64 KFrame(CIntermediateCode *ic, I64 *n_out) {
@@ -1002,6 +1186,16 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       break;
     }
 
+    case IC_DIV:  case IC_UDIV:
+    case IC_MOD:  case IC_UMOD:
+      if (*psd == 1) KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      if (*psd < 2) return KRefuse("divide with fewer than 2 eval-stack operands", ic->ic_code);
+      if (KDivMod(b, p, r, psd,
+                  ic->ic_code == IC_MOD || ic->ic_code == IC_UMOD,
+                  ic->ic_code == IC_DIV || ic->ic_code == IC_MOD))
+        return 1;
+      break;
+
     case IC_SHL: case IC_SHR: case IC_USHR: {
       /* THE SAME BRANCHLESS PAIR SHIFT AS arm32, PAID FOR DIFFERENTLY. The algebra is in
        * host/backend/arm32/be_arm32.c; what changes here is that this arm has no shifted
@@ -1075,6 +1269,91 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       M68Scc(b, p, r, cond, K_ACCLO);
       M68AndiL(b, p, r, K_ACCLO, 1);
       M68MoveImmToD(b, p, r, K_ACCHI, 0);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+    }
+
+    case IC_ADD_EQU: case IC_SUB_EQU: case IC_MUL_EQU:
+    case IC_DIV_EQU: case IC_MOD_EQU:
+    case IC_AND_EQU: case IC_OR_EQU:  case IC_XOR_EQU:
+    case IC_SHL_EQU: case IC_SHR_EQU: {
+      /* The same shape as arm32's, and for the same two reasons: the arithmetic is RE-ENTERED
+       * through the plain binary IC so that `x op= y` and `x = x op y` cannot drift apart, and
+       * the lvalue address is PEEKED from the eval stack twice rather than held, because the
+       * software divide between the two uses every data register this arm has.
+       *
+       * WHAT DIFFERS IS WHERE THE ADDRESS IS IN ITS SLOT. The slot is big-endian {hi@+0,
+       * lo@+4} and an address is 32 bits, so the pointer is at the slot's +4 -- arm32 reads it
+       * at +0. Reading the slot's base here would hand `jsr`/`move` the HIGH half, which is
+       * zero, and every compound assignment would write through address 0. */
+      CIntermediateCode bin = *ic;
+      switch (ic->ic_code) {
+        case IC_ADD_EQU: bin.ic_code = IC_ADD; break;
+        case IC_SUB_EQU: bin.ic_code = IC_SUB; break;
+        case IC_MUL_EQU: bin.ic_code = IC_MUL; break;
+        case IC_DIV_EQU: bin.ic_code = IC_DIV; break;
+        case IC_MOD_EQU: bin.ic_code = IC_MOD; break;
+        case IC_AND_EQU: bin.ic_code = IC_AND; break;
+        case IC_OR_EQU:  bin.ic_code = IC_OR;  break;
+        case IC_XOR_EQU: bin.ic_code = IC_XOR; break;
+        case IC_SHL_EQU: bin.ic_code = IC_SHL; break;
+        default:         bin.ic_code = IC_SHR; break;   /* `>>=` is ARITHMETIC, as rv64 has it */
+      }
+      if (*psd == 1) KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      if (*psd < 2)
+        return KRefuse("compound assignment without [address, value] on the eval stack",
+                       ic->ic_code);
+      if (M68LoadDFromDisp(b, p, r, K_SCR1, K_A7, g_slot + 4))
+        return KRefuse("the compound assignment's lvalue slot is beyond a 16-bit displacement",
+                       ic->ic_code);
+      M68MoveDToA(b, p, r, K_SCR2, K_SCR1);               /* ... and into the ADDRESS file */
+      if (KTypedLoad(b, p, r, K_ACCLO, K_ACCHI, K_SCR2, 0, pty))
+        return KRefuse("compound assignment's load width is not lowered", ic->ic_code);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);          /* [addr, rhs, value]            */
+      if (M68LoadDFromDisp(b, p, r, K_SCR0HI, K_A7, g_slot) ||
+          M68LoadDFromDisp(b, p, r, K_SCR0LO, K_A7, g_slot + 4))
+        return KRefuse("the compound assignment's rhs slot is beyond a 16-bit displacement",
+                       ic->ic_code);
+      KPushPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);        /* [addr, rhs, value, rhs]       */
+      if (KEmitOneIC(cc, &bin, buf, pptr, prip, psd, pcf, data_base, is_function, has_call))
+        return 1;                                         /* it printed its own reason     */
+      KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);           /* [addr, rhs], result in ACC    */
+      if (M68LoadDFromDisp(b, p, r, K_SCR1, K_A7, g_slot + 4))
+        return KRefuse("the compound assignment's lvalue slot is beyond a 16-bit displacement",
+                       ic->ic_code);
+      M68MoveDToA(b, p, r, K_SCR2, K_SCR1);
+      if (KTypedStore(b, p, r, K_ACCLO, K_ACCHI, K_SCR2, 0, pty))
+        return KRefuse("compound assignment's store width is not lowered", ic->ic_code);
+      if (M68LeaDisp(b, p, r, K_A7, K_A7, 2 * g_slot))
+        return KRefuse("the compound assignment's two slots are beyond a 16-bit displacement",
+                       ic->ic_code);
+      *psd -= 2;
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);          /* an assignment IS a value      */
+      break;
+    }
+
+    case IC_PP_: case IC_MM_: case IC__PP: case IC__MM: {
+      /* The address arrives in the accumulator UNPUSHED, and on this arm that means the
+       * accumulator's LOW half -- then it has to cross into the address file before anything
+       * can be loaded through it. `step` is a POINTER step, added as a PAIR so that a ++ which
+       * crosses 2^32 carries. */
+      I64 step = ic->ic_data ? ic->ic_data : 1;
+      I64 delta = (ic->ic_code == IC_MM_ || ic->ic_code == IC__MM) ? -step : step;
+      int post = (ic->ic_code == IC__PP || ic->ic_code == IC__MM);
+      M68MoveDToA(b, p, r, K_SCR2, K_ACCLO);
+      if (KTypedLoad(b, p, r, K_SCR0LO, K_SCR0HI, K_SCR2, 0, pty))
+        return KRefuse("++/--: the target's load width is not lowered", ic->ic_code);
+      M68MoveDD(b, p, r, K_ACCHI, K_SCR0HI);
+      M68MoveDD(b, p, r, K_ACCLO, K_SCR0LO);
+      KMovImm64(b, p, r, K_SCR3HI, K_SCR3LO, delta);
+      M68AddSubDD(b, p, r, K_ACCLO, K_SCR3LO, 0);         /* add.l  : sets X               */
+      M68AddSubXDD(b, p, r, K_ACCHI, K_SCR3HI, 0);        /* addx.l : consumes it          */
+      if (KTypedStore(b, p, r, K_ACCLO, K_ACCHI, K_SCR2, 0, pty))
+        return KRefuse("++/--: the target's store width is not lowered", ic->ic_code);
+      if (post) {                                         /* ... and yield the OLD value   */
+        M68MoveDD(b, p, r, K_ACCHI, K_SCR0HI);
+        M68MoveDD(b, p, r, K_ACCLO, K_SCR0LO);
+      }
       KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
       break;
     }

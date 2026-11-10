@@ -87,6 +87,33 @@ I64 main()
   b = 7;
   r = r + ((a / b) * b + a % b == 100) * 0x400;
 
+  // A DIVISOR WIDER THAN 32 BITS, so the RUNNING REMAINDER's high half is nonzero.
+  //
+  // Every row above divides by something below 2^32, so its remainder is below 2^32 too and
+  // the top half of the running remainder stays ZERO for the whole division. That is invisible
+  // on an arm with a 64-bit divide instruction and load-bearing on one without: both 32-bit
+  // arms divide by shifting remainder:quotient left as a 128-bit quantity, and TWO MUTATION
+  // CONTROLS PASSED AGAINST THIS FILE before these rows existed -- a dropped `adcs` carry into
+  // the remainder's high half on arm32, and a `roxl` turned into an `lsl` on m68k. Both
+  // corrupt exactly the register that was always zero.
+  //
+  // 0xC379AAEA4E1FD427 also has its top bit set, so it is a genuinely unsigned dividend.
+  u = 0xC379AAEA4E1FD427;
+  v = 0xABCDEF0123;
+  uq = u / v;
+  um = u % v;
+  r = r + (uq == 0x1234567) * 0x4000;
+  r = r + (um == 0x9ABCDEF012) * 0x8000;
+
+  // ... and signed, with a negative dividend: the remainder is both wide AND negative, so its
+  // high half and its sign are in play at once
+  a = -0xC379AF48BDA6DD4;
+  b = 0xABCDEF0123;
+  q = a / b;
+  m = a % b;
+  r = r + (q == -0x123456) * 0x10000;
+  r = r + (m == -0x9ABCDEF012) * 0x20000;
+
   // Chained: the divisor is itself a quotient, so the second divide runs with RDX and RAX
   // already holding the first one's results
   a = 1000;

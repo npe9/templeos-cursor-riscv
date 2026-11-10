@@ -109,7 +109,8 @@ static int A32RsbImm(U8 *b, U8 **p, I64 *r, int rd, int rn, I64 imm, int s, int 
  * which reasoning. */
 enum { A32_EQ = 0, A32_NE = 1, A32_HS = 2, A32_LO = 3, A32_GE = 10, A32_LT = 11,
        A32_GT = 12, A32_LE = 13, A32_AL = 14 };
-enum { A32_AND = 0x0, A32_EOR = 0x1, A32_ORR = 0xC, A32_MOV = 0xD, A32_CMP = 0xA };
+enum { A32_AND = 0x0, A32_EOR = 0x1, A32_SUB = 0x2, A32_ORR = 0xC, A32_MOV = 0xD,
+       A32_CMP = 0xA };
 
 /* The data-processing REGISTER form, with a condition and the S bit: and/eor/orr/mov/cmp. */
 static void A32DpReg(U8 *b, U8 **p, I64 *r, int cond, U32 opc, int s, int rd, int rn, int rm) {
@@ -346,6 +347,13 @@ static int A32Catalog(void) {
   /* add rd, pc, rm -- the register form the global-address sequence ends with */
   CatBegin(); A32AddSubReg(CB, M_ACC, M_PC, M_ACC, 0, 0, 0); rc |= CatEnd("add r4, pc, r4", 0);
   CatBegin(); A32MvnReg(CB, M_ACC, M_SCR0); rc |= CatEnd("mvn r4, r6", 0);
+  /* the divide loop's two new spellings: the doubling that IS a 128-bit shift, and the
+   * flag-setting subtract-immediate the counter needs. */
+  CatBegin(); A32AddSubReg(CB, M_R0, M_R0, M_R0, 0, 1, 1); rc |= CatEnd("adcs r0, r0, r0", 0);
+  CatBegin(); rc |= CatEnd("subs r2, r2, #1", A32DpImm(CB, A32_AL, A32_SUB, 1, M_R2, M_R2, 1));
+  CatBegin(); rc |= CatEnd("cmp r5, #0", A32DpImm(CB, A32_AL, A32_CMP, 1, 0, M_ACCHI, 0));
+  CatBegin(); A32DpReg(CB, A32_HS, A32_MOV, 0, M_R0, 0, M_SCR3); rc |= CatEnd("movhs r0, r3", 0);
+  CatBegin(); rc |= CatEnd("orrhs r4, r4, #1", A32DpImm(CB, A32_HS, A32_ORR, 0, M_ACC, M_ACC, 1));
   /* sbcs -- the HIGH half of a 64-bit compare, which is the one that leaves N, V and C
    * describing the whole value. The plain `sbc` row above is the arithmetic form; this is the
    * flag-setting one, and they differ in exactly the bit that makes the comparison work. */
@@ -496,6 +504,97 @@ static int A32TypedStore(U8 *b, U8 **p, I64 *r, int lo, int hi, int rn, I64 off,
     case RT_I32: case RT_U32: return A32MemImm(b, p, r, lo, rn, off, 0);
     default: return 1;
   }
+}
+
+/* ── 64-BIT DIVISION, WHICH NEITHER PAIR ARM HAS ──────────────────────────────────────────
+ *
+ * ARMv7-A's `sdiv`/`udiv` are OPTIONAL -- the Integer Divide extension is mandatory only on
+ * the R and M profiles -- and are 32-bit even where they exist. m68k's `divs.l`/`divu.l` reach
+ * 64/32 on the 68020 and no further. So a 64-bit divide is a LOOP on both arms: restoring
+ * shift-and-subtract, one quotient bit per iteration, the same algebra expressed in two
+ * different sets of flags.
+ *
+ * THE 128-BIT SHIFT IS FOUR INSTRUCTIONS, FROM THIS ARM'S OWN CARRY RULE. `adds rd, rn, rn`
+ * doubles a register and leaves the bit that fell out in C; `adcs` shifts that C back in at
+ * the bottom of the next one. So remainder:quotient moves left as one 128-bit quantity in
+ * four instructions. m68k reaches four as well, through `lsl` followed by three `roxl` -- a
+ * rotate THROUGH the X flag, which ARM has only in the right direction (`rrx`). Same count,
+ * unrelated reasons, and neither sequence was copied from the other.
+ *
+ * IT IS EMITTED INLINE RATHER THAN CALLED. `emit_helpers` runs AFTER the IC stream, so a
+ * helper would be a forward branch to an address the sizing pass has not placed; inline costs
+ * about twenty words per divide and needs no convergence argument. Size is what to revisit
+ * here, not correctness.
+ *
+ * `x / 0` AND INT64_MIN / -1 ARE NOT DEFINED, deliberately. tests/x86/exec/x_div.hc records
+ * why it asks about neither: RISC-V defines them, x86 faults, and this port follows x86 as
+ * TempleOS did. This loop would answer a third thing again -- dividing by zero never
+ * subtracts, so it shifts out ~0 -- and an answer nothing checks is not a specification.
+ *
+ * THE SIGNS ARE PARKED BELOW sp, NOT PUSHED. The eval stack is the same stack, and `psd`
+ * accounts for every slot on it; eight bytes taken and given back between two ICs are
+ * invisible to that accounting, where a push would not be. */
+static int A32DivMod(U8 *b, U8 **p, I64 *r, I64 *psd, int want_rem, int is_signed) {
+  I64 loop, skip;
+  A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);      /* divisor  r6:r7                        */
+  A32PopPair(b, p, r, psd, M_ACC,  M_ACCHI);     /* dividend r4:r5, which BECOMES the quotient */
+
+  if (is_signed) {
+    if (A32AddSubImm(b, p, r, M_SP, M_SP, 8, 1))
+      return A32Refuse("the divide's sign slots have no immediate form", IC_DIV);
+    A32MemImm(b, p, r, M_ACCHI, M_SP, 0, 0);                         /* dividend's sign  */
+    A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_SCR3, M_ACCHI, M_SCR1);
+    A32MemImm(b, p, r, M_SCR3, M_SP, 4, 0);                          /* quotient's sign  */
+    /* |dividend| and |divisor|, each behind a branch rather than predicated: the negate is
+     * `rsbs` then `rsc`, and the first half SETS the flags the second half consumes, so the
+     * pair cannot carry a condition computed before it. */
+    A32DpImm(b, p, r, A32_AL, A32_CMP, 1, 0, M_ACCHI, 0);
+    skip = *r + 12;
+    A32Branch(b, p, r, A32_GE, skip, 0);
+    A32RsbImm(b, p, r, M_ACC,   M_ACC,   0, 1, 0);
+    A32RsbImm(b, p, r, M_ACCHI, M_ACCHI, 0, 0, 1);
+    if (*r != skip) return A32Refuse("internal: the divide's negate is not two words", IC_DIV);
+    A32DpImm(b, p, r, A32_AL, A32_CMP, 1, 0, M_SCR1, 0);
+    skip = *r + 12;
+    A32Branch(b, p, r, A32_GE, skip, 0);
+    A32RsbImm(b, p, r, M_SCR0, M_SCR0, 0, 1, 0);
+    A32RsbImm(b, p, r, M_SCR1, M_SCR1, 0, 0, 1);
+    if (*r != skip) return A32Refuse("internal: the divide's negate is not two words", IC_DIV);
+  }
+
+  A32MovImm(b, p, r, M_R0, 0);                   /* remainder, which starts empty         */
+  A32MovImm(b, p, r, M_R1, 0);
+  A32MovImm(b, p, r, M_R2, 64);                  /* one iteration per bit of the quotient */
+  loop = *r;
+  A32AddSubReg(b, p, r, M_ACC,   M_ACC,   M_ACC,   0, 1, 0);   /* adds r4,r4,r4 : q_lo<<1 */
+  A32AddSubReg(b, p, r, M_ACCHI, M_ACCHI, M_ACCHI, 0, 1, 1);   /* adcs ... q_hi           */
+  A32AddSubReg(b, p, r, M_R0,    M_R0,    M_R0,    0, 1, 1);   /* adcs ... rem_lo         */
+  A32AddSubReg(b, p, r, M_R1,    M_R1,    M_R1,    0, 1, 1);   /* adcs ... rem_hi         */
+  A32AddSubReg(b, p, r, M_SCR3,  M_R0, M_SCR0, 1, 1, 0);       /* subs t  = rem_lo - d_lo */
+  A32AddSubReg(b, p, r, M_SCR2,  M_R1, M_SCR1, 1, 1, 1);       /* sbcs t2 : C=1 if rem>=d */
+  /* The three conditional instructions do NOT set flags, so HS survives all three. */
+  A32DpReg(b, p, r, A32_HS, A32_MOV, 0, M_R0, 0, M_SCR3);
+  A32DpReg(b, p, r, A32_HS, A32_MOV, 0, M_R1, 0, M_SCR2);
+  A32DpImm(b, p, r, A32_HS, A32_ORR, 0, M_ACC, M_ACC, 1);      /* ... and the quotient bit */
+  A32DpImm(b, p, r, A32_AL, A32_SUB, 1, M_R2, M_R2, 1);        /* subs r2, r2, #1          */
+  A32Branch(b, p, r, A32_NE, loop, 0);
+
+  if (want_rem) { A32MovReg(b, p, r, M_ACC, M_R0); A32MovReg(b, p, r, M_ACCHI, M_R1); }
+  if (is_signed) {
+    /* `/` takes the XOR of the two signs; `%` takes the DIVIDEND's, which is what makes
+     * -17 % 5 == -2 and 17 % -5 == 2 -- the pair x_div.hc checks in both directions. */
+    A32MemImm(b, p, r, M_SCR3, M_SP, want_rem ? 0 : 4, 1);
+    if (A32AddSubImm(b, p, r, M_SP, M_SP, 8, 0))
+      return A32Refuse("the divide's sign slots have no immediate form", IC_DIV);
+    A32DpImm(b, p, r, A32_AL, A32_CMP, 1, 0, M_SCR3, 0);
+    skip = *r + 12;
+    A32Branch(b, p, r, A32_GE, skip, 0);
+    A32RsbImm(b, p, r, M_ACC,   M_ACC,   0, 1, 0);
+    A32RsbImm(b, p, r, M_ACCHI, M_ACCHI, 0, 0, 1);
+    if (*r != skip) return A32Refuse("internal: the divide's negate is not two words", IC_DIV);
+  }
+  A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+  return 0;
 }
 
 static I64 A32Frame(CIntermediateCode *ic, I64 *n_out) {
@@ -939,6 +1038,16 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       break;
     }
 
+    case IC_DIV:  case IC_UDIV:
+    case IC_MOD:  case IC_UMOD:
+      if (*psd == 1) A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      if (*psd < 2) return A32Refuse("divide with fewer than 2 eval-stack operands", ic->ic_code);
+      if (A32DivMod(b, p, r, psd,
+                    ic->ic_code == IC_MOD || ic->ic_code == IC_UMOD,
+                    ic->ic_code == IC_DIV || ic->ic_code == IC_MOD))
+        return 1;
+      break;
+
     case IC_SHL: case IC_SHR: case IC_USHR: {
       /* A 64-BIT SHIFT BY A VARIABLE AMOUNT, WITHOUT A BRANCH.
        *
@@ -1010,6 +1119,99 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       A32DpImm(b, p, r, cond, A32_MOV, 0, M_ACC, 0, 1);
       A32DpImm(b, p, r, A32CondInv(cond), A32_MOV, 0, M_ACC, 0, 0);
       A32DpImm(b, p, r, A32_AL, A32_MOV, 0, M_ACCHI, 0, 0);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+    }
+
+    case IC_ADD_EQU: case IC_SUB_EQU: case IC_MUL_EQU:
+    case IC_DIV_EQU: case IC_MOD_EQU:
+    case IC_AND_EQU: case IC_OR_EQU:  case IC_XOR_EQU:
+    case IC_SHL_EQU: case IC_SHR_EQU: {
+      /* ── A READ-MODIFY-WRITE THAT RE-ENTERS THE BINARY OP RATHER THAN RESTATING IT ────────
+       *
+       * The eval stack holds [lvalue ADDRESS, rhs]. The obvious lowering loads through the
+       * address, applies the operation from a second copy of the arithmetic, and stores back
+       * -- which is what arm64 does, and it means every pair rule (the carry between halves,
+       * the three multiply terms, the whole divide) exists TWICE on this arm and can drift in
+       * one copy. So this one pushes the loaded value and the rhs back onto the eval stack and
+       * RE-ENTERS this function with the plain binary IC. `x += y` and `x = x + y` are then
+       * the same instructions by construction, not by review.
+       *
+       * AND THE ADDRESS IS PEEKED TWICE, NEVER HELD. A 64-bit divide on this arm uses r0-r7
+       * and r12 -- every register there is -- so nothing survives it. The lvalue slot is still
+       * on the eval stack across the operation, so it is read again for the store and the two
+       * slots are dropped only at the end. arm64 can keep the address in SCR0; a pair arm with
+       * a software divide cannot, and that is the difference the two files record.
+       *
+       * The WIDTH is the lvalue's and only the load and store narrow: a 64-bit
+       * read-modify-write on a narrow struct member corrupts its NEIGHBOUR, which is the bug
+       * CompoundStoreType in host/parser.c exists for and which x_compound.hc's CPair checks. */
+      CIntermediateCode bin = *ic;
+      switch (ic->ic_code) {
+        case IC_ADD_EQU: bin.ic_code = IC_ADD; break;
+        case IC_SUB_EQU: bin.ic_code = IC_SUB; break;
+        case IC_MUL_EQU: bin.ic_code = IC_MUL; break;
+        case IC_DIV_EQU: bin.ic_code = IC_DIV; break;
+        case IC_MOD_EQU: bin.ic_code = IC_MOD; break;
+        case IC_AND_EQU: bin.ic_code = IC_AND; break;
+        case IC_OR_EQU:  bin.ic_code = IC_OR;  break;
+        case IC_XOR_EQU: bin.ic_code = IC_XOR; break;
+        case IC_SHL_EQU: bin.ic_code = IC_SHL; break;
+        /* `>>=` is the ARITHMETIC shift, as rv64's `sra` makes it -- the difference shows only
+         * on a negative destination, which x_compound.hc has a row for. */
+        default:         bin.ic_code = IC_SHR; break;
+      }
+      if (*psd == 1) A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      if (*psd < 2)
+        return A32Refuse("compound assignment without [address, value] on the eval stack",
+                         ic->ic_code);
+      if (A32MemImm(b, p, r, M_SCR2, M_SP, g_slot, 1))
+        return A32Refuse("the compound assignment's lvalue slot is beyond +-4095 from sp",
+                         ic->ic_code);
+      if (A32TypedLoad(b, p, r, M_ACC, M_ACCHI, M_SCR2, 0, pty))
+        return A32Refuse("compound assignment's load width is not lowered", ic->ic_code);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);          /* [addr, rhs, value]          */
+      A32MemImm(b, p, r, M_SCR0, M_SP, g_slot, 1);        /* the rhs, copied up          */
+      A32MemImm(b, p, r, M_SCR1, M_SP, g_slot + 4, 1);
+      A32PushPair(b, p, r, psd, M_SCR0, M_SCR1);          /* [addr, rhs, value, rhs]     */
+      if (A32EmitOneIC(cc, &bin, buf, pptr, prip, psd, pcf, data_base, is_function, has_call))
+        return 1;                                         /* it printed its own reason   */
+      A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);           /* [addr, rhs], result in ACC  */
+      A32MemImm(b, p, r, M_SCR2, M_SP, g_slot, 1);        /* the address AGAIN           */
+      if (A32TypedStore(b, p, r, M_ACC, M_ACCHI, M_SCR2, 0, pty))
+        return A32Refuse("compound assignment's store width is not lowered", ic->ic_code);
+      if (A32AddSubImm(b, p, r, M_SP, M_SP, 2 * g_slot, 0))
+        return A32Refuse("the compound assignment's two slots have no immediate form",
+                         ic->ic_code);
+      *psd -= 2;
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);          /* an assignment IS a value    */
+      break;
+    }
+
+    case IC_PP_: case IC_MM_: case IC__PP: case IC__MM: {
+      /* The address arrives in the accumulator UNPUSHED -- IC_LEA leaves it there and the
+       * parser retracts the auto-deref -- so there is nothing to pop. `step` is a POINTER
+       * step, which for a class pointer is a whole structure's size and only for a scalar is
+       * 1; x_incdec.hc checks 8 and 16 as well as 1. It is added as a PAIR: a step that
+       * carried no high half would be right for every ++ that does not cross 2^32, and
+       * x_params.hc's BigInc is the row that does. */
+      I64 step = ic->ic_data ? ic->ic_data : 1;
+      I64 delta = (ic->ic_code == IC_MM_ || ic->ic_code == IC__MM) ? -step : step;
+      int post = (ic->ic_code == IC__PP || ic->ic_code == IC__MM);
+      A32MovReg(b, p, r, M_SCR2, M_ACC);                  /* the address, out of the way */
+      if (A32TypedLoad(b, p, r, M_SCR0, M_SCR1, M_SCR2, 0, pty))
+        return A32Refuse("++/--: the target's load width is not lowered", ic->ic_code);
+      A32MovReg(b, p, r, M_ACC,   M_SCR0);
+      A32MovReg(b, p, r, M_ACCHI, M_SCR1);
+      A32MovImm64(b, p, r, M_R2, M_R3, delta);
+      A32AddSubReg(b, p, r, M_ACC,   M_ACC,   M_R2, 0, 1, 0);
+      A32AddSubReg(b, p, r, M_ACCHI, M_ACCHI, M_R3, 0, 0, 1);
+      if (A32TypedStore(b, p, r, M_ACC, M_ACCHI, M_SCR2, 0, pty))
+        return A32Refuse("++/--: the target's store width is not lowered", ic->ic_code);
+      if (post) {                                         /* ... and yield the OLD value */
+        A32MovReg(b, p, r, M_ACC,   M_SCR0);
+        A32MovReg(b, p, r, M_ACCHI, M_SCR1);
+      }
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
       break;
     }

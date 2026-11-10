@@ -2666,6 +2666,92 @@ reached — which is why `x_params.hc` reports m68k's limit as a prologue refusa
 a missing `IC__PP`, for the same source line.
 
 
+### 3y. Division without a divide instruction, and a read-modify-write that re-enters (2026-11-10)
+
+The last of the integer group on both 32-bit arms. Three things came out of it that were not
+about the ICs being lowered.
+
+**NEITHER PAIR ARM HAS A 64-BIT DIVIDE, AND THE LOOP IS FOUR INSTRUCTIONS PER BIT ON BOTH, FOR
+UNRELATED REASONS.** ARMv7-A's `sdiv`/`udiv` are OPTIONAL — the Integer Divide extension is
+mandatory only on the R and M profiles — and 32-bit even where they exist; m68k's
+`divs.l`/`divu.l` arrived with the 68020 and reach 64/32. So division is a restoring
+shift-and-subtract loop on both, and the shift that moves remainder:quotient left as one
+128-bit quantity is:
+
+| arm | sequence | why |
+|-----|----------|-----|
+| arm32 | `adds rd, rn, rn` then three `adcs` | DOUBLING a register leaves the bit that fell out in C; `adc` shifts it back in at the bottom |
+| m68k | `lsl.l #1` then three `roxl.l #1` | a rotate THROUGH the X flag, which ARM has only in the right direction (`rrx`) |
+
+Four either way, and the tell that they were derived rather than transliterated is that **X,
+not C, is what chains m68k's**: on that arm the two flags are separate, so the loop's `subx`
+feeds X while its branch reads C from the same subtraction. m68k cannot predicate, so its
+restore is an ADD-BACK behind two branches; arm32 computes the trial difference into scratch
+and keeps it with three conditional instructions that do not set flags. The m68k branch
+displacements are arithmetic over fixed-size instructions, and **the code checks that
+arithmetic against what was actually emitted** rather than trusting it.
+
+Emitted INLINE, not called: `emit_helpers` runs AFTER the IC stream, so a helper would be a
+forward branch to an address the sizing pass has not placed. About twenty words per divide, and
+size is the thing to revisit there, not correctness.
+
+**TWO MUTATION CONTROLS PASSED, AND THAT WAS A FACT ABOUT THE CORPUS.** Six mutations were run
+against the divide. Four fired at once. The two that did not — a dropped `adcs` carry on arm32
+and a `roxl` turned into an `lsl` on m68k — **both corrupt the running remainder's HIGH half**,
+and every divisor in `x_div.hc` was below 2^32, so that register held zero for the whole
+division in every row. The file had eighteen rows about signs, truncation direction, `div`
+versus `idiv` and a quotient above 2^63, and not one of them could see half the remainder.
+Two rows with a divisor of `0xABCDEF0123` fixed it, and both controls then fired **precisely**:
+`0x3FFFF` became `0x3FFF`, which is exactly the four new rows and nothing else.
+
+> A control that does not fire is not a statement about the code. It is a statement about the
+> corpus, and the next thing to do is read the corpus, not the lowering.
+
+**COMPOUND ASSIGNMENT RE-ENTERS THE BINARY IC INSTEAD OF RESTATING IT.** `x op= y` holds
+[lvalue address, rhs] on the eval stack. The obvious lowering — load, apply a second copy of
+the arithmetic, store — is what arm64 does, and on a pair arm it would put every pair rule (the
+carry between halves, the three multiply terms, the whole divide loop) in the file TWICE, free
+to drift in one copy. Both pair arms instead push the loaded value and the rhs back and call
+`…EmitOneIC` again with the plain binary IC. `x += y` and `x = x + y` are then the same
+instructions by construction rather than by review.
+
+**AND THE LVALUE ADDRESS IS PEEKED TWICE, NEVER HELD** — the difference from arm64 that a pair
+arm forces. A 64-bit divide here uses r0–r7 and r12, which is every register the backend has,
+so nothing at all survives the operation. The lvalue slot is still on the eval stack, so it is
+read again for the store and both slots are dropped at the end. The mutation that holds the
+address instead fails exactly the `/=` and `%=` rows.
+
+**A PARAMETER'S WIDTH, RESOLVED THROUGH THE ACCESS THAT CONSUMES ITS ADDRESS.** m68k's prologue
+needs each parameter's width (§3w), and `v++` is `IC_LEA` + `IC__PP` while `v op= x` puts the
+whole right-hand side between the two — so a scan that looked only at the NEXT IC refused every
+function that writes to a parameter. It now walks forward to the consuming access. **The scan is
+deliberately short-sighted, because its failure is silent**: matching the wrong access gives a
+plausible width and a prologue that copies the wrong byte — no refusal, no crash, a wrong answer
+on the one big-endian arm. Only four ICs may stand between an address and its consumer, each of
+which pushes a value and consumes nothing:
+
+* `IC_NOP1` — what `IcOptFrameAccess` leaves where it rewrote an `IC_LEA`
+* `IC_PUSH_ARG` — the address being pushed, which is not a consumer
+* `IC_IMM_I64`, **except with `ICF_GLBL_ADDR`**, which pushes an ADDRESS and would give the
+  next `IC_DEREF` something else to consume
+* `IC_MOV`, **with its `IC_DEREF` if one follows it immediately** — that deref consumes the
+  MOV's value, not ours. `v += *p` is the shape: skipping the MOV but matching its deref would
+  read `*p`'s width as `v`'s.
+
+Anything else ends the scan as unknown, which refuses. What that costs is stated rather than
+hidden: `v += a + b` refuses (an `IC_ADD` is not on the list), and so does an assignment to a
+parameter under `HOLYC_NO_OPT=1`, where the frontend has not fused `IC_LEA` + `IC_ASSIGN` into
+the frame-slot form. The fix for both is to match the consumer by EVAL-STACK DEPTH rather than
+by pattern, which needs the per-IC stack effect the emit switch knows and a standalone scan
+does not — and the reason it is not done here is that **the frontend records a parameter's
+COUNT and its F64 mask on `CHashFun`, and not its widths**, so the IC stream is the only source
+there is.
+
+With this the integer surface is complete on both pair arms: **arm32 agrees on every case in
+the corpus**, and m68k on every case but `x_params_addr.hc`, which it refuses by name because
+`q = &v` is a genuine escape.
+
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in
