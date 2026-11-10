@@ -74,6 +74,27 @@ static bool strip_hofy(uint8_t *buf, size_t n, HofyImp **imps, size_t *n_imps, s
   memcpy(&magic, buf + n - 8, 8);
   memcpy(&count, buf + n - 16, 8);
   if (magic != HOFYIMP1_MAGIC) return false;
+  /* THIS LINKER IS LITTLE-ENDIAN ONLY, IN BOTH DIRECTIONS: the memcpys above interpret the
+   * trailer's words in the HOST's byte order and write_u64_le writes them back that way, and
+   * there is no --target here to learn otherwise. On a big-endian blob it would read a slot
+   * address with its bytes reversed and patch an import to a nonsense location -- silently,
+   * because a wrong address is still a number.
+   *
+   * THE MAGIC CANNOT DETECT THAT, and the reason is worth keeping: it is written as the eight
+   * CHARACTERS "HOFYIMP1" on every target (host/compiler.c), because writing it as an integer
+   * in target order would spell it backwards for a big-endian reader and no tool would find
+   * it. Identical bytes on both targets is exactly what makes it useless as a witness here.
+   * The COUNT is a genuine number, so it is the one that arrives reversed -- and a reversed
+   * count is enormous, which is cheap to recognise. Without this the existing bound check
+   * below still fires, but says "HOFYIMP1 larger than file", which sends the reader after a
+   * truncated blob rather than a byte order. */
+  if (count > n / 32 + 1) {
+    if (__builtin_bswap64(count) <= n / 32 + 1)
+      die("HOFYIMP1 import count is byte-reversed: this blob was compiled for a big-endian "
+          "target and this linker reads and writes the directory in host (little-endian) "
+          "order (docs/MULTIARCH.md M12)");
+    die("HOFYIMP1 count larger than file");
+  }
   size_t dir = (size_t)count * 32 + 16;
   if (dir > n) die("HOFYIMP1 larger than file");
   *raw_n = n - dir;

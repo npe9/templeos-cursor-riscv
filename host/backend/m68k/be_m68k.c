@@ -5,16 +5,24 @@
  * writing it down answers "does the shared code assume otherwise?" without waiting for anyone
  * to own the port. The answers are in docs/MULTIARCH.md §3n and in host/backend/m68k/regs.h.
  *
- * It refuses TWICE, for two different reasons, and the order matters:
+ * IT REFUSES IN TWO PLACES, and what each one means has NARROWED since this arm was added:
  *
- *   1. host/compiler.c refuses any big-endian target BEFORE the IC walk, because the neutral
- *      AOT writer puts the import trailer and every initialised global into the blob in HOST
- *      byte order. That is axis M12 and it is unbuilt. Until it is, a big-endian blob would be
- *      silently wrong in its DATA while its code looked fine -- the worst available failure.
- *   2. If that guard were lifted, every IC here refuses by name, like the other skeletons.
+ *   1. host/compiler.c refuses a unit that has a non-zero MULTI-BYTE INITIALISED GLOBAL,
+ *      naming the global and its byte count, because the neutral AOT writer still lays the
+ *      globals data section out in HOST byte order (axis M12, open). It is no longer a
+ *      blanket big-endian refusal: the import trailer's words now go out in the target's
+ *      order (PutTargetU64), so a unit with no such global passes this point. The narrowing
+ *      was forced by measurement -- `data_total` is ~2.3 KB even for a source that declares
+ *      nothing, because the compiler's own runtime globals live there, so the original
+ *      "any data at all" guard refused every unit for a reason that was not true of most.
+ *   2. Every IC here refuses by name, like the other skeletons. That is where any real
+ *      `--target m68k` compile stops today.
  *
  * The first refusal is the one worth having: it is the compiler telling the truth about a
- * limitation that no test could have shown, since there is no lowering to run.
+ * limitation that no test could have shown, since there is no lowering to run. The HARNESS,
+ * by contrast, IS exercised -- `make arm-harness-check` boots this arm's harness under
+ * qemu-system-m68k and reads a hand-assembled blob's d0:d1 back as an ORACLE line, so when
+ * the first lowering lands only one half of the pair is new.
  */
 #include "holyc_compiler.h"
 #include "backend/target_backend.h"

@@ -393,7 +393,7 @@ list rots and says nothing about cost. Every ISA costs a **floor**, and then one
 | register pairs for `I64` | one shared expander, not per-ISA | ARM32 | M8 |
 | mixed 2/4-byte encoding | relaxation **size classes** | Thumb-2 | M10 |
 | **big-endian** | byte order in the stream **and** struct/field layout | m68k (probe, §3n) | **M12 — unbuilt** |
-| **split register classes** | a role's physical NUMBER is ambiguous without its class | m68k (probe, §3n) | **M15 — unbuilt, found 2026-11-10** |
+| **split register classes** | `RegFile` stores a number per role and no class, so it cannot say which file the register is in — and the class picks the OPCODE | m68k (probe, §3n) | **M15 — unbuilt, found 2026-11-10** |
 | **no argument registers at all** | every argument goes on the stack | m68k (probe, §3n) | within the call lowering |
 | **branch delay slots** | relaxation must fill or `nop` the successor | **nothing** | **M13 — unbuilt** |
 | **register windows** | prologue/epilogue and the whole ABI | **nothing** | **M14 — unbuilt** |
@@ -405,9 +405,11 @@ the seven planned targets is big-endian**, so M12 is entirely unbuilt and every
 BE ISA is gated behind it.
 
 **Updated 2026-11-10 (§3n).** m68k is now *registered* — not ported — precisely to test that
-claim, and it held: the compiler refuses a big-endian target before walking a single IC,
-because the neutral AOT writer emits data in host byte order. The probe also added the "split
-register classes" row above, which this table did not have.
+claim, and it held: the trailer's words needed the target's byte order (fixed), the linker
+needed to say it reads that directory little-endian only (it does now), and the globals data
+section is still laid out in host order, so a unit with a non-zero multi-byte global is refused
+by name. The probe also added the "split register classes" row above, which this table did not
+have.
 
 ### Candidate ISAs by axes added
 
@@ -1158,7 +1160,7 @@ size classes) rather than as another row in `holyc_targets[]`.
 | x86-64 | 71 of 104 ICs (§3k, §3l); **14/14** agreeing with rv64 hex for hex |
 | **arm64** | registered: descriptor, role map, exec harness, **0 ICs lowered** |
 | **arm32** | registered: descriptor, role map, exec harness, **0 ICs lowered** |
-| m68k | a PROBE, not an arm: registered and refused before the IC walk (big-endian) — §3n |
+| **m68k** | registered: descriptor, role map, exec harness (**d0:d1 high half first**), **0 ICs lowered**; the one BE target, so a unit with a non-zero multi-byte global is refused by name — §3n |
 
 **rv32 belongs in the differential, and nobody had put it there.** It was registered at M0 and
 gated by its own progress meter (`run_rv32_oracles.sh`, against the rv64 manifest), but it had
@@ -1293,7 +1295,13 @@ Asked for in those words: *also do the 68k as a sanity check.* Not a port — m6
 arm admitted so far is little-endian, keeps its arithmetic in one undifferentiated register
 file, and passes at least four arguments in registers. m68k is none of those. Writing down its
 descriptor and role map therefore asks the shared code a question no scheduled arm can:
-*does it assume any of that?* It does, in three places, all measured rather than argued.
+*does it assume any of that?* It does — in **five places across two files**, all measured rather
+than argued. Three were found by writing the descriptor and reading `CompileAOT`; the other two
+by then auditing the tool `CompileAOT` feeds, `host/aot_link.c`, which an earlier draft of this
+section claimed nothing about because it had not been looked at. **The three numbered findings
+below are the ones in `CompileAOT`**; the linker's two appear inside finding 2, which is where
+auditing it belonged. Of the three: two are fixed, one is refused by name. Of the linker's two:
+both are stated by the linker itself, since it has no `--target` to fix them with.
 
 **1. `holyc_target.little_endian` had ZERO readers.** The field has been in the descriptor
 since M0, documented as "1 = LE (all current targets)", and nothing in `host/` consulted it.
@@ -1312,6 +1320,21 @@ low-byte-first. A big-endian loader reading them natively gets them byte-reverse
 the magic, so the trailer would not even be recognised. (`HOFYIMP1` is the only witness that a
 missing symbol was filled by the runtime, so losing it loses that check too.)
 
+**FIXED.** The two genuine numbers now go out in the target's order through one helper,
+`PutTargetU64(dp, v, cc->tgt->little_endian)`, and the magic is written as the eight
+*characters* `"HOFYIMP1"` — deliberately NOT as an integer in target order, because that would
+spell it backwards in a big-endian blob and every tool that greps for the string (the kernel
+loader, `tools/read_tosb.py`, `blob-imports-check`) would stop finding it.
+
+That choice has a consequence worth stating, because it cost a wrong fix: **the magic cannot
+witness the writer's byte order.** Identical bytes on both targets is the whole point of it,
+so the first version of the linker's guard — "if the magic arrives byte-swapped, say so" —
+could never fire. The *count* is the word that arrives reversed, and a reversed count is
+enormous, so `strip_hofy` now refuses on that and names the cause. Control: byte-reversing the
+count word of a real `win_hold.blob.bin` (30 imports, `0x1e00000000000000` reversed) makes the
+linker print the byte-order refusal, while the untouched copy gets past that point and dies
+later for an unrelated reason (a missing map sidecar) — so the new path is not a catch-all.
+
 **3. Initialised globals are a raw byte copy out of HOST memory.**
 
 ```c
@@ -1327,29 +1350,133 @@ code's job. A big-endian blob could have perfectly lowered code and wrong consta
 that links, boots and is quietly wrong, which is the failure mode this tree has paid for more
 than once.
 
-**So the compiler now refuses a big-endian target before it walks a single IC**, naming the
-reason and M12. That guard is `little_endian`'s first reader; it asks the *target*, not the
-arch, so a second BE ISA inherits it and `make arch-neutral-check` would have rejected the
-version that named m68k. Negative control: flipping m68k's descriptor to `little_endian = 1`
-makes the guard stop firing and the ordinary per-IC refusal take over (`IC_ENTER`), so the two
-refusals are distinguishable and it is the guard that fires, not something else.
+**So the compiler refuses the unit whose DATA it cannot write**, naming the offending global
+and M12. That guard is `little_endian`'s first reader; it asks the *target*, not the arch, so a
+second BE ISA inherits it and `make arch-neutral-check` would have rejected the version that
+named m68k.
+
+It began as "any data at all, before the IC walk" and **measurement narrowed it twice.** The
+first version refused every unit, including a source that declares nothing, and the reason is
+that `data_total` is ~2.3 KB for *any* compile: the compiler's own runtime globals live in that
+section. "No file-scope data in this case" was simply false, and the only reason it was caught
+is that the negative control printed the byte count instead of just the verdict — the guard was
+*firing for the wrong reason*, which a pass/fail control reports as working. The guard now
+walks the global hash table and refuses only on a global with a non-zero multi-byte initialiser,
+which is the thing actually mis-laid-out:
+
+```
+holyc: --target m68k: the global 'g_val' has 8 non-zero byte(s) in 8 ... (M12)
+```
+
+Negative controls, both run: a source with such a global is refused and the message names it;
+`tests/exec/cases/x_arith.hc`, which has none, compiles to 4368 bytes and reaches the per-IC
+refusal instead. Flipping m68k's descriptor to `little_endian = 1` also makes the guard stop
+firing, so it is the guard that fires and not something else.
 
 **And the probe found an axis this document did not have.** m68k has two register *files* —
 `d0`-`d7` for arithmetic, `a0`-`a7` for memory bases, with `a7` the stack pointer — and they
-are not interchangeable. In the encoding each file is numbered 0-7 in its own field, so
-`RegFile.phys[role] == 1` is **ambiguous on this ISA**: it means `d1` or `a1` depending on the
-instruction that consumes it. A neutral path taking `ROLE_SCR0` as an addend and `ROLE_SCR1`
+are not interchangeable. In the encoding each file is numbered 0-7 in its own field, and the
+class picks the **opcode**, not just the field, so a role's number alone does not say what to
+emit: `phys[ROLE_SCR0] == 1` could mean `d1` or `a1`, and `RegFile` has nowhere to record
+which. A neutral path taking `ROLE_SCR0` as an addend and `ROLE_SCR1`
 as a memory base would be right about one and wrong about the other, and nothing in the type
-would object. That is the new **M15 (split register classes)** row in §3a, and it is a second
+would object. `RegFile` stores a number per role and no class at all; m68k's role file smuggles
+the class in by writing address registers as 8+n, which disambiguates for a reader who knows
+that one file's private convention and for nobody else — a witness to the gap rather than a fix.
+That is the new **M15 (split register classes)** row in §3a, and it is a second
 finding about `RegFile` from the same day as the register-pair one (§3m) — both are the role
 map claiming to be more portable than it is. m68k also has **no argument registers at all**
 (SysV m68k passes everything on the stack), which no admitted arm has, and no link register,
 like x86.
 
-**What was NOT done, deliberately.** No encoder, no harness, no `m68k-elf-gcc` (not installed;
-`qemu-system-m68k` is). m68k is **not** in `cross-exec-oracle`'s arms and must not be: a
-missing toolchain is a failure there, not a skip. `--target m68k` is accepted and refuses with
-a stated structural reason, which is the whole of its behaviour and the whole of the claim.
+**What this arm now has, and what it does not.** The paragraph that stood here said "no
+harness, no `m68k-elf-gcc` (not installed)" and that m68k must stay out of the oracle's arms.
+Both halves are gone: `m68k-elf-gcc` is installed, `tests/m68k/harness/` exists, and m68k is a
+full arm of `cross-exec-oracle` — which on this arm means its 14 cases are all **refused**, by
+name, one per IC, because there is still **no encoder and no lowering**. The distinction the
+old text missed is that a refused arm and an unexercised harness are not the same state:
+
+* `make arm-harness-check` boots `qemu-system-m68k -M virt`, carries a hand-assembled blob of
+  known value through this arm's link script, and reads back `ORACLE 12345678deadbeef` from
+  `d0:d1` — **high half first**, the opposite of arm32, which is the one ordering fact a
+  32-bit-pair lowering must get right and the only one a differential can check before the
+  lowering exists.
+* Getting there took one real discovery: `goldfish_tty` at `0xff008000` on
+  `qemu-system-m68k -M virt` accepts only **32-bit** stores. A byte store to the data register
+  is silently dropped, so the harness printed nothing at all and looked like a bad link or a
+  bad entry point. `info mtree` plus `-d in_asm` named it; guessing did not.
+* `tests/exec_oracle_floor.tsv` records `m68k 0`, so the refusals cannot quietly become a
+  regression: the first IC that lowers raises the floor, and a lowering that stops working
+  fails the gate.
+
+So the claim is: **registered, described, harness-verified end to end, every IC refused.** Not
+"m68k works", and no longer "nothing but a refusal".
+
+### 3o. What blocks arm64's first lowering, and the three strides it is not (2026-11-10)
+
+arm64's eval slot is 16 bytes (§3n's sibling finding, `SCTLR_EL1.SA`), and `slot_size` in the
+descriptor records it — **with no reader**. Before writing an arm64 lowering it is worth knowing
+how far the "8 bytes per slot" assumption reaches, because discovering that mid-lowering is how
+it gets baked in a second time. What follows is measured; where it is bounded by the method
+used, that is said.
+
+**The eval stack is counted in SLOTS almost everywhere.** `stack_depth` / `*psd` is a count of
+values; the `addi sp,-8` that implements a push lives inside an emitter, where it belongs.
+
+**One IC's operand is eval-stack BYTES: `IC_EVAL_DROP`,** and its only ever value is the
+literal `8`:
+
+| Role | Where | Count |
+|------|-------|-------|
+| producers | `host/parser.c` — `ICAdd(cc, IC_EVAL_DROP, 8, RT_I64)` | **9** |
+| producer | `host/compiler.c` if/else-arm merger — `br->ic_data = 8` | 1 |
+| consumer | `host/compiler.c` O1 depth-delta — `p->ic_data / 8` | 1 |
+| consumer | `host/compiler.c` rv64 emitter — `addi sp,sp,adj; *psd -= adj / 8` | 1 |
+| consumer | `host/backend/x86/be_x86.c` — `AddRegImm(..., adj, 0); *psd -= adj / 8` | 1 |
+
+Thirteen sites, one IC. The scope of that claim is exactly its method: a grep for `ICAdd` with
+a **literal** operand, plus every `ic_data` consumer scaled by 8 in the two files a backend
+reads. It does not rule out a computed operand somewhere, and `IC_PUSH_ARG` / `IC_PUSH_RES`
+were checked by hand (both carry `0`).
+
+**THREE OTHER 8-BYTE STRIDES EXIST AND NONE OF THEM IS THE EVAL SLOT.** This is the part that
+matters for the design choice, and it is why the first draft of this section was wrong to call
+the rescale obviously sufficient:
+
+1. **The varargs `argv` block is a caller FRAME temp at 8 bytes per extra argument**
+   (`host/parser.c`: `va_base = cc->locals_size; HOLY_LOCAL_MARKER(va_base + 8 * va_cnt)`).
+   The callee receives `I64 *argv` and **guest HolyC source** indexes it, so that stride is
+   `sizeof(I64)` and must be 8 on every target forever. `slot_size` was documented as
+   "eval-stack / frame GPR slot bytes" — one field for two numbers that disagree on arm64 — and
+   widening it to 16 there would silently break every varargs call in the image. The field note
+   in `host/backend/target.h` now says eval stack **only**.
+2. **Stack-passed arguments (the 9th onward) are at `(i - 8) * 8`,** computed in the frontend
+   (`host/parser.c` `IC_ENTER` param patching) and matched by the caller-side copy block in
+   `EmitPrepareGt8CallArgs`. That is an ABI stride: 8 is right for AAPCS64 and would be 4 for
+   arm32, and on m68k — which passes **every** argument this way — it is the whole call
+   lowering. Unrelated to `sp` alignment.
+3. **`EmitLoadArgsFromEvalStack` reads the eval stack as memory at `(n-1-k) * 8`** and then
+   pops `arg_count * 8`. This one IS the eval stack, and it is RISC-V emitter code that still
+   lives in the neutral file (the relocation debt tracked above), so it is the backend's own
+   slot size and correct — but it is the shape to look for when that code moves.
+
+**So the choice is still open, and this is what decides it.** Rescaling `IC_EVAL_DROP` in the
+backend is necessary either way, and it is cheap. Whether it is *sufficient* depends on whether
+arm64's eval-stack slots are ever the same memory as an argument block that something else
+reads at stride 8 — (1) says the varargs block is frame memory, not eval memory, and (3) says
+the register-argument path pops eval slots rather than handing their addresses out, which is
+the encouraging direction. The way to settle it is to lower `IC_ENTER`, `IC_PUSH_ARG` and
+`IC_CALL` on arm64 with slots of 16 and run the oracle's `x_call.hc` case, which is already in
+the differential: a leak of the 16-byte stride into an 8-strided reader shows up there as a
+wrong ORACLE value rather than as a crash. Do not write a dedicated eval-stack register until
+that case has actually failed.
+
+**The operand fix, when it lands:** make `IC_EVAL_DROP` carry a slot COUNT — `1`, not `8` —
+and let each backend multiply by its own `slot_size`. That deletes the unit from the frontend
+instead of teaching nine call sites a second number, and rv64's bytes cannot move
+(`slot_size * 1 == 8`), which is what `codegen-bytediff` is for. It waits because nine of the
+thirteen sites are in `host/parser.c`, which carries another session's uncommitted work, and
+because it must land as one change across producers and consumers.
 
 ## 4. Per-ISA phases (P0–P4)
 

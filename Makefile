@@ -170,6 +170,11 @@ relax-test:
 # visible in the warning.
 cross-exec-oracle:
 	@chmod +x tests/scripts/run_exec_oracle.sh
+	# The harness selftest FIRST, and the order is the argument: on the arms that still refuse
+	# every IC, this gate's own output is "0/14 agree, 14 refused", which is equally consistent
+	# with a harness that cannot print. Proving the harness carries a known blob end to end
+	# before the cases run makes every later refusal attributable to the compiler.
+	@$(MAKE) arm-harness-check
 	@tests/scripts/run_exec_oracle.sh $(CASE)
 
 # Alias kept because docs/MULTIARCH.md sections 3i-3l and this tree's negative-control notes
@@ -179,13 +184,13 @@ x86-exec-oracle:
 	@chmod +x tests/scripts/run_exec_oracle.sh
 	@ARMS=x86-64 tests/scripts/run_exec_oracle.sh $(CASE)
 
-# The arm64/arm32 harnesses carry a HAND-ASSEMBLED blob of known value end to end, through the
+# The arm64/arm32/m68k harnesses carry a HAND-ASSEMBLED blob of known value end to end, through the
 # same link-and-run recipe cross-exec-oracle uses for a compiled blob. Those arms refuse every
 # IC today, so without this their link map, UART writes and hex printer are never executed by
 # any gate -- and the first lowering to land would have two suspect halves at once.
 arm-harness-check:
 	@chmod +x tests/scripts/run_exec_oracle.sh
-	@HARNESS_SELFTEST=1 ARMS="arm64 arm32" tests/scripts/run_exec_oracle.sh
+	@HARNESS_SELFTEST=1 ARMS="arm64 arm32 m68k" tests/scripts/run_exec_oracle.sh
 
 # Neutral code must not branch on WHICH ISA it is compiling for: per-target behaviour is a
 # holyc_target FIELD or a TargetBackend hook, never a test of the target's identity. One such
@@ -263,6 +268,29 @@ ci: $(COMPILER_BIN)
 	# gate that runs nowhere is a claim, not a check (the lesson unwired-gates-check above
 	# exists for). It caught nothing new when added -- the one instance was already fixed.
 	@$(MAKE) arch-neutral-check
+	# The N-way differential: ONE HolyC source, every registered arm, ORACLE lines must match
+	# rv64 hex for hex. It also runs arm-harness-check (see that recipe).
+	#
+	# PLACED HERE, BEFORE `compliance`, ON PURPOSE. It was first added at the end of this
+	# recipe, next to qemu-integration -- where it could not run: every line here aborts on
+	# failure and `compliance`/`fmt-check` are red in-tree for reasons that predate this work,
+	# so anything after them is wired in name only. `unwired-gates-check` is satisfied by the
+	# mention alone and would not have noticed. THE SAME IS TRUE TODAY OF `codegen-bytediff`
+	# AND `relax-test` further down -- including the one whose own comment says a gate that
+	# guards a refactor has to run before the refactor. Moving those is a separate change;
+	# this comment is here so the next reader does not conclude from `make ci`'s line order
+	# that they ran.
+	#
+	# IN `ci` AND NOT IN `qemu-integration`, DELIBERATELY, AND THAT IS A GAP, NOT A SKIP.
+	# qemu-integration is what .github/workflows/ci.yml runs, and that job installs exactly
+	# one cross toolchain (gcc-riscv64-unknown-elf) and one emulator (qemu-system-riscv64).
+	# This gate needs five of each and FAILS when one is missing -- it does not skip, by
+	# design. Putting it in the Actions job today would turn every push red on a missing
+	# package rather than on a codegen regression. Closing it is a workflow change, listed
+	# with its package names and prefix variables in docs/CI.md; until then this gate's
+	# guarantee is "green on a developer machine that has the toolchains", which is what
+	# tests/exec_oracle_floor.tsv ratchets.
+	@$(MAKE) cross-exec-oracle
 	@$(MAKE) compliance
 	@$(MAKE) fmt-test
 	@$(MAKE) fmt-check
@@ -1629,7 +1657,8 @@ help:
 	@echo "  ci              - compliance, fmt-test, fmt-check, asm-stress, asm-prop, then qemu-integration"
 	@echo "  compliance-exec - run_holyc_compliance.sh --exec (suites + exec oracles; no templeos-smoke)"
 	@echo "  exec-oracle     - UART oracle tests only (tests/exec; needs RISC-V + qemu-system)"
-	@echo "  cross-exec-oracle - ONE source, EVERY arm (rv64 vs x86-64/arm64/arm32), ORACLE lines must match; ARMS=/CASE= to narrow"
+	@echo "  cross-exec-oracle - ONE source, EVERY arm (rv64 vs x86-64/rv32/arm64/arm32/m68k), ORACLE lines must match; ARMS=/CASE= to narrow"
+	@echo "  arm-harness-check - the arm64/arm32/m68k harnesses carry a hand-assembled blob end to end (run by cross-exec-oracle)"
 	@echo "  x86-exec-oracle - the x86 arm of cross-exec-oracle, alone (the fast form for an x86 control)"
 	@echo "  arch-neutral-check - neutral code must not branch on WHICH ISA it compiles for (a field or a hook, never tgt->arch ==)"
 	@echo "  qemu-integration - asm/compiler-stress + oracles + templeos + kernel smokes + plat/phase3 + HolyC REPL honesty (A3 Done)"

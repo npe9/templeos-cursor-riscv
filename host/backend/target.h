@@ -40,11 +40,23 @@ typedef struct holyc_target {
   uint8_t     xlen;          /* 64 | 32 */
   uint8_t     ptr_width;     /* pointer size in bytes: 8 | 4. Drives pointer
                               * TypeSize — NOT I64, which stays 8 everywhere. */
-  uint8_t     slot_size;     /* eval-stack / frame GPR slot bytes. 8 for rv64, rv32 and
-                              * x86-64; 16 on arm64, where SCTLR_EL1.SA faults any load or
-                              * store based on an `sp` that is not 16-byte aligned, so an
-                              * 8-byte push is not portable (host/backend/arm64/be_arm64.c
-                              * records the measurement and why QEMU cannot show it). */
+  uint8_t     slot_size;     /* EVAL-STACK slot bytes. 8 for rv64, rv32, x86-64 and m68k;
+                              * 16 on arm64, where SCTLR_EL1.SA faults any load or store based
+                              * on an `sp` that is not 16-byte aligned, so an 8-byte push is
+                              * not portable (host/backend/arm64/be_arm64.c records the
+                              * measurement and why QEMU cannot show it).
+                              *
+                              * IT SAID "eval-stack / frame GPR slot bytes" AND THAT CONFLATED
+                              * TWO DIFFERENT NUMBERS. A frame slot is pinned at 8 by things
+                              * that have nothing to do with `sp` alignment: HolyC varargs
+                              * collect the extra arguments into a caller FRAME temp at 8 bytes
+                              * each and hand the callee an `I64 *argv` that guest HolyC source
+                              * indexes, so that stride is sizeof(I64) and is the same on every
+                              * target. Widening it to 16 on arm64 would silently break every
+                              * varargs call in the image. This field is therefore the EVAL
+                              * stack's stride only; a frame-slot fact needs its own field, and
+                              * neither of them is the stack-argument stride (a third number,
+                              * set by each ABI). docs/MULTIARCH.md §3o. */
   uint8_t     stack_align;   /* stack alignment in bytes (16 both) */
   uint8_t     little_endian; /* 1 = LE (all current targets) */
   /* RISC-V ONLY. These two are an ISA's instruction-encoding field, not a portable
@@ -83,10 +95,15 @@ extern const holyc_target holyc_target_x86_64;
 extern const holyc_target holyc_target_arm64;
 extern const holyc_target holyc_target_arm32;
 /* m68k: the ONE registered target with little_endian == 0, and a PROBE rather than a
- * scheduled arm (docs/MULTIARCH.md §3n). CompileAOT refuses it before the IC walk, because
- * the neutral AOT writer emits the import trailer and every initialised global in HOST byte
- * order -- axis M12, unbuilt. It is registered so that limitation is stated by the compiler
- * rather than discovered by whoever tries a big-endian ISA first. */
+ * scheduled arm (docs/MULTIARCH.md §3n), kept because the shared code's byte-order
+ * assumptions are invisible without it. Two of the three it found are fixed: the import
+ * trailer's words now go out in the TARGET's order (host/compiler.c, PutTargetU64) and
+ * host/aot_link.c says out loud that it reads and writes that directory little-endian only.
+ * The third is open and is what CompileAOT still refuses: the initialised-globals data
+ * section is written in HOST byte order, so a unit with a non-zero multi-byte global is
+ * refused BY NAME (axis M12). A unit without one compiles -- the refusal is a property of
+ * the unit's data, not a blanket "big-endian unsupported", which is why it names the
+ * offending global and its byte count. */
 extern const holyc_target holyc_target_m68k;
 
 #endif /* HOLYC_TARGET_H */

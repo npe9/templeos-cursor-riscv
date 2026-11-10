@@ -26,6 +26,8 @@
 #      -> names the file and line (this is the form a reader would not call an arch test)
 #   C  break the single lookup: `if (e->tgt->name == name)` instead of strcmp
 #      -> "no longer resolves targets through holyc_targets[]"
+#   D  plant `if (cc->be == &x86_64_backend) return;` -- the third spelling, and the one that
+#      reads most like ordinary code -> names the file and line
 #
 # THE FIRST VERSION OF THIS SCRIPT PASSED CONTROL A. Its comment filter was
 # `case "$text" in [ \t]*\* *) continue ;; esac`, which matches any line CONTAINING "* " --
@@ -70,7 +72,16 @@ for f in $files; do
     esac
     echo "VIOLATION	$f:$n	$text"
   done
-  # 2. The same hack spelled as a string comparison against the target or backend name.
+  # 2a. The same hack spelled as a comparison against a BACKEND POINTER: `cc->be ==
+  #     &x86_64_backend` tests the target's identity exactly as surely as the enum does, and
+  #     it is the spelling that reads most like ordinary code. Assigning a backend (the table)
+  #     and NULL-checking one (`if (!cc->be)`) are not comparisons against a particular arm.
+  grep -nE '(->be|\bbe)[[:space:]]*(==|!=)|(==|!=)[[:space:]]*&[A-Za-z0-9_]*backend' "$f" | while IFS= read -r line; do
+    n=${line%%:*}; text=${line#*:}
+    is_comment "$text" && continue
+    echo "VIOLATION	$f:$n	$text"
+  done
+  # 2b. The same hack spelled as a string comparison against the target or backend name.
   grep -nE '(strcmp|strncmp|strstr|strcasecmp)[^;]*(tgt|be)->name[^;]*"' "$f" | while IFS= read -r line; do
     n=${line%%:*}; text=${line#*:}
     is_comment "$text" && continue

@@ -2806,6 +2806,17 @@ const TargetBackend rv_backend = {
   /*emit_one_ic*/       RvEmitOneIC,
 };
 
+/* Write an 8-byte value into the blob in the TARGET's byte order.
+ *
+ * The import directory's slot addresses and its count are NUMBERS the loader reads natively,
+ * so they follow the target. Everything else in the trailer is bytes: the 24-character name
+ * and the magic are strings and must not be reordered (see the note at the magic). This is
+ * the only place in the neutral AOT writer that had a byte-order bug rather than a byte-order
+ * QUESTION -- found by registering a big-endian target, not by a test. */
+static void PutTargetU64(U8 *dp, U64 v, Bool little) {
+  for (int k = 0; k < 8; k++) dp[k] = (U8)(v >> (8 * (little ? k : 7 - k)));
+}
+
 U8 *CompileAOT(Compiler *cc, I64 *code_size) {
   if (getenv("HOLYC_NO_OPT")) cc->optimize = false;
   IcOptimize(cc);
@@ -2820,29 +2831,6 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
                     "CompilerNewBuf\n", cc->be ? "target" : "backend");
     return NULL;
   }
-  /* BIG-ENDIAN TARGETS ARE REFUSED HERE, and this is `little_endian`'s FIRST reader -- the
-   * field has been in the descriptor since M0 and nothing consulted it, which is its own small
-   * lesson about descriptor fields that describe nothing.
-   *
-   * The refusal is not about codegen. Below, this function writes the import directory trailer
-   * with `dp[k] = (U8)(slot >> (8 * k))` -- little-endian by construction, three times (slot,
-   * count, magic) -- and copies every initialised global into the data section as a raw byte
-   * run from HOST memory, which is the compiler's own byte order. On a big-endian target the
-   * CODE could be perfectly lowered and the DATA would still be byte-reversed: a blob that
-   * links, boots, and is wrong in its constants. That is axis M12 in docs/MULTIARCH.md §3a and
-   * it is unbuilt, so the honest thing is to say so before emitting anything.
-   *
-   * It asks the TARGET, not the arch: a second big-endian ISA inherits the guard for free, and
-   * `make arch-neutral-check` would reject the version of this that named m68k. */
-  if (!cc->tgt->little_endian) {
-    fprintf(stderr,
-            "HOLYC AOT: --target %s is big-endian, and the AOT writer is not: the import "
-            "trailer and every initialised global go into the blob in HOST byte order "
-            "(docs/MULTIARCH.md M12). Refusing rather than emitting byte-reversed data.\n",
-            cc->tgt->name);
-    return NULL;
-  }
-
   cc->be->begin_compile(cc);
   // Check if this is a function or expression
   CIntermediateCode *ic = cc->ic_head;
@@ -2881,6 +2869,28 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
     fprintf(stderr, "survey only: nothing was emitted and no object was written.\n");
     return NULL;
   }
+
+  /* BIG-ENDIAN TARGETS: THE REFUSAL MOVED, AND IT IS NARROW NOW.
+   *
+   * This was "refuse every big-endian target before the walk" -- honest, but wider than the
+   * defect, and it meant a big-endian arm could never take a lowering alongside the others.
+   * Two of the three byte-order problems the m68k probe found are now FIXED rather than
+   * refused: the import trailer's numbers go out in the target's order (PutTargetU64) and its
+   * magic goes out as the eight characters it is, not as an integer that spells them only on a
+   * little-endian machine. String literals were always byte copies, so they were never
+   * affected.
+   *
+   * What cannot be fixed here is the DATA SECTION: an initialised global is copied into the
+   * blob as a raw byte run out of the compiler's own memory, where the HOST laid it out, and
+   * reversing it needs each FIELD's width -- a U64 is one 8-byte swap, a `class { U32 a; U16
+   * b; }` is a 4-byte swap and then a 2-byte swap -- while this code has only the total size.
+   * So that refusal now lives at the point of damage, further down, and fires only when a unit
+   * actually has initialised globals.
+   *
+   * `little_endian` is still this file's business -- it was the descriptor's one field with no
+   * readers at all -- it is just consulted in two better places, and it asks the TARGET rather
+   * than the arch, so a second big-endian ISA inherits all of it. */
+
   // Multi-pass until convergence (TempleOS OptPass789A.HC approach).
   // Sizing uses pass_buf == NULL so rip is the true code size. Do not malloc
   // from IC_count*16 — IC_ENTER and friends emit many words per IC; a small
@@ -3036,6 +3046,44 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
     rip = str_base + str_total;
     cc->strings = NULL;  // consumed by this unit
   }
+  /* A big-endian target with initialised globals is refused HERE, at the point of damage (see
+   * the note before the sizing loop). The code has already been emitted by now, which costs
+   * nothing -- the buffer is freed and NULL returned, the failure path every caller already
+   * handles -- and in exchange the refusal is conditional on there being something to get
+   * wrong, so a big-endian arm can run the same cases as the others. */
+  if (data_total && !cc->tgt->little_endian && cc->hash_table) {
+    /* Only a global with NON-ZERO content wider than a byte can be byte-reversed. That
+     * distinction matters more than it looks: `data_total` is 2352 bytes even for a unit with
+     * no file-scope declarations at all, because the compiler lays out its own runtime globals
+     * (Fs, __try_top, the exception channel) in every unit. Refusing on `data_total` alone
+     * therefore refused EVERY unit on a big-endian target, which is how a guard meant to be
+     * narrow ends up as wide as the one it replaced -- I measured that only because the
+     * control printed the byte count. A zero-filled global is identical in both orders. */
+    CHashGlblVar *bad = NULL; I64 bad_nz = 0;
+    for (I64 i = 0; i <= cc->hash_table->mask && !bad; i++) {
+      for (CHashEntry *e = cc->hash_table->body[i]; e; e = e->next) {
+        if (!(e->type & HTT_GLBL_VAR)) continue;
+        CHashGlblVar *g = (CHashGlblVar *)e;
+        I64 sz = g->size > 0 ? g->size : 8;
+        if (sz < 2 || !g->data_addr) continue;
+        for (I64 k = 0; k < sz; k++) if (g->data_addr[k]) { bad_nz++; }
+        if (bad_nz) { bad = g; break; }
+      }
+    }
+    if (bad) {
+      fprintf(stderr,
+              "HOLYC AOT: --target %s is big-endian and the global '%s' has %lld non-zero "
+              "byte(s) in %lld; its initialiser is copied in HOST order and swapping it needs "
+              "each FIELD's width, not the total size (docs/MULTIARCH.md M12). Refusing rather "
+              "than emitting byte-reversed data.\n",
+              cc->tgt->name, bad->str ? bad->str : "?", (long long)bad_nz,
+              (long long)(bad->size > 0 ? bad->size : 8));
+#ifndef BARE_METAL
+      free(buffer);
+#endif
+      return NULL;
+    }
+  }
   // AOT: globals' initial values into the data section (their addresses are auipc-relative).
   if (data_total && cc->hash_table) {
     for (I64 i = 0; i <= cc->hash_table->mask; i++) {
@@ -3055,14 +3103,21 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
           if (!((e->type & HTT_GLBL_VAR) && e->str && e->str[0] == '_' && e->str[1] == '_' && e->str[2] == 'i' && e->str[3] == 'm' && e->str[4] == 'p' && e->use_cnt > 0 && !((CHashGlblVar *)e)->self_resolved)) continue;
           CHashGlblVar *g = (CHashGlblVar *)e;
           U64 slot = (U64)(data_base + g->data_addr_rip);
-          for (int k = 0; k < 8; k++) dp[k] = (U8)(slot >> (8 * k));
+          PutTargetU64(dp, slot, cc->tgt->little_endian);
           const char *nm = e->str + 6;   /* skip "__imp_" */
           for (int k = 0; k < 24; k++) { dp[8 + k] = (U8)(*nm ? *nm : 0); if (*nm) nm++; }
           dp += 32;
         }
       }
-      U64 cnt = (U64)import_cnt, magic = 0x31504D4959464F48ULL;
-      for (int k = 0; k < 8; k++) { dp[k] = (U8)(cnt >> (8 * k)); dp[8 + k] = (U8)(magic >> (8 * k)); }
+      PutTargetU64(dp, (U64)import_cnt, cc->tgt->little_endian);
+      /* The magic is a STRING, not a number, and that distinction only becomes visible on a
+       * big-endian target. It used to be written as the integer 0x31504D4959464F48 low byte
+       * first, which spells "HOFYIMP1" on a little-endian machine BY COINCIDENCE of the two
+       * orders agreeing. Writing it through PutTargetU64 would have reversed it to "1PMIYFOH"
+       * for a BE target -- a trailer the loader cannot recognise, which is exactly the witness
+       * this tree relies on to prove a missing symbol was not silently filled by the runtime.
+       * So it goes out as the eight characters it is, on every target. */
+      memcpy(dp + 8, "HOFYIMP1", 8);
       rip += dir_total;
     }
   }

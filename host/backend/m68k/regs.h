@@ -11,13 +11,18 @@
  * logic, shifts) and a0-a7 (address: memory bases, with a7 the stack pointer). The two are
  * NOT interchangeable -- `add.l d1,d0` and `move.l (a1),d0` need different KINDS of register
  * -- and in the instruction encoding each file is numbered 0-7 in its own field. So
- * `RegFile.phys[role]` holding `1` is ambiguous on this ISA: it means d1 or a1 depending on
- * the instruction that consumes it. A neutral path that took ROLE_SCR0 as an addend and
- * ROLE_SCR1 as a memory base would be right about one and wrong about the other, and nothing
- * in the type would object. That is a NEW AXIS, absent from §3a's table before this arm:
- * "split register classes". It is recorded below by setting the data roles to d-numbers and
- * the address-bearing roles to 8+n, a convention THIS FILE invents because the interface has
- * no way to express it -- which is the finding, not a fix.
+ * `RegFile` CANNOT SAY WHICH FILE A ROLE IS IN. It stores one number per role and nothing
+ * else, so `phys[ROLE_SCR0] == 1` carries no answer to "d1 or a1?" -- and the ISA needs that
+ * answer to pick an OPCODE, not merely to fill a field. A neutral path that took ROLE_SCR0 as
+ * an addend and ROLE_SCR1 as a memory base would be right about one and wrong about the other,
+ * and nothing in the type would object.
+ *
+ * The table below does disambiguate, by writing address-bearing roles as 8+n -- but that is a
+ * convention THIS FILE INVENTS, known to no neutral reader and to no other backend, and a
+ * number that means something different per arm is exactly what `phys` was supposed to stop
+ * being. So the encoding below is a WITNESS to the gap, not a fix for it: the fix is a class
+ * alongside the number (or per-class role sets), and it is the NEW AXIS absent from §3a's
+ * table before this arm: "split register classes" (M15).
  *
  * NO ARGUMENT REGISTERS AT ALL. The System V m68k ABI passes every argument on the stack and
  * returns in d0 (d0:d1 for a 64-bit value). ARG0..ARG7 are therefore all absent, where rv64

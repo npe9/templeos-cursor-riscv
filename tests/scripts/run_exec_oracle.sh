@@ -25,6 +25,7 @@
 #   rv32     a0:a1   a0     a0:a1       8 {lo@+0,hi@+4}  8 pairs    an I64 is a PAIR, lifted per word
 #   arm64    x9      x0     x0          16 bytes         8          all three differ; sp stays 16-aligned
 #   arm32    r4      r0     r0:r1       8 bytes          4          an I64 is a PAIR, and nothing lifts it
+#   m68k     d0      --     d0:d1       8 bytes          0          BIG-ENDIAN; pair HIGH first; split d/a files
 #
 # WHAT IT CANNOT CATCH. A defect in the SHARED part -- the parser, the IC stream, the
 # optimizer -- produces the same wrong answer on every arm and agrees. That is not
@@ -62,14 +63,22 @@ RH="$ROOT/tests/exec/harness"               # rv64 reference harness
 XH="$ROOT/tests/x86/harness"
 AH64="$ROOT/tests/arm64/harness"
 AH32="$ROOT/tests/arm32/harness"
+AHK="$ROOT/tests/m68k/harness"
 
-ARMS="${ARMS:-x86-64 rv32 arm64 arm32}"
-RPREFIX="${RISCV_PREFIX:-riscv64-unknown-elf-}"
-XPREFIX="${X86_PREFIX:-x86_64-elf-}"
-A64PREFIX="${ARM64_PREFIX:-aarch64-elf-}"
-A32PREFIX="${ARM32_PREFIX:-arm-none-eabi-}"
+ARMS="${ARMS:-x86-64 rv32 arm64 arm32 m68k}"
+# `${VAR-default}`, NOT `${VAR:-default}`, and the difference is the point: an EMPTY prefix is
+# a meaningful value -- it means "the native tools", which is how whichever arm matches the host
+# is driven (x86-64 on an x86-64 CI runner uses plain gcc/objcopy/ld). With `:-` an empty value
+# is silently replaced by the cross default, so that configuration could not be expressed at all
+# and the suggested CI job in docs/CI.md would have looked for x86_64-elf-gcc anyway.
+RPREFIX="${RISCV_PREFIX-riscv64-unknown-elf-}"
+XPREFIX="${X86_PREFIX-x86_64-elf-}"
+A64PREFIX="${ARM64_PREFIX-aarch64-elf-}"
+A32PREFIX="${ARM32_PREFIX-arm-none-eabi-}"
+KPREFIX="${M68K_PREFIX-m68k-elf-}"
 QEMU_RV="${QEMU_SYSTEM_RISCV:-qemu-system-riscv64}"
 QEMU_RV32="${QEMU_SYSTEM_RV32:-qemu-system-riscv32}"
+QEMU_M68K="${QEMU_SYSTEM_M68K:-qemu-system-m68k}"
 QEMU_X86="${QEMU_SYSTEM_X86:-qemu-system-x86_64}"
 QEMU_A64="${QEMU_SYSTEM_ARM64:-qemu-system-aarch64}"
 QEMU_A32="${QEMU_SYSTEM_ARM32:-qemu-system-arm}"
@@ -87,11 +96,8 @@ for a in $ARMS; do
     rv32)   need "$QEMU_RV32" ;;   # same toolchain as rv64; only the emulator differs
     arm64)  need "${A64PREFIX}gcc" "brew install aarch64-elf-gcc"; need "$QEMU_A64" ;;
     arm32)  need "${A32PREFIX}gcc" "brew install arm-none-eabi-gcc"; need "$QEMU_A32" ;;
-    # m68k is REGISTERED in the compiler but is not an arm here, and must not become one by
-    # accident: it is big-endian, the AOT writer is not (docs/MULTIARCH.md §3n), and there is
-    # no m68k toolchain installed. Naming it explicitly so the message says why.
-    m68k)   echo "exec-oracle: m68k is a probe, not an arm: the compiler refuses it before the IC walk (big-endian, M12)" >&2; exit 1 ;;
-    *)      echo "exec-oracle: unknown arm '$a' (x86-64 rv32 arm64 arm32)" >&2; exit 1 ;;
+    m68k)   need "${KPREFIX}gcc" "brew install m68k-elf-gcc"; need "$QEMU_M68K" ;;
+    *)      echo "exec-oracle: unknown arm '$a' (x86-64 rv32 arm64 arm32 m68k)" >&2; exit 1 ;;
   esac
 done
 
@@ -129,6 +135,8 @@ for a in $ARMS; do
     # tests/scripts/run_rv32_oracles.sh, the rv32 P1 progress meter).
     rv32)   "${RPREFIX}gcc" -march=rv32ima_zicsr -mabi=ilp32 -ffreestanding -nostdlib \
                    -c "$RH/crt0_rv32.S" -o "$OUT/crt0_rv32.o" || exit 1 ;;
+    m68k)   "${KPREFIX}gcc" -ffreestanding -nostdlib -c "$AHK/exec_m68k.S" \
+                   -o "$OUT/exec_m68k.o" || exit 1 ;;
   esac
 done
 
@@ -178,6 +186,13 @@ run_arm() {
              -o "$a.elf" exec_arm32.o blob_in.o ) >"$OUT/$a.link" 2>&1 || return 1
       $TO "$TSEC" "$QEMU_A32" -M virt -cpu cortex-a15 -nographic \
           -kernel "$OUT/$a.elf" </dev/null 2>&1 | oracle_line ;;
+    m68k)
+      ( cd "$OUT" && cp "$a.bin" blob.bin \
+        && "${KPREFIX}objcopy" -I binary -O elf32-m68k blob.bin blob_in.o \
+        && "${KPREFIX}ld" -T "$AHK/link_exec_m68k.ld" -nostdlib --no-warn-mismatch \
+             -o "$a.elf" exec_m68k.o blob_in.o ) >"$OUT/$a.link" 2>&1 || return 1
+      $TO "$TSEC" "$QEMU_M68K" -M virt -nographic \
+          -kernel "$OUT/$a.elf" </dev/null 2>&1 | oracle_line ;;
   esac
 }
 
@@ -205,6 +220,7 @@ if [ -n "${HARNESS_SELFTEST:-}" ]; then
     case "$a" in
       arm64) sdir="$AH64"; pfx="$A64PREFIX" ;;
       arm32) sdir="$AH32"; pfx="$A32PREFIX" ;;
+      m68k)  sdir="$AHK";  pfx="$KPREFIX" ;;
       # x86-64 and rv32 lower real cases, so their recipes are exercised by the oracle itself;
       # a stand-in blob would add a second thing to maintain and check nothing new.
       *)     echo "exec-oracle selftest: $a has no stand-in blob (its recipe runs real cases)"; continue ;;

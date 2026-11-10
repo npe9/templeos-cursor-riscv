@@ -18,8 +18,18 @@
  * SCTLR_EL1.SA set, using `sp` as the base of a load or store while it is not 16-byte aligned
  * raises an SP alignment fault. So a slot is 16 bytes with the value in the low 8 and `sp`
  * stays 16-aligned at every instruction boundary. The descriptor records it
- * (`holyc_target_arm64.slot_size == 16`) and this file reads it from there rather than
- * repeating the number.
+ * (`holyc_target_arm64.slot_size == 16`).
+ *
+ * AND THAT FIELD HAS NO READER YET, WHICH IS A BLOCKER AND NOT A DETAIL. An earlier version of
+ * this comment said this file "reads it from there"; nothing does -- grep `slot_size` and every
+ * hit is a definition or a comment. The reason it is not a one-line fix: IC operands arriving
+ * here are eval-stack BYTES already computed at 8 per slot by the neutral walker (x86's last
+ * case does `*psd -= adj / 8` to get back to slots), so a 16-byte slot is not a fact this
+ * backend can keep to itself. Before the first arm64 lowering lands, every IC whose operand is
+ * eval-stack bytes or a slot offset has to be enumerated, and then one of two things chosen:
+ * this backend rescales on the way in, or arm64 keeps its own eval-stack pointer in a register
+ * and leaves `sp` alone. Choosing by writing the first lowering and seeing what breaks is how
+ * the 8-per-slot assumption gets baked in a second time.
  *
  * MEASURED, AND MEASURED TO BE UNMEASURABLE HERE: on `qemu-system-aarch64 -M virt` with
  * -cpu cortex-a57/a72/max, SCTLR_EL1 reads 0x00c50838 at harness entry — SA (bit 3) is SET,

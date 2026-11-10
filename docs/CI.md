@@ -144,6 +144,38 @@ user-facing text; this key sequence is harness-only.
 | Other `defconfig-*` boards | Tentative; image may not fit (see [PLATFORM.md](../templeos-riscv/PLATFORM.md)) |
 | `make coverage` | Heavy all-errors project compile tally — useful locally |
 | Interactive cocoa FB | Manual; CI uses headless display + UART hash |
+| `cross-exec-oracle` / `arm-harness-check` | Needs five cross toolchains and five emulators; in `make ci`, **not** in the Actions job — see below |
+
+### Closing the `cross-exec-oracle` gap in Actions
+
+`cross-exec-oracle` is the N-way differential (one HolyC source, every registered arm, `ORACLE`
+lines must match rv64 hex for hex) and it **fails on a missing toolchain rather than skipping**
+that arm, deliberately: an arm that drops out silently is an arm nobody is checking. The
+`qemu-integration` job installs one cross toolchain and one emulator, so wiring this gate into it
+today would turn pushes red on a missing package instead of on a codegen regression. It is in
+`make ci` instead — and **before `compliance`**, because every line of that recipe aborts on
+failure and `compliance`/`fmt-check` are red in-tree for pre-existing reasons, so a gate placed
+after them is wired in name only (`unwired-gates-check` is satisfied by the mention alone).
+This is a **gap with a fix plan**, not a skip:
+
+The script takes every tool name from an environment variable, so no script change is needed —
+only packages and prefixes. On `ubuntu-24.04` (bare-metal `*-elf-` cross compilers are not
+packaged; the `*-linux-gnu-` ones assemble and link these freestanding harnesses fine):
+
+```yaml
+sudo apt-get install -y --no-install-recommends   gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu   gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf   binutils-m68k-linux-gnu gcc-m68k-linux-gnu   qemu-system-arm qemu-system-misc qemu-system-x86        # misc carries qemu-system-m68k and -riscv32
+env:
+  ARM64_PREFIX: aarch64-linux-gnu-
+  ARM32_PREFIX: arm-linux-gnueabihf-
+  M68K_PREFIX:  m68k-linux-gnu-
+  X86_PREFIX:   ''                        # the runner IS x86-64: native gcc/objcopy
+```
+
+Unverified from a macOS developer machine: the package names above are from the Ubuntu archive,
+and the `X86_PREFIX=''` row additionally assumes the native `objcopy` accepts
+`-O elf32-i386`. Whoever adds the job should expect to iterate once on those two lines, and
+should add it as **its own job** so a packaging failure is attributable at a glance rather than
+appearing as a `qemu-integration` regression.
 
 ## Doc-only pushes
 

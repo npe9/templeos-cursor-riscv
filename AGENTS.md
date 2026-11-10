@@ -15,7 +15,7 @@ HolyC driver language in user-facing text.
 | `make fmt` / `make fmt-check` | Rewrite / gate HolyC under enforced roots (`holyc-riscv --fmt`, like gofmt) |
 | `make asm-stress` / `compiler-stress` / `stress` | Assembler encodings + curated codegen oracles — [tests/asm/](tests/asm/README.md), [tests/compiler/](tests/compiler/README.md) |
 | `make ci` | `compliance` + `fmt-test` + `fmt-check` + `asm-stress` + `asm-prop` + `qemu-integration` (mirrors Actions after shell jobs) |
-| `make cross-exec-oracle` | **Cross-ISA differential**: one HolyC source, every arm (rv64 reference vs `x86-64`/`arm64`/`arm32`), `ORACLE` lines must match. `ARMS=arm64` / `CASE=call` narrow it; floor in [tests/exec_oracle_floor.tsv](tests/exec_oracle_floor.tsv) |
+| `make cross-exec-oracle` | **Cross-ISA differential**: one HolyC source, every arm (rv64 reference vs `x86-64`/`rv32`/`arm64`/`arm32`/`m68k`), `ORACLE` lines must match. Runs `arm-harness-check` first. `ARMS=arm64` / `CASE=call` narrow it; floor in [tests/exec_oracle_floor.tsv](tests/exec_oracle_floor.tsv). Needs five cross toolchains + emulators — in `make ci`, not in Actions ([docs/CI.md](docs/CI.md)) |
 | `make arch-neutral-check` | Neutral code must not branch on **which** ISA it compiles for — a `holyc_target` field or a vtable hook, never `tgt->arch ==` |
 | `make syntax-sh` / `make lint-sh` | `bash -n` all scripts / ShellCheck primary scripts |
 | `make hc-repl` / `make repl-holyc` | **Classic UART HolyC REPL** → `build/repl-holyc.elf` (alias `hc_repl.elf`); QEMU: `-kernel build/repl-holyc.elf -nographic` — [docs/REPL.md](docs/REPL.md) |
