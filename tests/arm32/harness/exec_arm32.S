@@ -13,13 +13,33 @@
  * word does not exist. That is axis M8 in docs/MULTIARCH.md §3a, and the harness is written
  * to the ABI rather than to what the backend currently produces.
  *
- * The backend for this arm is a skeleton that refuses every IC (host/backend/arm32/be_arm32.c),
- * so nothing reaches this harness yet. It is here, and verified with a hand-assembled blob,
- * so that when a lowering does land the two halves cannot both be suspect at once.
+ * THE MMU IS TURNED ON BEFORE THE BLOB RUNS, AND IT WAS MEASURED, NOT ASSUMED. With the MMU
+ * off, ARMv7 treats all of memory as Strongly-ordered, and an unaligned access to
+ * Strongly-ordered memory faults whatever `SCTLR.A` says. A hand-assembled blob doing
+ * `ldr r0, [r2]` with r2 odd printed NOTHING; the same blob with r2 aligned printed
+ * `ORACLE 0000000044332211`. HolyC packs classes with no padding, so unaligned accesses are
+ * not hypothetical -- they are what the language's own layout rule produces. (The arm64
+ * harness learned this the expensive way: two oracle cases printed nothing and it read like a
+ * codegen bug. docs/MULTIARCH.md §3q.)
+ *
+ * So: a short-descriptor identity map of the whole 4 GiB -- Strongly-ordered-Device below
+ * 0x40000000 where the peripherals are, Normal write-back from RAM up -- then `SCTLR.M`, with
+ * `A` left CLEAR so unaligned access to Normal memory is permitted.
+ *
+ * AND A TRAP VECTOR, because a fault with `VBAR` unset jumps into whatever is at 0 and the
+ * symptom is SILENCE -- which in a cross-ISA differential is indistinguishable from a refusal
+ * that forgot to print. Each of the eight ARM vectors has its own stub so the printed line
+ * names WHICH one fired, since the PC adjustment differs per vector and `lr` is printed raw.
  */
   .set PL011_BASE, 0x09000000       /* -M virt UART0 (DR at +0x00, FR at +0x18)         */
   .set PL011_FR_TXFF, 0x20
   .set USER_BLOB, 0x40800000        /* fixed blob address; see link_exec_arm32.ld        */
+
+  /* Short-descriptor SECTION entries, 1 MiB each: PA | AP=0b11 (full) | type=0b10.
+   * Normal WB adds C and B; Device adds B alone (TEX=000,C=0,B=1 = Shareable Device). */
+  .set SEC_NORMAL, 0xC0E            /* (3<<10) | C | B | 2                                */
+  .set SEC_DEVICE, 0xC06            /* (3<<10) |     B | 2                                */
+  .set RAM_SECTION, 0x400           /* 0x40000000 >> 20: below this, peripherals          */
 
   .syntax unified
   .arch armv7-a                     /* `blx reg` and `wfi` are ARMv7; the default arm-none-eabi
@@ -32,6 +52,12 @@ _start:
   ldr   sp, =stack_top              /* 8-byte aligned per AAPCS                          */
   mov   r11, #0                     /* no caller frame                                   */
 
+  ldr   r0, =vectors                /* a fault must PRINT, not jump into whatever is at 0 */
+  mcr   p15, 0, r0, c12, c0, 0      /* VBAR                                               */
+  isb
+
+  bl    mmu_on
+
   ldr   r1, =USER_BLOB
   blx   r1                          /* the HolyC blob: I64 (*)(void) -> r0 low, r1 high  */
 
@@ -40,6 +66,174 @@ _start:
 hang:
   wfi
   b     hang
+
+/* mmu_on: identity-map all 4 GiB with 1 MiB sections and enable translation. Clobbers r0-r4.
+ * The table is filled at run time rather than assembled: 4096 entries is 16 KiB of image for
+ * data that one loop writes, and a board's RAM is not guaranteed zero the way QEMU's is. */
+mmu_on:
+  ldr   r0, =pgtbl
+  mov   r1, #0                      /* section index                                      */
+1:
+  cmp   r1, #RAM_SECTION
+  blo   2f
+  ldr   r3, =SEC_NORMAL
+  b     3f
+2:
+  ldr   r3, =SEC_DEVICE
+3:
+  orr   r3, r3, r1, lsl #20         /* the section's physical base                        */
+  str   r3, [r0, r1, lsl #2]
+  add   r1, r1, #1
+  cmp   r1, #4096
+  blo   1b
+
+  /* AND THEN THE TOP SECTION IS INVALIDATED ON PURPOSE. Nothing lives at 0xFFF00000 on
+   * `-M virt`, and with every section mapped and domain 0 a MANAGER there would be no
+   * address left that can produce a data abort -- so the trap printer's data-abort path
+   * would have no control, which is how a printer comes to claim DFSR/DFAR it has never
+   * actually shown. Written after the loop because 0xFFF is not an ARM immediate. */
+  mov   r1, #0
+  ldr   r3, =(4095 * 4)
+  str   r1, [r0, r3]
+
+  mov   r1, #0
+  mcr   p15, 0, r1, c2, c0, 2       /* TTBCR = 0: TTBR0 covers the whole VA space         */
+  mov   r1, #3                      /* domain 0 = MANAGER: no permission checks           */
+  mcr   p15, 0, r1, c3, c0, 0       /* DACR                                               */
+  mcr   p15, 0, r0, c2, c0, 0       /* TTBR0 = the table                                  */
+  mov   r1, #0
+  mcr   p15, 0, r1, c8, c7, 0       /* TLBIALL                                            */
+  dsb
+  isb
+
+  mrc   p15, 0, r1, c1, c0, 0       /* SCTLR                                              */
+  orr   r1, r1, #(1 << 0)           /* M: translation on                                  */
+  orr   r1, r1, #(1 << 2)           /* C: data cacheable                                  */
+  orr   r1, r1, #(1 << 12)          /* I: instruction cacheable                           */
+  bic   r1, r1, #(1 << 1)           /* A: no strict alignment checking                    */
+  mcr   p15, 0, r1, c1, c0, 0
+  dsb
+  isb
+  bx    lr
+
+/* ── the trap vector ──────────────────────────────────────────────────────────────────────
+ *
+ * Eight entries, each holding an INSTRUCTION rather than an address (that is the ARM table's
+ * shape), and each stub records its own vector number: the printed line has to say which one
+ * fired, because the `lr` offset is vector-dependent and only the reader can undo it. `r8` is
+ * free to use here -- abort and undefined mode share r8-r12 with the mode we came from, and
+ * the FIQ stub writes the FIQ bank's own copy, which the FIQ handler is the one reading. */
+  .balign 32
+vectors:
+  b     trap_reset
+  b     trap_undef
+  b     trap_svc
+  b     trap_pabt
+  b     trap_dabt
+  b     trap_resv
+  b     trap_irq
+  b     trap_fiq
+
+trap_reset: mov r8, #0 ; b trap_common
+trap_undef: mov r8, #1 ; b trap_common
+trap_svc:   mov r8, #2 ; b trap_common
+trap_pabt:  mov r8, #3 ; b trap_common
+trap_dabt:  mov r8, #4 ; b trap_common
+trap_resv:  mov r8, #5 ; b trap_common
+trap_irq:   mov r8, #6 ; b trap_common
+trap_fiq:   mov r8, #7 ; b trap_common
+
+/* trap_common: prints
+ *     TRAP vec=N cpsr=0x........ dfsr=0x........ dfar=0x........ lr=0x........ blob+0x........
+ * and halts. `sp` is loaded first because it is BANKED per mode and this mode's copy has
+ * never been set -- and because the faulting sp may be exactly what is broken. CPSR is
+ * printed so an unexpected entry mode (a HYP-mode boot, say, where these CP15 writes would
+ * describe the wrong regime) is visible rather than mysterious. */
+trap_common:
+  ldr   sp, =trap_stack_top
+  mov   r9, lr                      /* RAW lr: the reader undoes the vector's offset       */
+  mrs   r10, cpsr
+  mrc   p15, 0, r11, c5, c0, 0      /* DFSR                                               */
+  mrc   p15, 0, r12, c6, c0, 0      /* DFAR                                               */
+
+  ldr   r0, =trap_prefix
+  bl    puts_asciz
+  add   r0, r8, #'0'
+  bl    putc_pl011
+  ldr   r0, =trap_cpsr
+  bl    puts_asciz
+  mov   r0, r10
+  bl    puthex8
+  ldr   r0, =trap_dfsr
+  bl    puts_asciz
+  mov   r0, r11
+  bl    puthex8
+  ldr   r0, =trap_dfar
+  bl    puts_asciz
+  mov   r0, r12
+  bl    puthex8
+  ldr   r0, =trap_lr
+  bl    puts_asciz
+  mov   r0, r9
+  bl    puthex8
+
+  /* ... and where in the BLOB it faulted, which is what names the IC. The adjustment is
+   * PER VECTOR -- a data abort's lr is PC+8 and every other vector's is PC+4 -- so this
+   * undoes the right one rather than printing an offset that is 4 out for seven of the
+   * eight. The raw lr is printed above either way. */
+  ldr   r0, =_binary_blob_bin_start
+  ldr   r1, =_binary_blob_bin_end
+  cmp   r8, #4                      /* vec 4 = data abort                                 */
+  subeq r2, r9, #8
+  subne r2, r9, #4
+  cmp   r2, r0
+  blo   9f
+  cmp   r2, r1
+  bhs   9f
+  sub   r3, r2, r0
+  ldr   r0, =trap_blob
+  bl    puts_asciz
+  mov   r0, r3
+  bl    puthex8
+9:
+  ldr   r0, =trap_halted
+  bl    puts_asciz
+  b     hang
+
+/* puts_asciz: NUL-terminated string at r0. Clobbers r0-r3. */
+puts_asciz:
+  push  {r3, lr}
+  mov   r3, r0
+10:
+  ldrb  r0, [r3], #1
+  cmp   r0, #0
+  beq   11f
+  bl    putc_pl011
+  b     10b
+11:
+  pop   {r3, lr}
+  bx    lr
+
+/* puthex8: the 8 lowercase hex digits of r0, most significant first. Clobbers r0-r3. */
+puthex8:
+  push  {r3, r4, lr}
+  mov   r3, r0
+  mov   r4, #28
+12:
+  mov   r0, r3, lsr r4
+  and   r0, r0, #0xF
+  cmp   r0, #10
+  blo   13f
+  add   r0, r0, #('a' - 10)
+  b     14f
+13:
+  add   r0, r0, #'0'
+14:
+  bl    putc_pl011
+  subs  r4, r4, #4
+  bge   12b
+  pop   {r3, r4, lr}
+  bx    lr
 
 /* putc_pl011: byte in r0. Clobbers r1, r2. */
 putc_pl011:
@@ -98,8 +292,28 @@ oracle_report:
   .section .rodata
 oracle_prefix:
   .asciz "ORACLE "
+trap_prefix:
+  .asciz "\nTRAP vec="
+trap_cpsr:
+  .asciz " cpsr=0x"
+trap_dfsr:
+  .asciz " dfsr=0x"
+trap_dfar:
+  .asciz " dfar=0x"
+trap_lr:
+  .asciz " lr=0x"
+trap_blob:
+  .asciz " blob+0x"
+trap_halted:
+  .asciz "\nTRAP halted\n"
 
   .section .bss
+  .balign 16384                     /* the short-descriptor L1 table's alignment          */
+pgtbl:
+  .space 16384                      /* 4096 1 MiB sections = the whole 32-bit VA space    */
+  .balign 8
+  .space 4096
+trap_stack_top:
   .balign 8
   .space 16384
 stack_top:

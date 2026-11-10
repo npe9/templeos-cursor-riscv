@@ -1650,11 +1650,48 @@ pointer stays checked, which is the §3n invariant). Both cases then agree.
 This is a **porting constraint, not a harness detail**, and it is the first thing this exercise
 has found that a board will hit and QEMU's other arms will not: a TempleOS kernel on AArch64
 must bring up translation with Normal memory *before* it runs any HolyC code, because HolyC's
-own struct layout rules guarantee unaligned 8-byte accesses. rv64 and x86-64 never notice. The
-same mechanism is **latent on arm32** — ARMv7 with the MMU off is Strongly-ordered, which also
-requires alignment — but it cannot be demonstrated there yet (arm32 still refuses `IC_LEA`), so
-it is recorded as a prediction with its mechanism rather than fixed blind. m68k is unaffected:
-68020-and-later allow unaligned word and long accesses outright.
+own struct layout rules guarantee unaligned 8-byte accesses. rv64 and x86-64 never notice.
+
+**AND THEN THE SAME QUESTION WAS ASKED OF THE OTHER TWO ARMS, WITH BLOBS RATHER THAN
+REASONING.** An earlier draft of this section said the mechanism was "latent on arm32" and
+"cannot be demonstrated there yet, since arm32 still refuses `IC_LEA`". Both halves were wrong.
+It needed no lowering at all — a hand-assembled blob is enough, which is the same trick
+`make arm-harness-check` already uses — and `CPair` would never have demonstrated it on arm32
+anyway, because there an I64 member is **two 4-aligned 32-bit accesses**, not one 8-byte access.
+Measured, each against its own control:
+
+| Arm | Hand blob | MMU off | After the fix |
+|-----|-----------|---------|---------------|
+| arm32 | `ldr r0, [r2]`, r2 odd | **silence** (aligned control: `ORACLE 0000000044332211`) | `ORACLE 0000000055443322` |
+| m68k | `move.l (%a0), %d1`, a0 odd | **`ORACLE 0000000022334455`** — no fault | unchanged, no MMU needed |
+
+So arm32 gets the same treatment as arm64 — a short-descriptor identity map, Strongly-ordered
+Device below `0x40000000` and Normal write-back above, `SCTLR.M` set and `SCTLR.A` clear — and
+it was written with a **red probe in hand** rather than on the strength of the mechanism.
+m68k needs nothing: the 68040 performs the unaligned access. "All three arms need the MMU" was
+the plausible generalisation and it is false, which is why the m68k harness now says so in a
+comment instead of leaving the next reader to re-derive it.
+
+**All three new arms now name their own faults.** The arm64 vector table is described above;
+the other two follow it, and each printer was controlled with a deliberate fault:
+
+| Arm | Control | Printed |
+|-----|---------|---------|
+| arm32 | store into the guard section | `TRAP vec=4 cpsr=0x600001d7 dfsr=0x00000805 dfar=0xfff00000 lr=0x4080000c blob+0x00000004` |
+| arm32 | `udf #0` | `TRAP vec=1 cpsr=0x600001db … lr=0x40800004 blob+0x00000000` |
+| m68k | `illegal` | `TRAP vec=0x0010 pc=0x00080000 sr=0x2719 blob+0x00000000` |
+| m68k | `divu.w #0` | `TRAP vec=0x2014 pc=0x00080008 sr=0x2710 blob+0x00000008` |
+
+Three details are worth keeping because each was a way to get it wrong. ARM's table holds
+**instructions**, not addresses, so each of the eight vectors is a stub that records its own
+number — and the `lr` adjustment is **per vector** (PC+8 for a data abort, PC+4 for the other
+seven), so one constant would misreport the blob offset for seven of the eight. m68k's table
+holds **addresses** at `VBR`, and its handler must read the exception frame through a saved
+pointer *before* moving `sp`, since the frame is on the old stack; the three fields it prints
+(SR at +0, PC at +2, format/vector at +6) are at those offsets in every 68020+ frame format,
+so no format decoding is needed. And on arm32 the **whole** address space is mapped, domain 0
+is a manager, so nothing could have produced a data abort at all — the top section is left
+invalid deliberately, or that printer's DFSR/DFAR fields would be claims it had never shown.
 
 **AND THE HARNESS NOW NAMES ITS OWN FAULTS.** The cost of the above was a bisect from "arm64
 printed nothing" down to a two-line probe, because a fault with `VBAR_EL1` at 0 jumps to an
