@@ -104,6 +104,42 @@ static int A32RsbImm(U8 *b, U8 **p, I64 *r, int rd, int rn, I64 imm, int s, int 
   return 0;
 }
 
+/* CONDITION CODES AND DATA-PROCESSING OPCODES. Named because the pair comparisons below pick
+ * among them by reasoning about THIS arm's flags, and a bare 0xB in a lowering would hide
+ * which reasoning. */
+enum { A32_EQ = 0, A32_NE = 1, A32_HS = 2, A32_LO = 3, A32_GE = 10, A32_LT = 11,
+       A32_GT = 12, A32_LE = 13, A32_AL = 14 };
+enum { A32_AND = 0x0, A32_EOR = 0x1, A32_ORR = 0xC, A32_MOV = 0xD, A32_CMP = 0xA };
+
+/* The data-processing REGISTER form, with a condition and the S bit: and/eor/orr/mov/cmp. */
+static void A32DpReg(U8 *b, U8 **p, I64 *r, int cond, U32 opc, int s, int rd, int rn, int rm) {
+  A32W(b, p, r, ((U32)cond << 28) | (opc << 21) | ((U32)s << 20) |
+                ((U32)rn << 16) | ((U32)rd << 12) | (U32)rm);
+}
+
+/* ... and the IMMEDIATE form. Returns 1 when the constant has no rotated-immediate form,
+ * which for the 0 and 1 this is used for cannot happen -- the check is here so that a future
+ * caller with a real constant gets a refusal instead of a wrong encoding. */
+static int A32DpImm(U8 *b, U8 **p, I64 *r, int cond, U32 opc, int s, int rd, int rn, I64 imm) {
+  int f = A32Imm12((U32)imm);
+  if (f < 0) return 1;
+  A32W(b, p, r, ((U32)cond << 28) | (1u << 25) | (opc << 21) | ((U32)s << 20) |
+                ((U32)rn << 16) | ((U32)rd << 12) | (U32)f);
+  return 0;
+}
+
+/* umull RdLo, RdHi, Rn, Rm — the 32x32 -> 64 multiply that makes a 64-bit product reachable at
+ * all on this arm. RdLo and RdHi must be DIFFERENT registers; the caller picks them. */
+static void A32Umull(U8 *b, U8 **p, I64 *r, int rdlo, int rdhi, int rn, int rm) {
+  A32W(b, p, r, 0xE0800090u | ((U32)rdhi << 16) | ((U32)rdlo << 12) | ((U32)rm << 8) | (U32)rn);
+}
+
+/* mla Rd, Rm, Rs, Rn  —  Rd = Rm * Rs + Rn. The accumulate is what makes the two cross terms
+ * of a pair multiply free. */
+static void A32Mla(U8 *b, U8 **p, I64 *r, int rd, int rm, int rs, int rn) {
+  A32W(b, p, r, 0xE0200090u | ((U32)rd << 16) | ((U32)rn << 12) | ((U32)rs << 8) | (U32)rm);
+}
+
 static void A32MovReg(U8 *b, U8 **p, I64 *r, int rd, int rm) {
   A32W(b, p, r, 0xE1A00000u | ((U32)rd << 12) | (U32)rm);
 }
@@ -150,14 +186,19 @@ static void A32PopMask(U8 *b, U8 **p, I64 *r, U32 mask)  { A32W(b, p, r, 0xE8BD0
 static void A32BxLr(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xE12FFF1Eu); }
 static void A32Blx(U8 *b, U8 **p, I64 *r, int rm) { A32W(b, p, r, 0xE12FFF30u | (U32)rm); }
 
-/* b / bl: the offset field counts words from PC, and PC is this instruction + 8. */
-static int A32Branch(U8 *b, U8 **p, I64 *r, I64 target, int link) {
+/* b{cond} / bl: the offset field counts words from PC, and PC is this instruction + 8. The
+ * condition is a parameter rather than a second encoder because a fused compare-and-branch is
+ * the same instruction with a different four bits, and two encoders would be two places for a
+ * PC-bias error to live. Reports an out-of-range target; the caller refuses in the final pass
+ * only (the sizing pass sees label sentinels -- docs/MULTIARCH.md §3q). */
+static int A32Branch(U8 *b, U8 **p, I64 *r, int cond, I64 target, int link) {
   I64 d = target - (*r + 8);
-  if (d & 3) return 1;
+  int bad = 0;
+  if (d & 3) bad = 1;
   d >>= 2;
-  if (d < -(1 << 23) || d > (1 << 23) - 1) return 1;
-  A32W(b, p, r, (link ? 0xEB000000u : 0xEA000000u) | ((U32)d & 0xFFFFFFu));
-  return 0;
+  if (d < -(1 << 23) || d > (1 << 23) - 1) bad = 1;
+  A32W(b, p, r, ((U32)cond << 28) | (link ? 0x0B000000u : 0x0A000000u) | ((U32)d & 0xFFFFFFu));
+  return bad;
 }
 
 /* add Rd, pc, #imm — a PC-relative address, same +8 bias. */
@@ -225,8 +266,8 @@ static int A32Catalog(void) {
   CatBegin(); A32PopMask(CB, (1u << M_LR) | (1u << M_FP) | (1u << M_ACC) | (1u << M_ACCHI));
   rc |= CatEnd("pop {r4, r5, r11, lr}", 0);
   /* branches BOTH ways: a +8 PC bias error is invisible in only one direction */
-  CatBegin(); rc |= CatEnd("b . + 16", A32Branch(CB, 16, 0));
-  CatBegin(); rc |= CatEnd("bl . - 8", A32Branch(CB, -8, 1));
+  CatBegin(); rc |= CatEnd("b . + 16", A32Branch(CB, A32_AL, 16, 0));
+  CatBegin(); rc |= CatEnd("bl . - 8", A32Branch(CB, A32_AL, -8, 1));
   CatBegin(); A32Blx(CB, M_SCR2);  rc |= CatEnd("blx r12", 0);
   CatBegin(); A32BxLr(CB);         rc |= CatEnd("bx lr", 0);
   CatBegin(); rc |= CatEnd("add r4, pc, #16", A32AdrAdd(CB, M_ACC, 24));
@@ -236,6 +277,32 @@ static int A32Catalog(void) {
   /* add rd, pc, rm -- the register form the global-address sequence ends with */
   CatBegin(); A32AddSubReg(CB, M_ACC, M_PC, M_ACC, 0, 0, 0); rc |= CatEnd("add r4, pc, r4", 0);
   CatBegin(); A32MvnReg(CB, M_ACC, M_SCR0); rc |= CatEnd("mvn r4, r6", 0);
+  /* sbcs -- the HIGH half of a 64-bit compare, which is the one that leaves N, V and C
+   * describing the whole value. The plain `sbc` row above is the arithmetic form; this is the
+   * flag-setting one, and they differ in exactly the bit that makes the comparison work. */
+  CatBegin(); A32AddSubReg(CB, M_SCR2, M_ACCHI, M_SCR1, 1, 1, 1); rc |= CatEnd("sbcs r12, r5, r7", 0);
+  /* the logical group, per half, and the orrs that reduces a pair to one Z bit */
+  CatBegin(); A32DpReg(CB, A32_AL, A32_AND, 0, M_ACC, M_ACC, M_SCR0);   rc |= CatEnd("and r4, r4, r6", 0);
+  CatBegin(); A32DpReg(CB, A32_AL, A32_ORR, 0, M_ACCHI, M_ACCHI, M_SCR1); rc |= CatEnd("orr r5, r5, r7", 0);
+  CatBegin(); A32DpReg(CB, A32_AL, A32_EOR, 0, M_SCR2, M_ACC, M_SCR0);  rc |= CatEnd("eor r12, r4, r6", 0);
+  CatBegin(); A32DpReg(CB, A32_AL, A32_ORR, 1, M_SCR2, M_ACC, M_ACCHI); rc |= CatEnd("orrs r12, r4, r5", 0);
+  CatBegin(); A32DpReg(CB, A32_AL, A32_CMP, 1, 0, M_ACC, M_SCR0);       rc |= CatEnd("cmp r4, r6", 0);
+  /* the conditional moves a boolean is built from -- one row per CONDITION FAMILY, because the
+   * condition field is what the comparison lowering computes and a wrong one is a wrong answer
+   * rather than a wrong encoding */
+  CatBegin(); rc |= CatEnd("moveq r4, #1", A32DpImm(CB, A32_EQ, A32_MOV, 0, M_ACC, 0, 1));
+  CatBegin(); rc |= CatEnd("movne r4, #0", A32DpImm(CB, A32_NE, A32_MOV, 0, M_ACC, 0, 0));
+  CatBegin(); rc |= CatEnd("movlt r4, #1", A32DpImm(CB, A32_LT, A32_MOV, 0, M_ACC, 0, 1));
+  CatBegin(); rc |= CatEnd("movge r4, #0", A32DpImm(CB, A32_GE, A32_MOV, 0, M_ACC, 0, 0));
+  CatBegin(); rc |= CatEnd("movlo r4, #1", A32DpImm(CB, A32_LO, A32_MOV, 0, M_ACC, 0, 1));
+  CatBegin(); rc |= CatEnd("movhs r4, #0", A32DpImm(CB, A32_HS, A32_MOV, 0, M_ACC, 0, 0));
+  CatBegin(); rc |= CatEnd("mov r5, #0",   A32DpImm(CB, A32_AL, A32_MOV, 0, M_ACCHI, 0, 0));
+  /* the 32x32 -> 64 multiply and the accumulating cross terms */
+  CatBegin(); A32Umull(CB, M_SCR2, M_SCR3, M_ACC, M_SCR0); rc |= CatEnd("umull r12, r3, r4, r6", 0);
+  CatBegin(); A32Mla(CB, M_SCR3, M_ACC, M_SCR1, M_SCR3);   rc |= CatEnd("mla r3, r4, r7, r3", 0);
+  /* a CONDITIONAL branch, which is the fused compare-and-branch's whole point */
+  CatBegin(); rc |= CatEnd("blt . + 16", A32Branch(CB, A32_LT, 16, 0));
+  CatBegin(); rc |= CatEnd("bne . - 8",  A32Branch(CB, A32_NE, -8, 0));
   /* the composites: the slot's LAYOUT and the pair's halves, in bytes `as` agrees with */
   { I64 sd = 0;
     CatBegin(); A32PushPair(CB, &sd, M_ACC, M_ACCHI);
@@ -302,6 +369,64 @@ static I64 A32Frame(CIntermediateCode *ic, I64 *n_out) {
   I64 rp = n > 8 ? 8 : n;
   if (n_out) *n_out = n;
   return 16 + rp * 8 + l;
+}
+
+/* ── 64-BIT COMPARISON ON A 32-BIT ARM, AND WHY THESE CONDITIONS AND NOT OTHERS ───────────
+ *
+ * `subs` on the low halves then `sbcs` on the high halves leaves N, V and C describing the
+ * WHOLE 64-bit subtraction, so `lt`/`ge` (signed: N vs V) and `lo`/`hs` (unsigned: C) are
+ * exact. **Z IS NOT**: `sbcs` sets it from the high half alone, so `gt`, `le`, `eq` and `ne`
+ * must not be read from these flags. `gt` and `le` are therefore expressed by SWAPPING the
+ * operands and using `lt`/`ge`, and equality uses the flagless xor/orr form below.
+ *
+ * m68k has the same restriction for a DIFFERENT reason -- its `subx` leaves Z sticky across
+ * the halves -- so the two arms are written from their own flag rules rather than from each
+ * other's. Transliterating the sequence between them is the mistake this comment exists to
+ * prevent: it would be right on one arm by accident.
+ *
+ * Returns the condition under which the comparison is TRUE, or -1 if this IC is not a
+ * comparison. The eval stack is consumed either way. */
+static int A32PairCmp(U8 *b, U8 **p, I64 *r, I64 *psd, U8 code) {
+  int swap = 0, cond;
+  switch (code) {
+    case IC_LESS:          cond = A32_LT; break;
+    case IC_GREATER_EQU:   cond = A32_GE; break;
+    case IC_GREATER:       cond = A32_LT; swap = 1; break;   /* a > b  ==  b < a            */
+    case IC_LESS_EQU:      cond = A32_GE; swap = 1; break;   /* a <= b ==  !(b < a)         */
+    case IC_ULESS:         cond = A32_LO; break;
+    case IC_UGREATER_EQU:  cond = A32_HS; break;
+    case IC_UGREATER:      cond = A32_LO; swap = 1; break;
+    case IC_ULESS_EQU:     cond = A32_HS; swap = 1; break;
+    case IC_EQU_EQU:       cond = A32_EQ; break;
+    case IC_NOT_EQU:       cond = A32_NE; break;
+    default:               return -1;
+  }
+  A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);                  /* the RIGHT operand            */
+  A32PopPair(b, p, r, psd, M_ACC,  M_ACCHI);                 /* the LEFT                     */
+  if (cond == A32_EQ || cond == A32_NE) {
+    /* Equality reads BOTH halves or it calls 0x100000000 and 0 equal -- which every test
+     * whose values fit in 32 bits agrees with. */
+    A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_SCR2, M_ACC,   M_SCR0);
+    A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_SCR0, M_ACCHI, M_SCR1);   /* SCR0 dies here      */
+    A32DpReg(b, p, r, A32_AL, A32_ORR, 1, M_SCR2, M_SCR2,  M_SCR0);   /* orrs: sets Z        */
+  } else if (swap) {
+    A32AddSubReg(b, p, r, M_SCR2, M_SCR0, M_ACC,   1, 1, 0);          /* subs t, blo, alo    */
+    A32AddSubReg(b, p, r, M_SCR2, M_SCR1, M_ACCHI, 1, 1, 1);          /* sbcs t, bhi, ahi    */
+  } else {
+    A32AddSubReg(b, p, r, M_SCR2, M_ACC,   M_SCR0, 1, 1, 0);
+    A32AddSubReg(b, p, r, M_SCR2, M_ACCHI, M_SCR1, 1, 1, 1);
+  }
+  return cond;
+}
+
+/* The INVERSE condition, for materialising a boolean in two moves. */
+static int A32CondInv(int cond) {
+  switch (cond) {
+    case A32_EQ: return A32_NE;  case A32_NE: return A32_EQ;
+    case A32_LT: return A32_GE;  case A32_GE: return A32_LT;
+    case A32_LO: return A32_HS;  case A32_HS: return A32_LO;
+    default:     return A32_AL;                              /* unreachable for the set above */
+  }
 }
 
 static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I64 *prip,
@@ -419,7 +544,7 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       CLabel *lb = (CLabel *)ic->ic_data;
       if (!lb) return A32Refuse("jump with no label", ic->ic_code);
       lb->sd = *psd; lb->sd_set = true;
-      { int rcb = A32Branch(b, p, r, lb->addr, 0);
+      { int rcb = A32Branch(b, p, r, A32_AL, lb->addr, 0);
         if (b && rcb) return A32Refuse("branch out of range (+-32 MiB) or misaligned", ic->ic_code); }
       break;
     }
@@ -431,7 +556,7 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       if (argc > 0)
         return A32Refuse("passing arguments needs the pair-aware layout IC_ENTER refuses "
                          "(M8)", ic->ic_code);
-      { int rcb = A32Branch(b, p, r, lb->addr, 1);
+      { int rcb = A32Branch(b, p, r, A32_AL, lb->addr, 1);
         if (b && rcb) return A32Refuse("call out of range (+-32 MiB) or misaligned", ic->ic_code); }
       /* THE RESULT ARRIVES IN (r0 low, r1 high) AND ACC IS (r4, r5). Two moves, in an order
        * that cannot clobber: r0/r1 and r4/r5 do not overlap. */
@@ -498,6 +623,109 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       }
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
       break;
+
+    case IC_NOT:
+      /* `!x` is TRUE when the WHOLE pair is zero. Reading the low half alone makes
+       * `!0x100000000` true, which is the shape x_pair_wide.hc checks. */
+      if (*psd > 0) A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);
+      A32DpReg(b, p, r, A32_AL, A32_ORR, 1, M_SCR2, M_ACC, M_ACCHI);     /* orrs: sets Z     */
+      A32DpImm(b, p, r, A32_EQ, A32_MOV, 0, M_ACC, 0, 1);
+      A32DpImm(b, p, r, A32_NE, A32_MOV, 0, M_ACC, 0, 0);
+      A32DpImm(b, p, r, A32_AL, A32_MOV, 0, M_ACCHI, 0, 0);              /* a boolean's high
+                                                                            half is ZERO     */
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+
+    case IC_AND: case IC_OR: case IC_XOR: {
+      /* The only pair operation with no interaction between the halves. */
+      U32 opc = ic->ic_code == IC_AND ? A32_AND : (ic->ic_code == IC_OR ? A32_ORR : A32_EOR);
+      if (*psd == 1) A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      if (*psd < 2) return A32Refuse("binary op with fewer than 2 eval-stack operands", ic->ic_code);
+      A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);
+      A32PopPair(b, p, r, psd, M_ACC,  M_ACCHI);
+      A32DpReg(b, p, r, A32_AL, opc, 0, M_ACC,   M_ACC,   M_SCR0);
+      A32DpReg(b, p, r, A32_AL, opc, 0, M_ACCHI, M_ACCHI, M_SCR1);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+    }
+
+    case IC_MUL:
+      /* THE LOW 64 BITS OF A 64x64 PRODUCT, FROM 32x32 PIECES. `umull` gives the full 64-bit
+       * product of the two LOW halves; the two cross terms contribute only to the high half,
+       * and the fourth term (hi*hi) contributes only above bit 63, so it is not computed at
+       * all. Dropping either cross term is right for every operand that fits in 32 bits --
+       * most of a test corpus, and the reason x_pair_wide.hc multiplies values that do not. */
+      if (*psd == 1) A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      if (*psd < 2) return A32Refuse("multiply with fewer than 2 eval-stack operands", ic->ic_code);
+      A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);                /* right: (lo, hi)            */
+      A32PopPair(b, p, r, psd, M_ACC,  M_ACCHI);               /* left                       */
+      A32Umull(b, p, r, M_SCR2, M_SCR3, M_ACC, M_SCR0);        /* SCR2:SCR3 = xlo * ylo      */
+      A32Mla(b, p, r, M_SCR3, M_ACC,   M_SCR1, M_SCR3);        /* += xlo * yhi               */
+      A32Mla(b, p, r, M_SCR3, M_ACCHI, M_SCR0, M_SCR3);        /* += xhi * ylo               */
+      A32MovReg(b, p, r, M_ACC,   M_SCR2);
+      A32MovReg(b, p, r, M_ACCHI, M_SCR3);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+
+    case IC_EQU_EQU: case IC_NOT_EQU:
+    case IC_LESS: case IC_GREATER: case IC_LESS_EQU: case IC_GREATER_EQU:
+    case IC_ULESS: case IC_UGREATER: case IC_ULESS_EQU: case IC_UGREATER_EQU: {
+      if (*psd == 1) A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      if (*psd < 2) return A32Refuse("comparison with fewer than 2 eval-stack operands", ic->ic_code);
+      int cond = A32PairCmp(b, p, r, psd, ic->ic_code);
+      A32DpImm(b, p, r, cond, A32_MOV, 0, M_ACC, 0, 1);
+      A32DpImm(b, p, r, A32CondInv(cond), A32_MOV, 0, M_ACC, 0, 0);
+      A32DpImm(b, p, r, A32_AL, A32_MOV, 0, M_ACCHI, 0, 0);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+    }
+
+    case IC_BR_ZERO: case IC_BR_NOT_ZERO: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return A32Refuse("branch with no label", ic->ic_code);
+      if (*psd > 0) A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);
+      lb->sd = *psd; lb->sd_set = true;
+      A32DpReg(b, p, r, A32_AL, A32_ORR, 1, M_SCR2, M_ACC, M_ACCHI);
+      { int rcb = A32Branch(b, p, r, ic->ic_code == IC_BR_ZERO ? A32_EQ : A32_NE, lb->addr, 0);
+        if (b && rcb) return A32Refuse("branch out of range (+-32 MiB) or misaligned", ic->ic_code); }
+      break;
+    }
+
+    case IC_BR_EQU_EQU: case IC_BR_NOT_EQU:
+    case IC_BR_LESS: case IC_BR_GREATER_EQU:
+    case IC_BR_GREATER: case IC_BR_LESS_EQU: {
+      /* FUSED COMPARE-AND-BRANCH: the same pair comparison, with the condition spent on the
+       * branch instead of on a mov. The IC codes differ from the plain comparisons, so the
+       * relation has to be mapped -- IC_BR_LESS means `lhs < rhs`, like IC_LESS. */
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return A32Refuse("compare-and-branch with no label", ic->ic_code);
+      if (ic->ic_flags & ICF_CMP_IMM) {
+        if (*psd >= 1) A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);
+        A32MovImm64(b, p, r, M_SCR0, M_SCR1, ic->arg2.disp);
+        A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+        A32PushPair(b, p, r, psd, M_SCR0, M_SCR1);
+      } else if (*psd == 1) {
+        /* the right operand is still in acc, never pushed -- the binary-op convention */
+        A32MovReg(b, p, r, M_SCR0, M_ACC);
+        A32MovReg(b, p, r, M_SCR1, M_ACCHI);
+        A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);
+        A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+        A32PushPair(b, p, r, psd, M_SCR0, M_SCR1);
+      } else if (*psd < 2) {
+        return A32Refuse("compare-and-branch with an empty eval stack", ic->ic_code);
+      }
+      U8 as_cmp = ic->ic_code == IC_BR_EQU_EQU    ? IC_EQU_EQU
+                : ic->ic_code == IC_BR_NOT_EQU    ? IC_NOT_EQU
+                : ic->ic_code == IC_BR_LESS       ? IC_LESS
+                : ic->ic_code == IC_BR_GREATER    ? IC_GREATER
+                : ic->ic_code == IC_BR_LESS_EQU   ? IC_LESS_EQU
+                                                  : IC_GREATER_EQU;
+      int cond = A32PairCmp(b, p, r, psd, as_cmp);
+      lb->sd = *psd; lb->sd_set = true;
+      { int rcb = A32Branch(b, p, r, cond, lb->addr, 0);
+        if (b && rcb) return A32Refuse("branch out of range (+-32 MiB) or misaligned", ic->ic_code); }
+      break;
+    }
 
     default:
       return A32Refuse("no lowering yet for", ic->ic_code);

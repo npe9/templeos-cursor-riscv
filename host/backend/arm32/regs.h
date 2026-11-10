@@ -38,6 +38,13 @@ enum {
 #define M_SCR0  M_R6
 #define M_SCR1  M_R7
 #define M_SCR2  M_R12   /* ip — caller-saved scratch                                       */
+/* A FOURTH scratch, which the role map cannot express: `RegFile` stops at ROLE_SCR2. A 64-bit
+ * multiply needs two DISTINCT destination registers for `umull` plus both operand pairs, which
+ * is five live registers at once, and r3 is the cheapest one to take: it is caller-saved, so no
+ * prologue has to grow, and no value lives in r0-r3 BETWEEN ICs on this arm -- the argument
+ * registers are loaded from the eval stack immediately before the branch that uses them. That
+ * last sentence is the constraint M8 must not break. */
+#define M_SCR3  M_R3
 #define M_FP    M_R11
 #define M_SP    M_R13
 #define M_LR    M_R14

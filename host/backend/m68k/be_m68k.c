@@ -149,14 +149,53 @@ static void M68NegL(U8 *b, U8 **p, I64 *r, int dn)  { M68W(b, p, r, 0x4480u | (U
 static void M68NegXL(U8 *b, U8 **p, I64 *r, int dn) { M68W(b, p, r, 0x4080u | (U32)EA_D(dn)); }
 static void M68NotL(U8 *b, U8 **p, I64 *r, int dn)  { M68W(b, p, r, 0x4680u | (U32)EA_D(dn)); }
 
+/* CONDITION CODES. One field serves Bcc, Scc and DBcc, but codes 0 and 1 mean different
+ * things per instruction: for a branch they are `bra` and `bsr`, for Scc they are "set true"
+ * and "set false". Named for the branch, because that is where both are used. */
+enum { KC_T = 0, KC_F = 1, KC_HI = 2, KC_LS = 3, KC_CC = 4, KC_CS = 5, KC_NE = 6, KC_EQ = 7,
+       KC_GE = 12, KC_LT = 13, KC_GT = 14, KC_LE = 15 };
+
+/* and.l/or.l Dy,Dx and eor.l Dy,Dx. EOR IS NOT SYMMETRIC WITH THE OTHER TWO: it exists only
+ * as `EOR.L Dn,<ea>`, so its register operand is the SOURCE and the ea is the destination --
+ * the opposite placement from AND/OR. Checked against `as`, not remembered. */
+enum { K_LOG_AND, K_LOG_OR, K_LOG_EOR };
+static void M68LogicDD(U8 *b, U8 **p, I64 *r, int op, int dst, int src) {
+  if (op == K_LOG_EOR) { M68W(b, p, r, 0xB180u | ((U32)KREG(src) << 9) | (U32)EA_D(dst)); return; }
+  M68W(b, p, r, (op == K_LOG_AND ? 0xC080u : 0x8080u) |
+                ((U32)KREG(dst) << 9) | (U32)EA_D(src));
+}
+
+/* Scc Dn — sets the low BYTE to 0xFF or 0x00, which is why every caller follows it with
+ * `andi.l #1` rather than trusting the register. */
+static void M68Scc(U8 *b, U8 **p, I64 *r, int cond, int dn) {
+  M68W(b, p, r, 0x50C0u | ((U32)cond << 8) | (U32)EA_D(dn));
+}
+
+/* andi.l #imm32,Dn */
+static void M68AndiL(U8 *b, U8 **p, I64 *r, int dn, U32 imm) {
+  M68W(b, p, r, 0x0280u | (U32)EA_D(dn));
+  M68L(b, p, r, imm);
+}
+
+/* mulu.l/muls.l Dy,Dh:Dl (wide) or Dy,Dl (32-bit). The 68020 added both, and the WIDE form is
+ * what makes a 64-bit product reachable at all on a 32-bit arm: it is the only instruction
+ * here that produces more bits than a register holds. Extension word layout taken from `as`
+ * (mulu.l %d3,%d2:%d1 assembles to 4c03 1402): Dl in bits 14-12, signed in 11, wide in 10,
+ * Dh in 2-0. */
+static void M68MulL(U8 *b, U8 **p, I64 *r, int src, int dl, int dh, int sgn, int wide) {
+  M68W(b, p, r, 0x4C00u | (U32)EA_D(src));
+  M68W(b, p, r, ((U32)KREG(dl) << 12) | ((U32)sgn << 11) | ((U32)wide << 10) |
+                (wide ? (U32)KREG(dh) : 0u));
+}
+
 static void M68Rts(U8 *b, U8 **p, I64 *r) { M68W(b, p, r, 0x4E75u); }
 
 /* bra.w / bsr.w: a 16-bit displacement from the instruction's address + 2. ALWAYS the .w form,
  * never the one-word .b form, so the size does not depend on a distance pass 1 has not fixed. */
-static int M68Branch(U8 *b, U8 **p, I64 *r, I64 target, int link) {
+static int M68Branch(U8 *b, U8 **p, I64 *r, int cond, I64 target) {
   I64 d = target - (*r + 2);
   if (d < -32768 || d > 32767) return 1;
-  M68W(b, p, r, link ? 0x6100u : 0x6000u);
+  M68W(b, p, r, 0x6000u | ((U32)cond << 8));
   M68W(b, p, r, (U32)(d & 0xFFFF));
   return 0;
 }
@@ -254,8 +293,29 @@ static int M68Catalog(void) {
   CatBegin(); M68AddSubDD(CB, K_D0, K_D2, 1);       rc |= CatEnd("sub.l %d2,%d0", 0);
   CatBegin(); M68AddSubXDD(CB, K_D1, K_D3, 1);      rc |= CatEnd("subx.l %d3,%d1", 0);
   /* control flow: both branch directions, the indirect call, and a PC-relative address */
-  CatBegin(); rc |= CatEnd("bra.w . + 16", M68Branch(CB, 16, 0));
-  CatBegin(); rc |= CatEnd("bsr.w . - 8",  M68Branch(CB, -8, 1));
+  /* the logical group: and/or with the register as DESTINATION, eor with it as SOURCE */
+  CatBegin(); M68LogicDD(CB, K_LOG_AND, K_ACCLO, K_SCR0LO); rc |= CatEnd("and.l %d3,%d1", 0);
+  CatBegin(); M68LogicDD(CB, K_LOG_OR,  K_ACCLO, K_SCR0LO); rc |= CatEnd("or.l %d3,%d1", 0);
+  CatBegin(); M68LogicDD(CB, K_LOG_EOR, K_ACCLO, K_SCR0LO); rc |= CatEnd("eor.l %d3,%d1", 0);
+  /* subx.l -- the HIGH half of a compare as well as of a subtraction */
+  CatBegin(); M68AddSubXDD(CB, K_ACCHI, K_SCR0HI, 1); rc |= CatEnd("subx.l %d2,%d0", 0);
+  /* one Scc row per CONDITION FAMILY: the condition is what the comparison lowering computes,
+   * so a wrong one is a wrong ANSWER rather than a wrong encoding */
+  CatBegin(); M68Scc(CB, KC_LT, K_ACCLO); rc |= CatEnd("slt %d1", 0);
+  CatBegin(); M68Scc(CB, KC_GE, K_ACCLO); rc |= CatEnd("sge %d1", 0);
+  CatBegin(); M68Scc(CB, KC_CS, K_ACCLO); rc |= CatEnd("scs %d1", 0);
+  CatBegin(); M68Scc(CB, KC_CC, K_ACCLO); rc |= CatEnd("scc %d1", 0);
+  CatBegin(); M68Scc(CB, KC_EQ, K_ACCLO); rc |= CatEnd("seq %d1", 0);
+  CatBegin(); M68Scc(CB, KC_NE, K_ACCLO); rc |= CatEnd("sne %d1", 0);
+  CatBegin(); M68AndiL(CB, K_ACCLO, 1);   rc |= CatEnd("andi.l #1,%d1", 0);
+  /* the two multiply forms, which differ in one extension-word bit */
+  CatBegin(); M68MulL(CB, K_SCR0LO, K_ACCLO, K_SCR1, 0, 1); rc |= CatEnd("mulu.l %d3,%d4:%d1", 0);
+  CatBegin(); M68MulL(CB, K_ACCLO, K_SCR0HI, 0, 0, 0);      rc |= CatEnd("mulu.l %d1,%d2", 0);
+  /* a CONDITIONAL branch, both directions */
+  CatBegin(); rc |= CatEnd("blt.w . + 16", M68Branch(CB, KC_LT, 16));
+  CatBegin(); rc |= CatEnd("bne.w . - 8",  M68Branch(CB, KC_NE, -8));
+  CatBegin(); rc |= CatEnd("bra.w . + 16", M68Branch(CB, KC_T, 16));
+  CatBegin(); rc |= CatEnd("bsr.w . - 8",  M68Branch(CB, KC_F, -8));
   CatBegin(); M68JsrInd(CB, K_A0);         rc |= CatEnd("jsr (%a0)", 0);
   CatBegin(); rc |= CatEnd("lea (. + 16,%pc),%a0", M68LeaPC(CB, K_A0, 16));
   CatBegin(); M68Rts(CB);                  rc |= CatEnd("rts", 0);
@@ -336,6 +396,56 @@ static I64 KFrame(CIntermediateCode *ic, I64 *n_out) {
   I64 rp = n > 8 ? 8 : n;
   if (n_out) *n_out = n;
   return 16 + rp * 8 + l;
+}
+
+/* ── 64-BIT COMPARISON ON THIS ARM, DERIVED FROM ITS OWN FLAGS ────────────────────────────
+ *
+ * `sub.l` on the low halves then `subx.l` on the high halves leaves N, V and C describing the
+ * WHOLE subtraction, so `lt`/`ge` (N against V) and `cs`/`cc` (the borrow) are exact.
+ *
+ * AND THE CARRY'S POLARITY IS THE OPPOSITE OF arm32's. ARM's C is a NOT-borrow, so an unsigned
+ * less-than is `lo` (C clear); m68k's C is a BORROW, so the same relation is `cs` (C SET). The
+ * two arms' sequences look alike and their condition codes are inverted, which is exactly why
+ * each is written from its own manual rather than translated from the other.
+ *
+ * Z IS NOT USABLE HERE EITHER, for a different reason than arm32's: `subx` CLEARS Z on a
+ * nonzero result and leaves it ALONE otherwise, so Z after the pair is sticky across both
+ * halves and happens to be the right answer for equality. Relying on that would be relying on
+ * the sticky rule holding for every operand order and every future instruction in between, so
+ * equality uses the flagless eor/eor/or form instead -- `or.l` sets Z from its own result and
+ * nothing else does.
+ *
+ * Returns the condition under which the comparison is TRUE, or -1 if this IC is not one.
+ * `sub.l src,dst` computes dst - src, so the operand being swapped is which pair is `dst`. */
+static int KPairCmp(U8 *b, U8 **p, I64 *r, I64 *psd, U8 code) {
+  int swap = 0, cond;
+  switch (code) {
+    case IC_LESS:          cond = KC_LT; break;
+    case IC_GREATER_EQU:   cond = KC_GE; break;
+    case IC_GREATER:       cond = KC_LT; swap = 1; break;
+    case IC_LESS_EQU:      cond = KC_GE; swap = 1; break;
+    case IC_ULESS:         cond = KC_CS; break;     /* C is a BORROW here, unlike arm32       */
+    case IC_UGREATER_EQU:  cond = KC_CC; break;
+    case IC_UGREATER:      cond = KC_CS; swap = 1; break;
+    case IC_ULESS_EQU:     cond = KC_CC; swap = 1; break;
+    case IC_EQU_EQU:       cond = KC_EQ; break;
+    case IC_NOT_EQU:       cond = KC_NE; break;
+    default:               return -1;
+  }
+  KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);                /* the RIGHT operand            */
+  KPopPair(b, p, r, psd, K_ACCHI,  K_ACCLO);                 /* the LEFT                     */
+  if (cond == KC_EQ || cond == KC_NE) {
+    M68LogicDD(b, p, r, K_LOG_EOR, K_ACCLO, K_SCR0LO);
+    M68LogicDD(b, p, r, K_LOG_EOR, K_ACCHI, K_SCR0HI);
+    M68LogicDD(b, p, r, K_LOG_OR,  K_ACCLO, K_ACCHI);        /* or.l sets Z from the pair    */
+  } else if (swap) {
+    M68AddSubDD(b, p, r, K_SCR0LO, K_ACCLO, 1);              /* sub.l alo,blo                */
+    M68AddSubXDD(b, p, r, K_SCR0HI, K_ACCHI, 1);             /* subx.l ahi,bhi               */
+  } else {
+    M68AddSubDD(b, p, r, K_ACCLO, K_SCR0LO, 1);
+    M68AddSubXDD(b, p, r, K_ACCHI, K_SCR0HI, 1);
+  }
+  return cond;
 }
 
 static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I64 *prip,
@@ -453,7 +563,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       CLabel *lb = (CLabel *)ic->ic_data;
       if (!lb) return KRefuse("jump with no label", ic->ic_code);
       lb->sd = *psd; lb->sd_set = true;
-      { int rcb = M68Branch(b, p, r, lb->addr, 0);
+      { int rcb = M68Branch(b, p, r, KC_T, lb->addr);
         if (b && rcb) return KRefuse("branch beyond a 16-bit displacement", ic->ic_code); }
       break;
     }
@@ -465,7 +575,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       if (argc > 0)
         return KRefuse("passing arguments needs the stack-argument layout IC_ENTER refuses "
                        "(M8)", ic->ic_code);
-      { int rcb = M68Branch(b, p, r, lb->addr, 1);
+      { int rcb = M68Branch(b, p, r, KC_F, lb->addr);
         if (b && rcb) return KRefuse("call beyond a 16-bit displacement", ic->ic_code); }
       /* The result is already in (d0 high, d1 low), which IS this arm's ACC pair -- the one
        * place m68k gets for free what AArch64 needs two moves for. */
@@ -529,6 +639,110 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       }
       KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
       break;
+
+    case IC_NOT:
+      /* `!x` is true when the WHOLE pair is zero; reading the low half alone makes
+       * `!0x100000000` true. `or.l` into a scratch sets Z without destroying either half --
+       * there is no `tst` of a pair. */
+      if (*psd > 0) KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      M68MoveDD(b, p, r, K_SCR1, K_ACCHI);
+      M68LogicDD(b, p, r, K_LOG_OR, K_SCR1, K_ACCLO);
+      M68Scc(b, p, r, KC_EQ, K_ACCLO);
+      M68AndiL(b, p, r, K_ACCLO, 1);              /* Scc writes one BYTE; this is the value   */
+      M68MoveImmToD(b, p, r, K_ACCHI, 0);         /* a boolean's high half is ZERO            */
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+
+    case IC_AND: case IC_OR: case IC_XOR: {
+      int op = ic->ic_code == IC_AND ? K_LOG_AND : (ic->ic_code == IC_OR ? K_LOG_OR : K_LOG_EOR);
+      if (*psd == 1) KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      if (*psd < 2) return KRefuse("binary op with fewer than 2 eval-stack operands", ic->ic_code);
+      KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);
+      KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      M68LogicDD(b, p, r, op, K_ACCLO, K_SCR0LO);
+      M68LogicDD(b, p, r, op, K_ACCHI, K_SCR0HI);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+    }
+
+    case IC_MUL:
+      /* THE LOW 64 BITS OF A 64x64 PRODUCT, IN FIVE INSTRUCTIONS AND FIVE REGISTERS. The two
+       * CROSS terms are computed FIRST, because the wide multiply overwrites its own Dl with
+       * the low half of the product and `xlo` is needed by two of the three terms. The fourth
+       * term (xhi * yhi) lands entirely above bit 63 and is not computed at all.
+       *
+       * This is the one place where having only d0-d4 available is visible: the order is
+       * forced by register pressure, not chosen. */
+      if (*psd == 1) KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      if (*psd < 2) return KRefuse("multiply with fewer than 2 eval-stack operands", ic->ic_code);
+      KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);                /* y = (yhi, ylo)            */
+      KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);                  /* x = (xhi, xlo)            */
+      M68MulL(b, p, r, K_ACCLO, K_SCR0HI, 0, 0, 0);              /* yhi = xlo * yhi           */
+      M68MulL(b, p, r, K_SCR0LO, K_ACCHI, 0, 0, 0);              /* xhi = ylo * xhi           */
+      M68AddSubDD(b, p, r, K_SCR0HI, K_ACCHI, 0);                /* yhi = both cross terms    */
+      M68MulL(b, p, r, K_SCR0LO, K_ACCLO, K_SCR1, 0, 1);         /* SCR1:xlo = xlo * ylo      */
+      M68AddSubDD(b, p, r, K_SCR1, K_SCR0HI, 0);                 /* SCR1 += the cross terms   */
+      M68MoveDD(b, p, r, K_ACCHI, K_SCR1);                       /* acc = (SCR1, xlo)         */
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+
+    case IC_EQU_EQU: case IC_NOT_EQU:
+    case IC_LESS: case IC_GREATER: case IC_LESS_EQU: case IC_GREATER_EQU:
+    case IC_ULESS: case IC_UGREATER: case IC_ULESS_EQU: case IC_UGREATER_EQU: {
+      if (*psd == 1) KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      if (*psd < 2) return KRefuse("comparison with fewer than 2 eval-stack operands", ic->ic_code);
+      int cond = KPairCmp(b, p, r, psd, ic->ic_code);
+      M68Scc(b, p, r, cond, K_ACCLO);
+      M68AndiL(b, p, r, K_ACCLO, 1);
+      M68MoveImmToD(b, p, r, K_ACCHI, 0);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+    }
+
+    case IC_BR_ZERO: case IC_BR_NOT_ZERO: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return KRefuse("branch with no label", ic->ic_code);
+      if (*psd > 0) KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      lb->sd = *psd; lb->sd_set = true;
+      M68MoveDD(b, p, r, K_SCR1, K_ACCHI);
+      M68LogicDD(b, p, r, K_LOG_OR, K_SCR1, K_ACCLO);
+      { int rcb = M68Branch(b, p, r, ic->ic_code == IC_BR_ZERO ? KC_EQ : KC_NE, lb->addr);
+        if (b && rcb) return KRefuse("branch beyond +-32 KiB (no .l form emitted)", ic->ic_code); }
+      break;
+    }
+
+    case IC_BR_EQU_EQU: case IC_BR_NOT_EQU:
+    case IC_BR_LESS: case IC_BR_GREATER_EQU:
+    case IC_BR_GREATER: case IC_BR_LESS_EQU: {
+      /* The same pair comparison, with the condition spent on the branch. */
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return KRefuse("compare-and-branch with no label", ic->ic_code);
+      if (ic->ic_flags & ICF_CMP_IMM) {
+        if (*psd >= 1) KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+        KMovImm64(b, p, r, K_SCR0HI, K_SCR0LO, ic->arg2.disp);
+        KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+        KPushPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);
+      } else if (*psd == 1) {
+        M68MoveDD(b, p, r, K_SCR0HI, K_ACCHI);
+        M68MoveDD(b, p, r, K_SCR0LO, K_ACCLO);
+        KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+        KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+        KPushPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);
+      } else if (*psd < 2) {
+        return KRefuse("compare-and-branch with an empty eval stack", ic->ic_code);
+      }
+      U8 as_cmp = ic->ic_code == IC_BR_EQU_EQU    ? IC_EQU_EQU
+                : ic->ic_code == IC_BR_NOT_EQU    ? IC_NOT_EQU
+                : ic->ic_code == IC_BR_LESS       ? IC_LESS
+                : ic->ic_code == IC_BR_GREATER    ? IC_GREATER
+                : ic->ic_code == IC_BR_LESS_EQU   ? IC_LESS_EQU
+                                                  : IC_GREATER_EQU;
+      int cond = KPairCmp(b, p, r, psd, as_cmp);
+      lb->sd = *psd; lb->sd_set = true;
+      { int rcb = M68Branch(b, p, r, cond, lb->addr);
+        if (b && rcb) return KRefuse("branch beyond +-32 KiB (no .l form emitted)", ic->ic_code); }
+      break;
+    }
 
     default:
       return KRefuse("no lowering yet for", ic->ic_code);

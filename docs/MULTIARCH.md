@@ -1758,6 +1758,83 @@ make the arm agree with rv64 for the wrong reason. The right answer is one pair-
 layout shared by both arms (M8), and it is the next thing to build, not a detail — it is what
 `x_call.hc` needs.
 
+### 3r. The pair ALU, derived twice (2026-11-10)
+
+The two 32-bit arms were advanced **together** in one increment — `~x`, `&`/`|`/`^`, the
+64-bit multiply, all ten comparisons, `IC_BR_ZERO`/`IC_BR_NOT_ZERO` and the six fused
+compare-and-branch forms — and the point of doing it together is that **not one of those
+sequences is shared**. Each was derived from its own arm's rules, and where the two arms look
+alike the resemblance is a coincidence worth distrusting.
+
+**THE CARRY FLAG MEANS THE OPPOSITE THING ON THE TWO ARMS.** A 64-bit compare is a subtract of
+the low halves and a borrowing subtract of the high halves — `subs`+`sbcs` on arm32, `sub.l`+
+`subx.l` on m68k — and after it, N, V and C describe the whole 64-bit subtraction. But **ARM's
+C is NOT-borrow and m68k's C is a borrow**, so unsigned less-than is `lo` (C clear) on arm32
+and `cs` (C set) on m68k. Transliterating one arm's condition table to the other produces code
+that assembles, runs, and is wrong for exactly the operands a small test corpus does not have.
+
+**Z IS NOT USABLE FROM EITHER SEQUENCE, FOR TWO DIFFERENT REASONS.** `sbcs` sets Z from the
+high half alone; m68k's `subx.l` leaves it describing the high half likewise. So `eq`/`ne` are
+not read from those flags at all — equality is a flagless `eor`/`eor`/`orrs` (arm32) and
+`eor`/`eor`/`or` (m68k) over both halves, which is also the only form that calls
+`0x100000000` and `0` *different*. And `gt`/`le` are expressed by **swapping the operands** and
+using `lt`/`ge`, because those two conditions need Z and the others do not.
+
+**THE MULTIPLY IS WHERE REGISTER PRESSURE WRITES THE ALGORITHM.** The low 64 bits of a 64x64
+product are one 32x32 wide multiply plus two cross terms; the fourth term lands entirely above
+bit 63 and is never computed. On arm32 that is `umull` and two accumulating `mla`s. On m68k the
+cross terms must come **first**, because `mulu.l Dy,Dh:Dl` overwrites its own `Dl` with the low
+half of the product and `xlo` is read by two of the three terms — and only `d0`–`d4` are
+available, so the order is forced rather than chosen.
+
+**A FOURTH SCRATCH REGISTER THE ROLE MAP CANNOT EXPRESS.** `umull` needs two *distinct*
+destination registers plus both operand pairs: five live registers, and `RegFile` stops at
+`ROLE_SCR2`. arm32 takes `r3` (`M_SCR3` in its `regs.h`) on the stated grounds that no value
+lives in `r0`–`r3` *between* ICs on this arm — the argument registers are loaded from the eval
+stack immediately before the branch that uses them. That sentence is a **constraint on M8**,
+not a detail: a pair-aware argument layout that parks a value in `r3` across an IC boundary
+breaks every multiply. It is the same finding as M15 and §3n's role-map note, from a third
+direction: one role, one register is the wrong shape for a pair arm.
+
+**`tests/x86/exec/x_pair_wide.hc`: the witness the encoder catalog cannot be.** The catalog
+(§3q) compares *bytes*; it has nothing to say about whether a sequence of correct instructions
+computes the right 64-bit answer. So this case is written entirely out of shapes where a pair
+arm can be wrong and a 64-bit arm cannot tell: equality that reads only the low half (`0` vs
+`0x100000000`), a signed compare whose answer lives in the low halves read **unsigned**
+(`0x180000000 > 0x17FFFFFFF`), truthiness of a value whose low word is zero, a multiply that
+crosses 2^32 in both operands, shift amounts of 0, 31, 32, 33 and 63, and a boolean whose high
+half must be zero or `(a < b) * 4` is enormous.
+
+**And two of its expected constants were wrong — mine, not the compiler's.** The first run
+returned `0x0FEF7FFF` where every set bit is a passing check, and the two clear bits were
+`a << 31` and `a >> 33`: all four working arms agreed with each other and disagreed with me.
+**A differential cannot catch that shape.** It shows up only as a bit that never sets, which is
+indistinguishable from a check that cannot pass — so the case now states its own answer in its
+header (a full pass returns a named constant) rather than leaving a reader to recompute it.
+
+**Where the five arms stand after this increment** (`make cross-exec-oracle`, now **17** cases):
+
+| Arm | Agreeing | Refused | Floor |
+|-----|---------:|--------:|------:|
+| x86-64 | **17/17** | 0 | 17 |
+| rv32 | **17/17** | 0 | 17 |
+| arm64 | **17/17** | 0 | 17 |
+| arm32 | 5/17 | 12 | 5 |
+| m68k | 5/17 | 12 | 5 |
+
+Both pair arms gained `x_arith`, `x_cmp` and `x_branch` on top of the two immediate cases, and
+the first-refusal tally moved off comparison entirely — measured again rather than assumed,
+and identical on both arms:
+
+```
+6 IC_LEA   2 IC_SHL   1 each: IC_USHR IC_DIV IC_STR_CONST IC_FN_ADDR
+```
+
+So the local/memory group (`IC_LEA`, six cases) is now the wall, with the variable-amount pair
+shifts behind it and division behind that; M8 is still later than all of them. The catalog
+stands at **170 rows** (arm64 74, arm32 49, m68k 47) — every word-packing encoder on all three
+arms, checked against that arm's own `as`.
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in
