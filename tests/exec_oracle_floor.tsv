@@ -1,0 +1,14 @@
+# tests/exec_oracle_floor.tsv — per-arm LOWER BOUND on agreeing exec-oracle cases.
+#
+# `make cross-exec-oracle` fails if an arm agrees on FEWER cases than its floor here. The floor may
+# rise and must never fall: that makes "a lowering stopped working" -- which otherwise shows
+# up as a refusal, the quiet direction -- a failure, while "a lowering is not written yet" is
+# merely reported. An exact count would rot every time a case is added; a floor does not.
+#
+# Raising it is the last step of a lowering increment, and the runner prints a reminder when
+# an arm is above its floor.
+#
+# arm      min agreeing cases
+x86-64     14
+arm64      0
+arm32      0

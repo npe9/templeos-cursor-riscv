@@ -1124,6 +1124,144 @@ Q and S are the two that name a single bit, which is the signature worth predict
 a control that merely "fails" could be failing for any reason, including a broken harness.
 
 
+### 3m. Every arm at once, and the one hack it found (2026-11-10)
+
+The instruction that produced this section: *do all the different ISAs at once as a way of
+ensuring that weird hacks aren't done in the name of portability.* It is a statement about
+method, not about scheduling, and it is right for a reason this port can point at: a lowering
+written against one ISA can be that ISA's shape without anyone noticing, and the shared code
+can grow an escape hatch that looks local. One already had — see "the hack that was there"
+below.
+
+**What "all the arms" means here, and what it does not.** §3a prices ISAs by AXIS and then
+schedules on a second criterion, a board someone actually runs: x86-64, AArch64, ARM32,
+Thumb-2. That set plus rv32, which has been registered since M0, is what "all" means. Tier A
+and B (LoongArch64, PPC64 LE, MIPS, s390x, …) stay priced-but-unscheduled; nothing about
+them changed. **Thumb-2 is not a fifth descriptor**: it is a second encoding of the same
+register file and ABI as ARM32, so it lands with that arm's encoder (axis M10, relaxation
+size classes) rather than as another row in `holyc_targets[]`.
+
+**What landed.**
+
+| arm | state after this increment |
+|-----|---------------------------|
+| rv64 | reference. 981 byte-identical codegen outputs, 14/14 exec oracle |
+| rv32 | P0 subset, registered since M0; wide `I64` refused by construction |
+| x86-64 | 71 of 104 ICs (§3k, §3l); **14/14** agreeing with rv64 hex for hex |
+| **arm64** | registered: descriptor, role map, exec harness, **0 ICs lowered** |
+| **arm32** | registered: descriptor, role map, exec harness, **0 ICs lowered** |
+
+Both new arms refuse every IC by name and write no artifact. That is the whole of their
+behaviour, and saying so plainly matters more than the two new directories: `--target arm64`
+today prints `no lowering yet for -- IC_ENTER (0x57)` and exits 1.
+
+**The hack that was there.** `host/compiler.c`'s O1 register-promotion pass carried
+
+```c
+if (cc->tgt->xlen == 32) return;                      // s1-s8 hold 32 bits
+if (cc->tgt->arch == HOLYC_ARCH_X86_64) return;       // no x86 map for ICF_REG_LOCAL
+```
+
+— two tests for one question, one of them naming an ISA. It was correct when it was written
+and it was already the wrong SHAPE: a third arm makes it an `||` chain and a fourth makes it
+a list someone forgets to extend. Both new arms would have been promoted for by default and
+each handed an IC it must refuse. It is now one question to the target,
+`if (!cc->tgt->lowers_reg_local) return;`, which a new arm answers `0` by omission — the
+safe direction — and `make arch-neutral-check` fails the build on a new `tgt->arch ==` in
+neutral code, on the same hack spelled as a string comparison against the target's name, and
+on the single target lookup being bypassed. Three negative controls, all fired.
+
+**The first version of that gate passed its own control**, which is the part worth recording.
+Its comment filter was `case "$text" in [ \t]*\* *) continue ;; esac` — intended as "skip
+comment lines", actually "skip any line containing `* `" — so the planted
+`if (cc->tgt->arch == HOLYC_ARCH_ARM64) return;   /* PLANTED CONTROL */` was filtered out by
+its own trailing comment and the gate reported OK while looking at nothing. It now strips
+leading blanks and tests the first non-blank characters. Nothing but running the control would
+have found that: the gate was green on clean code, green on mutated code, and green for the
+same reason both times.
+
+rv64 byte-identity across the optimizer matrix is what proves the rewrite changed no RISC-V
+behaviour: `make codegen-bytediff`, 981 outputs.
+
+**`HOLYC_X86_SURVEY` was a target-independent counter living in an ISA's backend.** The
+demand it reports — which ICs a unit needs, with counts — is a property of the IC stream, so
+it is now `HOLYC_IC_SURVEY` in the neutral driver and every arm, including a day-old skeleton,
+gets the same answer for free. Had it stayed where it was, the two new arms would have needed
+their own copies.
+
+**Three findings that came from breadth, not from depth.**
+
+1. **An AArch64 eval-stack slot must be 16 bytes, and QEMU cannot tell you so.** rv64 and
+   x86-64 both push 8-byte slots on `sp`. With `SCTLR_EL1.SA` set, AArch64 faults on any load
+   or store whose base is an `sp` that is not 16-byte aligned. Measured: on
+   `qemu-system-aarch64 -M virt` with `-cpu cortex-a57`, `-cpu cortex-a72` and `-cpu max`,
+   SCTLR_EL1 reads `0x00c50838` at harness entry — SA (bit 3) **is set**, SA0 (bit 4) too —
+   and an 8-mod-16 `sp` used as a base does **not** fault. QEMU simply does not raise this
+   check; whether its A64 translator omits it or implements it differently was not verified
+   here, and it does not matter, because either way **a green QEMU run is not evidence about
+   this constraint**. The emulator cannot answer the question in either direction. `holyc_target_arm64.slot_size` is 16, following the ARM ARM;
+   the arm that would have disagreed is a real board, months later, in the company of the
+   other six board-only bug classes QEMU cannot show. Writing the lowering first and the
+   harness second would have buried this decision inside working-under-QEMU code.
+2. **`RegFile` cannot express a register pair.** On ARM32 an `I64` is `(r0, r1)`, and the role
+   map has one physical register per role. `ROLE_RET0`/`ROLE_RET1` happen to describe the
+   AAPCS 64-bit return only because two roles already existed for an unrelated reason;
+   `ROLE_ACC` cannot name `(r4, r5)` at all. That is a finding about the vtable, and it says
+   the pair expander (axis M8) belongs ABOVE the backends — shared by ARM32 and rv32, which
+   are in the same position — rather than inside `be_arm32.c`, where it would be exactly the
+   per-ISA hack these arms exist to catch.
+3. **The arms now disagree about every register role, on purpose.**
+
+   | arm | ACC | ARG0 | RET0 | eval slot | arg regs | stack align |
+   |-----|-----|------|------|-----------|----------|-------------|
+   | rv64 | `a0` | `a0` | `a0` | 8 | 8 | 16 |
+   | x86-64 | `rax` | `rdi` | `rax` | 8 | 6 | 16 |
+   | arm64 | `x9` | `x0` | `x0` | **16** | 8 | 16 |
+   | arm32 | `r4` | `r0` | `r0:r1` | 8 | 4 | **8** |
+
+   RISC-V's one coincidence (`a0` is all three roles) hid four call bugs, and x86's
+   `ACC == RET0` would hide a fifth class. On arm64 all three differ, so a lowering that
+   returns "whatever I just computed" is wrong on exactly one arm — and the AArch64 harness
+   reads `x0` because AAPCS64 says so, not because the backend happens to leave the value
+   there. arm32's harness assembles its ORACLE value from `r1:r0` for the same reason: a
+   lowering that fills only the low half agrees with every 64-bit arm.
+
+**The gate.** `make cross-exec-oracle` compiles one source per arm and requires every arm's
+`ORACLE <hex>` line to equal rv64's, with three rules worth stating:
+
+- A **refusal is reported, not failed** — otherwise the gate is red for a month on account of
+  work that has not been done, and a red gate teaches people to ignore it.
+- `tests/exec_oracle_floor.tsv` is the ratchet: a per-arm LOWER BOUND on agreeing cases that
+  may rise and must never fall. A lowering that stops working (agreeing → refusing, the quiet
+  direction) fails the gate; a lowering not yet written does not. A pinned exact count would
+  rot the moment a case is added.
+- A **compile that produced a blob and then printed nothing is a failure**, never a skip:
+  that is the shape of a blob with a hole in it. A **missing toolchain is also a failure**,
+  per this tree's rule that platform skips are not a success outcome; `ARMS=` chooses arms
+  explicitly instead.
+
+And one process finding, because it cost a run: the gate was first added as `exec-oracle`,
+which is **already** the rv64 behavioural oracle's target name. make took the last recipe,
+printed `warning: overriding commands for target` into a log nobody reads, ran the other gate,
+and exited 0 — which reads exactly like a pass for a gate that never ran.
+`make unwired-gates-check` checks that scripts are reachable, not that target names are
+unique, so nothing else would have caught it. Hence `cross-exec-oracle`.
+
+Both new harnesses were verified end to end with a HAND-ASSEMBLED blob before any backend
+existed — `ORACLE 00000000deadbeef` on arm64 and `ORACLE 12345678deadbeef` on arm32, the
+latter proving the pair is read in the right order. The reason is narrow: when a lowering
+first lands, exactly one half of the pipeline should be suspect.
+
+**What this does not move.** `IC_RAW_RV` — 984 occurrences in the unit `make hc-repl` builds,
+pre-assembled RISC-V instruction words from `asm{}` bodies — is the wall for every arm
+equally, and its name→IC mapping lives in `host/parser.c` (M5). Registering three more arms
+does not bring the REPL one instruction closer to booting on any of them.
+
+**Next increment**: one IC group across all arms at once — frame, eval stack, immediates,
+integer add/sub — then diff the arm64 and x86 lowerings of it. Sequencing that is identical
+apart from register numbers and encoder calls is neutral and should be lifted out; that is a
+decision to make from the diff, not in advance.
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in

@@ -10,8 +10,8 @@
  * Also function pointers (IC_FN_ADDR / IC_CALL_INDIRECT), HolyC's chained comparison and `$$`.
  * Still refused: IC_CHAIN_AND and IC_BLOCK_COPY among the integer ICs.
  *
- * The subset is chosen by measurement, not taste. `HOLYC_X86_SURVEY=1` reports the ICs a unit
- * needs with a COUNT for each: across the 113-unit exec corpus 13 ICs appear in ~110 units
+ * The subset is chosen by measurement, not taste. `HOLYC_IC_SURVEY=1` (in the neutral
+ * driver, so every arm shares it) reports the ICs a unit needs with a COUNT for each: across the 113-unit exec corpus 13 ICs appear in ~110 units
  * while the tail is long and mostly F64, and on the unit `make hc-repl` actually builds
  * (tests/exec/cases/kernel_repl_exepubs_demo.hc) the demand is 104 distinct ICs, of which 71
  * lower here. What is left is F64, the system/`asm{}` intrinsics, try/throw and import calls
@@ -405,14 +405,6 @@ static void CallReg(U8 *b, U8 **p, I64 *r, int rd) {
 
 /* COUNTS, not flags. "IC_RAW_RV appears" and "IC_RAW_RV appears 141 times" are different
  * facts about how much work a target is, and the second is the one that orders it. */
-static I64 g_seen[256];
-static int g_survey = -1;
-
-static int SurveyOn(void) {
-  if (g_survey < 0) g_survey = getenv("HOLYC_X86_SURVEY") != NULL;
-  return g_survey;
-}
-
 /* No per-compile or per-pass state yet — there is no lowering to reset. These are not
  * optional: the driver calls every hook unconditionally, and a NULL hook would be a crash
  * rather than a diagnostic. */
@@ -445,37 +437,15 @@ static void X86BeginPass(Compiler *cc) { (void)cc; }
 static int X86EmitExprPrologue(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
   (void)cc;
   U8 *b = buf; U8 **p = pptr; I64 *r = prip;
-  if (SurveyOn()) return 0;   /* surveying: let the walk reach the ICs */
   AddRegImm(b, p, r, X_SP, 16, 1);                        /* sub rsp, 16                  */
   StoreMem(b, p, r, X_SP, 8, X_BP, RT_I64);               /* mov [rsp+8], rbp             */
   LeaReg(b, p, r, X_BP, X_SP, 16);                        /* lea rbp, [rsp+16]            */
   return 0;
 }
 
-/* ── Survey mode (HOLYC_X86_SURVEY=1) ────────────────────────────────────────────────────
- *
- * The refusal is the TODO list, but one refusal at a time answers "what is the FIRST missing
- * IC", which is the least useful form of the question: you learn IC_LABEL, implement it, and
- * learn the next one. Survey mode instead records every distinct IC the unit needs and prints
- * the whole set, so the work can be ordered and counted before any of it is written.
- *
- * It records and returns success per IC, so NOTHING is emitted and `rip` stays 0. That would
- * otherwise leave a 0-byte object looking like a successful compile, so the survey ABORTS from
- * emit_helpers (the one hook that runs after the whole stream). An artifact is never written.
- */
 static int X86EmitHelpers(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
   (void)cc; (void)buf; (void)pptr; (void)prip;   /* no out-of-line helpers on x86-64 yet */
-  if (!SurveyOn()) return 0;
-
-  int n = 0; I64 total = 0;
-  for (int i = 0; i < 256; i++) { n += g_seen[i] != 0; total += g_seen[i]; }
-  fprintf(stderr, "holyc --target x86-64 IC survey: %d distinct IC(s), %lld occurrence(s)\n",
-          n, (long long)total);
-  for (int i = 0; i < 256; i++)
-    if (g_seen[i]) fprintf(stderr, "  %#04x  %-18s %8lld\n", i, IcName(i), (long long)g_seen[i]);
-  fprintf(stderr,
-          "survey only: nothing was emitted and no object was written.\n");
-  return 1;
+  return 0;
 }
 
 /* Refuse with a reason naming the IC. `why` distinguishes "not written yet" from "cannot be
@@ -618,10 +588,6 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
                         Bool is_function, Bool has_call) {
   U8 *b = buf; U8 **p = pptr; I64 *r = prip;
 
-  if (SurveyOn()) {   /* record, emit nothing, let the walk continue */
-    g_seen[ic->ic_code]++;     /* ic_code is U8, so the array covers it by construction */
-    return 0;
-  }
 
 
   U8 pty = ic->arg1_type_pointed_to ? ic->arg1_type_pointed_to : RT_I64;

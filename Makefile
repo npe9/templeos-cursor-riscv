@@ -19,6 +19,8 @@ COMPILER_SOURCES = \
 	$(HOST_DIR)/compiler.c \
 	$(HOST_DIR)/backend/riscv/be_riscv.c \
 	$(HOST_DIR)/backend/x86/be_x86.c \
+	$(HOST_DIR)/backend/arm64/be_arm64.c \
+	$(HOST_DIR)/backend/arm32/be_arm32.c \
 	$(HOST_DIR)/backend/emit.c \
 	$(HOST_DIR)/rv32_lift.c \
 	$(HOST_DIR)/hash_table.c \
@@ -114,7 +116,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle
+.PHONY: codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -145,15 +147,43 @@ relax-test:
 # from a fresh generation, which is what stops a hand edit and what catches a new IC that
 # has no name. Backend refusals print through it, and a refusal naming the wrong IC is worse
 # than one naming none: it sends the reader to the wrong lowering.
-# x86-64 HolyC exec oracle: a CROSS-ISA DIFFERENTIAL. The same source is compiled --target
-# rv64 and --target x86-64, run under qemu-system-riscv64 and qemu-system-x86_64 with their own
-# bare-metal harnesses, and the two "ORACLE <hex>" lines must match. rv64 is the trusted side
-# (codegen-bytediff + exec-oracle), so no expected value is written down by hand -- the only way
-# to pass is to agree with a backend that is already gated. Scoped to the BACKEND: a defect in
-# the shared parser/IC/optimizer produces the same wrong answer twice and agrees.
+# HolyC exec oracle: a CROSS-ISA DIFFERENTIAL over EVERY arm at once. The same source is
+# compiled --target rv64 and then once per arm (x86-64, arm64, arm32), run under each arm's
+# emulator with its own bare-metal harness, and every "ORACLE <hex>" line must match rv64's.
+# rv64 is the trusted side (codegen-bytediff + exec-oracle), so no expected value is written
+# down by hand -- the only way to pass is to agree with a backend that is already gated.
+# Scoped to the BACKEND: a defect in the shared parser/IC/optimizer produces the same wrong
+# answer on every arm and agrees (that is how HolyC limit #33 got through).
+#
+# Running the arms TOGETHER is the point: a lowering written against one ISA can be that
+# ISA's shape, and the arms' register files disagree on purpose (ACC vs RET0, 8- vs 16-byte
+# eval slots, an I64 that needs a register pair). ARMS=arm64 picks one; CASE=call picks one
+# case. Refusals are reported, not failed -- tests/exec_oracle_floor.tsv is the ratchet that
+# makes a lowering which STOPS working a failure.
+# NAME: `cross-exec-oracle`, not `exec-oracle`. There is already an `exec-oracle` in this
+# file -- the rv64 behavioural oracle (tests/scripts/run_exec_oracles.sh, plural) -- and the
+# first version of this target reused that name. make took the LAST recipe, printed
+# `warning: overriding commands for target` into a log nobody reads, and ran the rv64 oracle
+# instead of this one; the new gate reported nothing and looked like it had passed.
+# `unwired-gates-check` does not catch a duplicate target name, so the collision was only
+# visible in the warning.
+cross-exec-oracle:
+	@chmod +x tests/scripts/run_exec_oracle.sh
+	@tests/scripts/run_exec_oracle.sh $(CASE)
+
+# Alias kept because docs/MULTIARCH.md sections 3i-3l and this tree's negative-control notes
+# refer to it by name. It runs the x86 arm alone, which is also the fast form for an x86
+# control: one arm, no arm64/arm32 boots.
 x86-exec-oracle:
-	@chmod +x tests/scripts/run_x86_exec_oracle.sh
-	@tests/scripts/run_x86_exec_oracle.sh $(CASE)
+	@chmod +x tests/scripts/run_exec_oracle.sh
+	@ARMS=x86-64 tests/scripts/run_exec_oracle.sh $(CASE)
+
+# Neutral code must not branch on WHICH ISA it is compiling for: per-target behaviour is a
+# holyc_target FIELD or a TargetBackend hook, never a test of the target's identity. One such
+# test had already grown in the O1 promotion pass. See tests/scripts/check_arch_neutral.sh.
+arch-neutral-check:
+	@chmod +x tests/scripts/check_arch_neutral.sh
+	@tests/scripts/check_arch_neutral.sh
 
 ic-names:
 	@python3 tools/ic/gen_ic_names.py host/holyc_compiler.h host/ic_names.inc
@@ -1508,7 +1538,9 @@ lint-sh:
 	  tests/scripts/gen_compliance_candidates.sh \
 	  tests/scripts/run_asm_stress.sh \
 	  tests/scripts/run_compiler_stress.sh \
-	  tests/scripts/run_compiler_prop.sh; do \
+	  tests/scripts/run_compiler_prop.sh \
+	  tests/scripts/run_exec_oracle.sh \
+	  tests/scripts/check_arch_neutral.sh; do \
 	  shellcheck -S error -x "$$f"; \
 	done
 	@echo '✓ shellcheck (CI scripts)'
@@ -1583,6 +1615,9 @@ help:
 	@echo "  ci              - compliance, fmt-test, fmt-check, asm-stress, asm-prop, then qemu-integration"
 	@echo "  compliance-exec - run_holyc_compliance.sh --exec (suites + exec oracles; no templeos-smoke)"
 	@echo "  exec-oracle     - UART oracle tests only (tests/exec; needs RISC-V + qemu-system)"
+	@echo "  cross-exec-oracle - ONE source, EVERY arm (rv64 vs x86-64/arm64/arm32), ORACLE lines must match; ARMS=/CASE= to narrow"
+	@echo "  x86-exec-oracle - the x86 arm of cross-exec-oracle, alone (the fast form for an x86 control)"
+	@echo "  arch-neutral-check - neutral code must not branch on WHICH ISA it compiles for (a field or a hook, never tgt->arch ==)"
 	@echo "  qemu-integration - asm/compiler-stress + oracles + templeos + kernel smokes + plat/phase3 + HolyC REPL honesty (A3 Done)"
 	@echo "  repl-holyc / repl-holyc-smoke - HolyC memfs/Dir REPL (ExePutS→Jit bridge; no C guest)"
 	@echo "  repl-cmp / repl-cmp-smoke - A2/A3 required: Kernel+Compiler_RV ExePutS (build/repl-cmp.elf; =kernel-repl-exepubs-smoke)"

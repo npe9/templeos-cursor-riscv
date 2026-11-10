@@ -130,5 +130,22 @@ typedef struct TargetBackend {
 
 extern const TargetBackend rv_backend;      /* rv64 and rv32 (one lowering, xlen-switched) */
 extern const TargetBackend x86_64_backend;  /* host/backend/x86/be_x86.c */
+extern const TargetBackend arm64_backend;   /* host/backend/arm64/be_arm64.c — skeleton */
+extern const TargetBackend arm32_backend;   /* host/backend/arm32/be_arm32.c — skeleton */
+
+/* ── The target table ─────────────────────────────────────────────────────────────────────
+ *
+ * A target NAME, its descriptor and its backend, in one row. Defined in host/compiler.c and
+ * NULL-terminated. Everything that used to pick a target from a string goes through
+ * HolyTargetFind, so a name cannot be accepted in one place and unknown in another — the
+ * failure that shape produced was a `--target` that silently compiled RISC-V. */
+typedef struct HolyTargetEntry {
+  const holyc_target  *tgt;
+  const TargetBackend *be;
+} HolyTargetEntry;
+
+extern const HolyTargetEntry holyc_targets[];              /* [0] is rv64, the default */
+const HolyTargetEntry *HolyTargetFind(const char *name);   /* NULL if unknown          */
+const char *HolyTargetNames(void);                         /* "rv64, rv32, …" for messages */
 
 #endif /* HOST_BACKEND_TARGET_BACKEND_H */

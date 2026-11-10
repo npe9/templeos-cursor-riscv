@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "holyc_compiler.h"
+#include "backend/target_backend.h"   /* HolyTargetFind / HolyTargetNames */
 #include "holyc_fmt.h"
 
 static int fmt_file(const char *path, int inplace) {
@@ -109,12 +110,14 @@ static char *stem_map_path(const char *bin) {
 
 static void usage(const char *argv0) {
   fprintf(stderr,
-          "Usage: %s <file.hc> [-o out.bin] [--target rv64|rv32] [--deps out.d] [--map out.map]\n"
+          "Usage: %s <file.hc> [-o out.bin] [--target <isa>] [--deps out.d] [--map out.map]\n"
           "       %s --link -o out.bin [--base 0x80800000] a.bin b.bin...\n"
           "       %s --fmt [--stdout] <file.hc>...\n"
           "       %s --asm-dump <file.hc>\n"
-          "   --target selects the codegen ISA (rv64 default, rv32; also via HOLYC_ARCH).\n",
-          argv0, argv0, argv0, argv0);
+          "   --target selects the codegen ISA, rv64 by default (also via HOLYC_ARCH): %s\n"
+          "   Not all are finished; an unfinished arm refuses each IC it cannot lower, by\n"
+          "   name. HOLYC_IC_SURVEY=1 reports what a unit demands without emitting.\n",
+          argv0, argv0, argv0, argv0, HolyTargetNames());
 }
 
 int main(int argc, char **argv) {
@@ -175,16 +178,20 @@ int main(int argc, char **argv) {
 
   if (!input) { usage(argv[0]); return 1; }
 
-  /* Codegen target: --target arg > HOLYC_ARCH env > rv64 default. rv32 emits the P0
-   * subset (32-bit values; wide I64 lands later). x86-64 selects a real backend that
-   * implements no IC lowering yet: it refuses each IC by name instead of emitting a blob
-   * with a hole in it (host/backend/x86/be_x86.c). The list below is the single place a
-   * target name is validated; CompilerNewBuf maps the same string to a descriptor AND a
-   * backend, so a name accepted here cannot fall through to rv64 by accident. */
+  /* Codegen target: --target arg > HOLYC_ARCH env > rv64 default. The accepted names come
+   * from holyc_targets[] (host/compiler.c), which is also what CompilerNewBuf maps to a
+   * descriptor AND a backend -- so a name accepted here cannot fall through to rv64 by
+   * accident, and a new arm is one row in that table rather than an edit here.
+   *
+   * Not every accepted name is a finished backend. rv32 emits the P0 subset; arm64 and arm32
+   * are registered skeletons that refuse every IC by name. That is deliberate: a refusal
+   * states what is missing, where a target silently rejected at the command line states only
+   * that someone has not got round to it. */
   {
     const char *t = target_arg ? target_arg : getenv("HOLYC_ARCH");
-    if (t && strcmp(t, "rv64") != 0 && strcmp(t, "rv32") != 0 && strcmp(t, "x86-64") != 0) {
-      fprintf(stderr, "holyc-riscv: unknown --target '%s' (supported: rv64, rv32, x86-64)\n", t);
+    if (t && !HolyTargetFind(t)) {
+      fprintf(stderr, "holyc-riscv: unknown --target '%s' (supported: %s)\n", t,
+              HolyTargetNames());
       return 1;
     }
     if (target_arg) setenv("HOLYC_ARCH", target_arg, 1); /* so CompilerNewBuf agrees */

@@ -129,10 +129,12 @@ static inline int munmap(void *addr, size_t len) {
 const holyc_target holyc_target_rv64 = {
   HOLYC_ARCH_RV64, "rv64", /*xlen*/64, /*ptr_width*/8, /*slot_size*/8,
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/3, /*sd_funct3*/3,
+  /*lowers_reg_local*/1,   /* the s1-s8 promotion map IS this arm's registers */
 };
 const holyc_target holyc_target_rv32 = {
   HOLYC_ARCH_RV32, "rv32", /*xlen*/32, /*ptr_width*/4, /*slot_size*/8,
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/2, /*sd_funct3*/2,
+  /*lowers_reg_local*/0,   /* s1-s8 hold 32 bits; a promoted I64 local needs two */
 };
 /* x86-64. Widths equal rv64's on purpose (see backend/target.h): the frontend's two
  * `xlen == 32` guards then take their existing rv64 side, so adding this target changes
@@ -141,7 +143,60 @@ const holyc_target holyc_target_rv32 = {
 const holyc_target holyc_target_x86_64 = {
   HOLYC_ARCH_X86_64, "x86-64", /*xlen*/64, /*ptr_width*/8, /*slot_size*/8,
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
+  /*lowers_reg_local*/0,   /* only rbx and r12-r15 survive a call once rbp is the FP */
 };
+/* arm64 (AArch64, AAPCS64). slot_size is 16, not 8: SCTLR_EL1.SA faults a load or store
+ * based on an `sp` that is not 16-byte aligned, so the 8-byte eval-stack push the other arms
+ * use is not portable. host/backend/arm64/be_arm64.c records the measurement, including why
+ * QEMU cannot show the fault. */
+const holyc_target holyc_target_arm64 = {
+  HOLYC_ARCH_ARM64, "arm64", /*xlen*/64, /*ptr_width*/8, /*slot_size*/16,
+  /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
+  /*lowers_reg_local*/0,
+};
+/* arm32 (ARM A32, AAPCS). ILP32 like rv32; stack_align is 8, not 16 — AAPCS requires 8-byte
+ * alignment at a public interface, and claiming 16 would be inventing a constraint. The arm
+ * where an I64 is a register PAIR (host/backend/arm32/regs.h). */
+const holyc_target holyc_target_arm32 = {
+  HOLYC_ARCH_ARM32, "arm32", /*xlen*/32, /*ptr_width*/4, /*slot_size*/8,
+  /*stack_align*/8, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
+  /*lowers_reg_local*/0,
+};
+
+/* ── The target TABLE: the one place a target name, a descriptor and a backend meet ───────
+ *
+ * There were TWO such places (CompilerNewBuf's strcmp ladder and main_stub's validation
+ * list), and they had to agree by hand: a name accepted by one and missing from the other
+ * either rejected a real target or — the direction that actually happened once — silently
+ * compiled RISC-V for a foreign `--target`. Adding arms is now data, and `--help` lists
+ * exactly what exists. */
+const HolyTargetEntry holyc_targets[] = {
+  { &holyc_target_rv64,   &rv_backend     },
+  { &holyc_target_rv32,   &rv_backend     },   /* one lowering, xlen-switched */
+  { &holyc_target_x86_64, &x86_64_backend },
+  { &holyc_target_arm64,  &arm64_backend  },
+  { &holyc_target_arm32,  &arm32_backend  },
+  { NULL, NULL },
+};
+
+const HolyTargetEntry *HolyTargetFind(const char *name) {
+  if (!name) return NULL;
+  for (const HolyTargetEntry *e = holyc_targets; e->tgt; e++)
+    if (!strcmp(e->tgt->name, name)) return e;
+  return NULL;
+}
+
+/* Comma-separated target names for diagnostics. Static buffer, built once: a caller that
+ * printed the list twice in one message would see the same string, which is correct. */
+const char *HolyTargetNames(void) {
+  static char buf[128];
+  if (!buf[0])
+    for (const HolyTargetEntry *e = holyc_targets; e->tgt; e++) {
+      if (buf[0]) strncat(buf, ", ", sizeof(buf) - strlen(buf) - 1);
+      strncat(buf, e->tgt->name, sizeof(buf) - strlen(buf) - 1);
+    }
+  return buf;
+}
 
 Compiler *CompilerNewBuf(const char *source, size_t size, const char *filename) {
   Compiler *cc = calloc(1, sizeof(Compiler));
@@ -149,10 +204,9 @@ Compiler *CompilerNewBuf(const char *source, size_t size, const char *filename) 
   /* Descriptor AND backend from the same string, in one place. Previously this was
    * `strcmp(a,"rv32") ? rv32 : rv64`, so ANY other value silently selected rv64 — a
    * `--target x86-64` would have compiled RISC-V and said nothing. */
-  { const char *a = getenv("HOLYC_ARCH");
-    if (a && !strcmp(a, "rv32"))        { cc->tgt = &holyc_target_rv32;   cc->be = &rv_backend; }
-    else if (a && !strcmp(a, "x86-64")) { cc->tgt = &holyc_target_x86_64; cc->be = &x86_64_backend; }
-    else                                { cc->tgt = &holyc_target_rv64;   cc->be = &rv_backend; } }
+  { const HolyTargetEntry *e = HolyTargetFind(getenv("HOLYC_ARCH"));
+    if (!e) e = holyc_targets;            /* entry 0 is rv64, the default */
+    cc->tgt = e->tgt; cc->be = e->be; }
 
   // Initialize lexer — copy full buffer (may contain trailing CDocBin after text NUL).
   if (!source) source = "";
@@ -1638,14 +1692,18 @@ static void IcOptFrameAccess(Compiler *cc) {
     }
   }
   if (mode < 3 || getenv("HOLYC_NO_PROMOTE")) return;
-  if (cc->tgt->xlen == 32) return;   // s1-s8 hold 32 bits; an I64 local would need two
   /* Register promotion is decided HERE, at the IC level, before any backend is consulted --
    * so a backend cannot opt out of it locally, it has to be excluded by target. The promotion
-   * map is RISC-V s1-s8 by construction (g_o1_reg holds RISC-V register numbers); x86-64 has
-   * only rbx and r12-r15 callee-saved once rbp is the frame pointer, and be_x86.c has no
-   * lowering for ICF_REG_LOCAL. Promoting for x86 would hand the backend an IC it must refuse,
-   * which is exactly what it did before this line existed. */
-  if (cc->tgt->arch == HOLYC_ARCH_X86_64) return;
+   * map is RISC-V s1-s8 by construction (g_o1_reg holds RISC-V register numbers), so for any
+   * other arm this pass would hand the backend an IC it must refuse -- which is exactly what
+   * it did for x86-64 before the guard existed.
+   *
+   * The guard was `arch == HOLYC_ARCH_X86_64` plus a separate `xlen == 32` line for rv32. Two
+   * tests for one question, one of them naming an ISA, and both needing an edit per new arm:
+   * the arm64 and arm32 skeletons would have been promoted for by default. It is one QUESTION
+   * TO THE TARGET now (holyc_target.lowers_reg_local), which a new arm answers 0 by omission
+   * -- the safe direction. rv32's descriptor carries the 32-bit reason in its own comment. */
+  if (!cc->tgt->lowers_reg_local) return;
   for (CIntermediateCode *e = cc->ic_head; e; ) {
     if (e->ic_code != IC_ENTER) { e = e->next; continue; }
     I64 off[64], loads[64], uses[64];
@@ -2758,6 +2816,34 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
     if (ic->ic_code == IC_ENTER) is_function = true;
     if (ic->ic_code == IC_CALL || ic->ic_code == IC_CALL_INDIRECT || ic->ic_code == IC_CALL_INDIRECT2) has_call = true;
     ic = ic->next;
+  }
+
+  /* ── IC survey (HOLYC_IC_SURVEY=1) ──────────────────────────────────────────────────────
+   *
+   * Report every distinct IC this unit needs, with an occurrence count, and compile NOTHING.
+   *
+   * WHY IT IS HERE AND NOT IN A BACKEND. A refusal answers "what is the FIRST IC this arm
+   * cannot lower", which is the least useful form of the question: you learn one code,
+   * implement it, and learn the next. The survey answers "what does this unit DEMAND", which
+   * is what orders the work -- and that demand is a property of the IC stream, not of any
+   * arm, so every arm gets the same answer and a new skeleton gets it for free. It started
+   * as HOLYC_X86_SURVEY inside host/backend/x86/be_x86.c, which meant the two skeleton arms
+   * would each have needed their own copy of a target-independent counter.
+   *
+   * It ABORTS (returns NULL) rather than falling through: emitting nothing while reporting
+   * success would leave a 0-byte object looking like a compile that worked, and this tree has
+   * already mistaken a stale artifact for a working build once. */
+  if (getenv("HOLYC_IC_SURVEY")) {
+    I64 seen[256] = {0};                    /* ic_code is U8, so this covers it by construction */
+    for (ic = cc->ic_head; ic; ic = ic->next) seen[ic->ic_code]++;
+    int distinct = 0; I64 total = 0;
+    for (int i = 0; i < 256; i++) { distinct += seen[i] != 0; total += seen[i]; }
+    fprintf(stderr, "holyc --target %s IC survey: %d distinct IC(s), %lld occurrence(s)\n",
+            cc->tgt->name, distinct, (long long)total);
+    for (int i = 0; i < 256; i++)
+      if (seen[i]) fprintf(stderr, "  %#04x  %-18s %8lld\n", i, IcName(i), (long long)seen[i]);
+    fprintf(stderr, "survey only: nothing was emitted and no object was written.\n");
+    return NULL;
   }
   // Multi-pass until convergence (TempleOS OptPass789A.HC approach).
   // Sizing uses pass_buf == NULL so rip is the true code size. Do not malloc
