@@ -1,5 +1,10 @@
 #!/bin/bash
-# NEGATIVE CONTROLS FOR THE TWO 32-BIT (PAIR) ARMS' INTEGER LOWERINGS.
+# NEGATIVE CONTROLS FOR THE NON-REFERENCE BACKENDS' LOWERINGS.
+#
+# rv64 is the oracle's reference and is covered by the rest of the suite; these controls are
+# for the four arms that have to AGREE with it -- today arm32, m68k and x86-64, which are the
+# three whose lowerings have cost a real bug. An arm with no section here is not exempt, only
+# not yet written up.
 #
 # `make cross-exec-oracle` says the arms AGREE with rv64. It cannot say that agreement is
 # load-bearing: a lowering that is right by accident, or a corpus that cannot see a register,
@@ -23,24 +28,40 @@
 # earlier version restored with `git checkout --` and deleted an entire uncommitted lowering
 # between the first control and the second.
 #
-# Hand-run (it is slow, and it is SUPPOSED to print failures):  make pair-arm-controls
+# Hand-run (it is slow, and it is SUPPOSED to print failures):  make backend-controls
+#
+# An optional argument runs only the controls whose NAME contains it -- `run_backend_controls.sh
+# x86` while writing one. The baselines always run, because a subset of a suite that can only
+# report failure has the same defect as the whole of one. A filtered run says so in its last
+# line and is not a substitute for the unfiltered one.
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$ROOT" || exit 1
 A=host/backend/arm32/be_arm32.c
 K=host/backend/m68k/be_m68k.c
-SNAP="$(mktemp -d "${TMPDIR:-/tmp}/pairctl.XXXXXX")" || exit 1
-cleanup() { cp "$SNAP/be_arm32.c" "$A"; cp "$SNAP/be_m68k.c" "$K"; rm -rf "$SNAP"; make -s >/dev/null 2>&1; }
+X=host/backend/x86/be_x86.c
+FILES="$A $K $X"
+SNAP="$(mktemp -d "${TMPDIR:-/tmp}/bectl.XXXXXX")" || exit 1
+restore() { local f; for f in $FILES; do cp "$SNAP/$(basename "$f")" "$f"; done; }
+cleanup() { restore; rm -rf "$SNAP"; make -s >/dev/null 2>&1; }
 trap cleanup EXIT INT TERM
-cp "$A" "$SNAP/be_arm32.c"; cp "$K" "$SNAP/be_m68k.c"
+for f in $FILES; do cp "$f" "$SNAP/$(basename "$f")"; done
 
-fail=0; ran=0
-changed() { { diff "$SNAP/be_arm32.c" "$A"; diff "$SNAP/be_m68k.c" "$K"; } | grep -c '^[<>]'; }
+SEL="${1:-}"
+fail=0; ran=0; skipped=0
+changed() { local f n=0; for f in $FILES; do
+    n=$((n + $(diff "$SNAP/$(basename "$f")" "$f" | grep -c '^[<>]'))); done; echo "$n"; }
 
 # run <want: pass|fire> <name> <arm> <case-glob> <case-file>
 run() {
   local want="$1" name="$2" arm="$3" sel="$4" file="$5" n all line verdict
+  if [ -n "$SEL" ] && [ "$want" = fire ]; then
+    case "$name" in
+      *"$SEL"*) ;;
+      *) skipped=$((skipped + 1)); restore; return ;;
+    esac
+  fi
   n=$(changed)
   if [ "$want" = fire ] && [ "$n" -eq 0 ]; then
     printf '%-26s MUTATION DID NOT APPLY -- the anchor has drifted\n' "$name"; fail=1; return
@@ -50,7 +71,7 @@ run() {
   fi
   if ! make -s >/dev/null 2>&1; then
     printf '%-26s did not build\n' "$name"; fail=1
-    cp "$SNAP/be_arm32.c" "$A"; cp "$SNAP/be_m68k.c" "$K"; return
+    restore; return
   fi
   rm -rf build/execoracle
   all=$(ARMS="$arm" tests/scripts/run_exec_oracle.sh "$sel" 2>&1)
@@ -67,7 +88,7 @@ run() {
     fi
     printf '      %s\n' "$line"
   fi
-  cp "$SNAP/be_arm32.c" "$A"; cp "$SNAP/be_m68k.c" "$K"
+  restore
 }
 
 mut() { python3 -I -c '
@@ -79,9 +100,10 @@ if t.count(old) < 1:
 open(p, "w").write(t.replace(old, new, 1))
 ' "$@"; }
 
-echo "pair-arm-controls: control 0 first -- if it is RED, nothing below it means anything"
+echo "backend-controls: control 0 first -- if it is RED, nothing below it means anything"
 run pass "0-baseline-arm32"  arm32 div      "x_div\.hc"
 run pass "0-baseline-m68k"   m68k  params   "x_params\.hc"
+run pass "0-baseline-x86"    x86-64 call    "x_call_args8\.hc"
 
 # ── the 64-bit divide ───────────────────────────────────────────────────────────────────────
 mut "$A" '                    ic->ic_code == IC_DIV || ic->ic_code == IC_MOD))' '                    0))'
@@ -124,8 +146,28 @@ mut "$K" 'static U8 KLeaConsumerWidth(CIntermediateCode *lea) {' 'static U8 KLea
   if (lea) return RT_I64;'
 run fire "k-lea-width-always-i64" m68k params "x_params\.hc"
 
-echo "pair-arm-controls: $ran control(s) ran"
-if [ "$(changed)" -ne 0 ]; then echo "pair-arm-controls: TREE NOT RESTORED"; fail=1; fi
-[ "$fail" -eq 0 ] && echo "pair-arm-controls: OK — every control behaved as required" \
-                  || echo "pair-arm-controls: FAIL"
+# ── x86-64's stack arguments ────────────────────────────────────────────────────────────────
+#
+# Arguments seven and eight do not fit SysV's six integer registers, so this arm alone moves
+# part of the block. The first of these is a mistake that WAS made and that the corpus caught;
+# the rest are the other ways to get the same window wrong, including the frame-sizing bug
+# that was latent behind the refusal this increment removed.
+mut "$X" 'AddRegImm(b, p, r, X_SP, nreg * 8, 0);' 'AddRegImm(b, p, r, X_SP, X86_NARG * 8, 0);'
+run fire "x86-frees-six-not-nreg"  x86-64 call "x_call\.hc"
+mut "$X" 'LoadMem(b, p, r, X_SCR0, X_SP, (argc - 1 - (nreg + j)) * 8, RT_I64);' 'LoadMem(b, p, r, X_SCR0, X_SP, (nreg + j) * 8, RT_I64);'
+run fire "x86-stack-args-reversed" x86-64 call_args8 "x_call_args8\.hc"
+mut "$X" 'LoadMem(b, p, r, X_SCR0, X_BP, 8 + (i - X86_NARG) * 8, RT_I64);' 'LoadMem(b, p, r, X_SCR0, X_BP, (i - X86_NARG) * 8, RT_I64);'
+run fire "x86-callee-skips-retaddr" x86-64 call_args8 "x_call_args8\.hc"
+mut "$X" 'CallReg(b, p, r, argc > X86_NARG ? X_SCR1 : X_SCR0);' 'CallReg(b, p, r, X_SCR0);'
+run fire "x86-indirect-tgt-clobber" x86-64 call_args8 "x_call_args8\.hc"
+mut "$X" '  I64 rp = n > 8 ? 8 : n;' '  I64 rp = n > X86_NARG ? X86_NARG : n;'
+run fire "x86-frame-sized-for-six" x86-64 call_args8 "x_call_args8\.hc"
+
+echo "backend-controls: $ran control(s) ran"
+if [ -n "$SEL" ]; then
+  echo "backend-controls: FILTERED by '$SEL' -- $skipped control(s) NOT run; this is not a full run"
+fi
+if [ "$(changed)" -ne 0 ]; then echo "backend-controls: TREE NOT RESTORED"; fail=1; fi
+[ "$fail" -eq 0 ] && echo "backend-controls: OK — every control behaved as required" \
+                  || echo "backend-controls: FAIL"
 exit "$fail"

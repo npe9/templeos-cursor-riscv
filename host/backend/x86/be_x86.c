@@ -100,7 +100,8 @@
 #define X_SCR0 X_R10
 #define X_SCR1 X_R11
 
-/* SysV integer argument registers, in order. X86_NARG is why 7+ args are refused. */
+/* SysV integer argument registers, in order. X86_NARG is why arguments 7 and 8 travel on
+ * the STACK on this arm alone, and why nothing past 8 is lowered at all. */
 #define X86_NARG 6
 static const int kArg[X86_NARG] = { X_DI, X_SI, X_DX, X_CX, X_R8, X_R9 };
 
@@ -576,11 +577,59 @@ static void X86ChainCmp(U8 *b, U8 **p, I64 *r, I64 *psd, int which) {
  * FP ends up equal to RSP at function entry, i.e. pointing AT the return address, which is
  * the same relationship RISC-V's s0 has to its caller's stack.
  */
+/* THE FRAME IS THE FRONTEND'S, AND THE FRONTEND RESERVES EIGHT PARAMETER SLOTS, NOT SIX.
+ * host/parser.c computes every local's offset as `16 + min(n,8)*8 + position`, because it was
+ * written against RISC-V's eight argument registers. This used `min(n, X86_NARG)` -- six --
+ * which agrees for every n up to six and is one slot short at seven, two at eight: the frame
+ * would end before the locals the frontend had already placed in it. It was unreachable only
+ * because IC_ENTER refused seven arguments, so the mismatch was a latent bug waiting behind a
+ * refusal rather than a decision. How many arguments arrive in REGISTERS is this arm's
+ * business; where the frontend put the slots is not. */
 static I64 X86Frame(CIntermediateCode *ic, I64 *n_out) {
   I64 n = ic->ic_data & 0xffffffff, l = ic->ic_data >> 32;
-  I64 rp = n > X86_NARG ? X86_NARG : n;
+  I64 rp = n > 8 ? 8 : n;
   if (n_out) *n_out = n;
   return 16 + rp * 8 + l;
+}
+
+/* ── SETTING UP A CALL'S ARGUMENTS, INCLUDING THE TWO THAT DO NOT FIT IN REGISTERS ────────
+ *
+ * The eval stack holds the arguments with argument 0 at the TOP ADDRESS and argument argc-1 at
+ * `rsp` -- it was pushed in order and grows down. SysV takes the first six in registers and
+ * the rest on the stack, with argument 7 at [rsp] AT THE CALL and argument 8 above it.
+ *
+ * SO THE LAST TWO ARE IN THE WRONG ORDER AND IN THE WRONG PLACE. The eval stack has argument 8
+ * below argument 7; SysV wants it above. And the six register arguments occupy the slots ABOVE
+ * them, which have to go -- `add rsp, 48` would drop the stack arguments instead, because the
+ * block that must be freed is the one at the HIGH addresses. So each stack argument is copied
+ * up into the six slots being freed, and only then is rsp raised. The source and destination
+ * windows cannot overlap while argc <= 8: at most two slots move from [rsp, rsp+16) to
+ * [rsp+48, rsp+64).
+ *
+ * THE CALLER POPS THEM AFTER THE BRANCH, which is the same rule the two pair arms follow for
+ * their whole argument block (3w): an argument count only the caller knows is the one thing a
+ * varargs callee cannot pop for itself.
+ *
+ * Returns the number of slots left on the stack for the caller to drop after the call, or -1
+ * if the count is beyond what this lowering covers. */
+static I64 X86CallArgs(U8 *b, U8 **p, I64 *r, I64 *psd, I64 argc) {
+  I64 nstack = argc > X86_NARG ? argc - X86_NARG : 0, nreg = argc - nstack, j;
+  if (argc > 8) return -1;
+  if (argc == 1) { PopVal(b, p, r, psd, X_DI); return 0; }
+  if (argc < 2) return 0;
+  for (j = 0; j < nreg; j++)
+    LoadMem(b, p, r, kArg[j], X_SP, (argc - 1 - j) * 8, RT_I64);
+  for (j = 0; j < nstack; j++) {
+    LoadMem(b, p, r, X_SCR0, X_SP, (argc - 1 - (nreg + j)) * 8, RT_I64);
+    StoreMem(b, p, r, X_SP, nreg * 8 + j * 8, X_SCR0, RT_I64);
+  }
+  /* THE SLOTS FREED ARE THE REGISTER ARGUMENTS' OWN, `nreg` OF THEM -- not six. Writing the
+   * constant here was right for every call of six arguments or more and dropped the wrong
+   * number for every smaller one, which the corpus reported as SEVEN cases crashing silently
+   * while the eight-argument case it was written for passed. */
+  AddRegImm(b, p, r, X_SP, nreg * 8, 0);
+  *psd -= argc;                                  /* ... and the stack ones are the callee's */
+  return nstack;
 }
 
 static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
@@ -609,14 +658,31 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     /* ── frame ──────────────────────────────────────────────────────────────────────── */
     case IC_ENTER: {
       I64 n = 0, f = X86Frame(ic, &n);
-      if (n > X86_NARG)
-        return X86Refuse(ic, "function takes more than 6 register arguments; SysV has 6 and "
-                             "RISC-V has 8, so the spill layout is not yet decided");
+      if (n > 8)
+        return X86Refuse(ic, "more than 8 parameters: argument 9 and beyond live at POSITIVE "
+                             "fp offsets in the frontend's layout, and on this arm fp points "
+                             "at the return address, so that window is not this one");
       AddRegImm(b, p, r, X_SP, f, 1);                       /* sub rsp, f                  */
       StoreMem(b, p, r, X_SP, 8, X_BP, RT_I64);             /* mov [rsp+8], rbp            */
       LeaReg(b, p, r, X_BP, X_SP, f);                       /* lea rbp, [rsp+f]            */
-      for (I64 i = 0; i < n; i++)
-        StoreMem(b, p, r, X_SP, 16 + i * 8, kArg[i], RT_I64);
+      for (I64 i = 0; i < n; i++) {
+        if (i < X86_NARG) {
+          StoreMem(b, p, r, X_SP, 16 + i * 8, kArg[i], RT_I64);
+          continue;
+        }
+        /* ARGUMENTS SEVEN AND EIGHT ARRIVE ON THE STACK, because SysV has six integer
+         * argument registers where RISC-V and AArch64 have eight. `rbp` points AT the return
+         * address (see the frame diagram above), so the caller's block starts one slot past
+         * it: arg7 at [rbp+8], arg8 at [rbp+16]. They are COPIED into the frontend's own
+         * parameter slots rather than addressed where they lie, so that every IC_LEA and
+         * IC_MOV in the body sees one layout and not two.
+         *
+         * A NARROW parameter needs no conversion here, unlike m68k's prologue (3w): this arm
+         * is little-endian, so the value's low byte is at the slot's own address either way,
+         * and the eight bytes are copied whole. */
+        LoadMem(b, p, r, X_SCR0, X_BP, 8 + (i - X86_NARG) * 8, RT_I64);
+        StoreMem(b, p, r, X_SP, 16 + i * 8, X_SCR0, RT_I64);
+      }
       *pcf = f;
       break;
     }
@@ -926,9 +992,9 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       CLabel *lb = (CLabel *)ic->ic_data;
       I64 argc = ic->ic_flags;
       if (!lb) return X86Refuse(ic, "call target is an import or indirect; not wired yet");
-      if (argc > X86_NARG)
-        return X86Refuse(ic, "call passes more than 6 arguments in registers");
-      if (argc == 1) {
+      if (argc > 8)
+        return X86Refuse(ic, "call passes more than 8 arguments");
+      if (0) {
         /* POP IT INTO THE ARGUMENT REGISTER. The RISC-V backend drops the slot and passes
          * nothing, and its comment ("arg is already in a0") is true THERE only because a0 is
          * simultaneously the accumulator, the first argument register and the return
@@ -939,13 +1005,11 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
          * and depend on nothing. A register coincidence in the reference backend is not a
          * calling convention. */
         PopVal(b, p, r, psd, X_DI);
-      } else if (argc >= 2) {
-        for (I64 k = 0; k < argc; k++)
-          LoadMem(b, p, r, kArg[k], X_SP, (argc - 1 - k) * 8, RT_I64);
-        AddRegImm(b, p, r, X_SP, argc * 8, 0);
-        *psd -= argc;
       }
-      Call32(b, p, r, lb->addr);
+      { I64 nstack = X86CallArgs(b, p, r, psd, argc);
+        if (nstack < 0) return X86Refuse(ic, "call passes more than 8 arguments");
+        Call32(b, p, r, lb->addr);
+        if (nstack > 0) AddRegImm(b, p, r, X_SP, nstack * 8, 0); }
       /* PUBLISH THE RESULT ON THE EVAL STACK. RISC-V's EmitCallArgsAndInvoke ends with an
        * unconditional push of a0 and its comment says why: "match the virtual eval stack
        * (IC_RETURN_VAL / binary ops pop from sp)". A call is a VALUE-PRODUCING IC like
@@ -968,19 +1032,17 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
        * up the arguments destroys the target. SCR0 is R10: caller-saved, not an argument
        * register, and not RDX, so nothing below has to spill it. */
       I64 argc = ic->ic_flags;
-      if (argc > X86_NARG)
-        return X86Refuse(ic, "indirect call passes more than 6 arguments in registers");
+      if (argc > 8)
+        return X86Refuse(ic, "indirect call passes more than 8 arguments");
       if (*psd < 1) return X86Refuse(ic, "indirect call with no target on the eval stack");
       PopVal(b, p, r, psd, X_SCR0);
-      if (argc == 1) {
-        PopVal(b, p, r, psd, X_DI);
-      } else if (argc >= 2) {
-        for (I64 k = 0; k < argc; k++)
-          LoadMem(b, p, r, kArg[k], X_SP, (argc - 1 - k) * 8, RT_I64);
-        AddRegImm(b, p, r, X_SP, argc * 8, 0);
-        *psd -= argc;
-      }
-      CallReg(b, p, r, X_SCR0);
+      /* THE TARGET MOVES OUT OF SCR0 WHEN THERE ARE STACK ARGUMENTS, because X86CallArgs uses
+       * SCR0 to carry each one. SCR1 is caller-saved and not an argument register either. */
+      if (argc > X86_NARG) MovRegReg(b, p, r, X_SCR1, X_SCR0);
+      { I64 nstack = X86CallArgs(b, p, r, psd, argc);
+        if (nstack < 0) return X86Refuse(ic, "indirect call passes more than 8 arguments");
+        CallReg(b, p, r, argc > X86_NARG ? X_SCR1 : X_SCR0);
+        if (nstack > 0) AddRegImm(b, p, r, X_SP, nstack * 8, 0); }
       PushVal(b, p, r, psd, X_ACC);     /* same convention as IC_CALL -- a call is a value */
       break;
     }

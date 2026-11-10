@@ -2472,7 +2472,8 @@ reads disagree**. A parameter nothing references gets the 8-byte copy, which is 
 nothing reads it.
 
 **THE CASES.** `tests/x86/exec/x_call_args.hc` (**0xFFFF**, all five arms) and
-`x_call_args8.hc` (**0x7**, four arms; x86-64 refuses by name). Every multi-argument row is
+`x_call_args8.hc` (**0x7** when written, four arms; x86-64 refused it by name — §3z lowers
+that and the case is **0x1F** on all five now). Every multi-argument row is
 **asymmetric** — `a - b - c`, never `a + b + c` — because a block read backwards is invisible
 to interchangeable arguments. The narrow rows use values whose **low byte differs from the sign
 fill** (`-128`, `0x5A`, `0x5A5A`), never `-1`: every byte of `-1` is `0xFF`, so a blind copy on
@@ -2752,8 +2753,8 @@ the corpus**, and m68k on every case but `x_params_addr.hc`, which it refuses by
 `q = &v` is a genuine escape.
 
 **THE CONTROLS ARE A TARGET NOW, AND THE RUNNER LIED THREE WAYS BEFORE IT DID NOT.**
-`make pair-arm-controls` breaks one thing at a time in the two backends and requires the named
-case to go red on the named arm — thirteen controls, hand-run like every other `*-controls`
+`make backend-controls` breaks one thing at a time in one backend and requires the named
+case to go red on the named arm — twenty controls, hand-run like every other `*-controls`
 target because it reports failures on purpose. Writing it cost three separate wrong verdicts,
 each now in the script's header:
 
@@ -2774,6 +2775,64 @@ each now in the script's header:
 * **Control 0 was missing.** A suite whose every result is "it failed" is equally consistent
   with a runner that can only ever report failure — the same defect X0's controls had (§3w),
   arrived at again by a different route, which is why it is now the first thing in the file.
+
+
+### 3z. x86-64's seventh and eighth arguments, and the bug its own case could not see
+
+SysV gives x86-64 **six** integer argument registers where RISC-V and AArch64 give eight and
+the two pair arms pass the whole block on the stack. So `x_call_args8.hc` existed as a case
+x86-64 *refused by name*: a seventh argument had nowhere to go. Lowering it is one small
+window — arguments 0–5 in `kArg[]`, 6 and 7 pushed below them, `rbp` pointing AT the return
+address so the callee finds them at `[rbp+8]` and `[rbp+16]` — and it still produced one bug
+that shipped, uncovered one that had been latent for as long as the refusal existed, and
+needed one hazard designed around before it could be written at all.
+
+**THE REFUSAL WAS HIDING A FRAME BUG, NOT JUST A MISSING FEATURE.** `X86Frame` sized the
+parameter area with `min(n, X86_NARG)` — six — copied from RISC-V's `min(n, 8)` when the
+backend was written against eight argument registers. That frame is one slot short at seven
+and two at eight, and the prologue's own stores would have run off the end of it. Nothing could
+observe that while the IC refused first. The lesson is the one §3w states about asm-skip from
+the other side: **a refusal can be load-bearing**, and removing one is not only adding the
+code that was missing — it is exposing whatever the refusal was standing in front of.
+
+**THE SET-UP IS SHARED BETWEEN THE DIRECT AND THE INDIRECT CALL, AND THE INDIRECT ONE HAS TO
+MOVE ITS TARGET.** `X86CallArgs` carries each stack argument through `X_SCR0`, which is
+exactly where `IC_CALL_INDIRECT` had just popped the function pointer. The target moves to
+`X_SCR1` when `argc > 6`. This one was seen while writing rather than found by a test — the
+same two-purposes-for-one-register shape as the four `a0` bugs in §3e, caught this time
+because that file's comments name the pattern. It would NOT have been found by a test:
+**nothing in the corpus called more than six arguments through a pointer**, so the branch had
+no input. Two rows were added to `x_call_args8.hc` that do, and the control
+`x86-indirect-tgt-clobber` is what shows those rows reach the move.
+
+**AND THE BUG THE NEW CASE PASSED.** The caller frees the register arguments' own eval-stack
+slots after the branch — `nreg` of them. The first version freed `X86_NARG * 8`, a constant
+48 bytes. That is *correct for every call of six arguments or more*, so the eight-argument
+case the code was written for passed, and **seven unrelated cases crashed**: every call
+smaller than six left the stack pointer wrong. The shape is worth naming because it inverts
+the usual reading of a run — the new feature's own case was the one row that proved nothing,
+and the signal was entirely in cases that had been green for weeks. A tally is evidence about
+the whole corpus or it is not evidence.
+
+Five controls (`make backend-controls`) hold the window: freeing six slots instead of `nreg`,
+the stack block copied in the wrong direction, the callee reading over the return address, the
+indirect target left in the register the arguments use, and the frame sized for six parameters
+— the latent bug above, which now has a test that would have caught it. **Three of the five
+fire as a FAULT, not as a wrong number** (`compiled but printed no ORACLE line`), which is
+worth recording because it is the same signature as the `div`/`idiv` control in §3k and the
+same signature a BUILD failure would have: the suite distinguishes them by requiring the
+build to succeed before it runs the case, and by requiring control 0 — on the same arm and
+the same case — to print the right answer first. With them x86-64 is
+**23/23**: four of the five arms now agree with rv64 on the entire corpus, and the one
+remaining refusal anywhere is m68k on `&param`.
+
+| Arm | Agreeing | Refused | Floor | Change |
+|-----|---------:|--------:|------:|--------|
+| **x86-64** | **23/23** | 0 | 23 | **+1**: `x_call_args8`, the last refusal on this arm |
+| rv32 | **23/23** | 0 | 23 | — |
+| arm64 | **23/23** | 0 | 23 | — |
+| arm32 | **23/23** | 0 | 23 | — |
+| m68k | 22/23 | 1 | 22 | — (`x_params_addr`, `&param`) |
 
 
 ## 4. Per-ISA phases (P0–P4)
