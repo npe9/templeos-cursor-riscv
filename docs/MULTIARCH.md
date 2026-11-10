@@ -327,7 +327,7 @@ queue — after M11 several become near-simultaneous.
 | **M5** | `AbiDesc` + `IC_RAW` (**touches `host/parser.c`** — concurrency) | per-ISA calling conventions, `asm{}` seam | planned |
 | **M7** | **x86-64** — generate the encoder from `Compiler/OpCodes.DD` + port `Asm.HC`'s selection logic | **variable-length encoding** (wires M3 in for the first time) | **ENCODER + P0 GREEN 2026-11-08** (`make x86-asm-stress`, `make x86-p0-smoke`); moved ahead of M6. Still standalone — see §3f |
 | **M6** | **AArch64** | flags/condition-codes instead of compare-and-branch; no hardwired-zero register | planned |
-| **M8** | shared register-pair `I64` expander + **ARM32** | **register pairs for `I64`** on 32-bit targets | planned |
+| **M8** | the **stack argument block** shared by arm32 and m68k: the caller's eval-stack slots ARE the callee's incoming arguments, and m68k's prologue stores each parameter at its own WIDTH | calls with arguments on both pair arms; arm32 11→14/20 and m68k 11→15/20 exec-oracle cases | **done** 2026-11-10 — §3w |
 | **M13** | the neutral **system-op group** (`IRQ_*`, `WAIT_FOR_IRQ`, `SPIN_HINT`, `CACHE_SYNC`, `ADDRESS_SPACE_SET`) replacing the x86-mnemonic ICs, with the x86 barewords kept as source aliases; rv64 already lowers the group, so this is four arms plus the spelling | privileged operations become portable; `PUSHFD`/`POPFD` becomes an **opaque** interrupt-state token that survives a call, and `FnParksFlags` disappears | planned — §3v X-L0/X1/X3 |
 | **M9** | retire `host/rv32_lift.c` — RV32 goes through the real backend | removes the word-rewriter hack | planned |
 | **M10** | **Thumb-2** | mixed 2/4-byte encoding (relaxation size classes) | planned |
@@ -2009,6 +2009,9 @@ the arm64 refusal before the fix is the control.
 | arm32 | 11/18 | 7 | 11 |
 | m68k | 11/18 | 7 | 11 |
 
+*(Superseded by §3w: M8 and its two cases took the corpus to 20 and the pair arms to 14 and 15.
+Left as it stood, because this section's argument is about the increment that produced it.)*
+
 `IC_STR_CONST` and `IC_FN_ADDR` are **catalog-checked and not executed**: the cases that need
 them (`x_str`, `x_fnptr`) refuse earlier, at `IC_ENTER` and `IC_CALL_INDIRECT`. They are stated
 here as unrun rather than counted as working, and one is already known to be incomplete —
@@ -2409,6 +2412,121 @@ HolyC. X2b is M5. X4 last, because it presents what the others established.
 
 **What this is not:** a product track for TempleOS-on-x86 (§8); or a reason to remove x86
 statements from HolyC.
+
+### 3w. M8: the argument layout the two pair arms share, and X0's gate (2026-11-10)
+
+**THE CONVENTION, AND WHY NOTHING TRAVELS IN A REGISTER.** The frontend gives every argument
+one 8-byte slot and assumes argument *i* arrives in register *i*. On a 32-bit arm an `I64` is a
+register PAIR, so argument 1 would already be `(r0,r1)` and four argument registers would hold
+two arguments. Rather than invent a register mapping per arm, **the caller's pushed eval-stack
+slots ARE the callee's incoming argument block**: the callee frames BELOW them, copies each
+slot into the frame slot the frontend already computed, and the CALLER pops the block after the
+branch. m68k's ABI passes everything on the stack anyway, so stack-only is the shape the two
+pair arms share — which is the whole reason they are brought up together (§3a).
+
+| | arm32 | m68k |
+|---|---|---|
+| what the call pushes | `bl` pushes **nothing** | `jsr` pushes **4** bytes of return address |
+| so the block starts at | `[fp + 0]` | `[fp + 4]` |
+| argument *i* is at | `+ (n-1-i)*8` | `+ (n-1-i)*8` |
+| the copy | **8 bytes, every width** | **the parameter's own width** |
+
+The DELTA is written out in each arm rather than shared, because a shared constant hides which
+arm the 4 belongs to.
+
+**THE SECOND ROW OF THAT TABLE IS THE FINDING.** The caller pushes 8 bytes; the body reads a
+narrow parameter with a typed access **at the slot's own address**. Little-endian puts the low
+byte there, so arm32 can copy the whole slot for every width. Big-endian puts the **top** byte
+there, so a blind copy hands `U8 a` the most significant byte of the eight — which is 0 for
+every small positive value, and therefore passes a corpus made of small positive values. This
+is the fourth little-endian assumption the 68k probe has found in code that is supposed to be
+neutral (§3n, §3t).
+
+**THE WIDTH COMES FROM THE IC STREAM, AND REFUSES WHEN IT CANNOT.** `IC_ENTER` carries only
+counts, so `KParamWidth` walks the body the way `O1LoadMapFromFun` already does and reads the
+type off the ICs that address that frame slot. The set of such ICs is **closed and stated**:
+`IC_MOV`, `IC_ASSIGN` with `ICF_FRAME_SLOT`, and `IC_LEA`. Matching on `ic_data` alone would be
+wrong — `IC_IMM_I64` keeps a *value* there, so an immediate equal to the offset would collide.
+It refuses by name in the two cases the stream does not answer: the parameter's **address is
+taken** (the width lives in the pointee type, which `IC_LEA` does not carry — correct for an
+8-byte parameter, silently wrong for a narrow one, and nothing distinguishes them), and **two
+reads disagree**. A parameter nothing references gets the 8-byte copy, which is right because
+nothing reads it.
+
+**THE CASES.** `tests/x86/exec/x_call_args.hc` (**0xFFFF**, all five arms) and
+`x_call_args8.hc` (**0x7**, four arms; x86-64 refuses by name). Every multi-argument row is
+**asymmetric** — `a - b - c`, never `a + b + c` — because a block read backwards is invisible
+to interchangeable arguments. The narrow rows use values whose **low byte differs from the sign
+fill** (`-128`, `0x5A`, `0x5A5A`), never `-1`: every byte of `-1` is `0xFF`, so a blind copy on
+a big-endian arm returns `-1` correctly and proves nothing. Between them the rows cover every
+width, **mixed widths in one call** (a prologue that picks one width for the whole block is the
+easiest wrong fix and fails only here), a callee with locals, a parameter written before it is
+read, a parameter never read (observed through its neighbour), a call as an argument, and
+two-argument recursion — which is where a caller that forgets to pop drifts one slot per level.
+
+**x86-64's SIX ARGUMENT REGISTERS split the case in two.** Its backend refuses a seventh by
+name, and a refusing row refuses the whole case, so seven and eight live in their own file. The
+refusal is then a stated fact in the tally rather than a surprise.
+
+**THE CONTROLS, AND THEIR SIGNATURES.** Four mutations, each required to turn the cases red —
+and *which bits* die is itself the evidence that the rows measure what they claim:
+
+| mutation | `x_call_args` | what survives |
+|----------|--------------:|---------------|
+| index swapped on arm32 (`i` for `n-1-i`) | `0x1f9` | the one-argument rows only |
+| index swapped on m68k | `0x1f9` | the same, on the other arm |
+| m68k DELTA 4 → 0 | `0x0000` | nothing — every slot is off by half a slot |
+| **m68k typed store → blind 8-byte copy** | **`0xbc07`** | **everything except the six narrow rows, the mixed-width row and the write-before-read row** |
+
+The last is the one that matters: a blind copy is the implementation anyone writes first, it
+passes every `I64` row on both pair arms, and `0xbc07` is exactly the set of rows built to
+catch it. On `x_call_args8` the same mutation gives `0x3` — `Seven` and `Eight` are all `I64`
+and survive; `EightNarrow` is the only row that dies. A corpus of `I64` arguments would have
+called this lowering correct.
+
+The mutations were each verified APPLIED (`git diff --numstat`) before the run, because a patch
+that fails to apply runs the suite on clean code and comes back green ([[mutation-must-be-
+verified-applied]]), and the two backends were restored from pre-mutation copies and diffed
+afterwards rather than trusted.
+
+**THE TWO REFUSALS, CHECKED BY HAND**, since a refusing row would cost its whole case:
+`Nine(...)` refuses on both pair arms with the `n <= 8` message, and a parameter whose address
+is taken refuses on m68k alone — arm32 compiles it, which is right, because its 8-byte copy is
+correct for every width.
+
+**WHERE THE ARMS STAND** (`make cross-exec-oracle`, now **20** cases):
+
+| Arm | Agreeing | Refused | Floor | Change |
+|-----|---------:|--------:|------:|--------|
+| rv32 | **20/20** | 0 | 20 | +2 (the new cases) |
+| arm64 | **20/20** | 0 | 20 | +2 |
+| x86-64 | 19/20 | 1 | 19 | +1; `x_call_args8` refuses by name at a seventh argument |
+| **m68k** | **15/20** | 5 | 15 | **+4**: `x_call`, `x_str`, and both new cases |
+| **arm32** | **14/20** | 6 | 14 | **+3**: `x_call` and both new cases |
+
+`x_call` had been refusing at `IC_ENTER` since the pair arms were registered, so none of its
+thirteen rows had ever run on either. m68k also picked up `x_str`; **arm32 did not**, and the
+reason was predicted two increments ago — `add rd, pc, #imm` holds only a rotated 8-bit value,
+so an arbitrary string offset needs a fixed-size two- or three-instruction PC-relative form.
+That is now the only case the two pair arms disagree about.
+
+The first-refusal tally is four ICs and one message, the same on both arms:
+
+```
+IC_ADD_EQU (x_compound)   IC_DIV (x_div)   IC_CALL_INDIRECT (x_fnptr)   IC__PP (x_incdec)
+x_narrow: "narrowing a RETURN value to its declared type needs the pair's high half recomputed"
+```
+
+**AND X0 LANDED BESIDE IT** (§3v). `make asm-skip-manifest` pins the SET of dropped x86
+constructs — 28 rows across two units — keyed on unit + file + construct + label, never on line
+number. Both directions fail: a drop that is not pinned is a REGRESSION, and a pinned drop that
+stopped happening is PROGRESS whose row must be deleted, because a manifest that keeps stale
+rows would welcome the drop back in silence. `make asm-skip-controls` breaks it four ways on
+scratch copies. The gate's own self-test runs first and demands that the compiler's header
+count equal the rows this script parses — which is exactly the failure the step was built
+around, the one consumer that greps its output for a word that output has not contained since
+twelve hours before that grep was written.
+
 
 ## 4. Per-ISA phases (P0–P4)
 

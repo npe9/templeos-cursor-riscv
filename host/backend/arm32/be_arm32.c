@@ -570,22 +570,54 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     case IC_ENTER: {
       I64 n = 0, f = A32Frame(ic, &n);
       I64 fa = (f + 7) & ~(I64)7;              /* AAPCS: 8-byte aligned, not 16 */
-      /* THE ARGUMENT REGISTERS CANNOT CARRY THE FRONTEND'S ARGUMENT COUNT. The frontend gives
-       * every argument one 8-byte slot and assumes argument i arrives in register i; here an
-       * I64 argument IS A PAIR, so argument 1 is already (r0,r1) and there is room for two.
-       * Refused by name rather than guessed at: the right answer is a pair-aware argument
-       * layout shared with m68k (M8), and inventing one here would make this arm agree with
-       * rv64 for the wrong reason. */
-      if (n > 0)
-        return A32Refuse("a function with parameters: an I64 argument is a register PAIR on "
-                         "this arm, so the frontend's one-register-per-argument layout does "
-                         "not map yet (M8, docs/MULTIARCH.md)", ic->ic_code);
+      /* ── M8: THE ARGUMENT BLOCK IS THE CALLER'S EVAL STACK ────────────────────────────
+       *
+       * THE ARGUMENT REGISTERS CANNOT CARRY THE FRONTEND'S ARGUMENT COUNT. The frontend gives
+       * every argument one 8-byte slot and assumes argument i arrives in REGISTER i; here an
+       * I64 argument IS A PAIR, so argument 1 would already be (r0,r1) and four argument
+       * registers would hold two arguments. Rather than invent a register mapping, nothing
+       * travels in a register at all: the caller's pushed eval-stack slots ARE the callee's
+       * incoming argument block, and the callee copies them into the frame slots the frontend
+       * already computed. m68k's ABI passes everything on the stack anyway, so stack-only is
+       * the shape the two pair arms SHARE -- which is the whole reason they are brought up
+       * together (§3a).
+       *
+       * WHERE THE BLOCK IS. `fp = sp_at_entry` below, and `bl` pushes NOTHING on this arm, so
+       * the block starts at [fp + 0]. m68k's `jsr` has already pushed four bytes of return
+       * address, so its block starts at [fp + 4] -- the one constant that differs, and it is
+       * written out in each arm rather than shared, because sharing it would hide which arm
+       * the 4 belongs to.
+       *
+       * The eval stack pushes argument 0 FIRST and grows DOWN, so argument i is the (n-1-i)th
+       * slot up from fp. Getting that backwards is the failure this layout invites, which is
+       * why tests/x86/exec/x_call_args.hc returns a - b - c rather than a + b + c.
+       *
+       * A PLAIN 8-BYTE COPY IS CORRECT FOR EVERY WIDTH ON THIS ARM, and deliberately not on
+       * m68k. The body reads a narrow parameter at the slot's own address; little-endian puts
+       * the low byte there, so copying the whole slot leaves it where the body looks. On a
+       * big-endian arm that address holds the MOST significant byte, so m68k's prologue has to
+       * know each parameter's width. Same milestone, two different prologues, for a reason
+       * stated in both. */
+      if (n > 8)
+        return A32Refuse("more than 8 parameters: argument 9 and beyond need the second "
+                         "block the frontend lays at positive fp offsets (M8 does n<=8)",
+                         ic->ic_code);
       if (A32AddSubImm(b, p, r, M_SP, M_SP, fa, 1))
         return A32Refuse("frame size has no A32 immediate form", ic->ic_code);
       A32MemImm(b, p, r, M_LR, M_SP, 0, 0);    /* [sp+0] = return address        */
       A32MemImm(b, p, r, M_FP, M_SP, 4, 0);    /* [sp+4] = caller's frame        */
       if (A32AddSubImm(b, p, r, M_FP, M_SP, fa, 0))
         return A32Refuse("frame size has no A32 immediate form", ic->ic_code);
+      for (I64 i = 0; i < n; i++) {
+        I64 src = (n - 1 - i) * 8;             /* caller's block, DELTA 0 on this arm   */
+        I64 dst = -(f - 16 - i * 8);           /* the frontend's own parameter offset   */
+        if (A32MemImm(b, p, r, M_SCR0, M_FP, src + 0, 1) ||
+            A32MemImm(b, p, r, M_SCR1, M_FP, src + 4, 1) ||
+            A32MemImm(b, p, r, M_SCR0, M_FP, dst + 0, 0) ||
+            A32MemImm(b, p, r, M_SCR1, M_FP, dst + 4, 0))
+          return A32Refuse("an argument slot or parameter slot is beyond a +-4095 byte "
+                           "displacement from fp", ic->ic_code);
+      }
       *pcf = fa;
       break;
     }
@@ -666,11 +698,17 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       CLabel *lb = (CLabel *)ic->ic_data;
       I64 argc = ic->ic_flags;
       if (!lb) return A32Refuse("call target is an import or indirect; not wired yet", ic->ic_code);
-      if (argc > 0)
-        return A32Refuse("passing arguments needs the pair-aware layout IC_ENTER refuses "
-                         "(M8)", ic->ic_code);
       { int rcb = A32Branch(b, p, r, A32_AL, lb->addr, 1);
         if (b && rcb) return A32Refuse("call out of range (+-32 MiB) or misaligned", ic->ic_code); }
+      /* M8: the pushed arguments WERE the callee's incoming block, and it built its frame
+       * BELOW them, so the block is still ours to drop. Popping here and not in the callee is
+       * what lets the same convention serve a varargs callee, whose argument count only the
+       * caller knows. r0/r1 hold the result and this does not touch them. */
+      if (argc > 0) {
+        if (A32AddSubImm(b, p, r, M_SP, M_SP, argc * g_slot, 0))
+          return A32Refuse("argument block larger than an A32 immediate", ic->ic_code);
+        *psd -= argc;
+      }
       /* THE RESULT ARRIVES IN (r0 low, r1 high) AND ACC IS (r4, r5). Two moves, in an order
        * that cannot clobber: r0/r1 and r4/r5 do not overlap. */
       A32MovReg(b, p, r, M_ACC, M_R0);

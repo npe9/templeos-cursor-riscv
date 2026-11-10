@@ -52,12 +52,26 @@ enum {
 
 /* AAPCS: r0-r3 argument registers (four, against six on x86-64 and eight on AArch64 and RV),
  * further arguments on the stack; r0 or (r0,r1) returns; 8-byte stack alignment at public
- * interfaces, not 16. */
+ * interfaces, not 16.
+ *
+ * AND M8 USES NONE OF THEM. The argument block is the caller's eval stack and nothing travels
+ * in a register, so ROLE_ARG* is -1 here -- a DEVIATION FROM AAPCS, recorded rather than
+ * hidden, because the rows said r0-r3 while the backend passed on the stack and the next
+ * reader would have believed the rows. AAPCS matters the day HolyC calls a C ABI function and
+ * not before; it is then a per-arm refinement of this convention, not a different design.
+ * m68k's ABI already passes everything on the stack, which is why stack-only is the shape the
+ * two pair arms share.
+ *
+ * SETTING THEM TO -1 CHANGES NOTHING TODAY, and that was checked rather than assumed: ROLE_ARG*
+ * is declared in backend/target_backend.h and read by NO neutral code -- every backend fills
+ * the rows in and none of them, nor the shared emitter, looks one up. The value of the change
+ * is that the file stops making a claim the code does not keep. */
 static const RegFile a32_regfile = { .phys = {
   [ROLE_ACC]   = M_ACC,
   [ROLE_SCR0]  = M_SCR0, [ROLE_SCR1] = M_SCR1, [ROLE_SCR2] = M_SCR2,
-  [ROLE_ARG0]  = M_R0,   [ROLE_ARG1] = M_R1,   [ROLE_ARG2] = M_R2, [ROLE_ARG3] = M_R3,
+  [ROLE_ARG0]  = -1,     [ROLE_ARG1] = -1,     [ROLE_ARG2] = -1,   [ROLE_ARG3] = -1,
   [ROLE_ARG4]  = -1,     [ROLE_ARG5] = -1,     [ROLE_ARG6] = -1,   [ROLE_ARG7] = -1,
+                                   /* M8 passes every argument on the STACK -- see above  */
   [ROLE_SP]    = M_SP,   [ROLE_FP]   = M_FP,   [ROLE_LR]   = M_LR,
   [ROLE_RET0]  = M_R0,   [ROLE_RET1] = M_R1,              /* an I64 return IS the pair      */
   [ROLE_ZERO]  = -1,                                      /* the ISA has none               */

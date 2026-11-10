@@ -513,6 +513,50 @@ static int KTypedStore(U8 *b, U8 **p, I64 *r, int lo, int hi, int an, I64 d, U8 
   return M68StoreSzToDisp(b, p, r, wsz, lo, an, d);
 }
 
+/* ── M8: A PARAMETER'S WIDTH, AND WHY ONLY THIS ARM NEEDS IT ──────────────────────────────
+ *
+ * The caller pushes an 8-byte eval slot per argument. The BODY reads a narrow parameter with a
+ * typed access at the parameter slot's own address -- and on this arm that address holds the
+ * MOST significant byte of the 8 (KTypedLoad's note: hi at +0). So a blind 8-byte copy hands
+ * `U8 a` the top byte of the high half, which is 0 for every small positive value: it would
+ * pass a corpus made of small positive numbers and fail on real data. arm32 is little-endian,
+ * its narrow byte is at +0, and its prologue copies 8 bytes for every width. Two prologues,
+ * one convention, and the difference written down at both ends.
+ *
+ * THE WIDTH COMES FROM THE IC STREAM, because IC_ENTER carries only counts. This walks the
+ * body the way O1LoadMapFromFun already does and reads the type off the ICs that address this
+ * frame slot. The set of such ICs is CLOSED and listed here: IC_MOV (a load), IC_ASSIGN with
+ * ICF_FRAME_SLOT (a store), and IC_LEA (the address). Anything else uses ic_data for something
+ * that is not a frame offset -- IC_IMM_I64 keeps a VALUE there -- so matching on ic_data alone
+ * would collide with an immediate that happens to equal the offset.
+ *
+ * IT REFUSES RATHER THAN GUESSES in the two cases where the stream does not say:
+ *   - the address is taken (IC_LEA): the body will read through a pointer whose pointee width
+ *     this IC does not carry. Correct for an 8-byte parameter, silently wrong for a narrow one,
+ *     and nothing here can tell which.
+ *   - two reads disagree about the width.
+ * A parameter NOTHING references gets the 8-byte copy, which is right because nothing reads it. */
+#define K_PW_UNKNOWN 0xFF
+static U8 KParamWidth(CIntermediateCode *enter, I64 d) {
+  U8 seen = 0;
+  int any = 0;
+  for (CIntermediateCode *q = enter->next; q && q->ic_code != IC_LEAVE; q = q->next) {
+    int addresses_slot;
+    switch (q->ic_code) {
+      case IC_MOV:    addresses_slot = !(q->ic_flags & ICF_REG_LOCAL);      break;
+      case IC_ASSIGN: addresses_slot = (q->ic_flags & ICF_FRAME_SLOT) != 0; break;
+      case IC_LEA:    addresses_slot = 1;                                   break;
+      default: continue;
+    }
+    if (!addresses_slot || q->ic_data != d) continue;
+    if (q->ic_code == IC_LEA) return K_PW_UNKNOWN;
+    { U8 ty = q->arg1_type_pointed_to ? q->arg1_type_pointed_to : RT_I64;
+      if (any && ty != seen) return K_PW_UNKNOWN;
+      seen = ty; any = 1; }
+  }
+  return any ? seen : RT_I64;
+}
+
 static I64 KFrame(CIntermediateCode *ic, I64 *n_out) {
   I64 n = ic->ic_data & 0xffffffff, l = ic->ic_data >> 32;
   I64 rp = n > 8 ? 8 : n;
@@ -592,10 +636,17 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
     case IC_ENTER: {
       I64 n = 0, f = KFrame(ic, &n);
       I64 fa = (f + 1) & ~(I64)1;              /* the ISA wants 2-byte alignment, no more */
-      if (n > 0)
-        return KRefuse("a function with parameters: this ABI passes EVERY argument on the "
-                       "stack and an I64 is a register pair, so the frontend's "
-                       "one-register-per-argument layout does not map yet (M8)", ic->ic_code);
+      /* ── M8: THE ARGUMENT BLOCK IS THE CALLER'S EVAL STACK ────────────────────────────
+       * Nothing travels in a register: the caller's pushed slots ARE this block, and the
+       * frame is built BELOW them so they stay addressable for the whole call. `jsr` has
+       * already pushed FOUR bytes of return address, so the block starts at [fp + 4] -- on
+       * arm32 `bl` pushes nothing and it starts at [fp + 0]. That 4 is written out in each
+       * arm rather than shared, because a shared DELTA hides which arm it belongs to.
+       * The eval stack pushes argument 0 first and grows down, so argument i is the (n-1-i)th
+       * slot up. */
+      if (n > 8)
+        return KRefuse("more than 8 parameters: argument 9 and beyond need the second block "
+                       "the frontend lays at positive fp offsets (M8 does n<=8)", ic->ic_code);
       if (M68LeaDisp(b, p, r, K_A7, K_A7, -fa))
         return KRefuse("frame larger than a 16-bit displacement", ic->ic_code);
       /* No return address to save -- jsr pushed it. Only the caller's frame pointer, at the
@@ -604,6 +655,21 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
         return KRefuse("frame-pointer save beyond a 16-bit displacement", ic->ic_code);
       if (M68LeaDisp(b, p, r, K_A6, K_A7, fa))
         return KRefuse("frame larger than a 16-bit displacement", ic->ic_code);
+      for (I64 i = 0; i < n; i++) {
+        I64 src = 4 + (n - 1 - i) * 8;         /* DELTA 4: jsr pushed the return address */
+        I64 dst = -(f - 16 - i * 8);           /* the frontend's own parameter offset    */
+        U8 w = KParamWidth(ic, dst);
+        if (w == K_PW_UNKNOWN)
+          return KRefuse("a parameter whose width this prologue cannot determine (its address "
+                         "is taken, or it is read at two widths): this arm is big-endian, so "
+                         "the body reads a narrow parameter at the slot's TOP byte and the "
+                         "width is not optional", ic->ic_code);
+        if (M68LoadSzFromDisp(b, p, r, K_SZ_L, K_SCR0HI, K_FP, src + 0) ||
+            M68LoadSzFromDisp(b, p, r, K_SZ_L, K_SCR0LO, K_FP, src + 4) ||
+            KTypedStore(b, p, r, K_SCR0LO, K_SCR0HI, K_FP, dst, w))
+          return KRefuse("an argument or parameter slot is beyond a 16-bit displacement from "
+                         "fp, or its width is not lowered", ic->ic_code);
+      }
       *pcf = fa;
       break;
     }
@@ -686,11 +752,17 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       CLabel *lb = (CLabel *)ic->ic_data;
       I64 argc = ic->ic_flags;
       if (!lb) return KRefuse("call target is an import or indirect; not wired yet", ic->ic_code);
-      if (argc > 0)
-        return KRefuse("passing arguments needs the stack-argument layout IC_ENTER refuses "
-                       "(M8)", ic->ic_code);
       { int rcb = M68Branch(b, p, r, KC_F, lb->addr);
         if (b && rcb) return KRefuse("call beyond a 16-bit displacement", ic->ic_code); }
+      /* M8: the pushed arguments WERE the callee's incoming block and it framed below them,
+       * so the block is ours to drop. Popping in the CALLER and not the callee is what lets
+       * one convention serve a callee whose argument count only the caller knows. `lea` does
+       * not touch the condition codes or d0/d1, where the result is. */
+      if (argc > 0) {
+        if (M68LeaDisp(b, p, r, K_A7, K_A7, argc * g_slot))
+          return KRefuse("argument block beyond a 16-bit displacement", ic->ic_code);
+        *psd -= argc;
+      }
       /* The result is already in (d0 high, d1 low), which IS this arm's ACC pair -- the one
        * place m68k gets for free what AArch64 needs two moves for. */
       KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
