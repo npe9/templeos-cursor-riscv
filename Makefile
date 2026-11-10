@@ -206,6 +206,23 @@ encoder-check:
 	@chmod +x tests/scripts/check_encoder_catalog.sh
 	@tests/scripts/check_encoder_catalog.sh
 
+# X0 of docs/MULTIARCH.md 3v: every x86 construct the compiler DROPS, pinned by name in
+# tests/asm_skips.tsv. The report has existed since the registry landed (HOLYC_ASM_SKIPS=1);
+# what did not exist was anything that FAILS -- the one consumer greps its output for "skip",
+# a word the output has not contained since the note was reworded twelve hours before that
+# predicate was written. A dropped construct is code that is NOT in the image.
+.PHONY: asm-skip-manifest asm-skip-controls
+asm-skip-manifest: $(COMPILER_BIN)
+	@chmod +x tests/scripts/check_asm_skips.sh
+	@tests/scripts/check_asm_skips.sh
+
+# The negative controls, run by hand: each BREAKS something on purpose and the gate must fail.
+# Not in an aggregate target, because a control that fails on purpose inside a suite reports as
+# the suite's own failure. See tests/scripts/check_asm_skips_controls.sh.
+asm-skip-controls: $(COMPILER_BIN)
+	@chmod +x tests/scripts/check_asm_skips_controls.sh
+	@tests/scripts/check_asm_skips_controls.sh
+
 # Neutral code must not branch on WHICH ISA it is compiling for: per-target behaviour is a
 # holyc_target FIELD or a TargetBackend hook, never a test of the target's identity. One such
 # test had already grown in the O1 promotion pass. See tests/scripts/check_arch_neutral.sh.
@@ -269,6 +286,7 @@ ci: $(COMPILER_BIN)
 	@$(MAKE) probe-lint
 	@$(MAKE) newline-semi-smoke
 	@$(MAKE) asm-catalog-check
+	@$(MAKE) asm-skip-manifest
 	@$(MAKE) blob-imports-check
 	@$(MAKE) struct-refusals-check
 	@$(MAKE) global-reload-check

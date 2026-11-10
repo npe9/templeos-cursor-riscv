@@ -1,0 +1,48 @@
+# tests/asm_skips.tsv — every x86 construct the compiler DROPS, pinned by name.
+#
+# `make asm-skip-manifest` (tests/scripts/check_asm_skips.sh) compiles each unit below with
+# HOLYC_ASM_SKIPS=1 and compares the dropped set against these rows. A dropped construct is code
+# that is NOT in the image: MOV_CR3_RAX is an address-space switch, and dropping it means the
+# kernel does not switch and nothing says so.
+#
+# THE SET IS PINNED, NOT A COUNT. A ceiling of 15 passes on the day one drop is fixed and another
+# appears, which is the regression this exists for. Rows are keyed on UNIT + FILE + CONSTRUCT +
+# LABEL, and deliberately NOT on line number — that rots on every edit above it.
+#
+# BOTH DIRECTIONS FAIL. A row here that no longer happens fails too, with "delete it": a manifest
+# that keeps stale rows would welcome the drop back in silence. So this number may go DOWN, one
+# recorded row at a time, and X0's job is done when it reaches zero.
+#
+# THE TWO UNITS ARE THE TWO DISTINCT SHAPES, measured rather than chosen: every kernel demo in
+# tests/exec/cases drops the same 13 (they share Kernel_RV.PRJ), and the REPL unit adds the two
+# from Compiler/. A third kernel demo would cost 30s and assert nothing new.
+#
+# unit	file	construct	label
+tests/exec/cases/kernel_print_demo.hc	Kernel/StrA.HC	asm{} block	PUT_HEX_U32
+tests/exec/cases/kernel_print_demo.hc	Kernel/Sched.HC	asm{} block	_TASK_CONTEXT_RESTORE
+tests/exec/cases/kernel_print_demo.hc	Kernel/Mem/PageTables.HC	asm{} block	SYS_INIT_PAGE_TABLES
+tests/exec/cases/kernel_print_demo.hc	Kernel/Mem/MAllocFree.HC	asm{} block	_FREE
+tests/exec/cases/kernel_print_demo.hc	Kernel/KDbg.HC	MOV_RAX_CR2	
+tests/exec/cases/kernel_print_demo.hc	Kernel/KExcept.HC	asm{} block	_TAKE_EXCEPT
+tests/exec/cases/kernel_print_demo.hc	Kernel/SerialDev/Keyboard.HC	asm{} block	SHIFT_KEY_SCAN_DECODE_TABLE
+tests/exec/cases/kernel_print_demo.hc	Kernel/SerialDev/Keyboard.HC	CLD	
+tests/exec/cases/kernel_print_demo.hc	Kernel/SerialDev/Mouse.HC	CLD	
+tests/exec/cases/kernel_print_demo.hc	Kernel/KTask.HC	asm{} block	
+tests/exec/cases/kernel_print_demo.hc	Kernel/KTask.HC	asm{} block	
+tests/exec/cases/kernel_print_demo.hc	Kernel/PCIBIOS.HC	asm{} block	SYS_PCIBIOS_SERVICE_DIR
+tests/exec/cases/kernel_print_demo.hc	Kernel/KMain.HC	asm{} block	SYS_KERNEL_END
+tests/exec/cases/kernel_repl_exepubs_demo.hc	Kernel/StrA.HC	asm{} block	PUT_HEX_U32
+tests/exec/cases/kernel_repl_exepubs_demo.hc	Kernel/Sched.HC	asm{} block	_TASK_CONTEXT_RESTORE
+tests/exec/cases/kernel_repl_exepubs_demo.hc	Kernel/Mem/PageTables.HC	asm{} block	SYS_INIT_PAGE_TABLES
+tests/exec/cases/kernel_repl_exepubs_demo.hc	Kernel/Mem/MAllocFree.HC	asm{} block	_FREE
+tests/exec/cases/kernel_repl_exepubs_demo.hc	Kernel/KDbg.HC	MOV_RAX_CR2	
+tests/exec/cases/kernel_repl_exepubs_demo.hc	Kernel/KExcept.HC	asm{} block	_TAKE_EXCEPT
+tests/exec/cases/kernel_repl_exepubs_demo.hc	Kernel/SerialDev/Keyboard.HC	asm{} block	SHIFT_KEY_SCAN_DECODE_TABLE
+tests/exec/cases/kernel_repl_exepubs_demo.hc	Kernel/SerialDev/Keyboard.HC	CLD	
+tests/exec/cases/kernel_repl_exepubs_demo.hc	Kernel/SerialDev/Mouse.HC	CLD	
+tests/exec/cases/kernel_repl_exepubs_demo.hc	Kernel/KTask.HC	asm{} block	
+tests/exec/cases/kernel_repl_exepubs_demo.hc	Kernel/KTask.HC	asm{} block	
+tests/exec/cases/kernel_repl_exepubs_demo.hc	Kernel/PCIBIOS.HC	asm{} block	SYS_PCIBIOS_SERVICE_DIR
+tests/exec/cases/kernel_repl_exepubs_demo.hc	Kernel/KMain.HC	asm{} block	SYS_KERNEL_END
+tests/exec/cases/kernel_repl_exepubs_demo.hc	Compiler/Templates.HC	asm{} block	CMP_TEMPLATES_DONT_POP
+tests/exec/cases/kernel_repl_exepubs_demo.hc	Compiler/CMisc.HC	asm{} block	

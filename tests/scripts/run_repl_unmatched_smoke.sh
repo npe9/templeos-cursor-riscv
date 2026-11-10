@@ -279,9 +279,18 @@ fi
 # SILENTLY, and a symbol the image calls but does not define is stubbed to return 0. Both
 # have to be looked at, not assumed.
 HOLYC_ASM_SKIPS=1 HOLYC_INCLUDE_ROOT="$ROOT" "$COMPILER" "$SRC" -o /dev/null 2>"$T/skips.txt" >/dev/null || true
-if [ -s "$T/skips.txt" ] && grep -qi 'skip' "$T/skips.txt"; then
+# THIS PREDICATE USED TO BE `grep -qi 'skip'`, AND IT COULD NEVER MATCH. No line of that
+# output contains the word: the header says "x86 construct(s) dropped" and the rows say
+# "asm{} block", "CLD", "MOV_RAX_CR2". The note was reworded from "skipped" to "dropped" in
+# 3dfe519f at 06:50 on 2026-09-26 and this check was written in 3fefabc3 at 19:00 the SAME
+# DAY -- copied from a world that had ended that morning, which is why it reads plausibly and
+# why it printed nothing for six weeks. Testing for CONTENT rather than for a WORD is the fix:
+# a non-empty file is a report, whatever the report says next time. `make asm-skip-manifest`
+# is the gate that fails on a change; this is the human-readable listing beside it, and the
+# `head -10` is gone because a truncated worklist is how a row stays unread.
+if [ -s "$T/skips.txt" ]; then
   echo "repl-unmatched: dropped asm constructs (HOLYC_ASM_SKIPS):"
-  sed 's/^/  /' "$T/skips.txt" | head -10
+  sed 's/^/  /' "$T/skips.txt"
 fi
 if [ -f "$ROOT/tools/blob_imports.py" ]; then
   python3 "$ROOT/tools/blob_imports.py" "$T/blob.bin" >"$T/imports.txt" 2>&1 || true
