@@ -6,11 +6,13 @@
 // shared case would have cost that arm all sixteen of its rows -- and it stays split now that
 // the refusal is gone, because the counts it checks are a boundary and not a routine shape.
 //
-// EIGHT IS THE LAST COUNT THE PAIR ARMS' LAYOUT HANDLES. The frontend gives parameters 0-7 one
-// frame slot each and lays argument 9 onward in a SECOND block at positive fp offsets; arm32
-// and m68k refuse n > 8 by name until that block is lowered too. So this case is also the
-// boundary: it must pass at exactly 8 and the refusal above it must be visible, which is
-// checked by hand rather than here, since a refusing row refuses the whole case.
+// EIGHT IS THE LAST COUNT FOUR OF THE SIX TARGETS HANDLE. The frontend gives parameters 0-7
+// one frame slot each and lays argument 9 onward in a SECOND block at positive fp offsets.
+// x86-64, arm32, m68k and arm64 each refuse n > 8 BY NAME until that block is lowered too --
+// for four different reasons, which is why each states its own; rv32 and rv64 compile nine
+// today. So this case is also the boundary: it must pass at exactly 8 and the refusal above
+// it must be visible, which is checked by hand rather than here (compile a nine-parameter
+// function through --target), since a refusing row refuses the whole case.
 //
 // Asymmetric throughout, because a block read backwards is invisible to interchangeable
 // arguments -- the same reason the shared case subtracts rather than adds.

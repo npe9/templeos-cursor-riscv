@@ -2777,15 +2777,15 @@ each now in the script's header:
   arrived at again by a different route, which is why it is now the first thing in the file.
 
 
-### 3z. x86-64's seventh and eighth arguments, and the bug its own case could not see
+### 3z. x86-64's seventh and eighth arguments, and the bug its own case could not see (2026-11-10)
 
 SysV gives x86-64 **six** integer argument registers where RISC-V and AArch64 give eight and
 the two pair arms pass the whole block on the stack. So `x_call_args8.hc` existed as a case
 x86-64 *refused by name*: a seventh argument had nowhere to go. Lowering it is one small
 window — arguments 0–5 in `kArg[]`, 6 and 7 pushed below them, `rbp` pointing AT the return
 address so the callee finds them at `[rbp+8]` and `[rbp+16]` — and it still produced one bug
-that shipped, uncovered one that had been latent for as long as the refusal existed, and
-needed one hazard designed around before it could be written at all.
+the corpus had to catch, uncovered one that had been latent for as long as the refusal
+existed, and needed one hazard designed around before it could be written at all.
 
 **THE REFUSAL WAS HIDING A FRAME BUG, NOT JUST A MISSING FEATURE.** `X86Frame` sized the
 parameter area with `min(n, X86_NARG)` — six — copied from RISC-V's `min(n, 8)` when the
@@ -2799,15 +2799,16 @@ code that was missing — it is exposing whatever the refusal was standing in fr
 MOVE ITS TARGET.** `X86CallArgs` carries each stack argument through `X_SCR0`, which is
 exactly where `IC_CALL_INDIRECT` had just popped the function pointer. The target moves to
 `X_SCR1` when `argc > 6`. This one was seen while writing rather than found by a test — the
-same two-purposes-for-one-register shape as the four `a0` bugs in §3e, caught this time
-because that file's comments name the pattern. It would NOT have been found by a test:
+same two-purposes-for-one-register shape as the four `a0` call bugs of §3m, and the second
+time it has bitten `IC_CALL_INDIRECT` on this arm alone (§3l's "fifth instance" is the POP
+into `X_SCR0`; this is the move back out of it). It would NOT have been found by a test:
 **nothing in the corpus called more than six arguments through a pointer**, so the branch had
 no input. Two rows were added to `x_call_args8.hc` that do, and the control
 `x86-indirect-tgt-clobber` is what shows those rows reach the move.
 
 **AND THE BUG THE NEW CASE PASSED.** The caller frees the register arguments' own eval-stack
 slots after the branch — `nreg` of them. The first version freed `X86_NARG * 8`, a constant
-48 bytes. That is *correct for every call of six arguments or more*, so the eight-argument
+48 bytes, and the corpus caught it before it left the working tree. That is *correct for every call of six arguments or more*, so the eight-argument
 case the code was written for passed, and **seven unrelated cases crashed**: every call
 smaller than six left the stack pointer wrong. The shape is worth naming because it inverts
 the usual reading of a run — the new feature's own case was the one row that proved nothing,
@@ -2824,7 +2825,10 @@ same signature a BUILD failure would have: the suite distinguishes them by requi
 build to succeed before it runs the case, and by requiring control 0 — on the same arm and
 the same case — to print the right answer first. With them x86-64 is
 **23/23**: four of the five arms now agree with rv64 on the entire corpus, and the one
-remaining refusal anywhere is m68k on `&param`.
+remaining refusal anywhere is m68k on `&param`. Above eight parameters, **four** arms now
+refuse by name — x86-64, arm32, m68k and arm64, each with its own reason — while rv32 and
+rv64 compile a nine-parameter function today; measured, not assumed, with a nine-parameter
+source through `--target`.
 
 | Arm | Agreeing | Refused | Floor | Change |
 |-----|---------:|--------:|------:|--------|
