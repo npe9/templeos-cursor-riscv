@@ -792,14 +792,73 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
 
     case IC_RETURN_VAL: case IC_RETURN_VAL2:
       if (*psd > 0) KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);
-      if (ic->ic_data && ic->ic_data != RT_I64 && ic->ic_data != RT_U64 &&
-          ic->ic_data != RT_I0 && ic->ic_data != RT_U0)
-        return KRefuse("narrowing a return value to its declared type needs the pair's high "
-                       "half recomputed from the low one's sign; not lowered yet", ic->ic_code);
+      /* CONVERT TO THE DECLARED RETURN TYPE. Two jobs on a pair arm: truncate-and-extend the
+       * LOW half, then REBUILD the high one, which otherwise still holds the wide value that
+       * was computed. See the arm32 case for why a corpus does not notice.
+       *
+       * AND THIS ARM SPELLS THE TRUNCATION DIFFERENTLY, which is the point of having it. A32
+       * has no 16-bit `and` immediate and goes through a shift pair for every width; m68k has
+       * `extb.l` and `ext.l`, which truncate and sign-extend in ONE word, and `andi.l` with a
+       * full 32-bit immediate for the unsigned widths. Transliterating arm32's shift pair here
+       * would work and would be three times the code; writing each arm from its own ISA is
+       * what keeps the differential honest about which answers are the ISA's. */
+      if (ic->ic_data) {
+        int sgn = 1, conv = 1;
+        switch (ic->ic_data) {
+          case RT_I8:  M68ExtbL(b, p, r, K_ACCLO);            sgn = 1; break;
+          case RT_U8:  M68AndiL(b, p, r, K_ACCLO, 0xFFu);     sgn = 0; break;
+          case RT_I16: M68ExtL(b, p, r, K_ACCLO);             sgn = 1; break;
+          case RT_U16: M68AndiL(b, p, r, K_ACCLO, 0xFFFFu);   sgn = 0; break;
+          case RT_I32:                                        sgn = 1; break;
+          case RT_U32:                                        sgn = 0; break;
+          case RT_I64: case RT_U64: case RT_I0: case RT_U0: conv = 0; break;
+          default:
+            /* An F64 return lands here, and this arm has no floating point. A silent default
+             * would return the integer half of a double and agree with nothing. */
+            return KRefuse("a return type that is not an integer width this arm converts",
+                           ic->ic_code);
+        }
+        if (conv) {
+          if (sgn) {
+            /* The sign half is a shift by 31, which the immediate shift form cannot express
+             * (it holds 1 to 8), so the count goes through a register -- the same detour
+             * KTypedLoad takes, for the same reason. */
+            M68MoveDD(b, p, r, K_ACCHI, K_ACCLO);
+            M68MoveImmToD(b, p, r, K_SCR1, 31);
+            M68ShiftL(b, p, r, K_SH_AS, 0, 0, K_SCR1, K_ACCHI);
+          } else {
+            M68MoveImmToD(b, p, r, K_ACCHI, 0);
+          }
+        }
+      }
       /* ACC IS ALREADY (d0, d1) = the ABI's return pair, so there is nothing to move. Stated
        * rather than left silent: it is the coincidence this arm has and arm32 does not. */
       *psd = 0;
       break;
+
+    case IC_CALL_INDIRECT: {
+      /* THE TARGET IS ON TOP OF THE ARGUMENTS (host/parser.c:2168), so popping it first leaves
+       * a7 on the argument block -- the state IC_CALL branches in. Under M8 the two calls
+       * differ by one instruction.
+       *
+       * AND THAT ONE INSTRUCTION NEEDS A DIFFERENT KIND OF REGISTER. `jsr` takes an effective
+       * address, so the target has to be moved out of the data register it was popped into and
+       * into an ADDRESS register first. arm32 branches through the register it popped. This is
+       * the split-register-class gap (M15) showing up in a lowering rather than in a role map:
+       * `ROLE_SCR0` names a number, and the number alone does not say which file it is in. */
+      I64 argc = ic->ic_flags;
+      if (*psd < 1) return KRefuse("indirect call with no target on the eval stack", ic->ic_code);
+      KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);   /* an address is 32 bits: the LOW half */
+      M68MoveDToA(b, p, r, K_SCR2, K_SCR0LO);
+      M68JsrInd(b, p, r, K_SCR2);
+      if (argc > 0) {
+        if (M68LeaDisp(b, p, r, K_A7, K_A7, argc * g_slot))
+          return KRefuse("argument block beyond a 16-bit displacement", ic->ic_code);
+        *psd -= argc;
+      }
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+    }
 
     case IC_END_EXP:
       if (*psd > 0) {
@@ -1017,6 +1076,47 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       M68AndiL(b, p, r, K_ACCLO, 1);
       M68MoveImmToD(b, p, r, K_ACCHI, 0);
       KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+    }
+
+    case IC_PC:
+      /* `$$` -- this instruction's run-time address. `lea d(pc),an` measures from the
+       * extension word, so the displacement for `*r` is not zero and M68LeaPC works it out;
+       * the result then has to cross from the ADDRESS file to the data file, which is the
+       * split-class detour again. */
+      if (M68LeaPC(b, p, r, K_A0, *r) && b)
+        return KRefuse("`$$` beyond a 16-bit PC displacement", ic->ic_code);
+      M68MoveAToD(b, p, r, K_ACCLO, K_A0);
+      M68MoveImmToD(b, p, r, K_ACCHI, 0);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+
+    case IC_CHAIN_CMP: {
+      /* One link of HolyC's `a < b < c` == (a<b) && (b<c). The link's boolean AND `b` are left
+       * on the eval stack, because `b` is the next link's left operand.
+       *
+       * `b` IS COPIED OUT BEFORE THE COMPARISON, for the same reason as on arm32 and with a
+       * second one here: KPairCmp computes the 64-bit relation by SUBTRACTING in place, so it
+       * destroys one of its operands outright, and which one depends on whether the relation
+       * is a swapped form. d5:d6 are the two data registers no role claims -- this arm has
+       * eight of them, where arm32's spare pair had to come out of the argument registers. */
+      if (*psd == 1) KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      if (*psd < 2)
+        return KRefuse("chained comparison with fewer than 2 eval-stack operands", ic->ic_code);
+      if (M68LoadDFromDisp(b, p, r, K_SCR3HI, K_A7, 0) ||
+          M68LoadDFromDisp(b, p, r, K_SCR3LO, K_A7, 4))
+        return KRefuse("chained comparison's middle operand is beyond a 16-bit displacement",
+                       ic->ic_code);
+      { int cond = KPairCmp(b, p, r, psd, (U8)ic->ic_data);
+        if (cond < 0)
+          return KRefuse("chained comparison whose relation is not a comparison", ic->ic_code);
+        M68Scc(b, p, r, cond, K_ACCLO);               /* 0x00 or 0xFF in the LOW BYTE only */
+        M68AndiL(b, p, r, K_ACCLO, 1);                /* ... so the rest is cleared here   */
+        M68MoveImmToD(b, p, r, K_ACCHI, 0); }
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);      /* the link's result            */
+      M68MoveDD(b, p, r, K_ACCHI, K_SCR3HI);
+      M68MoveDD(b, p, r, K_ACCLO, K_SCR3LO);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);      /* ... and b, for the next link */
       break;
     }
 

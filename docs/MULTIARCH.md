@@ -2589,6 +2589,83 @@ around, the one consumer that greps its output for a word that output has not co
 twelve hours before that grep was written.
 
 
+### 3x. The rest of the pair arms' call surface, and a parameter that is written (2026-11-10)
+
+M8 proved a parameter **arrives**. The cases after it needed four more ICs on both 32-bit
+arms, and writing them turned up one thing the corpus had never asked about.
+
+**arm32's PC-relative address was a one-word form that could not reach anything.** `add rd,
+pc, #imm` carries an 8-bit **rotated** immediate, so it refused any string literal more than a
+rotated constant away from its own instruction — which is every string in a blob of real size,
+and is why `x_str.hc` refused on arm32 alone while m68k's `lea d(pc),an` (±32 KiB) compiled it.
+It is now three fixed words — `movw`/`movt` of the displacement, then `add rd, pc, rd` — with
+no range to check and nothing for the sizing pass to converge, shared by `IC_STR_CONST`,
+`IC_FN_ADDR`, `IC_PC` and the global-address path. **A one-word form that works for small
+blobs and refuses for real ones is the shape that passes a test suite and fails a kernel.**
+
+**A narrow RETURN is two jobs on a pair arm, not one.** x86 and rv64 shift left and back
+inside a single register. Here the narrow value is the LOW half and **the high half has to be
+rebuilt**, because what is in it belongs to the wide value that was computed, not to the narrow
+one being returned. Leaving it is right for every value that already fitted — most of a corpus.
+The two arms spell the truncation from their own ISAs: arm32 through a shift pair (there is no
+16-bit `and` immediate), m68k through `extb.l`/`ext.l`/`andi.l`, one word each. **Both refuse
+an `F64` return by name** rather than taking a `default:` branch that would return the integer
+half of a double and agree with nothing.
+
+**The indirect call is one instruction different from the direct one, under M8.** The target is
+on top of the arguments (`host/parser.c:2168` puts it in a frame temp to keep it there), so
+popping it first leaves `sp` on the argument block — the state `IC_CALL` branches in. x86's
+backend calls dodging the argument registers "the a0 coincidence a fifth time"; **here there
+are none to dodge**, because M8 passes everything on the stack. On m68k the one differing
+instruction needs the target moved out of the data register it was popped into and into an
+**address** register first: the split-register-class gap (M15) showing up in a lowering rather
+than in a role map.
+
+**A chained comparison destroys its own middle operand.** `a < b < c` is `(a<b) && (b<c)` in
+HolyC, and the link leaves its boolean **and** `b` on the eval stack because `b` is the next
+link's left operand. Both pair arms compute a 64-bit relation by SUBTRACTING, and **which
+operand survives depends on the relation**: `>` and `<=` are expressed by swapping, so they
+clobber the opposite pair from `<` and `>=`. Code that read `b` back from wherever the
+comparison left it would be right for two relations out of four. Both arms copy it out first.
+
+**AND THE CASE THAT WAS MISSING: A PARAMETER THAT IS WRITTEN.** Every other read-modify-write
+in the corpus happens on a local in `main()`, so a backend could reach the whole suite while
+refusing — or silently mangling — every function that assigns to its own parameter.
+`tests/x86/exec/x_params.hc` closes that: `++`, `--` and `op=` at all six narrow widths, a
+plain assignment, three widths in one frame, a truncating argument, and a post-decrement loop
+condition. Two properties are deliberate:
+
+* **Every narrow value's low byte differs from its sign fill** (`0x5A`, `0x5A5A`,
+  `0x5A5A5A5A`, `-128`, `-2147483648`). A big-endian prologue that copies the slot blind hands
+  the body the slot's **top** byte, which is 0 for every small positive number — so a corpus of
+  1, 2 and 3 passes it.
+* **The I64 rows cross 2^32 upward.** The corpus's existing `k--` only ever reached −1, which
+  exercises the **borrow**; `0xFFFFFFFF + 1` is the carry in the other direction.
+
+`x_params_addr.hc` holds `&param` **separately**, and the split is the point: a prologue that
+infers a parameter's width from the IC stream cannot resolve an address-take, and **it refuses
+the whole compilation unit when it cannot**, so one such function in the first file would take
+every other row down with it on the only arm that needs them measured. m68k refuses the second
+file by name; the other four run it. That is the honest shape of the limit — not a wrong
+answer, and not a silent one.
+
+Writing `x_params_addr.hc` also reproduced, in miniature, the failure the differential cannot
+see: an arithmetic slip in the expected sum (`200 + 107` written as 207) made the case assert
+`0x0D`, and **arm32 agreed with rv64 about it**. Only the absolute value, read by a human
+against the source, caught it. A cross-ISA oracle checks that the arms agree; it never checks
+that they are right.
+
+State after this step, against rv64 hex for hex: **x86-64 21/22, rv32 22/22, arm64 22/22,
+arm32 18/22, m68k 18/22** (15 and 16 before it), with `x_params_addr.hc` adding one more to
+every arm but m68k. What still refuses on both pair arms is the integer group — `IC_DIV`,
+`IC_MOD`, the compound assignments and `++`/`--`.
+
+**And a refusal can move to an EARLIER IC than the one being waited on.** `v++` on a parameter
+is `IC_LEA` + `IC__PP`, so m68k's width scan refuses at `IC_ENTER` *before* `IC__PP` is ever
+reached — which is why `x_params.hc` reports m68k's limit as a prologue refusal and arm32's as
+a missing `IC__PP`, for the same source line.
+
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in

@@ -252,20 +252,29 @@ static int A32Branch(U8 *b, U8 **p, I64 *r, int cond, I64 target, int link) {
   return bad;
 }
 
-/* add Rd, pc, #imm — a PC-relative address, same +8 bias. */
-/* rd = pc + d, or pc - d: `add`/`sub` against r15, which is readable as a GPR on this arm
- * alone. A string literal sits AFTER the code and a function's entry usually BEFORE it, so
- * both directions are needed and a one-directional version refuses half the real cases.
+/* ── A PC-RELATIVE ADDRESS THAT CANNOT BE OUT OF RANGE ────────────────────────────────────
  *
- * IT ALWAYS EMITS. During the sizing passes `target` may still be a label sentinel, so a pass
- * that emits nothing on an unrepresentable value changes the size of everything after it
- * (§3q). The out-of-range condition is REPORTED and the caller refuses only when `buf` is
- * non-NULL, which is the final pass. */
-static int A32AdrAdd(U8 *b, U8 **p, I64 *r, int rd, I64 target) {
-  I64 d = target - (*r + 8);
-  int f = A32Imm12((U32)(d < 0 ? -d : d));
-  A32W(b, p, r, (d < 0 ? 0xE24F0000u : 0xE28F0000u) | ((U32)rd << 12) | (U32)(f < 0 ? 0 : f));
-  return f < 0;
+ * `rd = target`, three words, THE SAME THREE WORDS WHATEVER THE DISTANCE: movw/movt of the
+ * displacement, then `add rd, pc, rd`. The `add rd, pc, #imm` this replaced was one word and
+ * carried an 8-bit rotated immediate, so it refused any literal more than a rotated constant
+ * away from its own instruction -- which is every string in a blob of any size, and is why
+ * `x_str.hc` refused on this arm alone while m68k, whose `lea d(pc),an` reaches +-32 KiB,
+ * compiled it. A one-word form that works for small blobs and refuses for real ones is the
+ * shape that passes a test suite and fails a kernel.
+ *
+ * A FIXED SIZE IS NOT A CONVENIENCE HERE, IT IS THE REQUIREMENT. During the sizing passes
+ * `target` is still a label sentinel, and a sequence whose LENGTH depends on the value moves
+ * everything after it between passes, so the two passes never converge (§3q). movw/movt holds
+ * any 32-bit displacement, so there is no range to check and no refusal to report.
+ *
+ * THE PC BIAS IS THE ADD'S, NOT THE SEQUENCE'S: the add sits two words in, and r15 reads as
+ * its own address + 8, so the displacement is measured from *r + 16. Measuring it from *r
+ * leaves every address eight bytes short -- which still points INSIDE a long string and prints
+ * a plausible tail. */
+static void A32AdrFar(U8 *b, U8 **p, I64 *r, int rd, I64 target) {
+  I64 d = target - (*r + 16);
+  A32MovAddr(b, p, r, rd, (U32)d);
+  A32AddSubReg(b, p, r, rd, M_PC, rd, 0, 0, 0);
 }
 
 /* Forward declarations so the catalog can hold rows for the COMPOSITE sequences below -- the
@@ -327,7 +336,10 @@ static int A32Catalog(void) {
   CatBegin(); rc |= CatEnd("bl . - 8", A32Branch(CB, A32_AL, -8, 1));
   CatBegin(); A32Blx(CB, M_SCR2);  rc |= CatEnd("blx r12", 0);
   CatBegin(); A32BxLr(CB);         rc |= CatEnd("bx lr", 0);
-  CatBegin(); rc |= CatEnd("add r4, pc, #16", A32AdrAdd(CB, M_ACC, 24));
+  /* the far PC-relative address, as ONE row: the three words are individually above, and
+   * what wants checking is the +16 bias the composite depends on. */
+  CatBegin(); A32AdrFar(CB, M_ACC, 0x12345678 + 16);
+  rc |= CatEnd("movw r4, #0x5678; movt r4, #0x1234; add r4, pc, r4", 0);
   /* the 64-bit negate's two halves */
   CatBegin(); rc |= CatEnd("rsbs r4, r4, #0", A32RsbImm(CB, M_ACC, M_ACC, 0, 1, 0));
   CatBegin(); rc |= CatEnd("rsc r5, r5, #0",  A32RsbImm(CB, M_ACCHI, M_ACCHI, 0, 0, 1));
@@ -379,7 +391,10 @@ static int A32Catalog(void) {
   /* the sign of a narrow value's high half, and a PC-relative address BEHIND the instruction */
   CatBegin(); A32DpShiftImm(CB, A32_AL, A32_MOV, 0, M_ACCHI, 0, M_ACC, A32_ASR, 31);
   rc |= CatEnd("asr r5, r4, #31", 0);
-  CatBegin(); rc |= CatEnd("sub r4, pc, #16", A32AdrAdd(CB, M_ACC, -8));
+  /* ... and BACKWARDS, which is where a function entry sits: the displacement is negative
+   * and movw/movt must carry it as the low and high halves of a 32-bit two's complement. */
+  CatBegin(); A32AdrFar(CB, M_ACC, -0x1000 + 16);
+  rc |= CatEnd("movw r4, #0xf000; movt r4, #0xffff; add r4, pc, r4", 0);
   /* a CONDITIONAL branch, which is the fused compare-and-branch's whole point */
   CatBegin(); rc |= CatEnd("blt . + 16", A32Branch(CB, A32_LT, 16, 0));
   CatBegin(); rc |= CatEnd("bne . - 8",  A32Branch(CB, A32_NE, -8, 0));
@@ -639,15 +654,11 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       I64 goff = 0;
       if (ic->ic_flags == ICF_GLBL_ADDR &&
           HolyAotGlobalBlobOff(cc, ic->ic_data, data_base, &goff)) {
-        /* THE ADDRESS OF A GLOBAL, PC-RELATIVE, SO THE BLOB STAYS POSITION-INDEPENDENT. A32
-         * has no wide PC-relative add, so it is movw/movt of the DISPLACEMENT followed by
-         * `add r4, pc, r4` -- three words, a fixed size whatever the distance, which the
-         * sizing pass requires. The displacement is measured from the ADD's PC, which is the
-         * add's own address + 8: two instructions ahead of *r plus the usual bias. An address
-         * is 32 bits on this arm, so the pair's HIGH half is zero, not sign-extended. */
-        I64 d = goff - (*r + 16);
-        A32MovAddr(b, p, r, M_ACC, (U32)d);
-        A32AddSubReg(b, p, r, M_ACC, M_PC, M_ACC, 0, 0, 0);
+        /* THE ADDRESS OF A GLOBAL, PC-RELATIVE, SO THE BLOB STAYS POSITION-INDEPENDENT --
+         * the same far form a string literal and a function entry now use, which is where its
+         * note lives. An address is 32 bits on this arm, so the pair's HIGH half is zero and
+         * not sign-extended. */
+        A32AdrFar(b, p, r, M_ACC, goff);
         A32MovImm(b, p, r, M_ACCHI, 0);
         A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
         break;
@@ -719,16 +730,80 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
 
     case IC_RETURN_VAL: case IC_RETURN_VAL2:
       if (*psd > 0) A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);
-      if (ic->ic_data && ic->ic_data != RT_I64 && ic->ic_data != RT_U64 &&
-          ic->ic_data != RT_I0 && ic->ic_data != RT_U0)
-        return A32Refuse("narrowing a return value to its declared type needs the pair's high "
-                         "half recomputed from the sign of the low one; not lowered yet", ic->ic_code);
+      /* CONVERT TO THE DECLARED RETURN TYPE -- and on a pair arm that is TWO jobs where the
+       * 64-bit arms have one. x86 and rv64 shift left and back inside a single register; here
+       * the narrow value is the LOW half and THE HIGH HALF HAS TO BE REBUILT, because what is
+       * in it belongs to the wide value that was computed, not to the narrow one being
+       * returned. Leaving it is right for every value that already fitted, which is most of a
+       * corpus -- x_narrow.hc hands each width a value with bits set ABOVE it and its own sign
+       * bit set, so neither the truncation nor the rebuild can be skipped.
+       *
+       * The conversion exists at all because HolyC takes its narrowing from typed stores and
+       * the sign-extending loads that follow, so a value that never visits memory is never
+       * converted: an I32 status came back zero-extended and `f() < 0` was false for a
+       * negative code. That bug is recorded in the RISC-V backend and was reproduced on x86
+       * by omitting this; this arm starts with it. */
+      if (ic->ic_data) {
+        int sh = 0, sgn = 1, conv = 1;
+        switch (ic->ic_data) {
+          case RT_I8:  sh = 24; sgn = 1; break;
+          case RT_U8:  sh = 24; sgn = 0; break;
+          case RT_I16: sh = 16; sgn = 1; break;
+          case RT_U16: sh = 16; sgn = 0; break;
+          case RT_I32: sh = 0;  sgn = 1; break;
+          case RT_U32: sh = 0;  sgn = 0; break;
+          case RT_I64: case RT_U64: case RT_I0: case RT_U0: conv = 0; break;
+          default:
+            /* Not silently ignored: an F64 return would land here, and this arm has no
+             * floating point at all. A `default: break` would have returned the integer half
+             * of a double and agreed with nothing. */
+            return A32Refuse("a return type that is not an integer width this arm converts",
+                             ic->ic_code);
+        }
+        if (conv) {
+          /* `and rd, rd, #0xFFFF` is NOT available -- 0xFFFF has no 8-bit rotated form -- so
+           * both the signed and the unsigned narrowing go through a shift pair, which also
+           * keeps the two spellings the same shape. */
+          if (sh) {
+            A32DpShiftImm(b, p, r, A32_AL, A32_MOV, 0, M_ACC, 0, M_ACC, A32_LSL, sh);
+            A32DpShiftImm(b, p, r, A32_AL, A32_MOV, 0, M_ACC, 0, M_ACC,
+                          sgn ? A32_ASR : A32_LSR, sh);
+          }
+          if (sgn) A32DpShiftImm(b, p, r, A32_AL, A32_MOV, 0, M_ACCHI, 0, M_ACC, A32_ASR, 31);
+          else     A32MovImm(b, p, r, M_ACCHI, 0);
+        }
+      }
       /* INTO (r0, r1), LOW FIRST. m68k's pair is the other way round, which is the one fact
        * this arm and that one disagree about and the reason both are in the differential. */
       A32MovReg(b, p, r, M_R0, M_ACC);
       A32MovReg(b, p, r, M_R1, M_ACCHI);
       *psd = 0;
       break;
+
+    case IC_CALL_INDIRECT: {
+      /* THE TARGET IS ON TOP OF THE ARGUMENTS, not under them -- host/parser.c:2168 says so,
+       * and parks it in a frame temp to keep it there. Popping it first leaves sp pointing at
+       * the argument block, which is exactly the state IC_CALL branches in, so under M8 the
+       * two calls differ by one instruction and nothing else.
+       *
+       * ON x86 THE POINTER HAS TO DODGE THE ARGUMENT REGISTERS (its backend's comment calls
+       * that the a0 coincidence a fifth time) and on RISC-V it has to dodge a0 in particular.
+       * Here there are none to dodge: M8 passes everything on the stack, so the target can
+       * live in the ordinary scratch pair and no argument setup can reach it. */
+      I64 argc = ic->ic_flags;
+      if (*psd < 1) return A32Refuse("indirect call with no target on the eval stack", ic->ic_code);
+      A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);   /* an address is 32 bits: the LOW half */
+      A32Blx(b, p, r, M_SCR0);
+      if (argc > 0) {
+        if (A32AddSubImm(b, p, r, M_SP, M_SP, argc * g_slot, 0))
+          return A32Refuse("argument block larger than an A32 immediate", ic->ic_code);
+        *psd -= argc;
+      }
+      A32MovReg(b, p, r, M_ACC, M_R0);
+      A32MovReg(b, p, r, M_ACCHI, M_R1);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+    }
 
     case IC_END_EXP:
       if (*psd > 0) {
@@ -847,8 +922,7 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
        * position-independent. `sl->offset` is already a blob offset. */
       StringLiteral *sl = (StringLiteral *)ic->ic_data;
       if (!sl) return A32Refuse("string constant with no literal", ic->ic_code);
-      if (A32AdrAdd(b, p, r, M_ACC, sl->offset) && b)
-        return A32Refuse("string literal beyond a rotated PC-relative immediate", ic->ic_code);
+      A32AdrFar(b, p, r, M_ACC, sl->offset);
       A32MovImm(b, p, r, M_ACCHI, 0);
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
       break;
@@ -859,8 +933,7 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
        * two-pass convergence fills in, so the range check waits for the final pass. */
       CLabel *lb = (CLabel *)ic->ic_data;
       if (!lb) return A32Refuse("function address with no label", ic->ic_code);
-      if (A32AdrAdd(b, p, r, M_ACC, lb->addr) && b)
-        return A32Refuse("function beyond a rotated PC-relative immediate", ic->ic_code);
+      A32AdrFar(b, p, r, M_ACC, lb->addr);
       A32MovImm(b, p, r, M_ACCHI, 0);
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
       break;
@@ -938,6 +1011,47 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       A32DpImm(b, p, r, A32CondInv(cond), A32_MOV, 0, M_ACC, 0, 0);
       A32DpImm(b, p, r, A32_AL, A32_MOV, 0, M_ACCHI, 0, 0);
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+    }
+
+    case IC_PC:
+      /* `$$` -- the address of THIS instruction, at run time, which is why it is PC-relative
+       * and not a constant: the blob is loaded wherever the harness puts it. The far form is
+       * reused rather than a one-word `add r4, pc, #imm`, so that `$$` costs the same three
+       * words everywhere and the sizing pass has nothing to converge. `*r` is read BEFORE the
+       * call, so the address is the sequence's first word and not its third. */
+      A32AdrFar(b, p, r, M_ACC, *r);
+      A32MovImm(b, p, r, M_ACCHI, 0);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+
+    case IC_CHAIN_CMP: {
+      /* HolyC's `a < b < c` is (a<b) && (b<c), not C's ((a<b)<c): ONE link of that chain. It
+       * leaves the link's boolean AND the right operand on the eval stack, because `b` is the
+       * next link's LEFT operand and the frontend does not re-evaluate it.
+       *
+       * SO `b` HAS TO SURVIVE THE COMPARISON, and it is copied out FIRST rather than read back
+       * from wherever the comparison left it. A32PairCmp overwrites a different operand
+       * depending on the relation -- the `>` and `<=` forms are expressed by SWAPPING, so they
+       * clobber the opposite register pair from the unswapped ones -- and code that knew which
+       * one survived would be right for two of the four relations. r2 and r3 are free: no
+       * value lives in r0-r3 between ICs on this arm (regs.h), and nothing between the copy
+       * and its use touches them. */
+      if (*psd == 1) A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      if (*psd < 2)
+        return A32Refuse("chained comparison with fewer than 2 eval-stack operands", ic->ic_code);
+      A32MemImm(b, p, r, M_R2, M_SP, 0, 1);
+      A32MemImm(b, p, r, M_R3, M_SP, 4, 1);
+      { int cond = A32PairCmp(b, p, r, psd, (U8)ic->ic_data);
+        if (cond < 0)
+          return A32Refuse("chained comparison whose relation is not a comparison", ic->ic_code);
+        A32DpImm(b, p, r, cond, A32_MOV, 0, M_ACC, 0, 1);
+        A32DpImm(b, p, r, A32CondInv(cond), A32_MOV, 0, M_ACC, 0, 0);
+        A32DpImm(b, p, r, A32_AL, A32_MOV, 0, M_ACCHI, 0, 0); }
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);      /* the link's result          */
+      A32MovReg(b, p, r, M_ACC, M_R2);
+      A32MovReg(b, p, r, M_ACCHI, M_R3);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);      /* ... and b, for the next link */
       break;
     }
 

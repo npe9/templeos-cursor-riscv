@@ -60,6 +60,14 @@ enum {
 #define K_SCR0  K_SCR0HI
 #define K_SCR1  K_D4
 #define K_SCR2  K_A1    /* an ADDRESS scratch -- a different kind from SCR0/SCR1      */
+/* A THIRD PAIR, which `RegFile` cannot name: its roles stop at ROLE_SCR2 and each row holds
+ * ONE register, so a pair needs two rows the table does not have (the M15 finding again, this
+ * time about arity rather than class). A chained comparison needs its middle operand to
+ * survive a comparison that subtracts in place, which is five live pairs at once. d5 and d6
+ * are the cheapest: no role claims them, and this arm has eight data registers where arm32
+ * had to take its spare pair out of r0-r3. */
+#define K_SCR3HI K_D5
+#define K_SCR3LO K_D6
 #define K_FP    K_A6
 #define K_SP    K_A7
 
