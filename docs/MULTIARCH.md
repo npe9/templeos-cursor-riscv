@@ -3023,10 +3023,17 @@ behind `asm{}`, single-pass with labels and RVC), `RVAsmRepl.HC` (371 — the RE
 `AsmStep`, `AsmClr`), and `Kernel/RVDisasm.HC` (**1,801** — a native RISC-V disassembler) sits
 behind `Dr()` and the explorer. It ALSO still links the upstream x86 stack it inherited:
 `Asm.HC` + `AsmInit`/`AsmLib`/`AsmResolve` (1,704 lines together) and `UAsm.HC` (682), whose
-`Unassemble` is driven by `OpCodes.DD`'s **x86** table (1,298 lines, the one §3e found upstream
-defects in) and contains **zero** RISC-V awareness — so a self-hosted rv64 REPL today carries a
-disassembler for a machine it is not running on. That is an x86-ism of exactly the kind this
-plan exists to remove, and it is not in the table above because it is not an IC.
+`Un`/`Ui` are driven by `OpCodes.DD`'s **x86** table (1,298 lines, the one §3e found upstream
+defects in) and contain **zero** RISC-V awareness — so a self-hosted rv64 REPL today carries a
+disassembler for a machine it is not running on.
+
+**How bad that is, checked rather than assumed:** `Un` and `Ui` are *not* in
+`Compiler/RVExePubs.HC`, so they are not callable from the prompt — the REPL's disassembler
+commands are `Disasm`, `DisasmAt`, `Uf`, `Dr` and friends, which are exported and come from
+`RVDisasm.HC`, and `make repl-holyc-smoke` calls each one and round-trips `asm{}` → `Disasm`
+including RVC and a pc-relative call target. So the x86 half is dead weight inside the image
+rather than a wrong answer at the prompt. It is still an x86-ism of exactly the kind this plan
+exists to remove, and it is not in the table above because it is not an IC.
 
 So a second architecture's *self-hosted* REPL needs roughly `Asm_<arch>.HC` + `<arch>Disasm.HC`
 on top of the 33 — call it 4,500 lines of HolyC per arm on today's shape, before any of it is
