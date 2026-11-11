@@ -46,7 +46,35 @@ def group_of(name):
     return len(GROUPS) - 1
 
 
+def self_check(unionfile):
+    """Every IC the oracle corpus demands must be FOUND in every backend, because every arm
+    runs every case. A miss is a defect in the `case` regex, not in a backend."""
+    rows = demand(unionfile)
+    if not rows:
+        print("repl-arch-gap self-check: the union survey listed no ICs -- it measured nothing",
+              file=sys.stderr)
+        return 1
+    names = sorted({n for n, _ in rows})
+    bad = 0
+    for arm, src in BACKENDS:
+        have = handled(src)
+        miss = [n for n in names if n not in have]
+        if miss:
+            print("repl-arch-gap self-check: %s -- the regex did not find %d IC(s) this arm "
+                  "demonstrably lowers: %s" % (arm, len(miss), " ".join(miss)), file=sys.stderr)
+            bad = 1
+    if bad:
+        print("repl-arch-gap self-check: FAILED -- every gap number below would over-count",
+              file=sys.stderr)
+        return 1
+    print("repl-arch-gap self-check: OK -- the `case` regex finds all %d IC(s) the oracle "
+          "corpus proves all four arms lower" % len(names))
+    return 0
+
+
 def main():
+    if sys.argv[1] == "--self-check":
+        return self_check(sys.argv[2])
     survey, basefile, unit = sys.argv[1], sys.argv[2], sys.argv[3]
     rows = demand(survey)
     if not rows:

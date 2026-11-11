@@ -46,4 +46,23 @@ grep -q 'IC survey:' "$SURVEY" || {
   echo "repl-arch-gap: the IC survey printed nothing -- the unit did not parse" >&2
   tail -5 "$SURVEY" >&2; exit 1; }
 
+# THE DETECTOR CHECKS ITSELF FIRST, against evidence it does not share with the gap above.
+# "Missing" here means "no `case IC_X:` in that backend's source", which is a regex over C and
+# could under-report -- and an under-reporting regex inflates every number in the table while
+# looking exactly like a correct one. So: survey each of the cross-ISA oracle's own cases,
+# union their demand, and require that EVERY IC in that union is found in all four backends.
+# Those arms compile and RUN all 23 cases (tests/exec_oracle_floor.tsv), so an IC in the union
+# that the regex cannot find in a backend is a defect in the regex, proven by execution rather
+# than argued about.
+CASES="$ROOT/tests/x86/exec"
+if [ -d "$CASES" ]; then
+  UNION="$(mktemp "${TMPDIR:-/tmp}/replgapu.XXXXXX")" || exit 1
+  trap 'rm -f "$SURVEY" "$UNION"' EXIT INT TERM
+  for c in "$CASES"/*.hc; do
+    HOLYC_IC_SURVEY=1 HOLYC_INCLUDE_ROOT="$ROOT" "$COMPILER" "$c" --target rv64 -o /dev/null \
+      >/dev/null 2>>"$UNION"
+  done
+  python3 -I "$SCRIPT_DIR/repl_arch_gap.py" --self-check "$UNION" || exit 1
+fi
+
 python3 -I "$SCRIPT_DIR/repl_arch_gap.py" "$SURVEY" "$BASE" "$UNIT"

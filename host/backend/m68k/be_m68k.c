@@ -578,6 +578,14 @@ static int KTypedStore(U8 *b, U8 **p, I64 *r, int lo, int hi, int an, I64 d, U8 
  *   - two accesses disagree about the width.
  * A parameter NOTHING references gets the 8-byte copy, which is right because nothing reads it. */
 #define K_PW_UNKNOWN 0xFF
+/* DISTINCT FROM UNKNOWN, AND IT MUST STAY DISTINCT. "Nothing in the body says" is answered by
+ * the declared width; "two accesses say DIFFERENT things" is not, and not because the scan is
+ * unsure -- because a slot read at one byte AND at eight cannot be stored correctly at either
+ * on a big-endian arm. The narrow read wants the value at the slot's own address and the wide
+ * read wants it eight bytes wide from that same address, and those overlap. Collapsing this
+ * into UNKNOWN let the declared width silently win a question it does not answer, which also
+ * silently retired the control that proves the scan is load-bearing. */
+#define K_PW_CONFLICT 0xFE
 
 /* THE WIDTH OF THE ACCESS THAT CONSUMES AN IC_LEA'S ADDRESS.
  *
@@ -688,12 +696,12 @@ static U8 KParamWidth(CIntermediateCode *enter, I64 d) {
     if (q->ic_code == IC_LEA) {
       U8 dt = KLeaConsumerWidth(q);
       if (dt == K_PW_UNKNOWN) return K_PW_UNKNOWN;
-      if (any && dt != seen) return K_PW_UNKNOWN;
+      if (any && KWidthBytes(dt) != KWidthBytes(seen)) return K_PW_CONFLICT;
       seen = dt; any = 1;
       continue;
     }
     { U8 ty = q->arg1_type_pointed_to ? q->arg1_type_pointed_to : RT_I64;
-      if (any && ty != seen) return K_PW_UNKNOWN;
+      if (any && KWidthBytes(ty) != KWidthBytes(seen)) return K_PW_CONFLICT;
       seen = ty; any = 1; }
   }
   return any ? seen : RT_I64;
@@ -906,6 +914,12 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
         U8 wd = KParamDeclaredWidth(ic, i);
         U8 ws = KParamWidth(ic, dst);
         U8 w;
+        if (ws == K_PW_CONFLICT)
+          return KRefuse("a parameter the body reads at two DIFFERENT widths: on a big-endian "
+                         "arm the narrow read and the wide read want the same address to hold "
+                         "different bytes, so no single prologue store satisfies both -- and a "
+                         "declared width does not answer this, it only says what one of them "
+                         "expected", ic->ic_code);
         if (wd != K_PW_UNKNOWN && ws != K_PW_UNKNOWN &&
             KWidthBytes(wd) != KWidthBytes(ws))
           return KRefuse("a parameter's DECLARED width and the width the body reads it at "

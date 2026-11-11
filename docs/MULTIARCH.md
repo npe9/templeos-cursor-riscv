@@ -2869,9 +2869,16 @@ determine"* at `O1` and again under `HOLYC_NO_OPT=1`; with this one it compiles 
 with a `v += a + b` row added to it, so m68k is **23/23** and the corpus has no refusal left
 anywhere.
 
-**THE SCAN STAYS, AS A SECOND ROUTE.** Where both the declaration and the ICs state a width
-they must agree, compared on byte COUNT (signedness does not change the store), and a
-disagreement refuses rather than picks. This is weaker than it looks and the code says so:
+**THE SCAN STAYS, AS A SECOND ROUTE, AND "UNKNOWN" IS NOT "CONFLICT".** The first version of
+this collapsed both into one code, which let the declared width quietly win a question it does
+not answer — and quietly retired the control that proves the scan is load-bearing
+(`k-lea-width-always-i64` stopped firing, because forcing the scan to `I64` became a
+disagreement the declaration overrode). They are separate now. *Nothing in the body says* is
+answered by the declaration. *Two accesses say different things* is **refused on any arm that
+is big-endian**, and not out of caution: a slot read at one byte and at eight wants the same
+address to hold different bytes, so no single prologue store satisfies both. Where both
+routes do state a width they must agree, compared on byte COUNT (signedness does not change
+the store), and a disagreement refuses rather than picks. This is weaker than it looks and the code says so:
 both routes start at the same declaration, so this is not independent evidence about the
 *source* — it is a check that the two paths out of the parser agree, which is what a
 corrupted path looks like. The scan also still answers alone for a function whose parameters
@@ -3009,8 +3016,27 @@ REPL:
    on purpose). Cross-compiling a REPL *for* arm64 from this host is P1 + P2; a REPL that
    compiles HolyC *on* arm64 is P3 and needs a second guest backend.
 
+**WHAT "SELF-HOSTED" COSTS, MEASURED THE SAME WAY.** The rv64 REPL is not just a compiler: the
+guest image links an inline assembler and a disassembler, and both are per-ISA.
+`Compiler/Compiler_RV.PRJ` includes `Asm_RV.HC` (**2,666 lines** — the native RISC-V assembler
+behind `asm{}`, single-pass with labels and RVC), `RVAsmRepl.HC` (371 — the REPL's `AsmRegs`,
+`AsmStep`, `AsmClr`), and `Kernel/RVDisasm.HC` (**1,801** — a native RISC-V disassembler) sits
+behind `Dr()` and the explorer. It ALSO still links the upstream x86 stack it inherited:
+`Asm.HC` + `AsmInit`/`AsmLib`/`AsmResolve` (1,704 lines together) and `UAsm.HC` (682), whose
+`Unassemble` is driven by `OpCodes.DD`'s **x86** table (1,298 lines, the one §3e found upstream
+defects in) and contains **zero** RISC-V awareness — so a self-hosted rv64 REPL today carries a
+disassembler for a machine it is not running on. That is an x86-ism of exactly the kind this
+plan exists to remove, and it is not in the table above because it is not an IC.
+
+So a second architecture's *self-hosted* REPL needs roughly `Asm_<arch>.HC` + `<arch>Disasm.HC`
+on top of the 33 — call it 4,500 lines of HolyC per arm on today's shape, before any of it is
+shared. Sharing it is the interesting question: the host side already answers it with
+`TargetBackend` plus a self-describing encoder catalog (`make encoder-check`, 216 rows across
+three arms, every row checked against that ISA's own assembler), and the guest side has no
+equivalent.
+
 So the ladder, with the measured rung first: **close the 33 (this table) → boot and console
-per board (P0/P2) → a guest backend per arm (P3)**. `tests/repl_arch_gap_baseline.tsv` is a
+per board (P0/P2) → a guest assembler, disassembler and backend per arm (P3)**. `tests/repl_arch_gap_baseline.tsv` is a
 ratchet in the opposite direction from `tests/exec_oracle_floor.tsv`: that one counts what
 works and may not fall, this one counts what is left and may not rise.
 
