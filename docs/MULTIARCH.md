@@ -3187,7 +3187,9 @@ out). So `IC_IMM_F64` is `IC_IMM_I64` under another name — rv64 shares the `ca
 now so does every arm — and `IC_FNEG` is a flip of bit 63. Four one-line additions and four
 short cases.
 
-**THE REFERENCE'S CONTRACT, NOT THE LOCAL CONVENTION.** `IC_FNEG` does **not push**. Every
+**THE REFERENCE'S CONTRACT, NOT THE LOCAL CONVENTION.** `IC_FNEG` does **not push**. (This was
+read off the `if/else` and is WRONG -- the push is in `EmitF64Op`'s shared tail, so it does. See
+3ag, which is where it was caught and what it cost.) Every
 integer unary op on every arm pops, works and pushes; rv64's `EmitF64Op` pops and leaves the
 result in ACC alone, as its binary F64 ops do. An arm that followed its own local pattern
 would have the eval depth off by one from there on. This is the kind of asymmetry that is
@@ -3363,6 +3365,130 @@ image is compiled is `IC_TO_F64`, as it was before. The IC gap is the binding co
 the frame limits were not. **Not measured:** how many functions in the REPL image the six old
 sites would actually have refused -- the gap probe counts `case` labels, not frame sizes, so
 nothing here says whether that number was large or zero.
+
+### 3ag. The conversion is where the ISAs actually differ (2026-11-11)
+
+`IC_TO_F64` and `IC_TO_I64` are the two places a double is BUILT or TAKEN APART, and they are
+the most common FP ICs in the REPL image by a distance -- 331 and 149 of the group's 1,241
+occurrences. They are also the first place in this port where the four arms needed genuinely
+different code rather than four spellings of the same instruction:
+
+| arm | i64 -> f64 | f64 -> i64 |
+|---|---|---|
+| rv64 | `fcvt.d.l` | `fcvt.l.d` (rtz) |
+| x86-64 | `cvtsi2sd` (needs REX.W) | `cvttsd2si` |
+| arm64 | `scvtf` | `fcvtzs` |
+| arm32 | **a sequence** -- VFP converts 32-bit integers only | **a sequence** |
+| m68k | **a longer sequence** -- `fmove.l` is a LONG, and every integer format is SIGNED | **a longer sequence** |
+
+That is not this compiler being awkward: `libgcc` ships `__floatdidf` and `__fixdfdi` for
+exactly these two arms. The interesting part is that **two arms run hardware and two run
+software over the same rows**, which is a far better differential than five hardware paths
+agreeing with each other.
+
+**One rounding, and the arithmetic chosen to guarantee it.** `(double)(s32)hi * 2^32 +
+(double)(u32)lo`: both converts are exact (32 significant bits into a 53-bit significand),
+multiplying by a power of two is exact, so only the final add rounds -- which is what the
+single instruction does. Assembling the value from three smaller pieces instead rounds TWICE
+and gets 2^53+1 wrong, so 2^53+1 and 2^53+3 are rows in the fixture. Backwards, from `|x|`:
+`hi = trunc(|x| * 2^-32)`, `rem = |x| - hi*2^32`, `lo = trunc(rem)` -- every step exact, the
+truncation is what the hardware convert already does, and the sign goes on last as a
+branchless `(v ^ m) - m`.
+
+**The axis m68k sits further along than arm32.** VFP has an UNSIGNED 32-bit convert; the 68881
+family has none at all, so the low half is split into two 16-bit pieces, each trivially
+non-negative, and reassembled. And its rounding MODE lives in FPCR rather than in the opcode,
+so truncation is set for the three converts and restored afterwards -- deliberately instead of
+`FINTRZ`. Two things that arm make the cheaper choice possible: `FSCALE` multiplies by a power
+of two exactly, so no `2^32` constant is ever materialised, and `fmove.d` reads the eval slot
+straight out of memory, so the double never passes through a data register.
+
+**The row that forced a four-way peel.** The obvious split -- take the high 32 bits, subtract,
+take the low 32 -- is right for every value whose magnitude is below 2^63 and loses exactly one
+that is not. `-2^63` is in range for `I64`, and its high half is `2^31`, which does not fit a
+SIGNED `fmove.l` any better than a low half with bit 31 set does. m68k answered
+`0x8000000100000000` while the other four arms were right. So the final shape peels SIXTEEN
+bits at a time, four times: each piece is below 2^16, the top one at most 2^15 -- exactly 2^15
+at `-2^63`, the value that forced the rewrite -- and every scale and every subtraction is
+exact. **That is the difference between code that is right across the range and code that is
+right across the range a test happened to cover**, and the only reason the distinction came up
+is that the row was added because the FORMAT says it is a boundary, not because anything had
+failed. `k-hi-half-one-piece` pins it: reverting to one signed piece drops the `0x100000` row
+and nothing else, which is checked by hand so that a control that fires for the wrong reason
+cannot pass as this one.
+
+**And one claim in that paragraph had to be walked back.** It first read "instead of `FINTRZ`,
+which a real 68040 traps to software" -- true, but it implies `FSCALE` does not, and Motorola's
+FPSP emulates BOTH (`sint.sa` for `FINT`/`FINTRZ`, `scale.sa` for `FSCALE`). What the FPCR
+route actually buys is that `fmove.l fp0,<ea>` and FPCR are hardware; `FSCALE` is picked for
+exactness and for needing no constant, and pays a trap for it on a bare 040. `FMUL` by a
+power-of-two constant would be hardware and equally exact. **A rationale that names a cost on
+one side and stays silent about the same cost on the other is not a rationale**, and this one
+survived review until the 040's unimplemented list was actually looked up. Big-endian already puts the high half at +0, which is the
+order a double wants.
+
+**rv64 answered `0xFFFF` on the first run, and so did every arm after it.** All sixteen
+predicted bit patterns -- `0x41EFFFFFFFE00000` for 4294967295, ties-to-even at 2^53+1, -2.7
+truncating to -2 -- were right, which is worth saying because it means the rows were written
+from the format rather than from what the compiler happened to print. Five rows were added
+afterwards, taking the case to **`0x1FFFFF`**: the two `-2^63` rows below, the low half with
+bit 31 set in the F64 -> I64 direction (the first sixteen had it set only going the other way,
+so a SIGNED low-half convert passed all of them), and `g = -FId(2.7)`.
+
+**And one of those five rows failed on rv64 itself, which is the tell for a FRONTEND defect.**
+A literal cannot be trusted to be the number written: `9223372036854775808.0` is `-2^63`,
+because the lexer accumulates the digits into one signed `I64` before deciding the token's
+kind. Probing that then turned up a second defect, which no row had tripped:
+`9.223372036854775808e18` is three ULP low, because the fraction loop re-rounds its scale at
+every digit. Both are written up as limits #34 and #35, both are invisible to this
+oracle -- the frontend is shared, so every arm gets the same wrong constant and they AGREE --
+and the `-2^63` row is therefore built as `-2^62 + -2^62`, two literals the frontend can hold
+exactly.
+
+**What the case caught that `x_float.hc` could not: IC_FNEG does not push, except it does.**
+`EmitF64Op`'s push is in the SHARED TAIL after its `if/else`, so `IC_FNEG` pops its operand and
+pushes the flipped value back -- net zero, or +1 from a lone accumulator. All four arms'
+`IC_FNEG`, committed earlier the same day, stopped at the flip. Every `x_float.hc` row agreed
+anyway, and still do: removing the push again leaves `x_float.hc` green at `0x1F`. The IC trace
+says why, and it is not about where the operand sits but about which FORM of `IC_ASSIGN`
+consumes the result -- and how hard that form looks at the eval stack:
+
+| form | the lowering | shapes measured |
+|---|---|---|
+| `ICF_FRAME_SLOT` (`flags=0x2`, destination in `ic_data`) | `if (*psd) Pop(ACC)` — pops **only if the stack is non-empty**, else uses ACC | `a = -a`, `a = -*p`, every `x_float.hc` row |
+| the general form (`flags=0`, `data=0`) | `if (*psd < 2) refuse` — **requires** `[address, value]` | `a = Tenth()`, `a = -Tenth()` |
+
+So the tolerant form does not merely happen to read ACC: it is written to cope with an empty
+stack, which is exactly the condition a missing push creates. What selects the strict form is a
+**CALL in the right-hand side** -- that makes the frontend evaluate the destination address
+first -- and `a = Tenth()` taking it with no negation at all is the control that shows the call
+rather than the negation is doing the selecting. The refusal lands at the `IC_ASSIGN`, nowhere
+near `IC_FNEG`. An argument push also reads the stack, which is why `Bits(-FId(2.7))` crashes
+rather than refusing; it passes unmutated, so that shape is a real A/B and not a latent bug. **Two earlier drafts of this paragraph named a mechanism that had not been
+measured** -- first a conversion reading the slot, then the operand's LOCATION -- and both
+survived because the fix was already in and the gate already green. A corrected lowering does
+not correct the sentence that explains it. **A lowering can agree with the reference on an entire corpus and still
+have the wrong stack contract** -- the contract is only tested where something downstream reads
+the stack rather than the accumulator.
+
+**AND ONE CONTROL WENT QUIET WHEN THE BUG WAS FIXED.** `k-fneg-no-pop` -- remove m68k's pop
+from `IC_FNEG` and require `x_float.hc` to go red -- had been firing since it was written. With
+the missing push restored it reported `WRONG WAY: wanted fire, got pass`, and correctly: once
+`IC_FNEG` pushes, a missing pop leaves ACC holding the right value and only the DEPTH wrong,
+which nothing in `x_float.hc` looks at. It now runs against `x_f64_conv.hc`, where a call's
+result is negated in place and the depth is therefore load-bearing, and fires again. **A control's CASE is part of the
+control**, and this one stopped measuring anything without a line of it being touched -- the
+same shape as a gate whose predicate can no longer match, arriving from the other direction.
+
+**Two gates earned their keep in the same hour.** The encoder catalog checked 30 new rows
+against GNU `as` -- every AArch64 and 68k encoding was right first time, and all fourteen arm32
+VFP rows were too, including the single-register number SPLIT across bit 7 and bits 19:16 in
+the VMOV form and across bit 22 and bits 15:12 in the VCVT form. Then its COVERAGE rule failed
+the build for a different reason: the m68k lowering was packing displacement words by hand
+inside `KEmitOneIC`, with no row comparing them to anything. Three composite encoders later it
+passes, which is the rule working as intended rather than a formality. The catalog's arm32
+header also needed a `.fpu` line naming the same unit the harness declares -- without it `as`
+rejects every VFP row for its TEXT, which reads as fourteen encoder bugs at once.
 
 ## 4. Per-ISA phases (P0–P4)
 

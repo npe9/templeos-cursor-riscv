@@ -225,6 +225,31 @@ enum { A64_AND = 0x8A000000u, A64_ORR = 0xAA000000u, A64_EOR = 0xCA000000u, A64_
 static void A64Logic(U8 *b, U8 **p, I64 *r, U32 op, int rd, int rn, int rm) {
   A64W(b, p, r, op | ((U32)rm << 16) | ((U32)rn << 5) | (U32)rd);
 }
+
+/* FLOATING POINT, and the first FP instructions this backend emits at all. AArch64 is one of
+ * the two arms here that converts a 64-BIT integer in a single instruction -- `scvtf` and
+ * `fcvtzs` take a general register directly -- so there is nothing to assemble from halves.
+ * The F64 contract is unchanged: a double LIVES in an integer register as its raw pattern and
+ * only visits v0/v1 for the duration of an operation.
+ *
+ * All four transfer forms share one shape, `base | Rn<<5 | Rd`, and differ only in the opcode
+ * field that says WHICH of the two registers is the FP one -- so one helper encodes them and
+ * the catalog rows below are what distinguish them. Getting `rmode` wrong turns `fcvtzs`
+ * (truncate toward zero) into a round-to-nearest convert, which agrees with rv64 on every
+ * value that has no fractional part. */
+#define A64_SCVTF    0x9E620000u   /* scvtf  d<Rd>, x<Rn>   signed i64 -> double          */
+#define A64_FCVTZS   0x9E780000u   /* fcvtzs x<Rd>, d<Rn>   double -> i64, toward zero    */
+#define A64_FMOV_X2F 0x9E670000u   /* fmov   d<Rd>, x<Rn>   raw bits, no conversion       */
+#define A64_FMOV_F2X 0x9E660000u   /* fmov   x<Rd>, d<Rn>   raw bits, no conversion       */
+#define A64_FADD     0x1E602800u   /* fadd   d<Rd>, d<Rn>, d<Rm>                          */
+#define A_FD0 0
+#define A_FD1 1
+static void A64FpXfer(U8 *b, U8 **p, I64 *r, U32 base, int rd, int rn) {
+  A64W(b, p, r, base | ((U32)rn << 5) | (U32)rd);
+}
+static void A64FpBin(U8 *b, U8 **p, I64 *r, U32 base, int rd, int rn, int rm) {
+  A64W(b, p, r, base | ((U32)rm << 16) | ((U32)rn << 5) | (U32)rd);
+}
 /* neg Xd, Xm — SUB with xzr as the first operand. */
 static void A64Neg(U8 *b, U8 **p, I64 *r, int rd, int rm) { A64AddSubReg(b, p, r, rd, A_XZR_SP, rm, 1); }
 
@@ -594,6 +619,63 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       if (*psd > 0) A64Pop(b, p, r, psd, A_ACC);
       A64MovImm(b, p, r, A_SCR0, (I64)0x8000000000000000LL);
       A64Logic(b, p, r, A64_EOR, A_ACC, A_ACC, A_SCR0);
+      /* AND THEN IT PUSHES. EmitF64Op's push is in the SHARED TAIL after its if/else, so
+       * IC_FNEG pops its operand (when there is one) and pushes the flipped value back --
+       * net zero, or +1 from a lone accumulator. The first version of this lowering stopped
+       * at the flip, which agreed with rv64 on every x_float.hc row because each one consumed
+       * the result straight out of ACC. WHAT SEES IT is which FORM of IC_ASSIGN consumes
+       * the result, and the two forms differ in how hard they look at the eval stack:
+       *   ICF_FRAME_SLOT (flags=0x2, destination in ic_data) pops the value ONLY IF THE
+       *     STACK IS NON-EMPTY and otherwise takes it from ACC -- so a missing push is
+       *     invisible. `a = -a` and `a = -*p` are this, and so is every x_float.hc row,
+       *     which is why removing the push again leaves that file green at 0x1F.
+       *   the general form (flags=0, data=0) REQUIRES [address, value] and refuses below
+       *     depth 2. A CALL in the right-hand side makes the frontend evaluate the
+       *     destination address first, so `a = Tenth()` and `a = -Tenth()` are this --
+       *     the call, not the negation, is what selects it.
+       * x_f64_conv.hc's `g = -FId(2.7)` is the second shape. An argument push also reads
+       * the stack, so Bits(-FId(2.7)) CRASHES instead of refusing (and passes unmutated).
+       * No conversion is involved; two earlier drafts of this comment said otherwise, both
+       * plausible, both unmeasured. */
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+
+    /* THE CONVERSION ADDRESSES AN EVAL SLOT BY INDEX, AND THE STRIDE IS NOT EIGHT HERE. rv64's
+     * reference lowering hard-codes `slot * 8`; this arm pushes 16 bytes a slot to keep `sp`
+     * 16-aligned, so the same index is a different address. Everything else mirrors the
+     * reference exactly, including the last line: converting a slot that is NOT the top leaves
+     * ACC holding the wrong value, so ACC is reloaded from slot 0. The frontend emits slot 1
+     * at one site only -- the LEFT operand of an F64 binary op -- which is why x_f64_conv.hc
+     * has a row with the integer on the left. */
+    case IC_TO_F64: case IC_TO_I64: {
+      I64 off = ic->ic_data * g_slot;
+      if (A64MemImm(b, p, r, A_ACC, A_SP, off, 1))
+        return A64Refuse("eval slot out of reach for a conversion", ic->ic_code);
+      if (ic->ic_code == IC_TO_F64) {
+        A64FpXfer(b, p, r, A64_SCVTF, A_FD0, A_ACC);
+        A64FpXfer(b, p, r, A64_FMOV_F2X, A_ACC, A_FD0);
+      } else {
+        A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD0, A_ACC);
+        A64FpXfer(b, p, r, A64_FCVTZS, A_ACC, A_FD0);
+      }
+      A64MemImm(b, p, r, A_ACC, A_SP, off, 0);
+      if (ic->ic_data) A64MemImm(b, p, r, A_ACC, A_SP, 0, 1);
+      break;
+    }
+
+    /* The F64 binary ops pop RIGHT then LEFT and push one result, exactly as the integer
+     * group does -- taken from EmitF64Op, not assumed, because IC_FNEG's contract is NOT the
+     * integer one (it does not push). */
+    case IC_FADD:
+      if (*psd == 1) A64Push(b, p, r, psd, A_ACC);
+      if (*psd < 2) return A64Refuse("F64 binary op with fewer than 2 eval-stack operands", ic->ic_code);
+      A64Pop(b, p, r, psd, A_SCR1);            /* right */
+      A64Pop(b, p, r, psd, A_ACC);             /* left  */
+      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD0, A_ACC);
+      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD1, A_SCR1);
+      A64FpBin(b, p, r, A64_FADD, A_FD0, A_FD0, A_FD1);
+      A64FpXfer(b, p, r, A64_FMOV_F2X, A_ACC, A_FD0);
+      A64Push(b, p, r, psd, A_ACC);
       break;
 
     case IC_PUSH_ARG:
@@ -1014,6 +1096,15 @@ static int A64Catalog(void) {
   CatBegin(); A64AddSubReg(CB, A_ACC, A_SCR0, A_SCR1, 0); rc |= CatEnd("add x9, x10, x11", 0);
   CatBegin(); A64AddSubReg(CB, A_ACC, A_SCR0, A_SCR1, 1); rc |= CatEnd("sub x9, x10, x11", 0);
   CatBegin(); A64MovReg(CB, A_ACC, A_SCR0);               rc |= CatEnd("mov x9, x10", 0);
+  /* floating point. The two conversions carry the bits that are easy to get wrong -- `sf`,
+   * which makes it a 32-bit convert, and `rmode`, which makes `fcvtzs` round to nearest
+   * instead of truncating. Both wrong forms agree with rv64 on every value this corpus would
+   * otherwise test, so `as` is the only thing that objects. */
+  CatBegin(); A64FpXfer(CB, A64_SCVTF,    A_FD0, A_ACC);  rc |= CatEnd("scvtf d0, x9", 0);
+  CatBegin(); A64FpXfer(CB, A64_FCVTZS,   A_ACC, A_FD0);  rc |= CatEnd("fcvtzs x9, d0", 0);
+  CatBegin(); A64FpXfer(CB, A64_FMOV_X2F, A_FD0, A_ACC);  rc |= CatEnd("fmov d0, x9", 0);
+  CatBegin(); A64FpXfer(CB, A64_FMOV_F2X, A_ACC, A_FD0);  rc |= CatEnd("fmov x9, d0", 0);
+  CatBegin(); A64FpBin(CB, A64_FADD, A_FD0, A_FD0, A_FD1); rc |= CatEnd("fadd d0, d0, d1", 0);
   /* immediates: one half, four halves, and the inverted (negative) form */
   CatBegin(); A64MovImm(CB, A_ACC, 0x1234);               rc |= CatEnd("movz x9, #0x1234", 0);
   CatBegin(); A64MovImm(CB, A_ACC, 0x1122334455667788LL);

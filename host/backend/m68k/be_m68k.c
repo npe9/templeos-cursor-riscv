@@ -253,6 +253,83 @@ static void M68MulL(U8 *b, U8 **p, I64 *r, int src, int dl, int dh, int sgn, int
                 (wide ? (U32)KREG(dh) : 0u));
 }
 
+/* FLOATING POINT (the 68881/68882/68040 FPU), and like arm32 this arm has NO 64-bit integer
+ * conversion -- `fmove.l` is a LONG. It is also missing something arm32 has: an UNSIGNED
+ * 32-bit conversion. Every fmove integer format is signed, so a low half with bit 31 set
+ * cannot be converted in one step at all, and it is split into two 16-bit pieces (each
+ * trivially non-negative) and reassembled. That is the one place this arm costs more than
+ * arm32 for the same IC, and x_f64_conv.hc has the rows that would catch getting it wrong.
+ *
+ * Two useful things this arm has instead:
+ *   FSCALE multiplies by a power of two EXACTLY, so no 2^32 constant has to be materialised.
+ *   The rounding MODE is in FPCR, so truncation toward zero is set for the three converts and
+ *     restored afterwards -- rather than relying on FINTRZ. The harness leaves FPCR at 0x0080
+ *     (double precision, round-to-nearest), which is also what makes the extended-precision
+ *     ALU round like a double.
+ *
+ * ON A REAL 68040, BOTH OF THOSE TRAP. Motorola's FPSP emulates FINT/FINTRZ (sint.sa: "called
+ * from do_func to emulate the fint and fintrz unimplemented instructions") AND FSCALE
+ * (scale.sa). So avoiding FINTRZ buys something only because `fmove.l fp0,<ea>` and FPCR are
+ * hardware -- while FSCALE, chosen here for exactness and for needing no constant, is itself
+ * on the software path. That is a correctness-and-size choice, NOT a speed one, and it is
+ * stated plainly because the two halves of this comment would otherwise contradict each
+ * other. If 68040 speed ever matters, FMUL by a power-of-two constant is hardware and exact;
+ * it costs an immediate to materialise, which is the whole reason FSCALE was picked.
+ *
+ * Instruction shape: an opword 0xF200|<ea> and an extension word that says which FORM it is.
+ * The four forms differ only in the extension's top bits, which is exactly the kind of field
+ * the catalog exists to check. */
+#define K_FOP_MOVE  0x00
+#define K_FOP_ABS   0x18
+#define K_FOP_ADD   0x22
+#define K_FOP_SUB   0x28
+#define K_FOP_SCALE 0x26
+#define K_FMT_L     0      /* a 32-bit SIGNED integer */
+#define K_FMT_D     5      /* an IEEE double          */
+#define K_FPCR_RN   0x0080 /* double precision, round to nearest -- what the harness sets */
+#define K_FPCR_RZ   0x0090 /* the same, rounding TOWARD ZERO                              */
+/* FPn op= FPm, register to register (the operands are EXTENDED precision internally). */
+static void M68FpRR(U8 *b, U8 **p, I64 *r, int opmode, int src, int dst) {
+  M68W(b, p, r, 0xF200u);
+  M68W(b, p, r, ((U32)src << 10) | ((U32)dst << 7) | (U32)opmode);
+}
+/* FPn op= <ea>, converting from the named format. The caller emits the ea's extension words. */
+static void M68FpFromEa(U8 *b, U8 **p, I64 *r, int fmt, int opmode, int dst, int ea) {
+  M68W(b, p, r, 0xF200u | (U32)ea);
+  M68W(b, p, r, (1u << 14) | ((U32)fmt << 10) | ((U32)dst << 7) | (U32)opmode);
+}
+/* <ea> <- FPn, converting to the named format (the rounding MODE applies on the way out). */
+static void M68FpToEa(U8 *b, U8 **p, I64 *r, int fmt, int src, int ea) {
+  M68W(b, p, r, 0xF200u | (U32)ea);
+  M68W(b, p, r, (3u << 13) | ((U32)fmt << 10) | ((U32)src << 7));
+}
+/* fmove.l <ea>,fpcr and the reverse. */
+static void M68FpCtl(U8 *b, U8 **p, I64 *r, int from_ctl, int ea) {
+  M68W(b, p, r, 0xF200u | (U32)ea);
+  M68W(b, p, r, 0x8000u | ((U32)from_ctl << 13) | (4u << 10));
+}
+/* The three forms that carry an extension word of their own. They exist as encoders rather
+ * than as two calls in the lowering because the catalog gate requires every function that
+ * packs an instruction word to have a row -- which is how this arm's conversion was caught
+ * assembling displacement words by hand inside KEmitOneIC. */
+static int M68FpMemD(U8 *b, U8 **p, I64 *r, int fp, int an, I64 d, int store) {
+  if (d < -32768 || d > 32767) return 1;
+  if (store) M68FpToEa(b, p, r, K_FMT_D, fp, EA_ADISP(an));
+  else       M68FpFromEa(b, p, r, K_FMT_D, K_FOP_MOVE, fp, EA_ADISP(an));
+  M68W(b, p, r, (U32)(d & 0xFFFF));
+  return 0;
+}
+/* fscale.l #n,FPm -- multiply by a power of two, EXACTLY, with no constant to materialise. */
+static void M68FpScale(U8 *b, U8 **p, I64 *r, int fp, I64 n) {
+  M68FpFromEa(b, p, r, K_FMT_L, K_FOP_SCALE, fp, EA_IMM);
+  M68L(b, p, r, (U32)n);
+}
+/* fmove.l #imm,fpcr -- on this arm the rounding MODE is part of the conversion. */
+static void M68FpSetRound(U8 *b, U8 **p, I64 *r, U32 fpcr) {
+  M68FpCtl(b, p, r, 0, EA_IMM);
+  M68L(b, p, r, fpcr);
+}
+
 static void M68Rts(U8 *b, U8 **p, I64 *r) { M68W(b, p, r, 0x4E75u); }
 
 /* bra.w / bsr.w: a 16-bit displacement from the instruction's address + 2. ALWAYS the .w form,
@@ -385,6 +462,20 @@ static int M68Catalog(void) {
   CatBegin(); M68JsrInd(CB, K_A0);         rc |= CatEnd("jsr (%a0)", 0);
   CatBegin(); rc |= CatEnd("lea (. + 16,%pc),%a0", M68LeaPC(CB, K_A0, 16));
   CatBegin(); M68Rts(CB);                  rc |= CatEnd("rts", 0);
+  /* floating point: the four extension-word FORMS, which differ only in their top bits, plus
+   * the two that carry an immediate. A wrong form bit assembles as a different instruction. */
+  CatBegin(); M68FpFromEa(CB, K_FMT_L, K_FOP_MOVE, 0, EA_D(K_D0));  rc |= CatEnd("fmove.l %d0,%fp0", 0);
+  CatBegin(); M68FpToEa(CB, K_FMT_L, 0, EA_D(K_D0));                rc |= CatEnd("fmove.l %fp0,%d0", 0);
+  CatBegin(); rc |= CatEnd("fmove.d (8,%a7),%fp0", M68FpMemD(CB, 0, K_SP, 8, 0));
+  CatBegin(); rc |= CatEnd("fmove.d %fp0,(8,%a7)", M68FpMemD(CB, 0, K_SP, 8, 1));
+  CatBegin(); M68FpRR(CB, K_FOP_ADD, 1, 0);                         rc |= CatEnd("fadd.x %fp1,%fp0", 0);
+  CatBegin(); M68FpRR(CB, K_FOP_SUB, 1, 0);                         rc |= CatEnd("fsub.x %fp1,%fp0", 0);
+  CatBegin(); M68FpRR(CB, K_FOP_ABS, 0, 0);                         rc |= CatEnd("fabs.x %fp0,%fp0", 0);
+  CatBegin(); M68FpScale(CB, 0, 32);                                rc |= CatEnd("fscale.l #32,%fp0", 0);
+  CatBegin(); M68FpScale(CB, 1, -32);                               rc |= CatEnd("fscale.l #-32,%fp1", 0);
+  CatBegin(); M68FpSetRound(CB, K_FPCR_RZ);                         rc |= CatEnd("fmove.l #144,%fpcr", 0);
+  /* the OTHER direction of the control-register move, which is where the dr bit lives */
+  CatBegin(); M68FpCtl(CB, 1, EA_D(K_D0));                          rc |= CatEnd("fmove.l %fpcr,%d0", 0);
   /* the shifts: a register amount in both directions, both types, and the immediate form */
   CatBegin(); M68ShiftL(CB, K_SH_LS, 1, 0, K_SCR0LO, K_ACCHI); rc |= CatEnd("lsl.l %d3,%d0", 0);
   CatBegin(); M68ShiftL(CB, K_SH_LS, 0, 0, K_SCR0HI, K_ACCLO); rc |= CatEnd("lsr.l %d2,%d1", 0);
@@ -1179,6 +1270,127 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       if (*psd > 0) KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);
       M68MoveImmToD(b, p, r, K_SCR1, 0x80000000u);
       M68LogicDD(b, p, r, K_LOG_EOR, K_ACCHI, K_SCR1);
+      /* AND THEN IT PUSHES. EmitF64Op's push is in the SHARED TAIL after its if/else, so
+       * IC_FNEG pops its operand (when there is one) and pushes the flipped value back --
+       * net zero, or +1 from a lone accumulator. The first version of this lowering stopped
+       * at the flip, which agreed with rv64 on every x_float.hc row because each one consumed
+       * the result straight out of ACC. WHAT SEES IT is which FORM of IC_ASSIGN consumes
+       * the result, and the two forms differ in how hard they look at the eval stack:
+       *   ICF_FRAME_SLOT (flags=0x2, destination in ic_data) pops the value ONLY IF THE
+       *     STACK IS NON-EMPTY and otherwise takes it from ACC -- so a missing push is
+       *     invisible. `a = -a` and `a = -*p` are this, and so is every x_float.hc row,
+       *     which is why removing the push again leaves that file green at 0x1F.
+       *   the general form (flags=0, data=0) REQUIRES [address, value] and refuses below
+       *     depth 2. A CALL in the right-hand side makes the frontend evaluate the
+       *     destination address first, so `a = Tenth()` and `a = -Tenth()` are this --
+       *     the call, not the negation, is what selects it.
+       * x_f64_conv.hc's `g = -FId(2.7)` is the second shape. An argument push also reads
+       * the stack, so Bits(-FId(2.7)) CRASHES instead of refusing (and passes unmutated).
+       * No conversion is involved; two earlier drafts of this comment said otherwise, both
+       * plausible, both unmeasured. */
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+
+    /* I64 <-> F64. See the FPU note near the encoders for why this arm needs a SEQUENCE and
+     * why it needs a longer one than arm32: every fmove integer format is SIGNED, so the low
+     * half goes through two 16-bit pieces. Each piece is exact and only the last add rounds,
+     * which is what the one-instruction arms do.
+     *
+     * The double itself never travels through data registers here: the eval slot IS memory and
+     * `fmove.d` reads and writes it directly. Big-endian puts the high half at +0, which is
+     * exactly the order a double wants, so the slot is already an IEEE pattern. */
+    case IC_TO_F64: case IC_TO_I64: {
+      I64 off = ic->ic_data * g_slot;
+      if (off < -32768 || off > 32767) return KRefuse("eval slot out of reach for a conversion", ic->ic_code);
+      if (ic->ic_code == IC_TO_F64) {
+        M68LoadDFromDisp(b, p, r, K_ACCHI, K_A7, off);
+        M68LoadDFromDisp(b, p, r, K_ACCLO, K_A7, off + 4);
+        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 0, EA_D(K_ACCHI));
+        M68FpScale(b, p, r, 0, 32);
+        /* the low half as UNSIGNED, in two non-negative 16-bit pieces */
+        M68MoveDD(b, p, r, K_SCR0LO, K_ACCLO);
+        M68MoveImmToD(b, p, r, K_SCR1, 16);
+        M68ShiftL(b, p, r, K_SH_LS, 0, 0, K_SCR1, K_SCR0LO);     /* lsr.l d4,d3 */
+        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_SCR0LO));
+        M68FpScale(b, p, r, 1, 16);
+        M68MoveDD(b, p, r, K_SCR0HI, K_ACCLO);
+        M68AndiL(b, p, r, K_SCR0HI, 0xFFFFu);
+        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 2, EA_D(K_SCR0HI));
+        M68FpRR(b, p, r, K_FOP_ADD, 2, 1);                       /* fp1 = lo, exactly */
+        M68FpRR(b, p, r, K_FOP_ADD, 1, 0);                       /* the one rounding */
+      } else {
+        M68FpMemD(b, p, r, 0, K_A7, off, 0);
+        M68LoadDFromDisp(b, p, r, K_SCR0HI, K_A7, off);          /* the sign, BEFORE it is reused */
+        M68MoveImmToD(b, p, r, K_SCR1, 31);
+        M68ShiftL(b, p, r, K_SH_AS, 0, 0, K_SCR1, K_SCR0HI);     /* asr.l d4,d2 -> mask */
+        M68FpRR(b, p, r, K_FOP_ABS, 0, 0);
+        M68FpSetRound(b, p, r, K_FPCR_RZ);                       /* truncate toward zero */
+        /* PEEL SIXTEEN BITS AT A TIME, FOUR TIMES. The obvious shape -- take the high 32 bits,
+         * subtract, take the low 32 -- works until the one in-range value whose HIGH half is
+         * 2^31: -2^63. `fmove.l` is SIGNED, so 2^31 does not fit and the arm answered
+         * 0x8000000100000000 while the other four were right. Sixteen-bit pieces are each
+         * below 2^16, and the top one is at most 2^15 -- EXACTLY 2^15 at |v| = 2^63, the value
+         * that forced this rewrite, which is still far inside a SIGNED 32-bit fmove.l. Every
+         * scale is a power of two and so exact, and every subtraction is exact, so this is
+         * correct across the whole I64 range rather than across the range a test happened to
+         * cover. */
+        M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
+        M68FpScale(b, p, r, 1, -48);
+        M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_ACCHI));           /* c3, at most 2^15 */
+        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_ACCHI));
+        M68FpScale(b, p, r, 1, 48);
+        M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
+        M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
+        M68FpScale(b, p, r, 1, -32);
+        M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_SCR0LO));          /* c2 */
+        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_SCR0LO));
+        M68FpScale(b, p, r, 1, 32);
+        M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
+        M68MoveImmToD(b, p, r, K_SCR1, 16);
+        M68ShiftL(b, p, r, K_SH_LS, 1, 0, K_SCR1, K_ACCHI);      /* lsl.l d4,d0 */
+        M68LogicDD(b, p, r, K_LOG_OR, K_ACCHI, K_SCR0LO);        /* hi = c3:c2 */
+        M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
+        M68FpScale(b, p, r, 1, -16);
+        M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_ACCLO));           /* c1 */
+        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_ACCLO));
+        M68FpScale(b, p, r, 1, 16);
+        M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
+        M68FpToEa(b, p, r, K_FMT_L, 0, EA_D(K_SCR0LO));          /* c0 */
+        M68FpSetRound(b, p, r, K_FPCR_RN);                       /* back to the harness's mode */
+        M68ShiftL(b, p, r, K_SH_LS, 1, 0, K_SCR1, K_ACCLO);      /* lsl.l d4,d1 */
+        M68LogicDD(b, p, r, K_LOG_OR, K_ACCLO, K_SCR0LO);        /* lo = c1:c0 */
+        /* (v ^ m) - m, branchlessly; m is 0 or -1 and is its own high half */
+        M68LogicDD(b, p, r, K_LOG_EOR, K_ACCLO, K_SCR0HI);
+        M68LogicDD(b, p, r, K_LOG_EOR, K_ACCHI, K_SCR0HI);
+        M68AddSubDD(b, p, r, K_ACCLO, K_SCR0HI, 1);
+        M68AddSubXDD(b, p, r, K_ACCHI, K_SCR0HI, 1);
+      }
+      if (ic->ic_code == IC_TO_F64) {
+        M68FpMemD(b, p, r, 0, K_A7, off, 1);
+      } else {
+        M68StoreDToDisp(b, p, r, K_ACCHI, K_A7, off);
+        M68StoreDToDisp(b, p, r, K_ACCLO, K_A7, off + 4);
+      }
+      /* ACC mirrors the TOP of the eval stack either way: slot 0 is the result when that is
+       * what was converted, and the untouched top otherwise. One reload covers both. */
+      M68LoadDFromDisp(b, p, r, K_ACCHI, K_A7, 0);
+      M68LoadDFromDisp(b, p, r, K_ACCLO, K_A7, 4);
+      break;
+    }
+
+    case IC_FADD:
+      if (*psd == 1) KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      if (*psd < 2) return KRefuse("F64 binary op with fewer than 2 eval-stack operands", ic->ic_code);
+      /* Read both operands as doubles straight out of their slots -- there is no register
+       * path for a double on this arm -- then collapse the two slots into one. */
+      M68FpMemD(b, p, r, 1, K_A7, 0, 0);
+      M68FpMemD(b, p, r, 0, K_A7, g_slot, 0);
+      M68FpRR(b, p, r, K_FOP_ADD, 1, 0);
+      M68LeaDisp(b, p, r, K_A7, K_A7, g_slot);
+      (*psd)--;
+      M68FpMemD(b, p, r, 0, K_A7, 0, 1);
+      M68LoadDFromDisp(b, p, r, K_ACCHI, K_A7, 0);
+      M68LoadDFromDisp(b, p, r, K_ACCLO, K_A7, 4);
       break;
 
     case IC_UNARY_MINUS: case IC_COM:

@@ -247,6 +247,36 @@ static void AluRegReg(U8 *b, U8 **p, I64 *r, U8 op, int dst, int src) {
   o[n++] = (U8)(0xC0 | ((src & 7) << 3) | (dst & 7));
   Eb(b, p, r, o, n);
 }
+/* FLOATING POINT (SSE2), the first FP this backend emits. x86-64 is the other arm that
+ * converts a 64-BIT integer in one instruction, provided REX.W is set -- without it the same
+ * opcode converts a 32-bit integer, which agrees with the reference on every value that fits
+ * in 32 bits. The harness enables SSE in CR0/CR4 (see 3ad); nothing here checks that, because
+ * a disabled unit faults and the IDT prints the fault.
+ *
+ * The mandatory prefix (66 or F2) comes BEFORE REX -- an ordering the assembler would catch,
+ * but there is no encoder catalog for x86, so these five rows are checked only by RUNNING. */
+static void SseRegReg(U8 *b, U8 **p, I64 *r, U8 pfx, U8 op, int w, int reg, int rm) {
+  U8 o[5]; int n = 0;
+  o[n++] = pfx;
+  if (w || (reg & 8) || (rm & 8)) o[n++] = Rex(w, reg, rm);
+  o[n++] = 0x0F;
+  o[n++] = op;
+  o[n++] = (U8)(0xC0 | ((reg & 7) << 3) | (rm & 7));
+  Eb(b, p, r, o, n);
+}
+#define X_XMM0 0
+#define X_XMM1 1
+/* movq xmm, r64 */
+static void MovqToXmm(U8 *b, U8 **p, I64 *r, int x, int g)  { SseRegReg(b, p, r, 0x66, 0x6E, 1, x, g); }
+/* movq r64, xmm */
+static void MovqFromXmm(U8 *b, U8 **p, I64 *r, int g, int x){ SseRegReg(b, p, r, 0x66, 0x7E, 1, x, g); }
+/* cvtsi2sd xmm, r64 -- signed i64 -> double */
+static void Cvtsi2sd(U8 *b, U8 **p, I64 *r, int x, int g)   { SseRegReg(b, p, r, 0xF2, 0x2A, 1, x, g); }
+/* cvttsd2si r64, xmm -- double -> i64, TRUNCATING (cvtsd2si rounds; only the extra t truncates) */
+static void Cvttsd2si(U8 *b, U8 **p, I64 *r, int g, int x)  { SseRegReg(b, p, r, 0xF2, 0x2C, 1, g, x); }
+/* addsd xmm, xmm */
+static void Addsd(U8 *b, U8 **p, I64 *r, int xd, int xs)    { SseRegReg(b, p, r, 0xF2, 0x58, 0, xd, xs); }
+
 static void ImulRegReg(U8 *b, U8 **p, I64 *r, int dst, int src) {
   U8 o[4]; int n = 0;
   o[n++] = Rex(1, dst, src);
@@ -947,6 +977,55 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       if (*psd > 0) PopVal(b, p, r, psd, X_ACC);
       MovRegImm(b, p, r, X_SCR0, (I64)0x8000000000000000LL);
       AluRegReg(b, p, r, 0x31, X_ACC, X_SCR0);          /* xor rax, r10 */
+      /* AND THEN IT PUSHES. EmitF64Op's push is in the SHARED TAIL after its if/else, so
+       * IC_FNEG pops its operand (when there is one) and pushes the flipped value back --
+       * net zero, or +1 from a lone accumulator. The first version of this lowering stopped
+       * at the flip, which agreed with rv64 on every x_float.hc row because each one consumed
+       * the result straight out of ACC. WHAT SEES IT is which FORM of IC_ASSIGN consumes
+       * the result, and the two forms differ in how hard they look at the eval stack:
+       *   ICF_FRAME_SLOT (flags=0x2, destination in ic_data) pops the value ONLY IF THE
+       *     STACK IS NON-EMPTY and otherwise takes it from ACC -- so a missing push is
+       *     invisible. `a = -a` and `a = -*p` are this, and so is every x_float.hc row,
+       *     which is why removing the push again leaves that file green at 0x1F.
+       *   the general form (flags=0, data=0) REQUIRES [address, value] and refuses below
+       *     depth 2. A CALL in the right-hand side makes the frontend evaluate the
+       *     destination address first, so `a = Tenth()` and `a = -Tenth()` are this --
+       *     the call, not the negation, is what selects it.
+       * x_f64_conv.hc's `g = -FId(2.7)` is the second shape. An argument push also reads
+       * the stack, so Bits(-FId(2.7)) CRASHES instead of refusing (and passes unmutated).
+       * No conversion is involved; two earlier drafts of this comment said otherwise, both
+       * plausible, both unmeasured. */
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+
+    /* The slot stride is 8 here, as on the reference; only arm64 differs. Converting a slot
+     * that is not the top leaves ACC stale, so ACC is reloaded from slot 0. The stride is 8
+     * by construction on this arm: PushVal/PopVal are `push`/`pop r64`. */
+    case IC_TO_F64: case IC_TO_I64: {
+      I64 off = ic->ic_data * 8;        /* push/pop r64 IS the slot op here, so the stride is 8 */
+      LoadMem(b, p, r, X_ACC, X_SP, off, RT_I64);
+      if (ic->ic_code == IC_TO_F64) {
+        Cvtsi2sd(b, p, r, X_XMM0, X_ACC);
+        MovqFromXmm(b, p, r, X_ACC, X_XMM0);
+      } else {
+        MovqToXmm(b, p, r, X_XMM0, X_ACC);
+        Cvttsd2si(b, p, r, X_ACC, X_XMM0);
+      }
+      StoreMem(b, p, r, X_SP, off, X_ACC, RT_I64);
+      if (ic->ic_data) LoadMem(b, p, r, X_ACC, X_SP, 0, RT_I64);
+      break;
+    }
+
+    case IC_FADD:
+      if (*psd == 1) PushVal(b, p, r, psd, X_ACC);
+      if (*psd < 2) return X86Refuse(ic, "F64 binary op with fewer than 2 eval-stack operands");
+      PopVal(b, p, r, psd, X_SCR1);            /* right */
+      PopVal(b, p, r, psd, X_ACC);             /* left  */
+      MovqToXmm(b, p, r, X_XMM0, X_ACC);
+      MovqToXmm(b, p, r, X_XMM1, X_SCR1);
+      Addsd(b, p, r, X_XMM0, X_XMM1);
+      MovqFromXmm(b, p, r, X_ACC, X_XMM0);
+      PushVal(b, p, r, psd, X_ACC);
       break;
 
     /* ── control flow ───────────────────────────────────────────────────────────────── */

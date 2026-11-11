@@ -51,10 +51,15 @@ arm_prefix() {
 # The directive every row's source needs for that arm: the CPU the encoders target. Without it
 # `as` picks its default (armv4 for arm-none-eabi, 68000 for m68k-elf) and rejects or re-encodes
 # instructions the backend emits -- which would read as an encoder bug.
+#
+# arm32 needs a .fpu line as well, and it must name the SAME unit the exec harness declares
+# (tests/arm32/harness/exec_arm32.S): without it every VFP row is rejected for its TEXT, which
+# looks like fourteen encoder bugs at once. A row checked against a wider FPU than the harness
+# enables would be the opposite mistake -- checked here, impossible there.
 arm_header() {
   case "$1" in
     arm64) echo "" ;;
-    arm32) echo ".arch armv7-a" ;;
+    arm32) printf '.arch armv7-a\n.fpu vfpv3-d16\n' ;;   # the FPU the exec harness declares
     m68k)  echo ".cpu 68040" ;;
   esac
 }

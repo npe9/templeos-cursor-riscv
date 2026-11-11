@@ -2083,3 +2083,146 @@ The lowering is in `host/parser.c`, which another session holds with uncommitted
 this entry records the defect and its two call sites rather than changing it. No gate pins it
 yet; pinning it would follow #29/#32's pattern — a case that asserts the BUG and starts
 failing the day it is fixed.
+
+## 34. A decimal literal whose digits exceed `I64` range WRAPS — OPEN, and SILENT
+
+```
+F64 v = 9223372036854775808.0;   // intent: 2^63
+```
+
+Measured: **`v` is −2^63.** There is no diagnostic, and every arm agrees on it.
+
+The lexer accumulates decimal digits into one signed `I64` and only then decides what kind of
+token it has (`host/lexer.c:1234`, `:1288`, `:1300`):
+
+```c
+  I64 value = 0;
+  ...
+    while (*lex->ptr >= '0' && *lex->ptr <= '9') {
+      value = value * 10 + (*lex->ptr - '0');     // <- wraps; no range check
+  ...
+    F64 f = (F64)value, scale = 0.1;              // <- the float path starts from the wrapped I64
+```
+
+so the integer part is reduced mod 2^64 before it ever becomes a float. Three measurements pin
+that mechanism rather than merely the one wrong answer:
+
+| literal | measured | why |
+|---|---|---|
+| `18446744073709551616.0` (2^64) | `0.0` | wraps to exactly 0 |
+| `9223372036854775809.0` (2^63+1) | `0xC3E0000000000000` = −2^63 | wraps to −2^63+1, which rounds to −2^63 |
+| `18446744073709551616.5` | `0.5` | the FRACTION is added to the already-wrapped value |
+| `9223372036854775807.0` (`I64` max) | `0x43E0000000000000` = 2^63 | in range: correct, the conversion rounds up |
+| `18446744073709551617` (no `.0`) | `1` | an INTEGER literal wraps identically — this is not an F64 defect |
+
+`value` is signed, so the wrap is signed overflow in `host/lexer.c` — undefined in the host C,
+not a defined operation. It is **measured** to wrap on this host build (Apple clang, arm64,
+`-O2`); a different host compiler is entitled to do something else.
+
+### How it was found, and why no gate had caught it
+
+By adding a −2^63 row to `tests/x86/exec/x_f64_conv.hc`, which failed **on rv64 — the oracle's
+own reference**. That is the tell for a frontend defect: like #33, the cross-ISA differential is
+blind to it, because the defect is in `host/lexer.c`, shared by all five targets, so all five
+produce the same wrong value and the oracle's pass condition is that they agree.
+
+### Where it bites in this tree
+
+Nothing today, and that is from a COMPLETE scan rather than a sampled one: every `.HC`, `.hc`
+and `.HH` in the tree (1,876 files, excluding `build/`, `vendor/` and the agent worktrees under
+`.claude/`) was parsed for decimal tokens of 19+ digits and the value compared against 2^63−1.
+Twelve tokens exceed it; eleven are inside a string literal or a comment. The one real code site is
+`h = 18446744073709551615;` in `tests/scratch/legacy/test_compiler_comprehensive.hc:16`, and it
+survives only because 2^64−1 wraps to −1, whose bits are the all-ones the `U64` wanted. Nothing
+in `Kernel/`, `Adam/` or `Compiler/` is affected — the two 19-digit constants in
+`tests/exec/cases/kernel_bin_probe.hc` (`6364136223846793005`, `1442695040888963407`) are both
+below 2^63. A `head`-truncated grep had made this look like a near miss; it is not, but the
+distinction is only worth anything if the scan behind it was exhaustive.
+
+### Workaround
+
+Keep every literal's digits inside `I64` range and build the value by arithmetic:
+
+```
+Id(-FId(4611686018427387904.0) + -FId(4611686018427387904.0))   // -2^63, the committed row
+```
+
+Both halves are 2^62, exact as integers and exact as doubles, and the sum is exact.
+
+**Not e-notation.** `9.223372036854775808e18` does avoid the wrap — its integer part is one
+digit — but it comes out as `0x43DFFFFFFFFFFFFD`, three ULP below 2^63, for the separate reason
+in #35.
+
+### Not fixed here
+
+The fix is a range check in `LexNumber` plus a decimal path that does not go through `I64` —
+a frontend change whose blast radius is every numeric literal in the tree, so it belongs in its
+own commit with its own gate rather than folded into a backend one. No gate pins it today;
+pinning it would follow #29/#32's pattern, a case that asserts the BUG.
+
+## 35. Decimal F64 literals are NOT correctly rounded — OPEN, and SILENT
+
+The fraction loop multiplies each digit by a running `scale` that is itself inexact
+(`host/lexer.c:1300-1305`):
+
+```c
+    F64 f = (F64)value, scale = 0.1;
+    ...
+        f += (F64)(*lex->ptr - '0') * scale;
+        scale /= 10.0;                          // <- and `scale` is ALREADY inexact here
+```
+
+`0.1` is not representable, so the error starts at the FIRST fraction digit, before any
+division has happened; `scale` is then re-rounded at every division and the errors accumulate. Measured against the correctly-rounded value:
+
+| literal | compiler | correctly rounded | error |
+|---|---|---|---|
+| `0.1` | `3fb999999999999a` | `3fb999999999999a` | 0 |
+| `1.5` | `3ff8000000000000` | `3ff8000000000000` | 0 |
+| `3.141592653589793` | `400921fb54442d18` | `400921fb54442d18` | 0 |
+| `2.675` | `4005666666666666` | `4005666666666666` | 0 |
+| `1e-3` | `3f50624dd2f1a9fc` | `3f50624dd2f1a9fc` | 0 |
+| `0.3` | `3fd3333333333334` | `3fd3333333333333` | **+1 ULP** |
+| `0.7` | `3fe6666666666667` | `3fe6666666666666` | **+1 ULP** |
+| `2.7` | `400599999999999a` | `400599999999999a` | 0 |
+| `12.34` | `4028ae147ae147ae` | `4028ae147ae147ae` | 0 |
+| `0.0000001` | `3e7ad7f29abcaf4a` | `3e7ad7f29abcaf48` | **+2 ULP** |
+| `9.223372036854775808e18` | `43dffffffffffffd` | `43e0000000000000` | **−3 ULP** |
+
+So it is sporadic, not uniform, and **one fraction digit is enough**: `0.3` and `0.7` are both
+wrong while `2.7`, `0.1` and `12.34` are right. Which way a given constant goes cannot be read
+off its length or its digit count.
+
+This is the ALGORITHM, not the host's floating point. The loop was lifted into a standalone C
+file and compiled three ways — default, `-ffp-contract=off` and `-ffp-contract=fast` — and all
+three produce bit-identical results, equal to what the compiler emits (checked on `0.0000001`
+and the `e18` literal, which is where a contracted `fmadd` would have shown up).
+
+### Where it bites
+
+Any `F64` literal whose fraction is not a dyadic rational (`.5`, `.25`, `.125`, ...) is at risk
+of being one or two ULP off, from the first digit on. One place it bites immediately is this
+tree's own tests: **a case that asserts the BITS of such a literal can fail on rv64**, the
+oracle reference, for this reason and not because of any backend.
+
+This corpus is exposed to that and currently gets away with it: `tests/x86/exec/x_f64_conv.hc`
+asserts the bits of `2.7` and `x_float.hc` those of `0.1`, and **both of those literals happen
+to land on the correctly rounded double**. That is luck, not a rule -- `0.7` in the same place
+would have been wrong -- so new rows should prefer integers and binary-exact fractions, and a
+row that must use a decimal fraction should have its expected bits checked against a correctly
+rounded parse rather than against this compiler.
+
+Like #34 and #33, the cross-ISA oracle cannot see it: all five arms are handed the same wrong
+constant by the shared frontend and agree.
+
+### Workaround
+
+Integers, or fractions that are exact in binary (`.5`, `.25`, `.125`), or build the value at run
+time (`FId(1.0) / FId(10.0)` is correctly rounded, because the division is the hardware's).
+
+### Not fixed here
+
+Correct rounding means keeping the digits as an integer significand with a decimal exponent and
+doing one scaled division at the end, or carrying the fraction in extended precision — a rewrite
+of `LexNumber`, which every numeric literal in the tree goes through. Same reasoning as #34:
+its own commit and its own gate. Recorded, not changed.

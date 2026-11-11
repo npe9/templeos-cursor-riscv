@@ -109,8 +109,60 @@ static int A32RsbImm(U8 *b, U8 **p, I64 *r, int rd, int rn, I64 imm, int s, int 
  * which reasoning. */
 enum { A32_EQ = 0, A32_NE = 1, A32_HS = 2, A32_LO = 3, A32_GE = 10, A32_LT = 11,
        A32_GT = 12, A32_LE = 13, A32_AL = 14 };
-enum { A32_AND = 0x0, A32_EOR = 0x1, A32_SUB = 0x2, A32_ORR = 0xC, A32_MOV = 0xD,
-       A32_CMP = 0xA };
+enum { A32_AND = 0x0, A32_EOR = 0x1, A32_SUB = 0x2, A32_SBC = 0x6, A32_ORR = 0xC,
+       A32_MOV = 0xD, A32_CMP = 0xA };
+
+/* FLOATING POINT (VFP), and THE AXIS THIS ARM SITS ON THE OTHER SIDE OF. rv64, x86-64 and
+ * arm64 each convert a 64-bit integer to a double in ONE instruction. VFP converts 32-BIT
+ * integers only -- there is no 64-bit form at all, in any VFP version -- so both directions
+ * are assembled here out of 32-bit pieces. That is not a workaround for this compiler; it is
+ * what every toolchain does on this arm (libgcc calls them __floatdidf and __fixdfdi).
+ *
+ * The arithmetic is chosen so that exactly ONE rounding happens, which is what the single
+ * instruction on the other arms does:
+ *
+ *   i64 -> f64   (double)(s32)hi * 2^32 + (double)(u32)lo
+ *                Both converts are EXACT (32 significant bits into a 53-bit significand) and
+ *                the multiply by a power of two is exact, so only the final add rounds. Doing
+ *                it in three 16-bit or 22-bit pieces instead would round TWICE and get
+ *                2^53+1 wrong -- which is why that value is a row in x_f64_conv.hc.
+ *   f64 -> i64   from |x|: hi = trunc(|x| * 2^-32), rem = |x| - hi*2^32, lo = trunc(rem).
+ *                Scaling by a power of two is exact and the subtraction is exact (the result
+ *                is an integer below 2^32 plus at most 20 fractional bits), so no rounding
+ *                happens at all -- truncation toward zero is what VCVT.U32.F64 already does.
+ *                The sign is applied last, branchlessly, with the arithmetic-shift mask trick.
+ *
+ * The low half must be treated as UNSIGNED, which VFP has an instruction for and the 68k does
+ * not; x_f64_conv.hc has rows with bit 31 of the low half set for exactly that reason.
+ *
+ * Register note: s8 is the low half of d4, so d4 is never used as a double here. */
+#define A32_VADD 0xEE300B00u
+#define A32_VSUB 0xEE300B40u
+#define A32_VMUL 0xEE200B00u
+static void A32VfpBin(U8 *b, U8 **p, I64 *r, U32 base, int dd, int dn, int dm) {
+  A32W(b, p, r, base | ((U32)dn << 16) | ((U32)dd << 12) | (U32)dm);
+}
+static void A32VabsF64(U8 *b, U8 **p, I64 *r, int dd, int dm) {
+  A32W(b, p, r, 0xEEB00BC0u | ((U32)dd << 12) | (U32)dm);
+}
+/* VMOV between a core register and a SINGLE register, both directions. */
+static void A32VmovSR(U8 *b, U8 **p, I64 *r, int sn, int rt, int from_single) {
+  A32W(b, p, r, (from_single ? 0xEE100A10u : 0xEE000A10u) |
+                (((U32)sn >> 1) << 16) | ((U32)rt << 12) | (((U32)sn & 1) << 7));
+}
+/* VMOV between a core register PAIR and a double, both directions. Rt is the LOW half. */
+static void A32VmovDRR(U8 *b, U8 **p, I64 *r, int dm, int rt, int rt2, int from_double) {
+  A32W(b, p, r, (from_double ? 0xEC500B10u : 0xEC400B10u) |
+                ((U32)rt2 << 16) | ((U32)rt << 12) | (U32)dm);
+}
+static void A32VcvtF64Int(U8 *b, U8 **p, I64 *r, int dd, int sm, int sgn) {
+  A32W(b, p, r, (sgn ? 0xEEB80BC0u : 0xEEB80B40u) |
+                ((U32)dd << 12) | ((U32)sm >> 1) | (((U32)sm & 1) << 5));
+}
+/* VCVT.U32.F64 -- the form that rounds TOWARD ZERO, which is the conversion HolyC wants. */
+static void A32VcvtU32F64(U8 *b, U8 **p, I64 *r, int sd, int dm) {
+  A32W(b, p, r, 0xEEBC0BC0u | (((U32)sd >> 1) << 12) | (((U32)sd & 1) << 22) | (U32)dm);
+}
 
 /* The data-processing REGISTER form, with a condition and the S bit: and/eor/orr/mov/cmp. */
 static void A32DpReg(U8 *b, U8 **p, I64 *r, int cond, U32 opc, int s, int rd, int rn, int rm) {
@@ -351,6 +403,24 @@ static int A32Catalog(void) {
    * flag-setting subtract-immediate the counter needs. */
   CatBegin(); A32AddSubReg(CB, M_R0, M_R0, M_R0, 0, 1, 1); rc |= CatEnd("adcs r0, r0, r0", 0);
   CatBegin(); rc |= CatEnd("subs r2, r2, #1", A32DpImm(CB, A32_AL, A32_SUB, 1, M_R2, M_R2, 1));
+  /* floating point. Every field here is one the manual packs oddly: the single-register
+   * number is SPLIT across two places and the split differs between the VMOV form (bit 7 /
+   * bits 19:16) and the VCVT form (bit 22 / bits 15:12), so ODD single registers get their
+   * own rows. A wrong split still assembles -- as a different register. */
+  CatBegin(); A32VfpBin(CB, A32_VADD, 1, 1, 2);     rc |= CatEnd("vadd.f64 d1, d1, d2", 0);
+  CatBegin(); A32VfpBin(CB, A32_VSUB, 1, 1, 2);     rc |= CatEnd("vsub.f64 d1, d1, d2", 0);
+  CatBegin(); A32VfpBin(CB, A32_VMUL, 1, 1, 3);     rc |= CatEnd("vmul.f64 d1, d1, d3", 0);
+  CatBegin(); A32VabsF64(CB, 1, 1);                 rc |= CatEnd("vabs.f64 d1, d1", 0);
+  CatBegin(); A32VmovSR(CB, 8, M_ACC, 0);           rc |= CatEnd("vmov s8, r4", 0);
+  CatBegin(); A32VmovSR(CB, 9, M_ACC, 0);           rc |= CatEnd("vmov s9, r4", 0);
+  CatBegin(); A32VmovSR(CB, 8, M_ACC, 1);           rc |= CatEnd("vmov r4, s8", 0);
+  CatBegin(); A32VmovDRR(CB, 1, M_ACC, M_ACCHI, 0); rc |= CatEnd("vmov d1, r4, r5", 0);
+  CatBegin(); A32VmovDRR(CB, 1, M_ACC, M_ACCHI, 1); rc |= CatEnd("vmov r4, r5, d1", 0);
+  CatBegin(); A32VcvtF64Int(CB, 1, 8, 1);           rc |= CatEnd("vcvt.f64.s32 d1, s8", 0);
+  CatBegin(); A32VcvtF64Int(CB, 1, 9, 1);           rc |= CatEnd("vcvt.f64.s32 d1, s9", 0);
+  CatBegin(); A32VcvtF64Int(CB, 2, 8, 0);           rc |= CatEnd("vcvt.f64.u32 d2, s8", 0);
+  CatBegin(); A32VcvtU32F64(CB, 8, 1);              rc |= CatEnd("vcvt.u32.f64 s8, d1", 0);
+  CatBegin(); A32VcvtU32F64(CB, 9, 1);              rc |= CatEnd("vcvt.u32.f64 s9, d1", 0);
   CatBegin(); rc |= CatEnd("cmp r5, #0", A32DpImm(CB, A32_AL, A32_CMP, 1, 0, M_ACCHI, 0));
   CatBegin(); A32DpReg(CB, A32_HS, A32_MOV, 0, M_R0, 0, M_SCR3); rc |= CatEnd("movhs r0, r3", 0);
   CatBegin(); rc |= CatEnd("orrhs r4, r4, #1", A32DpImm(CB, A32_HS, A32_ORR, 0, M_ACC, M_ACC, 1));
@@ -1010,6 +1080,93 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       if (*psd > 0) A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);
       A32MovImm(b, p, r, M_SCR2, 0x80000000u);
       A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_ACCHI, M_ACCHI, M_SCR2);
+      /* AND THEN IT PUSHES. EmitF64Op's push is in the SHARED TAIL after its if/else, so
+       * IC_FNEG pops its operand (when there is one) and pushes the flipped value back --
+       * net zero, or +1 from a lone accumulator. The first version of this lowering stopped
+       * at the flip, which agreed with rv64 on every x_float.hc row because each one consumed
+       * the result straight out of ACC. WHAT SEES IT is which FORM of IC_ASSIGN consumes
+       * the result, and the two forms differ in how hard they look at the eval stack:
+       *   ICF_FRAME_SLOT (flags=0x2, destination in ic_data) pops the value ONLY IF THE
+       *     STACK IS NON-EMPTY and otherwise takes it from ACC -- so a missing push is
+       *     invisible. `a = -a` and `a = -*p` are this, and so is every x_float.hc row,
+       *     which is why removing the push again leaves that file green at 0x1F.
+       *   the general form (flags=0, data=0) REQUIRES [address, value] and refuses below
+       *     depth 2. A CALL in the right-hand side makes the frontend evaluate the
+       *     destination address first, so `a = Tenth()` and `a = -Tenth()` are this --
+       *     the call, not the negation, is what selects it.
+       * x_f64_conv.hc's `g = -FId(2.7)` is the second shape. An argument push also reads
+       * the stack, so Bits(-FId(2.7)) CRASHES instead of refusing (and passes unmutated).
+       * No conversion is involved; two earlier drafts of this comment said otherwise, both
+       * plausible, both unmeasured. */
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+
+    /* I64 <-> F64. See the VFP note at the top of this file for WHY this is a sequence and not
+     * an instruction, and for the exactness argument behind each step. The pieces:
+     *
+     *   to F64    (double)(s32)hi * 2^32 + (double)(u32)lo -- one rounding, in the final add.
+     *   to I64    from |x|: hi = trunc(|x| * 2^-32), rem = |x| - hi*2^32, lo = trunc(rem),
+     *             then a branchless negate by the sign mask. VCVT.U32.F64 already truncates
+     *             toward zero, which is the rounding HolyC's cast wants.
+     *
+     * The sign mask is taken BEFORE the pair is overwritten, which is the ordering bug waiting
+     * to happen here: the high half is reused as the result's high half four instructions on. */
+    case IC_TO_F64: case IC_TO_I64: {
+      I64 off = ic->ic_data * g_slot;
+      if (A32MemImm(b, p, r, M_ACC, M_SP, off, 1) ||
+          A32MemImm(b, p, r, M_ACCHI, M_SP, off + 4, 1))
+        return A32Refuse("eval slot out of reach for a conversion", ic->ic_code);
+      if (ic->ic_code == IC_TO_F64) {
+        A32VmovSR(b, p, r, 8, M_ACCHI, 0);
+        A32VcvtF64Int(b, p, r, 1, 8, 1);                      /* d1 = (double)(s32)hi */
+        A32VmovSR(b, p, r, 8, M_ACC, 0);
+        A32VcvtF64Int(b, p, r, 2, 8, 0);                      /* d2 = (double)(u32)lo */
+        A32MovImm64(b, p, r, M_SCR0, M_SCR1, (I64)0x41F0000000000000LL);
+        A32VmovDRR(b, p, r, 3, M_SCR0, M_SCR1, 0);            /* d3 = 2^32 */
+        A32VfpBin(b, p, r, A32_VMUL, 1, 1, 3);
+        A32VfpBin(b, p, r, A32_VADD, 1, 1, 2);                /* the one rounding */
+        A32VmovDRR(b, p, r, 1, M_ACC, M_ACCHI, 1);
+      } else {
+        A32DpShiftImm(b, p, r, A32_AL, A32_MOV, 0, M_SCR2, 0, M_ACCHI, A32_ASR, 31);
+        A32VmovDRR(b, p, r, 1, M_ACC, M_ACCHI, 0);
+        A32VabsF64(b, p, r, 1, 1);                            /* d1 = |x| */
+        A32MovImm64(b, p, r, M_SCR0, M_SCR1, (I64)0x3DF0000000000000LL);
+        A32VmovDRR(b, p, r, 3, M_SCR0, M_SCR1, 0);            /* d3 = 2^-32 */
+        A32VfpBin(b, p, r, A32_VMUL, 2, 1, 3);
+        A32VcvtU32F64(b, p, r, 8, 2);                         /* s8 = hi, toward zero */
+        A32VmovSR(b, p, r, 8, M_ACCHI, 1);
+        A32VcvtF64Int(b, p, r, 2, 8, 0);                      /* back, exactly */
+        A32MovImm64(b, p, r, M_SCR0, M_SCR1, (I64)0x41F0000000000000LL);
+        A32VmovDRR(b, p, r, 3, M_SCR0, M_SCR1, 0);            /* d3 = 2^32 */
+        A32VfpBin(b, p, r, A32_VMUL, 2, 2, 3);
+        A32VfpBin(b, p, r, A32_VSUB, 1, 1, 2);                /* rem, exactly */
+        A32VcvtU32F64(b, p, r, 8, 1);
+        A32VmovSR(b, p, r, 8, M_ACC, 1);
+        /* (v ^ m) - m, branchlessly: m is 0 or -1, and is its own high half. */
+        A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_ACC,   M_ACC,   M_SCR2);
+        A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_ACCHI, M_ACCHI, M_SCR2);
+        A32DpReg(b, p, r, A32_AL, A32_SUB, 1, M_ACC,   M_ACC,   M_SCR2);   /* subs */
+        A32DpReg(b, p, r, A32_AL, A32_SBC, 0, M_ACCHI, M_ACCHI, M_SCR2);
+      }
+      A32MemImm(b, p, r, M_ACC, M_SP, off, 0);
+      A32MemImm(b, p, r, M_ACCHI, M_SP, off + 4, 0);
+      if (ic->ic_data) {
+        A32MemImm(b, p, r, M_ACC, M_SP, 0, 1);
+        A32MemImm(b, p, r, M_ACCHI, M_SP, 4, 1);
+      }
+      break;
+    }
+
+    case IC_FADD:
+      if (*psd == 1) A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      if (*psd < 2) return A32Refuse("F64 binary op with fewer than 2 eval-stack operands", ic->ic_code);
+      A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);     /* right */
+      A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);     /* left  */
+      A32VmovDRR(b, p, r, 1, M_ACC, M_ACCHI, 0);
+      A32VmovDRR(b, p, r, 2, M_SCR0, M_SCR1, 0);
+      A32VfpBin(b, p, r, A32_VADD, 1, 1, 2);
+      A32VmovDRR(b, p, r, 1, M_ACC, M_ACCHI, 1);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
       break;
 
     case IC_UNARY_MINUS: case IC_COM:

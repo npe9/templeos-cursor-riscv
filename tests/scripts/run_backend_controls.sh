@@ -207,11 +207,20 @@ run fire "a32-fneg-wrong-half"     arm32 float "x_float\.hc"
 mut "$K" 'M68LogicDD(b, p, r, K_LOG_EOR, K_ACCHI, K_SCR1);' 'M68LogicDD(b, p, r, K_LOG_EOR, K_ACCLO, K_SCR1);'
 run fire "k-fneg-wrong-half"       m68k  float "x_float\.hc"
 
-# DO NOT POP. rv64's IC_FNEG pops its operand when the eval stack has one; skipping that flips
-# whatever ACC happened to hold and leaves the real operand on the stack.
+# DO NOT POP. rv64's IC_FNEG pops its operand when the eval stack has one and pushes the
+# flipped value back; skipping the pop leaves the stack one deeper at every negation.
+#
+# THIS CONTROL USED TO RUN AGAINST x_float.hc AND STOPPED FIRING when IC_FNEG was given its
+# missing push (3ag): with the push in place a missing pop leaves ACC holding the right value,
+# and every x_float.hc row reads the result from ACC -- so only the DEPTH is wrong and nothing
+# there looks at it. x_f64_conv.hc's `g = -FId(2.7)` has a CALL in its right-hand side, so the
+# frontend pushes the destination address first and emits the [address, value] form of
+# IC_ASSIGN (data=0 flags=0x0), which reads the eval STACK -- that is what makes an unbalanced
+# stack visible. Kept as a reminder that a control's case is part of the
+# control: this one went quiet without anyone touching it.
 mut "$K" '      if (*psd > 0) KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);
       M68MoveImmToD(b, p, r, K_SCR1, 0x80000000u);' '      M68MoveImmToD(b, p, r, K_SCR1, 0x80000000u);'
-run fire "k-fneg-no-pop"           m68k  float "x_float\.hc"
+run fire "k-fneg-no-pop"           m68k  f64_conv "x_f64_conv\.hc"
 
 # AN F64 SLOT IS NOT EIGHT BYTES. Dropping the width row makes the arm REFUSE rather than
 # answer wrongly, which is the behaviour worth keeping: x86-64 reaches the same answer through
@@ -251,14 +260,14 @@ run fire "a64-frame-sp-is-not-xzr" arm64 frame "x_frame\.hc"
 mut "$B" '  hi = m & ~(I64)0xFFF;' '  hi = 0;'
 run fire "a64-frame-no-lsl12"      arm64 frame "x_frame\.hc"
 
-# A LOCAL AT A NEGATIVE OFFSET IS arm64'"'"'s NARROWEST ACCESS. `stur`/`ldur` reach -256..255 and
+# A LOCAL AT A NEGATIVE OFFSET IS THE NARROWEST ACCESS arm64 HAS. `stur`/`ldur` reach -256..255 and
 # the scaled form is unsigned, so every local past a 256-byte frame needs its address
 # computed. Removing that fallback refuses instead of answering, which is still RED.
 mut "$B" '  if (A64FrameAdj(b, p, r, A_SCR1, A_FP, off, 0)) return 1;
   return A64TypedMem(b, p, r, rt, A_SCR1, 0, load, pty);' '  return 1;'
 run fire "a64-framemem-no-addr"    arm64 frame "x_frame\.hc"
 
-# arm32'"'"'s HOLE, not a boundary: an A32 immediate is an 8-bit value rotated by an even amount,
+# THE arm32 HOLE, not a boundary: an A32 immediate is an 8-bit value rotated by an even amount,
 # so 1032 is unrepresentable while 1024 and 1040 are. Without the register-form fallback
 # A32AddSubImm emits NOTHING and reports it, and the frame is simply never allocated -- on
 # this arm the register form is legal, because r13 is an ordinary data-processing register.
@@ -266,6 +275,118 @@ mut "$A" '  if (!A32AddSubImm(b, p, r, rd, rn, imm, sub)) return;
   A32MovImm(b, p, r, M_SCR2, (U32)(imm < 0 ? -imm : imm));
   A32AddSubReg(b, p, r, rd, rn, M_SCR2, imm < 0 ? !sub : sub, 0, 0);' '  A32AddSubImm(b, p, r, rd, rn, imm, sub);'
 run fire "a32-frame-imm-only"      arm32 frame "x_frame\.hc"
+
+# ── I64 <-> F64 conversion ──────────────────────────────────────────────────────────────────
+#
+# x_f64_conv.hc is the only case that reaches these, and its rows were chosen against exactly
+# the mistakes below. Two arms run a hardware instruction and two assemble the answer out of
+# 32-bit pieces, so the same rows test two quite different lowerings.
+
+# THE SLOT STRIDE IS NOT EIGHT ON THIS ARM. arm64 pushes 16 bytes a slot; the reference
+# lowering hard-codes `slot * 8`. Only a conversion addressing slot 1 can see it, which the
+# frontend emits at ONE site -- the left operand of an F64 binary op.
+mut "$B" '      I64 off = ic->ic_data * g_slot;' '      I64 off = ic->ic_data * 8;'
+run fire "a64-slot-stride-8"       arm64 f64_conv "x_f64_conv\.hc"
+
+# ROUND-TO-NEAREST INSTEAD OF TOWARD ZERO. FCVTNS differs from FCVTZS only in `rmode`, and
+# only on values with a fractional part -- which is why 2.7 and -2.7 are rows and 2.5 is not.
+mut "$B" '#define A64_FCVTZS   0x9E780000u' '#define A64_FCVTZS   0x9E600000u'
+run fire "a64-cvt-rounds"          arm64 f64_conv "x_f64_conv\.hc"
+
+# A 32-BIT CONVERT. Clearing `sf` leaves a legal instruction that agrees on every value below
+# 2^31, which is most of what a casual test would contain.
+mut "$B" '#define A64_SCVTF    0x9E620000u' '#define A64_SCVTF    0x1E620000u'
+run fire "a64-cvt-32-bit"          arm64 f64_conv "x_f64_conv\.hc"
+
+# THE SAME MISTAKE ON x86-64, WHERE IT IS A PREFIX: without REX.W, cvtsi2sd converts a 32-bit
+# integer. There is no encoder catalog for this arm, so running is the only check it has.
+mut "$X" 'static void Cvtsi2sd(U8 *b, U8 **p, I64 *r, int x, int g)   { SseRegReg(b, p, r, 0xF2, 0x2A, 1, x, g); }' 'static void Cvtsi2sd(U8 *b, U8 **p, I64 *r, int x, int g)   { SseRegReg(b, p, r, 0xF2, 0x2A, 0, x, g); }'
+run fire "x86-cvt-no-rexw"         x86-64 f64_conv "x_f64_conv\.hc"
+
+# cvtsd2si WITHOUT THE EXTRA t ROUNDS. One opcode byte apart.
+mut "$X" 'SseRegReg(b, p, r, 0xF2, 0x2C, 1, g, x); }' 'SseRegReg(b, p, r, 0xF2, 0x2D, 1, g, x); }'
+run fire "x86-cvt-rounds"          x86-64 f64_conv "x_f64_conv\.hc"
+
+# THE LOW HALF IS UNSIGNED. Converting it as signed subtracts 2^32 whenever bit 31 is set,
+# which no value below 2^31 can show -- hence the 0xFFFFFFFF and -2147483648 rows.
+mut "$A" '        A32VcvtF64Int(b, p, r, 2, 8, 0);                      /* d2 = (double)(u32)lo */' '        A32VcvtF64Int(b, p, r, 2, 8, 1);                      /* d2 = (double)(u32)lo */'
+run fire "a32-lo-half-signed"      arm32 f64_conv "x_f64_conv\.hc"
+
+# VCVTR ROUNDS, VCVT TRUNCATES: one bit apart on this arm too.
+mut "$A" '  A32W(b, p, r, 0xEEBC0BC0u | (((U32)sd >> 1) << 12)' '  A32W(b, p, r, 0xEEBC0B40u | (((U32)sd >> 1) << 12)'
+run fire "a32-cvt-rounds"          arm32 f64_conv "x_f64_conv\.hc"
+
+# AND THE OTHER DIRECTION IS UNSIGNED TOO. a32-lo-half-signed above covers I64 -> F64; this is
+# F64 -> I64, where BOTH extractions go through vcvt.U32.f64 (opc2 = 100). The signed form is
+# one bit away (opc2 = 101, 0xEEBD), and it saturates instead of wrapping, so it loses every
+# row whose low half has bit 31 set -- and -2^63, whose HIGH half is 2^31. Predicted before
+# running and then measured: exactly 0x20000, 0x40000 and 0x100000 drop, for 0x09FFFF.
+mut "$A" '  A32W(b, p, r, 0xEEBC0BC0u | (((U32)sd >> 1) << 12)' '  A32W(b, p, r, 0xEEBD0BC0u | (((U32)sd >> 1) << 12)'
+run fire "a32-cvt-signed-i64"      arm32 f64_conv "x_f64_conv\.hc"
+
+# THE 68k HAS NO UNSIGNED CONVERT AT ALL, so its low half goes through two 16-bit pieces.
+# Doing it in one signed piece is the shortcut that looks right and loses bit 31.
+mut "$K" '        M68MoveDD(b, p, r, K_SCR0LO, K_ACCLO);
+        M68MoveImmToD(b, p, r, K_SCR1, 16);' '        M68MoveDD(b, p, r, K_SCR0LO, K_ACCLO);
+        M68MoveImmToD(b, p, r, K_SCR1, 0);'
+run fire "k-lo-half-one-piece"     m68k  f64_conv "x_f64_conv\.hc"
+
+# AND THE HIGH HALF PEELS TOO, for the same reason one power of two further up: `fmove.l` is
+# signed, so a high half of 2^31 does not fit either. This mutation is the OBVIOUS shape --
+# take the whole high half in one signed piece -- which is right for every value whose
+# magnitude is below 2^63 and wrong for exactly one that is not. It should therefore drop the
+# 0x100000 row and NOTHING else; a fire that drops more rows means the peel is broken, not
+# that this row guards the high half, so the expected value is recorded here: 0x0FFFFF.
+mut "$K" '        M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
+        M68FpScale(b, p, r, 1, -48);
+        M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_ACCHI));           /* c3, at most 2^15 */
+        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_ACCHI));
+        M68FpScale(b, p, r, 1, 48);
+        M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
+        M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
+        M68FpScale(b, p, r, 1, -32);
+        M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_SCR0LO));          /* c2 */
+        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_SCR0LO));
+        M68FpScale(b, p, r, 1, 32);
+        M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
+        M68MoveImmToD(b, p, r, K_SCR1, 16);
+        M68ShiftL(b, p, r, K_SH_LS, 1, 0, K_SCR1, K_ACCHI);      /* lsl.l d4,d0 */
+        M68LogicDD(b, p, r, K_LOG_OR, K_ACCHI, K_SCR0LO);        /* hi = c3:c2 */' '        M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
+        M68FpScale(b, p, r, 1, -32);
+        M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_ACCHI));
+        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_ACCHI));
+        M68FpScale(b, p, r, 1, 32);
+        M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
+        M68MoveImmToD(b, p, r, K_SCR1, 16);'
+run fire "k-hi-half-one-piece"     m68k  f64_conv "x_f64_conv\.hc"
+
+# THE ROUNDING MODE IS THE INSTRUCTION HERE. Without the FPCR change, `fmove.l fpN,Dn` rounds
+# to nearest, because this arm has no truncating form that a 68040 implements in hardware.
+mut "$K" 'M68FpSetRound(b, p, r, K_FPCR_RZ);                       /* truncate toward zero */' '/* control: no RZ */'
+run fire "k-cvt-rounds"            m68k  f64_conv "x_f64_conv\.hc"
+
+# THE SIGN IS READ BEFORE THE HIGH HALF IS REUSED. Moving that load after the result is built
+# reads the RESULT's high half instead of the operand's.
+mut "$K" '        M68LoadDFromDisp(b, p, r, K_SCR0HI, K_A7, off);          /* the sign, BEFORE it is reused */
+        M68MoveImmToD(b, p, r, K_SCR1, 31);
+        M68ShiftL(b, p, r, K_SH_AS, 0, 0, K_SCR1, K_SCR0HI);     /* asr.l d4,d2 -> mask */
+        M68FpRR(b, p, r, K_FOP_ABS, 0, 0);' '        M68FpRR(b, p, r, K_FOP_ABS, 0, 0);
+        M68MoveImmToD(b, p, r, K_SCR1, 31);'
+run fire "k-sign-read-too-late"    m68k  f64_conv "x_f64_conv\.hc"
+
+# IC_FNEG PUSHES -- the push is in EmitF64Op's shared tail, after the if/else. A version that
+# stops at the flip is MEASURED to leave x_float.hc green at 0x1F: every negation there is
+# `a = -a`, assigned through ICF_FRAME_SLOT, whose lowering pops the value only if the stack is
+# non-empty and otherwise uses ACC -- it is written to tolerate exactly this. It REFUSES on
+# x_f64_conv.hc's `g = -FId(2.7)`, whose RHS contains a CALL, so the frontend evaluates the
+# destination address first and the general form demands [address, value].
+mut "$B" '      A64Push(b, p, r, psd, A_ACC);
+      break;
+
+    /* THE CONVERSION ADDRESSES AN EVAL SLOT' '      break;
+
+    /* THE CONVERSION ADDRESSES AN EVAL SLOT'
+run fire "a64-fneg-does-not-push"  arm64 f64_conv "x_f64_conv\.hc"
 
 echo "backend-controls: $ran control(s) ran"
 if [ -n "$SEL" ]; then
