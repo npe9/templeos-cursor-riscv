@@ -397,6 +397,9 @@ list rots and says nothing about cost. Every ISA costs a **floor**, and then one
 | **split register classes** | `RegFile` stores a number per role and no class, so it cannot say which file the register is in — and the class picks the OPCODE | m68k (probe, §3n) | **M15 — unbuilt, found 2026-11-10** |
 | **no argument registers at all** | every argument goes on the stack | m68k (probe, §3n) | within the call lowering |
 | **branch delay slots** | relaxation must fill or `nop` the successor | **nothing** | **M13 — unbuilt** |
+| **constants only via a literal pool** | `RelaxFrag` must gain a fragment kind the engine PLACES within reach, not merely sizes | **nothing** (SuperH) | **M16 — unbuilt, found 2026-11-10 (§3aa)** |
+| **the return address is not in the frame** | a call that saves context to a memory list (TriCore CSAs) has no link register and no pushed return address | **nothing** | unpriced — admit with a reason (§3aa) |
+| **separate code and data address spaces** | `IC_STR_CONST` is a data address, and the self-hosting JIT writes code to a heap and jumps to it | — | **non-goal** — AVR; this, not the word size, is what rules it out (§3aa) |
 | **register windows** | prologue/epilogue and the whole ABI | **nothing** | **M14 — unbuilt** |
 | sub-32-bit word size | every `I64` operation becomes a libcall | — | **non-goal** |
 | not a register machine | there is no `RegFile` to map | — | **non-goal** (§3d) |
@@ -447,17 +450,18 @@ stay priced-but-unscheduled.
 
 | ISA | Axes |
 |-----|------|
-| **SPARC / SPARC64** | big-endian **and** delay slots **and** register windows — M12 + M13 + M14 |
+| **SPARC / SPARC64** | big-endian **and** delay slots **and** register windows — M12 + M13 + M14. **M14 may be priced too high (§3aa):** the windows rotate only when `save`/`restore` execute, and an image we own end to end can run flat. Confirm in SPARC's P0 before paying it. |
 | **RV128** | pointers wider than 64 bits, which the `I64`-centric model and the `HOFYIMP1` trailer both assume; speculative |
 
 **Explicit non-goals, with the reason rather than a bare "no".**
 
 | Target | Why not |
 |--------|---------|
-| AVR, MSP430, 8051 | 8/16-bit: every `I64` op becomes a libcall and `TypeSize` assumptions break everywhere. A different compiler, not a backend. |
+| AVR, MSP430, 8051 | 8/16-bit: every `I64` op becomes a libcall and `TypeSize` assumptions break everywhere. A different compiler, not a backend. **AVR has a second and better reason (§3aa):** code and data are separate address spaces and SRAM is not executable, so the self-hosting JIT has nowhere to run. |
 | x86-16 / real mode | segmented addressing; no flat address space |
 | WebAssembly, eBPF | not register machines — no `RegFile` to map, no `emit_bytes` stream in the same sense, and no bare-metal board. A *separate* track if ever wanted, not an entry in this table. |
-| Alpha, HPPA, SuperH, OpenRISC, ARC | no axis trouble, but no board, no user, and no QEMU story anyone here will exercise. Cheap on paper; admit on request. |
+| Alpha, ARC | no axis trouble, but no user. Alpha is LE, 64-bit, fixed 4-byte and has no delay slot; QEMU's `clipper` implements the BWX byte/word extension, so its one historical quirk is gone. Cheap on paper; admit on request. |
+| ~~HPPA, SuperH, OpenRISC~~ | **moved out of this table 2026-11-10 (§3aa): all three have branch delay slots (M13), and SuperH additionally reaches a 32-bit constant only through a PC-relative literal pool the assembler must place (M16).** They were never cheap; the row said so because the table was built from a list of ISAs rather than from this tree's assumptions. |
 
 ## 3b. Why the JIT's gate is `Em`, not an encoder
 
@@ -2838,6 +2842,76 @@ source through `--target`.
 | arm32 | **23/23** | 0 | 23 | — |
 | m68k | 22/23 | 1 | 22 | — (`x_params_addr`, `&param`) |
 
+### 3aa. Which QEMU targets would break an assumption, asked from the assumptions' end (2026-11-10)
+
+"Which other ISAs would force the compiler to break assumptions?" answered from a list of ISAs
+is the mistake §3a was written against. So this is answered the other way round: **the
+assumptions are in this tree and greppable**; each row below names one, then the QEMU target
+that violates it. QEMU 10.1.3 as installed here ships **33 `qemu-system-*` binaries**, and
+every target named below has at least one machine (measured with `-M help`, not assumed).
+
+**The question to ask of each violation is whether it is in the INSTRUCTION SET or only in a
+platform ABI.** This port already picks its own calling convention — M8 passes every argument
+on the stack on both pair arms because it chose to, not because an ABI said so — so an
+ABI-only property forces nothing on a bare-metal image we own end to end. It matters only
+where we call foreign code. Mixing the two is how a list of ISAs over-prices some targets and
+under-prices others, which is exactly what the table in §3a does today.
+
+#### Assumptions that are already paid for
+
+| The assumption, in this tree | Violated by | Paid as |
+|---|---|---|
+| fixed 4-byte instructions | x86-64, m68k, s390x, RX | M7 (`emit_bytes` + `relax.c`) |
+| little-endian in the stream *and* in struct layout | m68k, s390x, SPARC, PPC BE, `sh4eb`, `xtensaeb`, or1k, microblaze (BE), HPPA | M12 (§3n, §3t) |
+| one flat register file | m68k's data/address split | M15 |
+| a register holds a whole `I64` | arm32, and every 32-bit target | M8 |
+| an argument arrives in a register | m68k (none by ABI) | the call lowering |
+| the divide names its own operands | x86-64's `RDX:RAX` | §3k |
+
+#### Assumptions NOTHING in the plan covers yet
+
+| The assumption, in this tree | Violated by | Forced by | Cost |
+|---|---|---|---|
+| **a branch takes effect before the next instruction** — `relax.c` sizes fragments and patches displacements; nothing in `RelaxFrag` can say "the instruction after this one runs anyway" | MIPS, SPARC/SPARC64, SuperH, **HPPA**, **OpenRISC**, MicroBlaze | **the instruction set** | **M13**, unbuilt |
+| **a constant can be materialised into a register** — every backend has a `MovImm`/`MovImm64`, and arm32's far-address form (§3x) is the closest this tree has come to a pool | **SuperH**: no instruction takes more than an 8-bit immediate, so a 32-bit constant is a PC-relative load from a pool the assembler must PLACE within reach | **the instruction set** | **M16 — new.** `RelaxFrag` has `FIXED`/`LABEL`/`BRANCH`; a pool is a fourth kind, with a reach constraint the engine must satisfy by *emitting* it somewhere legal, not by choosing a size |
+| **code and data are one address space** — `IC_STR_CONST` hands back a data address, and the self-hosting goal needs code written to a heap and then jumped to | **AVR** (`lpm` for flash vs `ld` for SRAM; and SRAM is not executable at all) | **the instruction set** | **non-goal, with a sharper reason than "8-bit":** it breaks the JIT, not just `TypeSize` |
+| **a call leaves its return address where the epilogue can find it** (a link register or the stack) | **TriCore**: `call` saves the upper context into a linked list of Context Save Areas in memory and `ret` restores it; there is no return address in the frame | **the instruction set** | unpriced; admit only with a reason |
+| **the multiply/divide result is in a general register** | MIPS `HI`/`LO`; s390x's even-odd GPR pair for `dsgr` | **the instruction set** | small — the same shape as x86's `RDX:RAX`, already paid once |
+
+#### Things that look like axes and are not
+
+| Property | ISA that has it | Why it is not forced |
+|---|---|---|
+| the stack grows **up** | HPPA | the direction is in the ABI, not the instruction set. This port already owns its frame layout; HPPA's real cost is its delay slot |
+| a function pointer is a **descriptor**, not a code address | HPPA plabels, PPC64 ELFv1's OPD + TOC | an ABI, and only where we call foreign code. `IC_FN_ADDR` can keep meaning "the entry address" in an image we own |
+| **register windows** | SPARC/SPARC64 | the windows rotate only when `save`/`restore` EXECUTE. A flat model never issues them (gcc spells it `-mflat`), so M14 may be priced too high; confirm in SPARC's P0 before paying it |
+
+#### The correction this forced
+
+§3a's non-goal table said **"Alpha, HPPA, SuperH, OpenRISC, ARC — no axis trouble, but no
+board, no user."** The second half stands; **the first half is wrong**. HPPA, SuperH and
+OpenRISC all have branch delay slots, so all three are gated behind M13, and SuperH adds M16
+on its own. That row is now split: the delay-slot three are priced where MIPS and SPARC are,
+and only Alpha is cheap (LE, 64-bit, fixed 4-byte, no delay slot — the BWX byte/word
+extension QEMU's `clipper` implements removes its one historical quirk).
+
+**Everything in the three tables above except the QEMU machine inventory is read from the
+ISA manuals and is to be CONFIRMED in that ISA's P0**, in keeping with this file's habit of
+separating measured from assumed. The one thing measured here is that each named target has a
+machine to boot on: `sh4`/`sh4eb` 2 each, `hppa` 3, `tricore` 3, `avr` 9, `xtensa`/`xtensaeb`
+11, `or1k` 3, `microblaze`/`microblazeel` 4, `sparc` 11, `sparc64` 4, `mips` 3, `mips64el` 8,
+`s390x` 20, `alpha` 2, `rx` 3, `loongarch64` 2, `ppc64` 36.
+
+**If one is to be registered next, it is SuperH**, and for the same reason m68k was: it is the
+cheapest way to buy two unbuilt axes at once (M13 and M16), both of which live in `relax.c` —
+the one piece of this backend layer that no arm has yet stressed, because every ISA admitted
+so far can size a branch without moving anything. `sh4eb` would buy M12's byte order a second
+opinion on top, which is worth something after §3n found four little-endian assumptions with
+one probe. The cost is a toolchain this machine does not have: the five arms that run today
+each need `<prefix>-gcc` plus an emulator, and the oracle treats a missing toolchain as a
+FAILURE and not a skip (`tests/scripts/run_exec_oracle.sh`), so a sixth arm starts with
+`brew install sh-elf-gcc` or it does not start.
+
 
 ## 4. Per-ISA phases (P0–P4)
 
@@ -2917,6 +2991,10 @@ CI.
 
 Refresh machine strings against the QEMU version you actually ship in CI when
 implementation starts.
+
+**Measured 2026-11-10 on QEMU 10.1.3 (the one installed here):** 33 `qemu-system-*` binaries,
+and every ISA §3aa names has at least one machine — so "no QEMU story" is not a reason to
+leave any of them unpriced. The per-target counts are in §3aa.
 
 ### RISC-V
 
