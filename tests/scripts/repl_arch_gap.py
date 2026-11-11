@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Per-arm IC gap between a HolyC unit's demand and each backend's switch.
+
+Called by run_repl_arch_gap.sh, which states what this can and cannot see.
+The groups below are the ORDER the work would be done in, not a classification
+for its own sake: each is one coherent piece with one owner in the plan.
+"""
+import re, sys
+
+GROUPS = [
+    ("floating point (M5: the soft-F64 bridge, or an arm's own FPU)",
+     lambda n: n.startswith("IC_F") or n in ("IC_IMM_F64", "IC_TO_F64", "IC_TO_I64")),
+    ("RISC-V asm{} in the sources (X0/X3: portable primitives, not a lowering)",
+     lambda n: n == "IC_RAW_RV"),
+    ("the system group (X1: IRQ state, wait, spin hint, trap, snapshot, lock)",
+     lambda n: n in ("IC_CLI", "IC_STI", "IC_PUSHFD", "IC_POPFD", "IC_PAUSE", "IC_HLT",
+                     "IC_INT", "IC_REGS_SNAP", "IC_LOCK_ENTER", "IC_LOCK_LEAVE")),
+    ("try/throw",
+     lambda n: n in ("IC_TRY_ENTER", "IC_TRY_LEAVE", "IC_THROW")),
+    ("everything else", lambda n: True),
+]
+
+BACKENDS = [("x86-64", "host/backend/x86/be_x86.c"),
+            ("arm64",  "host/backend/arm64/be_arm64.c"),
+            ("arm32",  "host/backend/arm32/be_arm32.c"),
+            ("m68k",   "host/backend/m68k/be_m68k.c")]
+
+
+def demand(path):
+    rows = []
+    for ln in open(path):
+        m = re.match(r"\s+0x[0-9a-f]{2}\s+(IC_\w+)\s+(\d+)\s*$", ln)
+        if m:
+            rows.append((m.group(1), int(m.group(2))))
+    return rows
+
+
+def handled(path):
+    return set(re.findall(r"case\s+(IC_\w+)\s*:", open(path).read()))
+
+
+def group_of(name):
+    for i, (_, pred) in enumerate(GROUPS):
+        if pred(name):
+            return i
+    return len(GROUPS) - 1
+
+
+def main():
+    survey, basefile, unit = sys.argv[1], sys.argv[2], sys.argv[3]
+    rows = demand(survey)
+    if not rows:
+        print("repl-arch-gap: the survey listed no ICs", file=sys.stderr)
+        return 1
+    total = sum(c for _, c in rows)
+    print("repl-arch-gap: %s demands %d distinct IC(s), %d occurrence(s)" % (unit, len(rows), total))
+
+    base = {}
+    try:
+        for ln in open(basefile):
+            ln = ln.split("#", 1)[0].strip()
+            if ln:
+                a, n = ln.split()
+                base[a] = int(n)
+    except FileNotFoundError:
+        pass
+
+    fail = 0
+    counts = {}
+    for arm, src in BACKENDS:
+        have = handled(src)
+        missing = [(n, c) for n, c in rows if n not in have]
+        counts[arm] = len(missing)
+        print("\n  %-7s %d/%d demanded ICs have a case; MISSING %d (%d occurrence(s))"
+              % (arm, len(rows) - len(missing), len(rows), len(missing),
+                 sum(c for _, c in missing)))
+        for i, (title, _) in enumerate(GROUPS):
+            g = [(n, c) for n, c in missing if group_of(n) == i]
+            if not g:
+                continue
+            print("      %-62s %2d IC(s) %7d" % (title, len(g), sum(c for _, c in g)))
+            for n, c in sorted(g, key=lambda x: -x[1]):
+                print("          %-22s %7d" % (n, c))
+
+    print()
+    for arm, _ in BACKENDS:
+        want = base.get(arm)
+        if want is None:
+            print("repl-arch-gap: %s has NO BASELINE -- add '%s %d' to %s"
+                  % (arm, arm, counts[arm], basefile))
+            fail = 1
+        elif counts[arm] > want:
+            print("repl-arch-gap: %s MISSING %d, baseline %d -- the gap GREW"
+                  % (arm, counts[arm], want))
+            fail = 1
+        elif counts[arm] < want:
+            print("repl-arch-gap: %s MISSING %d, baseline %d -- lower it in %s"
+                  % (arm, counts[arm], want, basefile))
+    if not fail:
+        print("repl-arch-gap: OK -- no arm's gap grew. A zero here would be P1, not a REPL:")
+        print("  boot entry, linker script, UART/timer, the trap frame and the GUEST compiler")
+        print("  (whose assembler is RISC-V only) are not measured here.")
+    return fail
+
+
+if __name__ == "__main__":
+    sys.exit(main())

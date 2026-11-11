@@ -1,0 +1,49 @@
+#!/bin/bash
+# WHAT STANDS BETWEEN EACH ARM AND A SELF-HOSTED REPL IMAGE, counted rather than guessed.
+#
+# The cross-ISA exec oracle answers "does this arm agree with rv64 on the test corpus". That is
+# a 23-case corpus. The REPL image is the product: `tests/exec/cases/kernel_repl_exepubs_demo.hc`
+# pulls in the kernel and the guest compiler and demands 104 distinct ICs over half a million
+# occurrences. An arm can be 23/23 on the corpus and still be nowhere near compiling that.
+#
+# So this asks the image what it DEMANDS (`HOLYC_IC_SURVEY=1`, which walks the IC stream and
+# emits nothing) and asks each backend what it HANDLES, and prints the difference per arm,
+# grouped, with occurrence counts so the groups can be ordered by weight.
+#
+# WHY NOT JUST COMPILE IT FOR EACH TARGET. Because a refusal aborts the unit, so compiling
+# answers "what is the FIRST IC this arm cannot lower" -- you implement it and learn the next
+# one. The same argument host/compiler.c makes for the survey existing at all.
+#
+# THREE THINGS IT CANNOT SEE, so that a zero here is not mistaken for a finished arm:
+#
+#   1. A REFUSAL INSIDE A HANDLED IC. A `case IC_X:` that calls Refuse() for some shapes still
+#      counts as handled here, exactly as an IC survey cannot see a refusal inside a handled IC
+#      (docs/MULTIARCH.md 3u). So every number below is a LOWER BOUND on the gap.
+#   2. ANYTHING THIS UNIT DOES NOT EXERCISE. The demand side is one image's IC stream.
+#   3. EVERYTHING THAT IS NOT CODEGEN: boot entry, linker script, UART and timer drivers, the
+#      trap frame, and -- for SELF-hosting rather than cross-compiling -- the guest compiler,
+#      whose assembler is RISC-V only. A zero in this table is P1 complete, not a REPL.
+#
+# It is a RATCHET, like tests/exec_oracle_floor.tsv: the per-arm missing count may fall and
+# must not rise. The baseline is tests/repl_arch_gap_baseline.tsv.
+set -u
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+cd "$ROOT" || exit 1
+UNIT="${1:-tests/exec/cases/kernel_repl_exepubs_demo.hc}"
+BASE="tests/repl_arch_gap_baseline.tsv"
+COMPILER="$ROOT/holyc-riscv"
+
+make -s holyc-riscv >/dev/null 2>&1 || { echo "repl-arch-gap: host compiler did not build" >&2; exit 1; }
+[ -f "$UNIT" ] || { echo "repl-arch-gap: no such unit: $UNIT" >&2; exit 1; }
+
+SURVEY="$(mktemp "${TMPDIR:-/tmp}/replgap.XXXXXX")" || exit 1
+trap 'rm -f "$SURVEY"' EXIT INT TERM
+HOLYC_IC_SURVEY=1 HOLYC_INCLUDE_ROOT="$ROOT" "$COMPILER" "$UNIT" --target rv64 -o /dev/null \
+  >/dev/null 2>"$SURVEY"
+# The survey ABORTS the compile by design, so a nonzero exit is expected; an empty report is not.
+grep -q 'IC survey:' "$SURVEY" || {
+  echo "repl-arch-gap: the IC survey printed nothing -- the unit did not parse" >&2
+  tail -5 "$SURVEY" >&2; exit 1; }
+
+python3 -I "$SCRIPT_DIR/repl_arch_gap.py" "$SURVEY" "$BASE" "$UNIT"

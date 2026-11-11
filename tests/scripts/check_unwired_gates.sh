@@ -79,7 +79,11 @@ while IFS= read -r _t; do
 # off the gate-shaped names it did not already match (14 of them). `-record` joined
 # ALLOW_RE at the same time: codegen-bytediff-record REWRITES the golden, so it is a
 # deliberate update, not a gate -- wiring it into a suite would make the gate unfailable.
-done < <({ grep -oE '^[a-z0-9][a-z0-9_-]*(-smoke|-check|-agree|-stress|-test|-prop|-oracle|-diff|-bytediff|-regression|-cmp|-lint):' "$MK"; \
+# `-gap` joined the list on 2026-11-10 with the first target to use it (repl-arch-gap, the
+# per-arm ratchet on what the REPL image still demands). Added WITH the target rather than
+# after the next miss, which is the whole point of the paragraph above -- and adding it
+# surfaced no other target, which was checked rather than assumed.
+done < <({ grep -oE '^[a-z0-9][a-z0-9_-]*(-smoke|-check|-agree|-stress|-test|-prop|-oracle|-diff|-bytediff|-regression|-cmp|-lint|-gap):' "$MK"; \
             grep -oE '^(compliance|compliance-exec|verify-p0):' "$MK"; } | sed 's/:$//' | sort -u)
 [ "${#targets[@]}" -gt 0 ] || { echo "FAIL unwired-gates — found no gate targets in $MK at all" >&2; exit 1; }
 

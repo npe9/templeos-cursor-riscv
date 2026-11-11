@@ -1,0 +1,13 @@
+# tests/repl_arch_gap_baseline.tsv — per-arm UPPER BOUND on the number of ICs the REPL image
+# demands and that arm's backend has no `case` for. See tests/scripts/run_repl_arch_gap.sh for
+# the three things this cannot see; every number here is a LOWER BOUND on the real gap.
+#
+# It may fall and must never rise. Lowering it is the last step of an increment, exactly as
+# with tests/exec_oracle_floor.tsv — and the two ratchets point in opposite directions on
+# purpose: that one counts what works, this one counts what is left.
+#
+# arm      missing ICs
+x86-64     33
+arm64      33
+arm32      33
+m68k       33

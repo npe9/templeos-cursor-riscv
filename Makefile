@@ -117,7 +117,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check arm-harness-check encoder-check backend-controls
+.PHONY: codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check arm-harness-check encoder-check backend-controls repl-arch-gap
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -231,6 +231,10 @@ backend-controls:
 	@chmod +x tests/scripts/run_backend_controls.sh
 	@tests/scripts/run_backend_controls.sh
 
+repl-arch-gap:
+	@chmod +x tests/scripts/run_repl_arch_gap.sh
+	@tests/scripts/run_repl_arch_gap.sh
+
 # Neutral code must not branch on WHICH ISA it is compiling for: per-target behaviour is a
 # holyc_target FIELD or a TargetBackend hook, never a test of the target's identity. One such
 # test had already grown in the O1 promotion pass. See tests/scripts/check_arch_neutral.sh.
@@ -303,6 +307,9 @@ ci: $(COMPILER_BIN)
 	@$(MAKE) osal-xlat-smoke
 	@$(MAKE) osal-printf-smoke
 	@$(MAKE) portability-seam-check
+	# What each arm still lacks to compile the REPL IMAGE, not the 23-case corpus. A ratchet:
+	# it fails when an arm's missing-IC count grows. Host compiler only, so it belongs here.
+	@$(MAKE) repl-arch-gap
 	# Neutral code must not branch on WHICH ISA it compiles for. Pure grep, no toolchain, so
 	# it belongs in the aggregate: host/backend/target.h SAYS this gate fails the build, and a
 	# gate that runs nowhere is a claim, not a check (the lesson unwired-gates-check above
@@ -1699,7 +1706,8 @@ help:
 	@echo "  compliance-exec - run_holyc_compliance.sh --exec (suites + exec oracles; no templeos-smoke)"
 	@echo "  exec-oracle     - UART oracle tests only (tests/exec; needs RISC-V + qemu-system)"
 	@echo "  cross-exec-oracle - ONE source, EVERY arm (rv64 vs x86-64/rv32/arm64/arm32/m68k), ORACLE lines must match; ARMS=/CASE= to narrow"
-	@echo "  backend-controls  - break arm32/m68k/x86-64 lowerings on purpose; each must turn its case RED (hand-run, slow)"
+	@echo "  backend-controls  - break arm32/m68k/x86-64 lowerings on purpose; each must turn its case RED (hand-run, slow)
+	@echo "  repl-arch-gap     - what each arm still lacks to compile the REPL image, by IC group (ratchet)""
 	@echo "  arm-harness-check - the arm64/arm32/m68k harnesses carry a hand-assembled blob end to end (run by cross-exec-oracle)"
 	@echo "  encoder-check   - every arm's encoders byte-for-byte against that ISA's own GNU as (run by cross-exec-oracle)"
 	@echo "  x86-exec-oracle - the x86 arm of cross-exec-oracle, alone (the fast form for an x86 control)"

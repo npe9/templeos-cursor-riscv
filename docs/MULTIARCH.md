@@ -2958,6 +2958,62 @@ each need `<prefix>-gcc` plus an emulator, and the oracle treats a missing toolc
 FAILURE and not a skip (`tests/scripts/run_exec_oracle.sh`), so a sixth arm starts with
 `brew install sh-elf-gcc` or it does not start.
 
+### 3ac. What stands between each arm and a REPL image, counted (2026-11-10)
+
+The goal is a **complete, self-hosted REPL on every architecture**. The exec oracle says all
+five arms agree with rv64 on 23 cases; the product is
+`tests/exec/cases/kernel_repl_exepubs_demo.hc`, which pulls in the kernel and the guest
+compiler and demands **104 distinct ICs over 525,036 occurrences**. An arm can be 23/23 and
+be nowhere near that, so the distance is now measured rather than estimated:
+`make repl-arch-gap`.
+
+**COMPILING IT FOR EACH TARGET ANSWERS THE WRONG QUESTION.** A refusal aborts the unit, so all
+four non-RISC-V arms report exactly one thing — `IC_IMM_F64` — which is the first IC in the
+stream they cannot lower and says nothing about the second. `HOLYC_IC_SURVEY=1` walks the IC
+stream and emits nothing, so the demand side is a property of the image and not of any arm.
+Intersect that with what each backend has a `case` for, and the gap is a list instead of a
+head.
+
+**THE GAP IS THE SAME 33 ICs ON ALL FOUR ARMS**, 3,111 occurrences. That identity is the
+method showing up as a number: every lowering since M4 was written for the arms together, so
+none of them is ahead of the others by accident. Grouped by what the work actually is, in
+weight order:
+
+| Group | ICs | Occurrences | Owner in this plan |
+|---|---:|---:|---|
+| **floating point** — `IC_IMM_F64`, `IC_TO_F64`/`IC_TO_I64`, `FADD`/`FSUB`/`FMUL`/`FDIV`/`FMOD`, six F-comparisons, `FNEG`, four `F*_EQU` | 19 | 1,523 | **M5** — the soft-F64 bridge, or each arm's own FPU |
+| **`IC_RAW_RV`** — RISC-V `asm{}` *in the REPL's own sources* | 1 | **984** | **X0/X3** — portable primitives. Not a lowering: no backend can emit another ISA's instruction words |
+| **the system group** — `CLI`, `PUSHFD`, `POPFD`, `PAUSE`, `REGS_SNAP`, `HLT`, `INT`, `LOCK_ENTER`, `LOCK_LEAVE` | 9 | 230 | **X1**, already specified in §3v |
+| **try/throw** — `TRY_ENTER`, `TRY_LEAVE`, `THROW` | 3 | 217 | unowned |
+| `IC_CALL_INDIRECT2` | 1 | 157 | unowned |
+
+**THE 984 IS THE INTERESTING NUMBER.** It is not a backend's debt at all — it is 984
+RISC-V instruction words written into the REPL's HolyC sources, and it is the exact mirror of
+the x86-isms this whole plan started from. A second ISA cannot lower them; they have to become
+primitives that every arm can express, which is what X0 measures (`make asm-skip-manifest`, 28
+pinned dropped constructs today) and X3 replaces. **Every other row in that table is a
+lowering someone can sit down and write; this row is a design change in the product.**
+
+**WHAT THE TABLE DELIBERATELY DOES NOT COUNT**, so that a zero in it is not mistaken for a
+REPL:
+
+1. **A refusal INSIDE a handled IC.** A `case` that calls `Refuse()` for some shapes counts as
+   handled here, exactly as §3u's survey cannot see a refusal inside a handled IC. Every
+   number above is a **lower bound**.
+2. **Boot and board.** Entry, linker script, UART, timer, trap frame. Each arm has a bare-metal
+   *harness* already (`tests/<arm>/harness/`) because the oracle needs one — including
+   AArch64's MMU-on identity map (§3q) — but a harness that prints one `ORACLE` line is not a
+   console.
+3. **Self-hosting, which is the word in the goal.** The GUEST compiler's assembler is
+   RISC-V only (`Compiler/Asm_RV.HC`, and `Compiler/*.HC` keeps upstream TempleOS's IC names
+   on purpose). Cross-compiling a REPL *for* arm64 from this host is P1 + P2; a REPL that
+   compiles HolyC *on* arm64 is P3 and needs a second guest backend.
+
+So the ladder, with the measured rung first: **close the 33 (this table) → boot and console
+per board (P0/P2) → a guest backend per arm (P3)**. `tests/repl_arch_gap_baseline.tsv` is a
+ratchet in the opposite direction from `tests/exec_oracle_floor.tsv`: that one counts what
+works and may not fall, this one counts what is left and may not rise.
+
 
 ## 4. Per-ISA phases (P0–P4)
 
