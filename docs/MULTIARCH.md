@@ -3048,6 +3048,128 @@ ratchet in the opposite direction from `tests/exec_oracle_floor.tsv`: that one c
 works and may not fall, this one counts what is left and may not rise.
 
 
+### 3ad. Present is not enabled: the FP unit, on four harnesses (2026-11-11)
+
+§3ac counts floating point as the heaviest group left between each arm and a REPL image — 19
+ICs, 1,523 occurrences. Before lowering any of them, a question that has nothing to do with
+codegen: **does an FP instruction actually run on these harnesses?**
+
+It did not, on any of the four. `-cpu max`, `cortex-a57` and `cortex-a15` all report an FP
+unit in their feature registers, and every one of them **traps** the first instruction that
+uses it until the OS says otherwise. rv64's `crt0.S` has always known this —
+`li t0, (1 << 13); csrs mstatus, t0`, commented "mstatus.FS = Initial: F64 code traps
+otherwise" — and the other four harnesses were written without the corresponding line because
+nothing had yet emitted an FP instruction to notice.
+
+This is §3q's lesson in a second costume. There, AArch64 needed the **MMU on** before a packed
+class worked, and the symptom was two oracle cases that printed nothing. Here the symptom
+would have been the same, and the blame would have landed on whichever F64 lowering happened
+to be newest.
+
+**Each arm's enable is a different shape, and one of them is not an enable at all:**
+
+| Arm | What has to happen | Where |
+|---|---|---|
+| rv64 / rv32 | `mstatus.FS` ≠ Off | `crt0.S` (already there — the precedent) |
+| arm64 | `CPACR_EL1.FPEN = 0b11` | `exec_arm64.S` `fpu_on` |
+| arm32 | **two** gates: `CPACR` cp10+cp11, **and** `FPEXC.EN` | `exec_arm32.S` `fpu_on` |
+| x86-64 | `CR0.EM` clear, `CR0.MP` set, `CR4.OSFXSR` set | `exec_x86_64.S` `fpu_on` |
+| m68k | *nothing* — the 68040's FPU is integrated and usable from supervisor mode | — |
+
+ARM32 is the one that is easiest to get half-right: open only `CPACR` and the unit still traps;
+open only `FPEXC` and the `vmsr` that opens it is itself an undefined instruction.
+
+**m68k has no enable, but it has a knob that is live here and is not on the others' double
+path.** `FPCR`'s rounding-precision field defaults to **extended**, so every intermediate is
+rounded to 64 significand bits and then again to 53 on the way to memory. (x87 has the same
+field, for the same reason — 80-bit internals — but nothing in this port uses x87; SSE2's
+`addsd` rounds once to double and has no such control, as do AArch64's `fadd d` and ARM32's
+`vadd.f64`.) Double rounding does not fail loudly; it produces an
+answer that differs from every other arm in the last bit, with no trap and nothing to point
+at. `fpu_on` writes `0x80` (round-to-nearest, precision = double).
+
+**Every claim above was checked by removing the thing and watching what the arm said.** Four
+controls, each deleting the enable and keeping the check:
+
+| Control | What the arm said |
+|---|---|
+| arm64 without `CPACR_EL1.FPEN` | `TRAP esr=0x000000001fe00000` — EC `0x07`, "trapped FP/SIMD access" |
+| arm32 without `CPACR` + `FPEXC.EN` | `TRAP vec=1` — undefined instruction |
+| m68k on an FPU-less `-cpu m68010` | `TRAP vec=0x002c` — vector 11, the F-line (unimplemented coprocessor) trap |
+| m68k without the `FPCR` write | `FPU-ROUND-FAIL` |
+| x86-64 without `CR4.OSFXSR` | **nothing at all** (see below) |
+
+**A check that cannot see its own subject is worth nothing, and the first m68k one could not.**
+1.5 + 2.25 = 3.75 is exact, so deleting the `FPCR` write still passes it: the control only
+fired against a witness kept in a scratch file, which is the shape where a committed gate
+quietly asserts less than its comment claims. So the witness is now *in the harness*, on all
+four arms: `1.0 + (2⁻⁵³ + 2⁻⁷⁸)` is `0x3FF0000000000001` rounded once to double, and rounded
+to a 64-bit significand first it lands exactly on the tie and comes back
+`0x3FF0000000000000`. With the write QEMU returns the former, without it the latter — so QEMU
+*does* honour the precision field, and the knob is real rather than decorative. All four arms
+pass the witness, which is a portability fact worth having stated: **every arm here rounds a
+double add once.** The pair is also a free row for the eventual `x_float.hc`.
+
+**`-cpu m68040` is insurance, not a fix, and the difference is measurable.** The `virt`
+machine's default CPU and `-cpu m68020` both already provide an FPU — the harness prints its
+`ORACLE` line under either. The pin states the requirement so a later default cannot quietly
+remove it; `-cpu m68010` shows what that would look like, and it is a named F-line trap rather
+than silence.
+
+**The x86-64 control is the finding.** Clearing `OSFXSR` made `addsd` a `#UD` — and the
+harness printed *nothing*, not even the `FPU-FAIL` line whose entire job is to name that
+failure. x86-64 had **no IDT**. With no IDT a fault is a double fault and then a *triple*
+fault, which on `q35` is a CPU reset: the image restarts from its multiboot header and goes
+round again, silently. That is a measurement rather than a deduction from the missing output —
+the same no-IDT image under `-no-reboot` makes QEMU **exit**, which is what it does on a triple
+fault and not on a hang. Three other arms printed a `TRAP` line for the same mutation,
+because `crt0.S`, `exec_arm64.S`, `exec_arm32.S` and `exec_m68k.S` all install a vector table
+and each says why. x86-64 was the only harness that could not report its own faults, which
+also means **every FP bug that was about to be written for it would have been silent**.
+
+So the IDT landed with the enable: 256 gates filled by one loop, the first 32 with their own
+stub so the line can say which vector fired, a dummy error-code push for the vectors that do
+not push one, and a printer that mirrors rv64's — `TRAP vec= err= rip= blob+`. Three controls,
+because each one alone would have passed on a table that is wrong in a different way:
+
+| Control | Printed | What it rules out |
+|---|---|---|
+| `OSFXSR` cleared → `#UD` | `vec=0x…0006` | the IDT is not installed at all |
+| a deliberate `int $3` | `vec=0x…0003` | every entry points at one stub |
+| a load above the 1 GiB identity map → `#PF` | `vec=0x…000e`, `rip` = the faulting instruction | the error-code flags are wrong |
+
+The third needs its own negative control, because a `#PF` taken by a supervisor read of an
+unmapped page has error code **0** — indistinguishable from the dummy zero a no-error-code
+stub pushes. What distinguishes them is `rip`: marking vector 14 as pushing no error code
+slides the whole frame by one slot and the same run prints `rip=0x0000000000000000`.
+
+**An invariant that cannot be checked where it is stated is worth removing instead.** The
+first draft padded each stub to 16 bytes and walked them with `addq $16`; one extra
+instruction in one stub would then have aimed every later vector at the middle of its
+neighbour, silently. The natural guard — `.if (stub_other - trap_stubs) != 512` — does not
+assemble: a difference of two labels separated by `.balign` is not an assembly-time constant,
+and gas says so. So the stride went away rather than the check: `idt_on` now walks a `.long`
+table of stub addresses, each entry a relocation the linker fills, and a stub may be any
+length. (`.long <symbol>` is an ordinary 32-bit relocation this ELF32 object can represent —
+the same constraint that makes `idt_on` build the IDT pointer through a register rather than
+writing `movl $idt, idtr+2`, which would need `BFD_RELOC_X86_64_32S`.)
+
+That reframes the self-check itself, honestly: **on its own, `fpu_on`'s comparison is nearly
+vacuous.** It can only report a *wrong answer*, and the realistic failure is a *trapped*
+instruction, which never reaches the comparison. The check and the vector table are one
+mechanism with two halves, and the half x86-64 was missing is the one that fires.
+
+**Two other boot stubs in the tree have no FP enable**, listed here so a zero is not mistaken
+for coverage: `templeos-riscv/kernel/boot.S` (25 lines, S-mode, calls `kernel_main`; the legacy
+C kernel, reached only from `templeos-riscv/Makefile`) and `tests/x86/harness/boot_x86_64.S`
+(used by `run_x86_p0_smoke.sh`). Neither carries an F64 image today. Any per-board stub that
+eventually carries a REPL needs the same five-row table above.
+
+`tests/scripts/run_exec_oracle.sh` now also passes `-cpu m68040` explicitly rather than taking
+the `virt` machine's default: which CPU a machine defaults to is the machine's business, and an
+FPU-less one turns every F64 instruction into an F-line exception. All five arms remain 23/23
+with the enables in.
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in

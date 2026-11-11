@@ -191,7 +191,7 @@ run_arm() {
         && "${KPREFIX}objcopy" -I binary -O elf32-m68k blob.bin blob_in.o \
         && "${KPREFIX}ld" -T "$AHK/link_exec_m68k.ld" -nostdlib --no-warn-mismatch \
              -o "$a.elf" exec_m68k.o blob_in.o ) >"$OUT/$a.link" 2>&1 || return 1
-      $TO "$TSEC" "$QEMU_M68K" -M virt -nographic \
+      $TO "$TSEC" "$QEMU_M68K" -M virt -cpu m68040 -nographic \
           -kernel "$OUT/$a.elf" </dev/null 2>&1 | oracle_line ;;
   esac
 }

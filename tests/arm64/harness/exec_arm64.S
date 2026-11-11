@@ -77,6 +77,7 @@ _start:
   b.ne  not_el1
 
   bl    mmu_on
+  bl    fpu_on
 
   ldr   x1, =USER_BLOB
   blr   x1                          /* the HolyC blob: I64 (*)(void), result in x0        */
@@ -89,6 +90,59 @@ hang:
 
 not_el1:
   adr   x0, msg_not_el1
+  bl    puts_asciz
+  b     hang
+
+/* fpu_on: TAKE THE FP UNIT OUT OF TRAPPING, THEN PROVE ONE DOUBLE INSTRUCTION RAN.
+ *
+ * `-cpu cortex-a57` says the unit EXISTS. CPACR_EL1.FPEN decides whether using it traps, and
+ * its reset value traps at EL1 -- so every FP instruction this harness's blob might contain
+ * would take an exception instead of computing. That is the same shape as the MMU note at the
+ * top of this file: not a codegen bug, a porting constraint, and invisible until the first
+ * lowering lands and gets blamed for it.
+ *
+ * The self-check is here rather than in a test case for the same reason: the arm that cannot
+ * do FP must say so with a MESSAGE, not by printing nothing. 1.5 + 2.25 = 3.75 exactly in
+ * binary, so the comparison is a bit pattern and not a tolerance. Clobbers x0-x2, d0, d1.
+ *
+ * A SECOND CHECK, FOR A FAILURE THAT DOES NOT TRAP. `1.5 + 2.25` is exact, so it cannot tell
+ * an arm that rounds the sum ONCE to double from one that rounds it to a wider format first
+ * and then to double. `1.0 + (2^-53 + 2^-78)` can: rounded once it is 0x3FF0000000000001,
+ * and rounded through a 64-bit significand first it lands exactly on the tie and comes back
+ * 0x3FF0000000000000. Double rounding is the failure with no trap and no message -- an answer
+ * that differs from the other arms in the last bit -- and it is REAL on at least one of them:
+ * see the m68k harness, where deleting one FPCR write makes this exact row fail.
+ */
+fpu_on:
+  mrs   x0, cpacr_el1
+  orr   x0, x0, #(3 << 20)          /* FPEN = 0b11: no trap at EL0 or EL1                  */
+  msr   cpacr_el1, x0
+  isb
+  ldr   x1, =0x3FF8000000000000     /* 1.5                                                 */
+  fmov  d0, x1
+  ldr   x1, =0x4002000000000000     /* 2.25                                                */
+  fmov  d1, x1
+  fadd  d0, d0, d1
+  fmov  x1, d0
+  ldr   x2, =0x400E000000000000     /* 3.75                                                */
+  cmp   x1, x2
+  b.ne  fpu_bad
+  ldr   x1, =0x3FF0000000000000     /* 1.0                                                 */
+  fmov  d0, x1
+  ldr   x1, =0x3CA0000008000000     /* 2^-53 + 2^-78                                       */
+  fmov  d1, x1
+  fadd  d0, d0, d1
+  fmov  x1, d0
+  ldr   x2, =0x3FF0000000000001     /* rounded ONCE to double                              */
+  cmp   x1, x2
+  b.ne  fpu_round_bad
+  ret
+fpu_round_bad:
+  adr   x0, msg_fpu_round
+  bl    puts_asciz
+  b     hang
+fpu_bad:
+  adr   x0, msg_fpu
   bl    puts_asciz
   b     hang
 
@@ -299,6 +353,10 @@ trap_halted:
   .asciz "\nTRAP halted\n"
 msg_not_el1:
   .asciz "\nHARNESS: not entered at EL1 -- the MMU setup would describe the wrong regime\n"
+msg_fpu:
+  .asciz "\nHARNESS: FPU-FAIL -- 1.5 + 2.25 did not come back 3.75 after CPACR_EL1.FPEN\n"
+msg_fpu_round:
+  .asciz "\nHARNESS: FPU-ROUND-FAIL -- a double add rounded TWICE (1.0 + 2^-53 + 2^-78)\n"
 
   .section .bss
   .balign 4096

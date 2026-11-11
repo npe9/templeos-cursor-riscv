@@ -57,10 +57,72 @@ _start:
   bpl     1b
   movec   %a0, %vbr
 
+  bsr     fpu_on
+
   move.l  #USER_BLOB, %a0
   jsr     (%a0)                     /* the HolyC blob: I64 (*)(void) -> d0 high, d1 low    */
   bsr     oracle_report
 hang:
+  bra     hang
+
+/* fpu_on: SET THE ROUNDING PRECISION, THEN PROVE ONE DOUBLE INSTRUCTION RAN.
+ *
+ * This arm is the odd one out twice over. There is nothing to UN-TRAP: the 68040's FPU is
+ * integrated and usable from supervisor mode with no enable bit, unlike CR4.OSFXSR on x86-64,
+ * CPACR_EL1.FPEN on arm64, or ARM32's CPACR-plus-FPEXC pair. What it has instead is a knob
+ * none of the others has: FPCR's rounding-precision field, which defaults to EXTENDED. Left
+ * there, every intermediate result is rounded to 64 significand bits and then again to 53 on
+ * the way to memory, and double rounding makes results that differ from every other arm in
+ * the last bit -- a disagreement the oracle would report as a codegen bug with no trap, no
+ * message and nothing to point at. 0x80 is round-to-nearest with precision DOUBLE.
+ *
+ * It is also why the runner now passes `-cpu m68040` explicitly rather than taking the virt
+ * machine's default: which CPU the default names is the machine's business, and an FPU-less
+ * one would make every F64 instruction here an F-line exception.
+ *
+ * The check itself is the same on all four arms: 1.5 + 2.25 = 3.75, exact in binary, compared
+ * as a bit pattern. Clobbers d0, d1, a2, fp0.
+ *
+ * A SECOND CHECK, FOR A FAILURE THAT DOES NOT TRAP. `1.5 + 2.25` is exact, so it cannot tell
+ * an arm that rounds the sum ONCE to double from one that rounds it to a wider format first
+ * and then to double. `1.0 + (2^-53 + 2^-78)` can: rounded once it is 0x3FF0000000000001,
+ * and rounded through a 64-bit significand first it lands exactly on the tie and comes back
+ * 0x3FF0000000000000. Double rounding is the failure with no trap and no message -- an answer
+ * that differs from the other arms in the last bit -- and it is REAL on at least one of them:
+ * see the m68k harness, where deleting one FPCR write makes this exact row fail.
+ */
+fpu_on:
+  moveq   #0, %d0
+  move.w  #0x0080, %d0              /* round to nearest, rounding PRECISION = double      */
+  fmove.l %d0, %fpcr
+  fmove.d fp_one_half, %fp0         /* 1.5                                                */
+  fadd.d  fp_two_quarter, %fp0      /* + 2.25                                             */
+  lea     -8(%sp), %sp
+  fmove.d %fp0, (%sp)               /* back out as a 64-bit IEEE pattern, big-endian      */
+  move.l  (%sp)+, %d0               /* high word first -- this arm's eval slot order too  */
+  move.l  (%sp)+, %d1
+  cmp.l   #0x400E0000, %d0          /* 3.75                                               */
+  bne     fpu_bad
+  tst.l   %d1
+  bne     fpu_bad
+  fmove.d fp_one, %fp0              /* 1.0                                                */
+  fadd.d  fp_tiny, %fp0             /* + (2^-53 + 2^-78)                                  */
+  lea     -8(%sp), %sp
+  fmove.d %fp0, (%sp)
+  move.l  (%sp)+, %d0
+  move.l  (%sp)+, %d1
+  cmp.l   #0x3FF00000, %d0          /* rounded ONCE to double: 0x3FF0000000000001         */
+  bne     fpu_round_bad
+  cmp.l   #1, %d1
+  bne     fpu_round_bad
+  rts
+fpu_round_bad:
+  move.l  #msg_fpu_round, %a2
+  bsr     puts_asciz
+  bra     hang
+fpu_bad:
+  move.l  #msg_fpu, %a2
+  bsr     puts_asciz
   bra     hang
 
 /* trap_entry: prints
@@ -215,6 +277,19 @@ trap_blob:
   .asciz " blob+0x"
 trap_halted:
   .asciz "\nTRAP halted\n"
+msg_fpu:
+  .asciz "\nHARNESS: FPU-FAIL -- 1.5 + 2.25 did not come back 3.75 with FPCR precision=double\n"
+msg_fpu_round:
+  .asciz "\nHARNESS: FPU-ROUND-FAIL -- a double add rounded TWICE (1.0 + 2^-53 + 2^-78)\n"
+  .balign 4
+fp_one_half:
+  .long 0x3FF80000, 0x00000000      /* 1.5                                                */
+fp_two_quarter:
+  .long 0x40020000, 0x00000000      /* 2.25                                               */
+fp_one:
+  .long 0x3FF00000, 0x00000000      /* 1.0                                                */
+fp_tiny:
+  .long 0x3CA00000, 0x08000000      /* 2^-53 + 2^-78                                      */
 
   .section .bss
   .balign 4

@@ -46,6 +46,10 @@
                                        target is older and rejects both. Stated in the FILE so
                                        the runner needs no -march to assemble it. */
   .arm
+  .fpu vfpv3-d16                    /* stated HERE for the same reason as .arch above: the
+                                       default arm-none-eabi target has no FP unit at all and
+                                       rejects vadd.f64/vmrs outright. -mfpu would put a
+                                       harness fact in the runner. */
   .section .text
   .globl _start
 _start:
@@ -57,6 +61,7 @@ _start:
   isb
 
   bl    mmu_on
+  bl    fpu_on
 
   ldr   r1, =USER_BLOB
   blx   r1                          /* the HolyC blob: I64 (*)(void) -> r0 low, r1 high  */
@@ -115,6 +120,73 @@ mmu_on:
   dsb
   isb
   bx    lr
+
+/* fpu_on: TAKE VFP OUT OF TRAPPING, THEN PROVE ONE DOUBLE INSTRUCTION RAN.
+ *
+ * ARM needs TWO gates open, which is one more than any other arm here and the reason this one
+ * is easiest to get half-right: CPACR (c1,c0,2) must grant cp10/cp11 access, and FPEXC.EN must
+ * be set. Open only the first and the second still traps; open only the second and the `vmrs`
+ * that opens it is itself an undefined instruction. `-cpu cortex-a15` reports VFPv4 either way
+ * -- a unit that EXISTS and a unit that is USABLE are different questions.
+ *
+ * The failure this guards against is silent: a trapped FP instruction lands in trap_undef, and
+ * before this check existed nothing would have told the reader that the arm never had its FPU
+ * on -- it reads as a codegen bug in whatever F64 lowering landed last. 1.5 + 2.25 = 3.75 is
+ * exact in binary, so the comparison is on bit patterns, in the (low, high) register pair this
+ * harness already reads returns in. Clobbers r0-r3, d0, d1.
+ *
+ * A SECOND CHECK, FOR A FAILURE THAT DOES NOT TRAP. `1.5 + 2.25` is exact, so it cannot tell
+ * an arm that rounds the sum ONCE to double from one that rounds it to a wider format first
+ * and then to double. `1.0 + (2^-53 + 2^-78)` can: rounded once it is 0x3FF0000000000001,
+ * and rounded through a 64-bit significand first it lands exactly on the tie and comes back
+ * 0x3FF0000000000000. Double rounding is the failure with no trap and no message -- an answer
+ * that differs from the other arms in the last bit -- and it is REAL on at least one of them:
+ * see the m68k harness, where deleting one FPCR write makes this exact row fail.
+ */
+fpu_on:
+  mrc   p15, 0, r0, c1, c0, 2       /* CPACR                                              */
+  orr   r0, r0, #(0xF << 20)        /* cp10 + cp11: full access from both PL0 and PL1     */
+  mcr   p15, 0, r0, c1, c0, 2
+  isb
+  vmrs  r0, fpexc
+  orr   r0, r0, #(1 << 30)          /* FPEXC.EN                                           */
+  vmsr  fpexc, r0
+  isb
+  mov   r0, #0                      /* 1.5  = 0x3FF8000000000000                          */
+  ldr   r1, =0x3FF80000
+  vmov  d0, r0, r1
+  mov   r0, #0                      /* 2.25 = 0x4002000000000000                          */
+  ldr   r1, =0x40020000
+  vmov  d1, r0, r1
+  vadd.f64 d0, d0, d1
+  vmov  r2, r3, d0                  /* (low, high), the pair this file reads returns in   */
+  ldr   r1, =0x400E0000             /* 3.75                                               */
+  cmp   r3, r1
+  bne   fpu_bad
+  cmp   r2, #0
+  bne   fpu_bad
+  mov   r0, #0                      /* 1.0           = 0x3FF0000000000000                 */
+  ldr   r1, =0x3FF00000
+  vmov  d0, r0, r1
+  ldr   r0, =0x08000000             /* 2^-53+2^-78   = 0x3CA0000008000000                 */
+  ldr   r1, =0x3CA00000
+  vmov  d1, r0, r1
+  vadd.f64 d0, d0, d1
+  vmov  r2, r3, d0
+  ldr   r1, =0x3FF00000             /* rounded ONCE to double: 0x3FF0000000000001         */
+  cmp   r3, r1
+  bne   fpu_round_bad
+  cmp   r2, #1
+  bne   fpu_round_bad
+  bx    lr
+fpu_round_bad:
+  ldr   r0, =msg_fpu_round
+  bl    puts_asciz
+  b     hang
+fpu_bad:
+  ldr   r0, =msg_fpu
+  bl    puts_asciz
+  b     hang
 
 /* ── the trap vector ──────────────────────────────────────────────────────────────────────
  *
@@ -306,6 +378,10 @@ trap_blob:
   .asciz " blob+0x"
 trap_halted:
   .asciz "\nTRAP halted\n"
+msg_fpu:
+  .asciz "\nHARNESS: FPU-FAIL -- 1.5 + 2.25 did not come back 3.75 after CPACR + FPEXC.EN\n"
+msg_fpu_round:
+  .asciz "\nHARNESS: FPU-ROUND-FAIL -- a double add rounded TWICE (1.0 + 2^-53 + 2^-78)\n"
 
   .section .bss
   .balign 16384                     /* the short-descriptor L1 table's alignment          */
