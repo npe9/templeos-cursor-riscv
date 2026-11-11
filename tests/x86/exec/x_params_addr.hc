@@ -1,16 +1,24 @@
-// THE ADDRESS OF A PARAMETER, which is the shape that cannot be inferred.
+// THE PARAMETER SHAPES AN IC SCAN CANNOT INFER, AND A DECLARED TYPE CAN.
 //
 // A parameter is an ordinary frame object, so `&p` is an ordinary address -- on four of the
-// five arms. On the big-endian one it is the question the M8 prologue cannot answer: the
-// caller pushed an 8-byte slot, the body addresses a narrow parameter at its own width, and
-// the two do not overlap there, so m68k's prologue has to know each parameter's WIDTH. It
-// reads that off the ICs that address the slot, and `&p` tells it nothing: the pointee width
-// lives with the dereference, not with the address.
+// five arms. On the big-endian one it is a question the M8 prologue has to answer: the caller
+// pushed an 8-byte slot, the body addresses a narrow parameter at its own width, and the two
+// do not overlap there, so m68k's prologue has to know each parameter's WIDTH.
 //
-// SO THIS FILE IS EXPECTED TO BE REFUSED BY NAME ON m68k, and to run everywhere else. That is
-// the honest shape of the limit -- not a wrong answer, and not a silent one. It lives apart
-// from x_params.hc because a refusal is per COMPILATION UNIT: one function like these would
-// take every other parameter row down with it on the one arm that needs them.
+// IT USED TO READ THAT OFF THE ICs THAT ADDRESS THE SLOT, and this file was the limit that
+// came with it: `&p` tells a scan nothing, because the pointee width lives with the
+// dereference and not with the address. m68k refused the whole file by name. It now reads
+// the width the frontend DECLARED (`CHashFun.param_raw_type[]`, reached through `IC_ENTER`),
+// so every row here runs on all five arms -- and the scan is kept as a second route that
+// must agree with it.
+//
+// The rows below are the shapes that separate the two: each is answered by a declaration and
+// by no access in the body. The file stays separate from x_params.hc because that is where it
+// started, and because a refusal is per COMPILATION UNIT -- if a sixth arm arrives that can
+// only do the easy shapes, one file refusing and the other not is more information than one
+// file refusing.
+//
+// A fully passing run returns 0x1F.
 //
 // The rows are chosen so a pointer that merely POINTS somewhere plausible is not enough: each
 // writes through the pointer and then reads the parameter by name, so the two spellings must
@@ -20,6 +28,7 @@ I64 AddrTwice(I64 a, I64 bb);
 I64 AddrNarrow(U8 v);
 I64 Bump(I64 *q);
 I64 ViaCallee(I64 v);
+U8 NarrowCompound(U8 v, U8 a, U8 b);
 
 I64 main()
 {
@@ -41,7 +50,20 @@ I64 main()
   // outlive the call and be the same storage the caller reads back
   r = r + (ViaCallee(41) == 42) * 8;
 
+  // A NARROW PARAMETER READ-MODIFY-WRITTEN BY A COMPOUND EXPRESSION. No `&` in sight: the
+  // scan refused this one too, because the right-hand side `a + b` sits between the address
+  // and the access that carries the width, and the scan ends at the first IC it cannot
+  // classify. A declaration answers it. 0xF0 + 0x30 + 0x40 wraps to 0x60 in one byte, so a
+  // slot that is secretly wider than a byte returns 0x160 and fails.
+  r = r + (NarrowCompound(0xF0, 0x30, 0x40) == 0x60) * 0x10;
+
   return r;
+}
+
+U8 NarrowCompound(U8 v, U8 a, U8 b)
+{
+  v += a + b;
+  return v;
 }
 
 I64 AddrOf(I64 v)

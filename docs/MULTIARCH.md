@@ -2758,7 +2758,7 @@ the corpus**, and m68k on every case but `x_params_addr.hc`, which it refuses by
 
 **THE CONTROLS ARE A TARGET NOW, AND THE RUNNER LIED THREE WAYS BEFORE IT DID NOT.**
 `make backend-controls` breaks one thing at a time in one backend and requires the named
-case to go red on the named arm — twenty controls, hand-run like every other `*-controls`
+case to go red on the named arm — twenty-two controls, hand-run like every other `*-controls`
 target because it reports failures on purpose. Writing it cost three separate wrong verdicts,
 each now in the script's header:
 
@@ -2840,7 +2840,53 @@ source through `--target`.
 | rv32 | **23/23** | 0 | 23 | — |
 | arm64 | **23/23** | 0 | 23 | — |
 | arm32 | **23/23** | 0 | 23 | — |
-| m68k | 22/23 | 1 | 22 | — (`x_params_addr`, `&param`) |
+| m68k | 22/23 | 1 | 22 | — (`x_params_addr`, `&param`; **closed in §3ab — m68k is 23/23 and the floor is 23**) |
+### 3ab. The parameter width the frontend never recorded, and the scan that stood in for it (2026-11-10)
+
+m68k's prologue needs each parameter's declared WIDTH (§3t: the caller pushes eight bytes and
+a big-endian body reads a narrow parameter at the slot's TOP byte). §3x said the frontend
+records no such thing and built an IC scan to recover it, with three stated costs: `&param`,
+`v += a + b`, and any assignment to a parameter under `HOLYC_NO_OPT=1`. All three refused by
+name, which was the right direction to fail in — and all three were a **workaround for
+missing information rather than a missing lowering**.
+
+**WHY IT LOOKED UNAVAILABLE.** `CHashFun` has a `member_lst` field commented *"Parameters"*.
+It is set to `NULL` for every function (`host/parser.c:6863`) — parameters live in the symbol
+table and die with the scope, which is why `param_has_default[]`, `param_default[]` and
+`param_f64_mask` are copied out of them one field at a time just before the scope is popped.
+So the comment is a plan, not a record, and reading it is how a backend concludes the
+information is not there. The widths were two lines away from the F64 mask the whole time.
+
+**WHAT IT TOOK.** `CHashFun.param_raw_type[16]` (a pointer records `RT_I64`, because what a
+backend asks this for is how many bytes the slot holds), filled beside the F64 mask; and
+`CIntermediateCode.ic_fun`, set on `IC_ENTER` only, so a backend can reach it — `ic_data` is
+`param_count | locals_size << 32` and has no room. Neither names a target.
+
+**ALL THREE REFUSALS ARE GONE, MEASURED BOTH WAYS.** The same two-function source compiled
+with the previous commit's compiler prints *"a parameter whose width this prologue cannot
+determine"* at `O1` and again under `HOLYC_NO_OPT=1`; with this one it compiles at both. And
+`x_params_addr.hc` — the file that existed to state the limit — now runs on **all five arms**,
+with a `v += a + b` row added to it, so m68k is **23/23** and the corpus has no refusal left
+anywhere.
+
+**THE SCAN STAYS, AS A SECOND ROUTE.** Where both the declaration and the ICs state a width
+they must agree, compared on byte COUNT (signedness does not change the store), and a
+disagreement refuses rather than picks. This is weaker than it looks and the code says so:
+both routes start at the same declaration, so this is not independent evidence about the
+*source* — it is a check that the two paths out of the parser agree, which is what a
+corrupted path looks like. The scan also still answers alone for a function whose parameters
+the parser never read, where `param_raw_type[]` is zero.
+
+**rv64 DID NOT MOVE:** `make codegen-bytediff`, 981 outputs byte-identical. A frontend change
+that adds a field and writes it is exactly the shape that *should* be provable this way, and
+this is the gate that proves it rather than the argument that it must be so.
+
+**Noticed while looking for somewhere to put the widths, and deliberately not used:** every
+`CIntermediateCode` carries `U8 ic_body[1024]`, and **nothing in the tree reads or writes it**
+— one kilobyte per IC. It would have been a free side channel for this, which is the reason
+to name a field instead and the reason to write the dead array down here rather than quietly
+borrow it.
+
 
 ### 3aa. Which QEMU targets would break an assumption, asked from the assumptions' end (2026-11-10)
 

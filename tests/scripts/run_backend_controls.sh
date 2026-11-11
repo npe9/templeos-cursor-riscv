@@ -24,6 +24,14 @@
 #     changes nothing, the suite then runs on clean code, and it comes back GREEN -- which
 #     reads exactly like "the control did not fire".
 #
+# NOT COVERED HERE, AND SAID SO RATHER THAN LEFT TO BE NOTICED: the frontend half of m68k's
+# parameter widths (`CHashFun.param_raw_type[]`, filled in host/parser.c) has no control,
+# because this script snapshots and rebuilds only the three backend files and parser.c is
+# shared with other work. The two `k-declared-width-*` controls below break the BACKEND's
+# reading of that array, which is the half this file owns; a wrong value written INTO it
+# would be caught by the cross-check those controls exercise, but only the cross-check is
+# tested here, not the writer.
+#
 # The backends are snapshotted to a temp directory and restored from it, NOT from git: an
 # earlier version restored with `git checkout --` and deleted an entire uncommitted lowering
 # between the first control and the second.
@@ -145,6 +153,13 @@ run fire "k-blind-8-byte-copy"   m68k  params "x_params\.hc"
 mut "$K" 'static U8 KLeaConsumerWidth(CIntermediateCode *lea) {' 'static U8 KLeaConsumerWidth(CIntermediateCode *lea) {
   if (lea) return RT_I64;'
 run fire "k-lea-width-always-i64" m68k params "x_params\.hc"
+# The DECLARED width, which answers the three shapes the scan above cannot. x_params_addr.hc
+# is the file made of exactly those shapes, so it is the one that must go red.
+mut "$K" '  if (!f || !f->param_typed || i < 0 || i >= 16) return K_PW_UNKNOWN;' '  if (!f || !f->param_typed || i < 0 || i >= 16) return K_PW_UNKNOWN;
+  if (f) return K_PW_UNKNOWN;'
+run fire "k-declared-width-unused" m68k params_addr "x_params_addr\.hc"
+mut "$K" '      return f->param_raw_type[i];' '      return RT_I32;'
+run fire "k-declared-width-wrong"  m68k params_addr "x_params_addr\.hc"
 
 # ── x86-64's stack arguments ────────────────────────────────────────────────────────────────
 #

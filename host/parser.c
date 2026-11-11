@@ -7063,6 +7063,12 @@ bool ParseFunction(Compiler *cc) {
   func_hash->param_f64_mask = 0;
   for (int i = 0; i < param_count && i < 16; i++)
     if (params[i] && params[i]->data_type == RT_F64 && !params[i]->pointed_to_type) func_hash->param_f64_mask |= 1u << i;
+  /* The declared WIDTH of each parameter, for a backend whose prologue needs it (hash_table.h).
+   * A pointer is eight bytes whatever it points at, so `ptr_depth` wins over `data_type`:
+   * `U8 *q` records data_type RT_U8 and would otherwise be stored as one byte. */
+  for (int i = 0; i < param_count && i < 16; i++)
+    func_hash->param_raw_type[i] =
+        params[i] ? (U8)(params[i]->ptr_depth ? RT_I64 : params[i]->data_type) : 0;
   for (int i = 0; i < param_count && i < 16; i++) {
     func_hash->param_has_default[i] = params[i] ? (U8)params[i]->has_default : 0;
     func_hash->param_default[i] = params[i] ? params[i]->default_val : 0;
@@ -7096,6 +7102,7 @@ bool ParseFunction(Compiler *cc) {
   // For now, just mark the position
   CIntermediateCode *enter_ic = ICNew(cc, IC_ENTER);
   enter_ic->ic_data = param_count;  // Will be updated after parsing body
+  enter_ic->ic_fun = func_hash;     // so a backend can read param_raw_type[] (hash_table.h)
   
   // Manual linking (ICNew doesn't auto-link in TempleOS)
   if (!cc->ic_head) cc->ic_head = enter_ic;

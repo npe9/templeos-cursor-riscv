@@ -240,6 +240,11 @@ typedef struct CIntermediateCode {
   CICArg arg1, arg2, res;
   void *ic_class;
   U8 arg1_type_pointed_to;
+  /* IC_ENTER ONLY, NULL everywhere else: the function this prologue opens, so a backend can
+   * read what the frontend knows about the parameters and does not put in `ic_data` (which is
+   * `param_count | locals_size << 32` and full). Neutral -- no target names it -- and read
+   * today only by the big-endian prologue, which needs each parameter's declared WIDTH. */
+  struct CHashFun *ic_fun;
 } CIntermediateCode;
 
 // Label for jumps/branches

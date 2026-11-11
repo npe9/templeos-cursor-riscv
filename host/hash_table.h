@@ -124,6 +124,18 @@ typedef struct CHashFun {
   bool is_varargs;          // `...`: hidden argc/argv parameters follow the fixed ones
   bool param_typed;         // parameter types known: convert call arguments per the mask
   unsigned param_f64_mask;  // bit i: parameter i is F64
+  /* PARAMETER i's DECLARED WIDTH as an RT_* code (0 = not recorded: beyond 16, or a function
+   * whose parameters were never parsed, such as a runtime registration). A POINTER is
+   * RT_I64, because what a backend asks this for is how many bytes the slot holds.
+   *
+   * Why it exists: a big-endian backend must store a narrow parameter at the slot's own
+   * address, and the caller pushed eight bytes whose TOP byte lives there (docs/MULTIARCH.md
+   * 3t). `member_lst` is NULL for functions -- parameters are not members -- and `IC_ENTER`
+   * carries only counts, so before this the m68k prologue read each width back out of the IC
+   * stream and refused the shapes the stream does not state: `&param`, `v += a + b`, and any
+   * assignment to a parameter under HOLYC_NO_OPT=1. A declared type says all three. The scan
+   * is kept as an independent cross-check; see KParamWidth. */
+  U8 param_raw_type[16];
   char *param_default_src[16];  // expression defaults (source text) evaluated at each call site
 } CHashFun;
 

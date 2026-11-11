@@ -639,6 +639,40 @@ static U8 KLeaConsumerWidth(CIntermediateCode *lea) {
   return K_PW_UNKNOWN;
 }
 
+/* THE WIDTH THE FRONTEND DECLARED, which is the answer when it has one.
+ *
+ * `IC_ENTER` now carries the function (holyc_compiler.h), and `CHashFun.param_raw_type[]`
+ * carries each declared parameter's RT_* with a pointer recorded as RT_I64. That removes all
+ * three shapes the IC scan below refuses -- `&param`, `v += a + b`, and an assignment to a
+ * parameter under HOLYC_NO_OPT=1 -- because a declaration states a width whether or not any
+ * access in the body happens to spell it out.
+ *
+ * It is NOT recorded for every function: 0 means "not written here", which is the case past
+ * sixteen parameters and for a function the runtime registered rather than the parser read.
+ * Those still fall back to the scan, so the scan is not dead code. */
+static U8 KParamDeclaredWidth(CIntermediateCode *enter, I64 i) {
+  CHashFun *f = enter ? (CHashFun *)enter->ic_fun : NULL;
+  if (!f || !f->param_typed || i < 0 || i >= 16) return K_PW_UNKNOWN;
+  switch (f->param_raw_type[i]) {
+    case RT_I8: case RT_U8: case RT_I16: case RT_U16:
+    case RT_I32: case RT_U32: case RT_I64: case RT_U64:
+      return f->param_raw_type[i];
+    default:
+      return K_PW_UNKNOWN;   /* 0 = not recorded; F64 is refused further down, not here */
+  }
+}
+
+/* How many BYTES a width code stores. The two derivations below are compared on this and not
+ * on the code itself: a `U8` parameter read through an `I8 *` is the same store. */
+static int KWidthBytes(U8 w) {
+  switch (w) {
+    case RT_I8:  case RT_U8:  return 1;
+    case RT_I16: case RT_U16: return 2;
+    case RT_I32: case RT_U32: return 4;
+    default:                  return 8;
+  }
+}
+
 static U8 KParamWidth(CIntermediateCode *enter, I64 d) {
   U8 seen = 0;
   int any = 0;
@@ -863,12 +897,27 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       for (I64 i = 0; i < n; i++) {
         I64 src = 4 + (n - 1 - i) * 8;         /* DELTA 4: jsr pushed the return address */
         I64 dst = -(f - 16 - i * 8);           /* the frontend's own parameter offset    */
-        U8 w = KParamWidth(ic, dst);
+        /* TWO DERIVATIONS, AND THEY MUST AGREE WHERE BOTH SPEAK. The declared type comes
+         * from the parser's symbol table through `CHashFun`; the scan comes from
+         * `arg1_type_pointed_to` on each access IC. The parser sets both, so they are not
+         * independent evidence about the SOURCE -- but they travel by different routes, and
+         * a route that corrupts a width is what this catches. Compared on byte COUNT:
+         * signedness does not change the store. */
+        U8 wd = KParamDeclaredWidth(ic, i);
+        U8 ws = KParamWidth(ic, dst);
+        U8 w;
+        if (wd != K_PW_UNKNOWN && ws != K_PW_UNKNOWN &&
+            KWidthBytes(wd) != KWidthBytes(ws))
+          return KRefuse("a parameter's DECLARED width and the width the body reads it at "
+                         "disagree: one of the two routes from the declaration is wrong, and "
+                         "guessing between them would store the wrong bytes on a big-endian "
+                         "arm with no other symptom", ic->ic_code);
+        w = (wd != K_PW_UNKNOWN) ? wd : ws;
         if (w == K_PW_UNKNOWN)
-          return KRefuse("a parameter whose width this prologue cannot determine (its address "
-                         "is taken, or it is read at two widths): this arm is big-endian, so "
-                         "the body reads a narrow parameter at the slot's TOP byte and the "
-                         "width is not optional", ic->ic_code);
+          return KRefuse("a parameter whose width this prologue cannot determine: neither the "
+                         "frontend's declared type nor the ICs that address the slot state "
+                         "one. This arm is big-endian, so the body reads a narrow parameter "
+                         "at the slot's TOP byte and the width is not optional", ic->ic_code);
         if (M68LoadSzFromDisp(b, p, r, K_SZ_L, K_SCR0HI, K_FP, src + 0) ||
             M68LoadSzFromDisp(b, p, r, K_SZ_L, K_SCR0LO, K_FP, src + 4) ||
             KTypedStore(b, p, r, K_SCR0LO, K_SCR0HI, K_FP, dst, w))
