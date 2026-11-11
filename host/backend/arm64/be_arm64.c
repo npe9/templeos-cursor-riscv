@@ -343,7 +343,12 @@ static void A64Pop(U8 *b, U8 **p, I64 *r, I64 *psd, int rd) {
  * note about. Returns nonzero if the width or the offset has no encoding here. */
 static int A64TypedMem(U8 *b, U8 **p, I64 *r, int rt, int rn, I64 off, int load, U8 pty) {
   switch (pty) {
-    case 0: case RT_I64: case RT_U64: return A64MemImm(b, p, r, rt, rn, off, load);
+    /* RT_F64 is EIGHT BYTES and nothing else: F64 travels as its raw pattern in integer
+     * registers here, so an F64 slot is an I64 slot. x86-64 reaches the same answer through
+     * its `default:` -- a silent 64-bit fallback -- which is why THIS arm's explicit refusal
+     * is what found the missing row rather than a wrong answer finding it later. */
+    case 0: case RT_I64: case RT_U64: case RT_F64:
+      return A64MemImm(b, p, r, rt, rn, off, load);
     case RT_I8:  return A64MemNarrow(b, p, r, rt, rn, off, load, 8, 1);
     case RT_U8:  return A64MemNarrow(b, p, r, rt, rn, off, load, 8, 0);
     case RT_I16: return A64MemNarrow(b, p, r, rt, rn, off, load, 16, 1);
@@ -466,7 +471,8 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       break;
     }
 
-    case IC_IMM_I64: {
+    case IC_IMM_I64:
+    case IC_IMM_F64: {     /* the raw 64-bit pattern; rv64 shares this case label too */
       I64 goff = 0;
       if (ic->ic_flags == ICF_GLBL_ADDR &&
           HolyAotGlobalBlobOff(cc, ic->ic_data, data_base, &goff)) {
@@ -478,6 +484,24 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       A64Push(b, p, r, psd, A_ACC);
       break;
     }
+
+      /* IC_FNEG: FLIP BIT 63. F64 travels as its raw 64-bit pattern in integer registers and
+       * eval slots, so a sign change needs no FP unit -- which is why it lands in the same
+       * increment as IC_IMM_F64 and before any arithmetic.
+       *
+       * IT DOES NOT PUSH, and that is not an oversight. The integer unary ops above pop, work
+       * and push; rv64's EmitF64Op pops and leaves the result in ACC only (host/compiler.c),
+       * as its binary F64 ops do, and the eval depth has to agree arm for arm or every later
+       * slot address is off by one. The reference is the contract here, not the local
+       * convention.
+       *
+       * A flip, not a SET and not an integer negate: x_float.hc has a row for each. -0.0
+       * catches `0 - x`, and a double negation catches `orr bit63`. */
+    case IC_FNEG:
+      if (*psd > 0) A64Pop(b, p, r, psd, A_ACC);
+      A64MovImm(b, p, r, A_SCR0, (I64)0x8000000000000000LL);
+      A64Logic(b, p, r, A64_EOR, A_ACC, A_ACC, A_SCR0);
+      break;
 
     case IC_PUSH_ARG:
       A64Push(b, p, r, psd, A_ACC);

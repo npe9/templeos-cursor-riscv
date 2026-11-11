@@ -705,6 +705,7 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
 
     /* ── values ─────────────────────────────────────────────────────────────────────── */
     case IC_IMM_I64:
+    case IC_IMM_F64:       /* the raw 64-bit pattern; rv64 shares this case label too */
       /* Mirror the RISC-V condition exactly, INCLUDING aot_data_layout: the flag alone does
        * not mean "needs the data section". Without a layout the address is already absolute
        * and loads as an ordinary immediate, which is the path rv64 takes. */
@@ -928,6 +929,24 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       else if (ic->ic_code == IC_COM)         Grp3Reg(b, p, r, X_F7_NOT, X_ACC);
       else { CmpRegImm(b, p, r, X_ACC, 0); SetccAcc(b, p, r, XCC_E); }       /* !x  */
       PushVal(b, p, r, psd, X_ACC);
+      break;
+
+      /* IC_FNEG: FLIP BIT 63. F64 travels as its raw 64-bit pattern in integer registers and
+       * eval slots, so a sign change needs no FP unit -- which is why it lands in the same
+       * increment as IC_IMM_F64 and before any arithmetic.
+       *
+       * IT DOES NOT PUSH, and that is not an oversight. The integer unary ops above pop, work
+       * and push; rv64's EmitF64Op pops and leaves the result in ACC only (host/compiler.c),
+       * as its binary F64 ops do, and the eval depth has to agree arm for arm or every later
+       * slot address is off by one. The reference is the contract here, not the local
+       * convention.
+       *
+       * A flip, not a SET and not an integer negate: x_float.hc has a row for each. -0.0
+       * catches `0 - x`, and a double negation catches `orr bit63`. */
+    case IC_FNEG:
+      if (*psd > 0) PopVal(b, p, r, psd, X_ACC);
+      MovRegImm(b, p, r, X_SCR0, (I64)0x8000000000000000LL);
+      AluRegReg(b, p, r, 0x31, X_ACC, X_SCR0);          /* xor rax, r10 */
       break;
 
     /* ── control flow ───────────────────────────────────────────────────────────────── */

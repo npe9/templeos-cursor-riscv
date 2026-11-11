@@ -3170,6 +3170,92 @@ the `virt` machine's default: which CPU a machine defaults to is the machine's b
 FPU-less one turns every F64 instruction into an F-line exception. All five arms remain 23/23
 with the enables in.
 
+### 3ae. The first floating point on four arms, with no floating-point instruction (2026-11-11)
+
+§3ac counts floating point as the heaviest group between each arm and a REPL image: 19 ICs,
+1,523 occurrences. §3ad enabled the FP units so that group could be worked on. **The first two
+ICs of it turned out not to need them.**
+
+`IC_IMM_F64` and `IC_FNEG` now lower on all five arms, and `x_float.hc` is the 24th oracle
+case. The gap in `tests/repl_arch_gap_baseline.tsv` falls **33 → 31 on every arm**, still in
+lockstep.
+
+**WHY NO FP INSTRUCTION.** F64 travels through this compiler as its **raw 64-bit pattern in
+integer registers and eval slots** (`host/compiler.c`, `EmitF64Op` / `EmitF64Convert`; rv64
+moves it into `fa0` only for the duration of an arithmetic op and moves the bits straight back
+out). So `IC_IMM_F64` is `IC_IMM_I64` under another name — rv64 shares the `case` label, and
+now so does every arm — and `IC_FNEG` is a flip of bit 63. Four one-line additions and four
+short cases.
+
+**THE REFERENCE'S CONTRACT, NOT THE LOCAL CONVENTION.** `IC_FNEG` does **not push**. Every
+integer unary op on every arm pops, works and pushes; rv64's `EmitF64Op` pops and leaves the
+result in ACC alone, as its binary F64 ops do. An arm that followed its own local pattern
+would have the eval depth off by one from there on. This is the kind of asymmetry that is
+invisible until something depends on it, so it is written into each arm's comment beside the
+code.
+
+**THREE WIDTH TABLES DID NOT KNOW `RT_F64`, and the arm that REFUSED is the one that found
+it.** The first run had x86-64 and rv32 passing and arm64, arm32 and m68k refusing —
+`IC_ASSIGN`, "store through an address: width has no encoding here". `F64 t; t = v;` is a
+store whose type is `RT_F64`, and:
+
+| | What it did with `RT_F64` |
+|---|---|
+| x86-64 | fell into `StoreMem`'s `default:` — a silent 64-bit store. Right answer, no row |
+| arm64 / arm32 / m68k | explicit `default: return 1` → a named refusal |
+| m68k `KParamDeclaredWidth` | returned `K_PW_UNKNOWN`, so `Bits(F64 v)` fell back to the IC scan, which sees `&v` and no width |
+| arm32 / m68k return conversion | refused outright — "this arm has no floating point at all" |
+
+The last row is the interesting one. That refusal was **correct when it was written** and
+stopped being correct without changing: it reasoned that a default would "return the integer
+half of a double", which is true of an FPU register and false of a raw pattern. Under the
+contract rv64 actually uses, an F64 return is byte for byte an I64 return and rv64 converts
+neither. **A comment explaining why something cannot be done is a dated claim**, and this one
+had expired: a limit's "how it fails" goes stale faster than "that it fails".
+
+x86-64's silent `default:` is left as it is, with a comment: it reaches the same answer, and
+restructuring it to refuse would be a change to the whole width surface for no measured
+defect. But it is why x86-64 passed on the first run and said nothing. **An arm that refuses
+teaches you more than an arm that is accidentally right** — §3q's encoder catalog is the same
+argument one level down.
+
+**THE CASE WAS WRITTEN AGAINST SPECIFIC WRONG LOWERINGS**, because a row that cannot fail is
+worth nothing:
+
+| Row | The wrong lowering it rejects |
+|---|---|
+| `Bits(0.1) == 0x3FB999999999999A` | a dropped or sign-extended half |
+| `Bits(Tenth()) == …` | an F64 **return** that converts |
+| `Bits(-a) == 0xBFB999999999999A` | — |
+| `Bits(-0.0) == 0x8000000000000000` | an integer negate: `0 - 0` is `0` |
+| `-(-a) == a` | **setting** bit 63 instead of flipping it |
+
+`0.1` rather than the usual `1.5`: its two 32-bit halves differ (`0x3FB99999` / `0x9999999A`)
+and the low half's bit 31 is set, so on the two arms that carry an I64 as a register pair a
+dropped, swapped or sign-extended half cannot agree by luck. Every F64 constant in the
+harnesses themselves has a zero low word.
+
+And **not** `Bits(a) ^ Bits(-a) == 0x8000000000000000`, which was the first draft: that
+cancels every bit of the constant, so a garbage `IC_IMM_F64` passes it. The same trap as
+§3ad's exact-arithmetic rounding witness, one increment apart.
+
+**Six controls, and arm64 joins the suite.** `make backend-controls` had sections for arm32,
+m68k and x86-64 only — "not yet written up" rather than exempt. Each new control is one of the
+wrong lowerings above, and the failure signatures are distinct, which is how you know the rows
+are independent: *sets instead of flips* → `0x0f` (only the double negation fails),
+*wrong half of the pair* and *no pop* → `0x13` (the two sign rows fail), *no `RT_F64` width
+row* → REFUSED. The pair-order control is what makes 0.1's distinct halves load-bearing: bit
+63 is bit 31 of the **high** half, which is `r5` on arm32 and `d0` on m68k — opposite ends of
+the pair, so a swap fails on exactly one arm.
+
+**What is left of the FP group: 17 ICs.** Four arithmetic ops, six comparisons, two
+conversions, `FMOD` and four `F*_EQU`. Those *do* need the units §3ad turned on, and
+`IC_TO_F64` / `IC_TO_I64` convert an eval slot **in place**, addressed by index, and the
+slot size is per arm: `cc->tgt->slot_size` is **16 on arm64** against 8 on rv64, arm32 and
+m68k (`g_slot` in each backend), while rv64's converter hard-codes `slot * 8`. An index
+scaled by the wrong stride reads the neighbouring slot, which is the next thing likely to be
+wrong.
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in

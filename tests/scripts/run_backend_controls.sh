@@ -49,7 +49,8 @@ cd "$ROOT" || exit 1
 A=host/backend/arm32/be_arm32.c
 K=host/backend/m68k/be_m68k.c
 X=host/backend/x86/be_x86.c
-FILES="$A $K $X"
+B=host/backend/arm64/be_arm64.c
+FILES="$A $K $X $B"
 SNAP="$(mktemp -d "${TMPDIR:-/tmp}/bectl.XXXXXX")" || exit 1
 restore() { local f; for f in $FILES; do cp "$SNAP/$(basename "$f")" "$f"; done; }
 cleanup() { restore; rm -rf "$SNAP"; make -s >/dev/null 2>&1; }
@@ -112,6 +113,7 @@ echo "backend-controls: control 0 first -- if it is RED, nothing below it means 
 run pass "0-baseline-arm32"  arm32 div      "x_div\.hc"
 run pass "0-baseline-m68k"   m68k  params   "x_params\.hc"
 run pass "0-baseline-x86"    x86-64 call    "x_call_args8\.hc"
+run pass "0-baseline-arm64"  arm64 float    "x_float\.hc"
 
 # ── the 64-bit divide ───────────────────────────────────────────────────────────────────────
 mut "$A" '                    ic->ic_code == IC_DIV || ic->ic_code == IC_MOD))' '                    0))'
@@ -177,6 +179,45 @@ mut "$X" 'CallReg(b, p, r, argc > X86_NARG ? X_SCR1 : X_SCR0);' 'CallReg(b, p, r
 run fire "x86-indirect-tgt-clobber" x86-64 call_args8 "x_call_args8\.hc"
 mut "$X" '  I64 rp = n > 8 ? 8 : n;' '  I64 rp = n > X86_NARG ? X86_NARG : n;'
 run fire "x86-frame-sized-for-six" x86-64 call_args8 "x_call_args8\.hc"
+
+# ── F64 as a raw 64-bit pattern: the constant and the sign flip ─────────────────────────────
+#
+# THE FIRST FLOATING POINT ON FOUR ARMS, AND NOT ONE FP INSTRUCTION. F64 travels as its raw
+# pattern in integer registers, so `IC_IMM_F64` is `IC_IMM_I64` and `IC_FNEG` is a flip of bit
+# 63. These controls exist because x_float.hc's rows were chosen against specific wrong
+# lowerings, and a row that cannot fail is worth nothing: each mutation below is one of those
+# wrong lowerings, written out.
+#
+# arm64 joins the suite here -- it had no section before, which the header said was "not yet
+# written up" rather than exempt.
+
+# SET bit 63 instead of FLIPPING it. Every row but the double-negation one accepts this, which
+# is why that row is in the file.
+mut "$X" 'AluRegReg(b, p, r, 0x31, X_ACC, X_SCR0);' 'AluRegReg(b, p, r, 0x09, X_ACC, X_SCR0);'
+run fire "x86-fneg-sets-not-flips" x86-64 float "x_float\.hc"
+mut "$B" 'A64Logic(b, p, r, A64_EOR, A_ACC, A_ACC, A_SCR0);' 'A64Logic(b, p, r, A64_ORR, A_ACC, A_ACC, A_SCR0);'
+run fire "a64-fneg-sets-not-flips" arm64 float "x_float\.hc"
+
+# THE WRONG HALF OF THE PAIR. Bit 63 is bit 31 of the HIGH half, and the two pair arms put the
+# high half in opposite registers (AAPCS r5, m68k d0). This is the control that makes 0.1's
+# two distinct 32-bit halves load-bearing: with 1.5 or 2.0 the low half is zero and flipping
+# its bit 31 would still be visible, but a value whose halves are equal would hide a swap.
+mut "$A" 'A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_ACCHI, M_ACCHI, M_SCR2);' 'A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_ACC, M_ACC, M_SCR2);'
+run fire "a32-fneg-wrong-half"     arm32 float "x_float\.hc"
+mut "$K" 'M68LogicDD(b, p, r, K_LOG_EOR, K_ACCHI, K_SCR1);' 'M68LogicDD(b, p, r, K_LOG_EOR, K_ACCLO, K_SCR1);'
+run fire "k-fneg-wrong-half"       m68k  float "x_float\.hc"
+
+# DO NOT POP. rv64's IC_FNEG pops its operand when the eval stack has one; skipping that flips
+# whatever ACC happened to hold and leaves the real operand on the stack.
+mut "$K" '      if (*psd > 0) KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      M68MoveImmToD(b, p, r, K_SCR1, 0x80000000u);' '      M68MoveImmToD(b, p, r, K_SCR1, 0x80000000u);'
+run fire "k-fneg-no-pop"           m68k  float "x_float\.hc"
+
+# AN F64 SLOT IS NOT EIGHT BYTES. Dropping the width row makes the arm REFUSE rather than
+# answer wrongly, which is the behaviour worth keeping: x86-64 reaches the same answer through
+# a silent 64-bit `default:` and so has no equivalent row to break.
+mut "$B" 'case 0: case RT_I64: case RT_U64: case RT_F64:' 'case 0: case RT_I64: case RT_U64:'
+run fire "a64-f64-slot-not-8"      arm64 float "x_float\.hc"
 
 echo "backend-controls: $ran control(s) ran"
 if [ -n "$SEL" ]; then

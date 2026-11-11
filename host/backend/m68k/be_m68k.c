@@ -501,7 +501,11 @@ static void KMovImm64(U8 *b, U8 **p, I64 *r, int hi, int lo, I64 v) {
 static int KTypedLoad(U8 *b, U8 **p, I64 *r, int lo, int hi, int an, I64 d, U8 pty) {
   U32 wsz; int sgn;
   switch (pty) {
-    case 0: case RT_I64: case RT_U64:
+    /* RT_F64 is EIGHT BYTES and nothing else: F64 travels as its raw pattern in integer
+     * registers here, so an F64 slot is an I64 slot. x86-64 reaches the same answer through
+     * its `default:` -- a silent 64-bit fallback -- which is why THIS kind of explicit
+     * refusal is what found the missing row, rather than a wrong answer finding it later. */
+    case 0: case RT_I64: case RT_U64: case RT_F64:
       return M68LoadSzFromDisp(b, p, r, K_SZ_L, hi, an, d) ||
              M68LoadSzFromDisp(b, p, r, K_SZ_L, lo, an, d + 4);
     case RT_I8:  wsz = K_SZ_B; sgn = 1; break;
@@ -525,7 +529,7 @@ static int KTypedLoad(U8 *b, U8 **p, I64 *r, int lo, int hi, int an, I64 d, U8 p
 static int KTypedStore(U8 *b, U8 **p, I64 *r, int lo, int hi, int an, I64 d, U8 pty) {
   U32 wsz;
   switch (pty) {
-    case 0: case RT_I64: case RT_U64:
+    case 0: case RT_I64: case RT_U64: case RT_F64:  /* see the load above */
       return M68StoreSzToDisp(b, p, r, K_SZ_L, hi, an, d) ||
              M68StoreSzToDisp(b, p, r, K_SZ_L, lo, an, d + 4);
     case RT_I8:  case RT_U8:  wsz = K_SZ_B; break;
@@ -665,8 +669,15 @@ static U8 KParamDeclaredWidth(CIntermediateCode *enter, I64 i) {
     case RT_I8: case RT_U8: case RT_I16: case RT_U16:
     case RT_I32: case RT_U32: case RT_I64: case RT_U64:
       return f->param_raw_type[i];
+    case RT_F64:
+      /* EIGHT BYTES, like an I64, because F64 travels as its raw pattern in integer
+       * registers here. Without this row the declared width says "unknown" and the prologue
+       * falls back to the IC scan -- which for `Bits(F64 v)` in x_float.hc sees an address
+       * taken and no access carrying a width, so this arm would refuse a parameter whose
+       * size it already knows. */
+      return RT_I64;
     default:
-      return K_PW_UNKNOWN;   /* 0 = not recorded; F64 is refused further down, not here */
+      return K_PW_UNKNOWN;   /* 0 = not recorded */
   }
 }
 
@@ -956,7 +967,8 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       break;
     }
 
-    case IC_IMM_I64: {
+    case IC_IMM_I64:
+    case IC_IMM_F64: {     /* the raw 64-bit pattern; rv64 shares this case label too */
       I64 goff = 0;
       if (ic->ic_flags == ICF_GLBL_ADDR &&
           HolyAotGlobalBlobOff(cc, ic->ic_data, data_base, &goff)) {
@@ -1059,9 +1071,16 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
           case RT_I32:                                        sgn = 1; break;
           case RT_U32:                                        sgn = 0; break;
           case RT_I64: case RT_U64: case RT_I0: case RT_U0: conv = 0; break;
+          case RT_F64:
+            /* NO CONVERSION, and the comment below used to say why there could not be one.
+             * It was written when nothing lowered F64 at all. Under the contract rv64
+             * actually uses -- the raw 64-bit pattern in integer registers -- an F64 return
+             * is byte for byte an I64 return, and rv64 itself converts neither. Narrowing or
+             * extending here is what WOULD return "the integer half of a double".
+             * x_float.hc's second row returns 0.1 from a callee and compares the whole
+             * pattern, so a conversion sneaking back in fails loudly. */
+            conv = 0; break;
           default:
-            /* An F64 return lands here, and this arm has no floating point. A silent default
-             * would return the integer half of a double and agree with nothing. */
             return KRefuse("a return type that is not an integer width this arm converts",
                            ic->ic_code);
         }
@@ -1139,6 +1158,27 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       M68AddSubDD(b, p, r, K_ACCLO, K_SCR0LO, ic->ic_code == IC_SUB);
       M68AddSubXDD(b, p, r, K_ACCHI, K_SCR0HI, ic->ic_code == IC_SUB);
       KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+
+      /* IC_FNEG: FLIP BIT 63. F64 travels as its raw 64-bit pattern in integer registers and
+       * eval slots, so a sign change needs no FP unit -- which is why it lands in the same
+       * increment as IC_IMM_F64 and before any arithmetic.
+       *
+       * IT DOES NOT PUSH, and that is not an oversight. The integer unary ops below pop, work
+       * and push; rv64's EmitF64Op pops and leaves the result in ACC only (host/compiler.c),
+       * as its binary F64 ops do, and the eval depth has to agree arm for arm or every later
+       * slot address is off by one. The reference is the contract here, not the local
+       * convention.
+       *
+       * A flip, not a SET and not an integer negate: x_float.hc has a row for each. -0.0
+       * catches `0 - x`, and a double negation catches `orr bit63`. */
+      /* ON A PAIR ARM BIT 63 IS BIT 31 OF THE HIGH HALF -- here d0, the OPPOSITE register
+       * from arm32's r5 (regs.h says why). Two pair arms that disagree about pair order is
+       * what makes a half-swap fail on exactly one of them. */
+    case IC_FNEG:
+      if (*psd > 0) KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      M68MoveImmToD(b, p, r, K_SCR1, 0x80000000u);
+      M68LogicDD(b, p, r, K_LOG_EOR, K_ACCHI, K_SCR1);
       break;
 
     case IC_UNARY_MINUS: case IC_COM:

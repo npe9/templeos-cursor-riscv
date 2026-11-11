@@ -7,7 +7,7 @@
 # purpose: that one counts what works, this one counts what is left.
 #
 # arm      missing ICs
-x86-64     33
-arm64      33
-arm32      33
-m68k       33
+x86-64     31
+arm64      31
+arm32      31
+m68k       31

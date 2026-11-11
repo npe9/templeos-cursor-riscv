@@ -480,7 +480,11 @@ static void A32MovImm64(U8 *b, U8 **p, I64 *r, int lo, int hi, I64 v) {
 static int A32TypedLoad(U8 *b, U8 **p, I64 *r, int lo, int hi, int rn, I64 off, U8 pty) {
   int rc, sgn;
   switch (pty) {
-    case 0: case RT_I64: case RT_U64:
+    /* RT_F64 is EIGHT BYTES and nothing else: F64 travels as its raw pattern in integer
+     * registers here, so an F64 slot is an I64 slot. x86-64 reaches the same answer through
+     * its `default:` -- a silent 64-bit fallback -- which is why THIS kind of explicit
+     * refusal is what found the missing row, rather than a wrong answer finding it later. */
+    case 0: case RT_I64: case RT_U64: case RT_F64:
       return A32MemImm(b, p, r, lo, rn, off, 1) || A32MemImm(b, p, r, hi, rn, off + 4, 1);
     case RT_I8:  rc = A32MemHalf(b, p, r, lo, rn, off, 1, A32_SH_SB); sgn = 1; break;
     case RT_U8:  rc = A32MemByte(b, p, r, lo, rn, off, 1);            sgn = 0; break;
@@ -497,7 +501,7 @@ static int A32TypedLoad(U8 *b, U8 **p, I64 *r, int lo, int hi, int rn, I64 off, 
 }
 static int A32TypedStore(U8 *b, U8 **p, I64 *r, int lo, int hi, int rn, I64 off, U8 pty) {
   switch (pty) {
-    case 0: case RT_I64: case RT_U64:
+    case 0: case RT_I64: case RT_U64: case RT_F64:  /* see the load above */
       return A32MemImm(b, p, r, lo, rn, off, 0) || A32MemImm(b, p, r, hi, rn, off + 4, 0);
     case RT_I8:  case RT_U8:  return A32MemByte(b, p, r, lo, rn, off, 0);
     case RT_I16: case RT_U16: return A32MemHalf(b, p, r, lo, rn, off, 0, A32_SH_H);
@@ -749,7 +753,8 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       break;
     }
 
-    case IC_IMM_I64: {
+    case IC_IMM_I64:
+    case IC_IMM_F64: {     /* the raw 64-bit pattern; rv64 shares this case label too */
       I64 goff = 0;
       if (ic->ic_flags == ICF_GLBL_ADDR &&
           HolyAotGlobalBlobOff(cc, ic->ic_data, data_base, &goff)) {
@@ -852,10 +857,16 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
           case RT_I32: sh = 0;  sgn = 1; break;
           case RT_U32: sh = 0;  sgn = 0; break;
           case RT_I64: case RT_U64: case RT_I0: case RT_U0: conv = 0; break;
+          case RT_F64:
+            /* NO CONVERSION, and the comment below used to say why there could not be one.
+             * It was written when nothing lowered F64 at all. Under the contract rv64
+             * actually uses -- the raw 64-bit pattern in integer registers -- an F64 return
+             * is byte for byte an I64 return, and rv64 itself converts neither. Narrowing or
+             * extending here is what WOULD return "the integer half of a double".
+             * x_float.hc's second row returns 0.1 from a callee and compares the whole
+             * pattern, so a conversion sneaking back in fails loudly. */
+            conv = 0; break;
           default:
-            /* Not silently ignored: an F64 return would land here, and this arm has no
-             * floating point at all. A `default: break` would have returned the integer half
-             * of a double and agreed with nothing. */
             return A32Refuse("a return type that is not an integer width this arm converts",
                              ic->ic_code);
         }
@@ -934,6 +945,28 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       A32AddSubReg(b, p, r, M_ACC, M_ACC, M_SCR0, ic->ic_code == IC_SUB, 1, 0);
       A32AddSubReg(b, p, r, M_ACCHI, M_ACCHI, M_SCR1, ic->ic_code == IC_SUB, 0, 1);
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+
+      /* IC_FNEG: FLIP BIT 63. F64 travels as its raw 64-bit pattern in integer registers and
+       * eval slots, so a sign change needs no FP unit -- which is why it lands in the same
+       * increment as IC_IMM_F64 and before any arithmetic.
+       *
+       * IT DOES NOT PUSH, and that is not an oversight. The integer unary ops above pop, work
+       * and push; rv64's EmitF64Op pops and leaves the result in ACC only (host/compiler.c),
+       * as its binary F64 ops do, and the eval depth has to agree arm for arm or every later
+       * slot address is off by one. The reference is the contract here, not the local
+       * convention.
+       *
+       * A flip, not a SET and not an integer negate: x_float.hc has a row for each. -0.0
+       * catches `0 - x`, and a double negation catches `orr bit63`. */
+      /* ON A PAIR ARM BIT 63 IS BIT 31 OF THE HIGH HALF, and which register that is differs
+       * between the two pair arms (AAPCS r0:r1 is low:high, m68k d0:d1 is high:low). Touching
+       * the wrong half would leave the mantissa's top bits flipped and the sign alone, which
+       * x_float.hc's whole-pattern rows catch and an XOR-cancelling test would not. */
+    case IC_FNEG:
+      if (*psd > 0) A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);
+      A32MovImm(b, p, r, M_SCR2, 0x80000000u);
+      A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_ACCHI, M_ACCHI, M_SCR2);
       break;
 
     case IC_UNARY_MINUS: case IC_COM:
