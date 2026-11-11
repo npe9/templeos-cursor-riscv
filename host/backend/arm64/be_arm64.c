@@ -299,6 +299,56 @@ static int A64Adr(U8 *b, U8 **p, I64 *r, int rd, I64 target) {
  * between slots and bytes below goes through it: the push/pop pair, IC_END_EXP's unwind and
  * IC_EVAL_DROP's rescale. A module static for the same reason the RISC-V backend has them --
  * one backend is live per compile until the `Em` context lands (M4d). */
+/* A FRAME QUANTITY IS NOT AN IMMEDIATE QUESTION, so it does not get an immediate-shaped
+ * refusal. Every `sp`/`fp` adjustment and every `fp + local_offset` goes through here.
+ *
+ * TWO IMMEDIATES, NOT A REGISTER, AND THAT IS THE WHOLE POINT. The first version did what
+ * A64AddSubImm's own closing comment suggests -- "caller materialises the constant and uses
+ * the register form" -- and it was WRONG on this arm in a way that assembled silently:
+ *
+ *     cb0a03ff   neg  xzr, x10        <- meant to be  sub sp, sp, x10
+ *     8b0a03fd   add  x29, xzr, x10   <- meant to be  add x29, sp, x10
+ *
+ * In the shifted-REGISTER form of add/sub, register 31 is XZR and there is no way to say SP;
+ * only the immediate and extended-register forms can name it. regs.h already refuses to put
+ * that aliasing in the role map for exactly this reason. The blob compiled, every other
+ * oracle case still passed, and the one deep-frame case jumped to address 0.
+ *
+ * `add/sub #imm12` and its `LSL #12` sibling together cover any 24-bit value in TWO
+ * instructions -- which is what the refusal this replaced already claimed ("frame larger than
+ * a 24-bit immediate") -- with no scratch register and no SP problem. A frame is 16-aligned
+ * and so is each half, so the intermediate `sp` stays 16-aligned, which SCTLR_EL1.SA requires.
+ *
+ * It replaced six sites that refused instead, with two measured boundaries behind them:
+ * arm64 compiled a 2048-byte frame and refused 4096, and arm32's was not a boundary at all
+ * but a HOLE -- 1008 ok, 1016 refused, 1024 ok, 1032 refused, 1040 ok, 2400 ok, 4096 refused
+ * -- because an A32 immediate is an 8-bit value rotated by an even amount. Adding one I64 to
+ * a function could make it uncompilable and removing it could fix it. */
+static int A64FrameAdj(U8 *b, U8 **p, I64 *r, int rd, int rn, I64 imm, int sub) {
+  I64 m = imm < 0 ? -imm : imm, hi, lo;
+  int rt;
+  if (imm < 0) sub = !sub;
+  if (m > 0xFFFFFF) return 1;            /* beyond the two forms together: the caller refuses */
+  hi = m & ~(I64)0xFFF;
+  lo = m & 0xFFF;
+  /* SP IS NEVER LEFT POINTING ABOVE THE FRAME IT IS RE-AIMING AT. Two steps straight into
+   * `sp` would, for one instruction, put it at `fp - hi` -- ABOVE the saved lr/fp at
+   * `fp - fa` that IC_LEAVE is about to load. Nothing in the oracle can see that (the
+   * harnesses take no interrupts), but anything that pushes on this stack in that window
+   * overwrites the frame, so the halves accumulate in a scratch and land on `sp` once.
+   * A_SCR1 is x11, distinct from A_ACC (x9), so the return value survives. */
+  rt = rd == A_SP && hi && lo ? A_SCR1 : rd;
+  if (hi) {
+    if (A64AddSubImm(b, p, r, rt, rn, hi, sub)) return 1;
+    rn = rt;                             /* accumulate the low half onto the result */
+  }
+  if (lo || !hi) {
+    if (A64AddSubImm(b, p, r, rt, rn, lo, sub)) return 1;
+  }
+  if (rt != rd) return A64AddSubImm(b, p, r, rd, rt, 0, 0);   /* mov sp, x11 */
+  return 0;
+}
+
 static I64 g_slot = 16;
 
 static void A64BeginCompile(Compiler *cc) { g_slot = cc->tgt->slot_size; }
@@ -357,6 +407,21 @@ static int A64TypedMem(U8 *b, U8 **p, I64 *r, int rt, int rn, I64 off, int load,
     case RT_U32: return A64MemNarrow(b, p, r, rt, rn, off, load, 32, 0);
     default: return 1;
   }
+}
+
+/* A FRAME SLOT AT A DEPTH THE OFFSET FORMS CANNOT REACH. This arm's NEGATIVE offsets are its
+ * narrowest form -- `stur`/`ldur` cover -256..255 and the scaled form is unsigned only -- and
+ * a local lives at a negative offset from fp, so a frame deeper than 256 bytes puts its own
+ * locals out of reach. Measured: the frame fix above let a 4800-byte frame through the
+ * prologue, and the first `I64 t;` in it then refused at IC_ASSIGN.
+ *
+ * Same answer as everywhere else in this file: compute the address and access at 0. A_SCR1
+ * holds it; it is free at both call sites, where the value is in A_ACC, just popped or about
+ * to be pushed. */
+static int A64FrameMem(U8 *b, U8 **p, I64 *r, int rt, I64 off, int load, U8 pty) {
+  if (!A64TypedMem(b, p, r, rt, A_FP, off, load, pty)) return 0;
+  if (A64FrameAdj(b, p, r, A_SCR1, A_FP, off, 0)) return 1;
+  return A64TypedMem(b, p, r, rt, A_SCR1, 0, load, pty);
 }
 
 /* Compound assignment (`x op= v`). The eval stack holds [..., lvalue ADDRESS, rhs]: load
@@ -442,19 +507,45 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       I64 fa = (f + 15) & ~(I64)15;           /* sp must stay 16-aligned; f need not be */
       if (n > 8) return A64Refuse("more than 8 register arguments (AAPCS64 has 8); the "
                                   "stack-argument layout is not decided here yet", ic->ic_code);
-      if (A64AddSubImm(b, p, r, A_SP, A_SP, fa, 1))
-        return A64Refuse("frame larger than a 24-bit immediate", ic->ic_code);
+      /* A FRAME SIZE IS NOT AN IMMEDIATE QUESTION, and this refused as though it were.
+       * A64AddSubImm takes `add/sub #imm12` and the `LSL #12` form, so it covers 0..4095 and
+       * then only multiples of 4096 -- and its own closing comment already says what to do
+       * when that fails: "caller materialises the constant and uses the register form". No
+       * caller did. The refusal's TEXT said "24-bit immediate", which is what the shifted
+       * form would give (16 MiB) if the low 12 bits were clear; the frame it actually
+       * rejected was 4112 bytes. Measured boundary before this: ok at 2048, refused at 4096.
+       *
+       * A64FrameAdj needs no scratch at all (see its comment), so nothing here can disturb
+       * the incoming arguments in x0-x7 that the spill loop below still reads. */
+      if (A64FrameAdj(b, p, r, A_SP, A_SP, fa, 1))
+        return A64Refuse("frame larger than 16 MiB", ic->ic_code);
       A64MemImm(b, p, r, A_LR, A_SP, 0, 0);   /* [sp+0]  = return address  */
       A64MemImm(b, p, r, A_FP, A_SP, 8, 0);   /* [sp+8]  = caller's frame  */
-      A64AddSubImm(b, p, r, A_FP, A_SP, fa, 0);   /* fp = the caller's sp  */
+      if (A64FrameAdj(b, p, r, A_FP, A_SP, fa, 0))   /* fp = the caller's sp  */
+        return A64Refuse("frame larger than 16 MiB", ic->ic_code);
       /* THE ARGUMENT SPILLS ARE FRAME-POINTER RELATIVE, not sp-relative as on x86 and RV.
        * Both of those subtract exactly f, so `[sp + 16 + i*8]` is the same address as the
        * frontend's `fp - (f - 16 - i*8)`. This arm rounds f UP for sp alignment, so the two
        * stop agreeing -- and the frontend's number is the one that is right, because it is
        * the one the function body's loads were computed from. */
-      for (I64 i = 0; i < n; i++)
-        if (A64MemImm(b, p, r, (int)i, A_FP, -(f - 16 - i * 8), 0))
-          return A64Refuse("argument spill offset out of range for the unscaled form", ic->ic_code);
+      /* THE SPILL DESTINATIONS ARE ADDRESSED FROM A BASE, not from fp, for the reason the
+       * frame adjustment above is not an immediate either: `-(f - 16 - i*8)` is a DEEP
+       * NEGATIVE offset, and a negative offset is the narrowest form each of these arms has
+       * -- 256 bytes on arm64's unscaled `stur`, 4095 on arm32's `str`. Computing
+       * `base = fp - (f - 16)` once turns every destination into `base + i*8`, which is
+       * small, positive, and in the widest form both arms have. It is also fewer
+       * instructions than the eight that refused.
+       *
+       * The base register is not an argument register and must not be: x0-x7 (r0-r3 here)
+       * still hold the incoming arguments this loop is spilling. */
+      if (n > 0) {
+        if (A64FrameAdj(b, p, r, A_SCR1, A_FP, -(f - 16), 0))
+          return A64Refuse("frame larger than 16 MiB", ic->ic_code);
+        for (I64 i = 0; i < n; i++)
+          if (A64MemImm(b, p, r, (int)i, A_SCR1, i * 8, 0))
+            return A64Refuse("argument spill offset out of range even from the frame base",
+                             ic->ic_code);
+      }
       *pcf = fa;
       break;
     }
@@ -463,10 +554,12 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       I64 f = A64Frame(ic, NULL);
       I64 fa = (f + 15) & ~(I64)15;
       *pcf = -1;                              /* a stale frame size would aim the next unwind wrong */
-      A64AddSubImm(b, p, r, A_SP, A_FP, fa, 1);   /* sp = fp - fa = the frame base */
+      if (A64FrameAdj(b, p, r, A_SP, A_FP, fa, 1))   /* sp = fp - fa = the frame base */
+        return A64Refuse("frame larger than 16 MiB", ic->ic_code);
       A64MemImm(b, p, r, A_LR, A_SP, 0, 1);
       A64MemImm(b, p, r, A_FP, A_SP, 8, 1);
-      A64AddSubImm(b, p, r, A_SP, A_SP, fa, 0);
+      if (A64FrameAdj(b, p, r, A_SP, A_SP, fa, 0))
+        return A64Refuse("frame larger than 16 MiB", ic->ic_code);
       A64Ret(b, p, r);
       break;
     }
@@ -516,8 +609,8 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
         return A64Refuse("ICF_ASSIGN_ZERO is set by the RISC-V backend only", ic->ic_code);
       if (ic->ic_flags & ICF_FRAME_SLOT) {
         if (*psd) A64Pop(b, p, r, psd, A_ACC);
-        if (A64TypedMem(b, p, r, A_ACC, A_FP, ic->ic_data, 0, pty))
-          return A64Refuse("frame-slot store: width or offset has no encoding here", ic->ic_code);
+        if (A64FrameMem(b, p, r, A_ACC, ic->ic_data, 0, pty))
+          return A64Refuse("frame-slot store: width has no encoding here", ic->ic_code);
       } else {
         if (*psd < 2) return A64Refuse("assignment without [address, value] on the eval stack", ic->ic_code);
         A64Pop(b, p, r, psd, A_ACC);            /* the value   */
@@ -535,8 +628,8 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       if (ic->ic_flags & ICF_REG_LOCAL)
         return A64Refuse("promoted register local: lowers_reg_local is 0 for this arm, so the "
                          "O1 promotion pass should not have run", ic->ic_code);
-      if (A64TypedMem(b, p, r, A_ACC, A_FP, ic->ic_data, 1, pty))
-        return A64Refuse("local's load: width or frame offset has no encoding here", ic->ic_code);
+      if (A64FrameMem(b, p, r, A_ACC, ic->ic_data, 1, pty))
+        return A64Refuse("local's load: width has no encoding here", ic->ic_code);
       A64Push(b, p, r, psd, A_ACC);
       break;
 
@@ -544,8 +637,8 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       /* acc = fp + offset, and it deliberately does NOT push: IC_PUSH_ARG or IC_DEREF does.
        * The offset is a frame offset and is the same in both passes, so refusing here is
        * safe (unlike a label's address -- see A64Branch). */
-      if (A64AddSubImm(b, p, r, A_ACC, A_FP, ic->ic_data, 0))
-        return A64Refuse("a local's frame offset does not fit an add/sub immediate", ic->ic_code);
+      if (A64FrameAdj(b, p, r, A_ACC, A_FP, ic->ic_data, 0))
+        return A64Refuse("a local's frame offset is beyond 16 MiB", ic->ic_code);
       break;
 
     case IC_DEREF:
@@ -654,7 +747,7 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
        * static and diverges from the real depth whenever a branch skips a push. */
       if (*psd > 0) {
         A64MemImm(b, p, r, A_ACC, A_SP, 0, 1);
-        if (*pcf >= 0) A64AddSubImm(b, p, r, A_SP, A_FP, *pcf, 1);
+        if (*pcf >= 0) A64FrameAdj(b, p, r, A_SP, A_FP, *pcf, 1);
         else           A64AddSubImm(b, p, r, A_SP, A_SP, *psd * g_slot, 0);
       }
       *psd = 0;

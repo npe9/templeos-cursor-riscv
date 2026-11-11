@@ -3256,6 +3256,114 @@ m68k (`g_slot` in each backend), while rv64's converter hard-codes `slot * 8`. A
 scaled by the wrong stride reads the neighbouring slot, which is the next thing likely to be
 wrong.
 
+### 3af. A frame quantity is not an immediate question (2026-11-11)
+
+Six sites across arm64 and arm32 refused a function whose frame did not fit one add/sub
+immediate. The refusal text named the cause honestly, which is why it was worth replacing:
+nothing about a frame size is an immediate, and the fix is local to two helpers.
+
+**The boundaries, measured and not assumed.** arm64 compiled a 2048-byte frame and refused
+4096: `add/sub #imm12` covers 0..4095, and its `LSL #12` sibling covers the multiples of 4096
+above that, so the gap in between is real. arm32's was **not a boundary at all but a hole** --
+1008 ok, 1016 refused, 1024 ok, 1032 refused, 1040 ok, 2400 ok, 4096 refused -- because an A32
+immediate is an 8-bit value rotated by an even amount. Adding one `I64` to a function could
+make it uncompilable and removing one could fix it, with no monotone threshold to report.
+
+**arm64's narrowest access is a local, not the frame.** `stur`/`ldur` reach -256..255 and the
+scaled form is unsigned, so a local at a negative offset from `fp` goes out of reach past a
+256-byte frame -- sooner than the frame adjustment itself does. `A64FrameMem` computes the
+address into a scratch and accesses at 0, the same answer this file reaches everywhere else.
+
+**The register form cannot name SP, and it assembles anyway.** `A64AddSubImm`'s own closing
+comment suggests the obvious fallback -- "caller materialises the constant and uses the
+register form" -- and following it produced a blob that compiled, agreed on all 24 other
+oracle cases, and jumped to address 0 on the one deep frame:
+
+```
+8a4:  cb0a03ff   neg  xzr, x10        <- meant to be  sub sp, sp, x10
+8b4:  8b0a03fd   add  x29, xzr, x10   <- meant to be  add x29, sp, x10
+```
+
+In the shifted-**register** form of add/sub, register 31 is XZR; only the immediate and
+extended-register forms can say SP. `regs.h` already refuses to put that aliasing in the role
+map, and `A64MovReg`'s comment already says so -- the hint was in the file and went unapplied.
+The frame was never allocated and `x29` was loaded with the frame size instead of the caller's
+`sp`. **A wrong register number is not a wrong answer; it is a different instruction that
+assembles.**
+
+**Two immediates, no register, no scratch.** `#imm12` and its `LSL #12` sibling together cover
+any 24-bit quantity in two instructions, which is what the replaced refusal already claimed
+("frame larger than a 24-bit immediate"), with no SP problem and nothing to clobber -- so
+`IC_ENTER` cannot disturb the incoming arguments in `x0`-`x7` that its own spill loop still
+reads. A frame is 16-aligned and so is each half, which `SCTLR_EL1.SA` requires of every
+intermediate `sp`. arm32 keeps the register fallback instead: there `r13` is an ordinary
+data-processing register, so the register form is simply correct, and no hole needs covering.
+
+**The intermediate `sp` is a real window, even though no test can see it.** Two steps straight
+into `sp` would, for one instruction, leave it at `fp - hi` -- *above* the saved `lr`/`fp` at
+`fp - fa` that `IC_LEAVE` is about to load. The oracle harnesses take no interrupts, so no
+case here can ever fail on it; anything that pushes on this stack in that window would
+overwrite the frame. The two halves therefore accumulate in `A_SCR1` (x11, distinct from
+`A_ACC` at x9, so a return value survives) and land on `sp` in one `add sp, x11, #0`, which
+disassembles as `mov sp, x11` -- confirmed in `Deep`'s prologue at `0x104c`: `sub x11, sp,
+#0x1, lsl #12` / `sub x11, x11, #0x2f0` / `mov sp, x11`, and 4096 + 752 = 4848. Said here
+because "no test can see it" is the reason to write it down, not to leave it out.
+
+**m68k is left refusing, on purpose.** Its limit is `(d16,An)` at +-32767, an **addressing-mode**
+limit rather than an immediate-encoding one, so the same trick does not apply and a 64 KB
+frame still refuses. A refusal whose cause is the addressing mode is a different repair.
+
+**The case had to RUN, and its arithmetic had to be visible.** `tests/x86/exec/x_frame.hc`
+sizes its functions from the measurement above rather than picking a large round number -- 129
+`I64`s is 1032 bytes, arm32's second hole, and 600 is 4800, past arm64's `#imm12` and not a
+multiple of 4096. A test using 4096 or 8192 would have sailed through both bugs. Each function
+takes arguments and returns a computed sum over both ends of its frame, so a wrong scratch
+register shows up as a wrong answer and not only as a crash. Three of its first six expected
+values were arithmetically wrong and rv64 named them; arm64 then compiled it and trapped,
+which is how the XZR encoding surfaced.
+
+**A TOO-SMALL FRAME IS INVISIBLE UNLESS SOMETHING SWEEPS WIDE, and which part of the fixture
+catches it was measured rather than argued.** Dropping the `LSL #12` half truncates a
+4848-byte frame to 752, and it truncates the allocation and the addressing *together*, so
+everything stays self-consistent: `sp` too shallow, `fp` still correct, each access landing
+where it was written. Five versions of `x_frame.hc` were run against that one mutation:
+
+| fixture | `no-lsl12` on arm64 |
+|---|---|
+| two leaves, each checking the two **ends** of its pad | ok -- invisible |
+| + `pad[512]`, exactly 4096 bytes from `pad[0]` | ok -- invisible |
+| + a deep frame that **calls**, still checking only the ends | ok -- invisible |
+| + a 600-element **sweep** and no call | **SILENT** -- caught |
+| + the sweep *and* the call (what is committed) | **SILENT** -- caught |
+
+So the witness is the **wide sweep** alone, and neither of the two things *predicted* to be
+witnesses is one. Two slots 4096 bytes apart cannot alias because **an element index never
+enters the frame offset**: `pad[512] = 0x88` compiles to `sub x9, x29, #0x1, lsl #12` /
+`sub x9, x9, #0x2c8` -- the array base, frame offset -4808, the same for every element -- then
+`mov x9, #0x1000` (512*8, an ordinary integer), `add x9, x9, x11`, `str x9, [x10]`. A truncated
+frame offset therefore shifts the whole array uniformly, and three scattered writes landing
+4 KiB above where they belong fall in stack nothing reads. Six hundred of them walk off the end
+of the frame. Both dead witnesses are kept with that written down, because a witness measured
+to be dead is worth more than one assumed to be alive -- and the call earns its place for a
+different reason: it is the only thing in the corpus that reaches arm64's `IC_END_EXP` `sp`
+re-aim (`be_arm64.c:750`) with a frame needing both immediate halves, six `mov sp, x11` inside
+`Deep` alone, which no control covers. The first draft of this section, of the fixture header
+and of the control comment all asserted the aliasing and a callee-lands-on-the-pad mechanism
+before any of it had been run; neither is what happens.
+
+Four controls in `run_backend_controls.sh` hold the result: the register-form bug restored
+verbatim, the `LSL #12` half dropped, `A64FrameMem`'s address computation removed, and arm32's
+fallback removed. The first of them reported `MUTATION DID NOT APPLY` on its first run, because
+its anchor had drifted when the SP routing above was added -- which is the third of that
+script's three stated reasons for existing, doing its job.
+
+**What this did not unblock.** `make repl-arch-gap` is unchanged: every arm is still missing
+**31** of the REPL image's 104 demanded ICs, 2829 occurrences, and the first refusal when that
+image is compiled is `IC_TO_F64`, as it was before. The IC gap is the binding constraint and
+the frame limits were not. **Not measured:** how many functions in the REPL image the six old
+sites would actually have refused -- the gap probe counts `case` labels, not frame sizes, so
+nothing here says whether that number was large or zero.
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in

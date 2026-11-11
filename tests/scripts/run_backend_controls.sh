@@ -219,6 +219,54 @@ run fire "k-fneg-no-pop"           m68k  float "x_float\.hc"
 mut "$B" 'case 0: case RT_I64: case RT_U64: case RT_F64:' 'case 0: case RT_I64: case RT_U64:'
 run fire "a64-f64-slot-not-8"      arm64 float "x_float\.hc"
 
+# ── the frame that does not fit an immediate ────────────────────────────────────────────────
+#
+# x_frame.hc has three deep-frame functions: Hole() at 1032 bytes, which is a HOLE in arm32's
+# rotated-immediate encoding (1024 and 1040 both fit, 1032 does not); Past12() at 4800, which
+# is past arm64's 12-bit add/sub immediate and holds two slots EXACTLY 4096 bytes apart; and
+# Deep(), which is 4800 bytes AND CALLS, because a too-small allocation is invisible in a leaf
+# -- fp is still right, every access is fp-relative, and nothing touches the memory below sp.
+
+# THE REGISTER FORM CANNOT NAME SP. This is the bug these controls exist for, restored
+# verbatim: `sub sp, sp, x10` through the shifted-register form assembles as `neg xzr, x10`,
+# because register 31 is XZR in that form. It is silent -- the blob compiles, the other 24
+# oracle cases still agree, and only the deep frame returns through a zero link register.
+mut "$B" '  rt = rd == A_SP && hi && lo ? A_SCR1 : rd;' '  rt = rd;
+  if (!A64AddSubImm(b, p, r, rd, rn, m, sub)) return 0;
+  A64MovImm(b, p, r, A_SCR0, m);
+  A64AddSubReg(b, p, r, rd, rn, A_SCR0, sub);
+  return 0;'
+run fire "a64-frame-sp-is-not-xzr" arm64 frame "x_frame\.hc"
+
+# ONE IMMEDIATE IS NOT ENOUGH. Dropping the `LSL #12` half leaves the low 12 bits only, so a
+# 4848-byte frame is allocated as 752 -- and it truncates the allocation and the addressing
+# TOGETHER, which makes it self-consistent and very nearly invisible. Measured against five
+# versions of x_frame.hc: two leaves checking the ENDS of their pads did not see it; adding a
+# slot exactly 4096 bytes from pad[0] did not see it; adding a deep frame that CALLS did not
+# see it. What sees it is Deep() WRITING AND SUMMING ALL 600 ELEMENTS -- and the sweep WITHOUT
+# the call sees it too, so the sweep is the whole witness. An element index never enters the
+# frame offset (the array base is computed, then index*8 is added as an integer), so truncation
+# shifts the whole array uniformly and only a wide sweep walks off the end of the frame. Do not
+# trim that loop to the two ends.
+mut "$B" '  hi = m & ~(I64)0xFFF;' '  hi = 0;'
+run fire "a64-frame-no-lsl12"      arm64 frame "x_frame\.hc"
+
+# A LOCAL AT A NEGATIVE OFFSET IS arm64'"'"'s NARROWEST ACCESS. `stur`/`ldur` reach -256..255 and
+# the scaled form is unsigned, so every local past a 256-byte frame needs its address
+# computed. Removing that fallback refuses instead of answering, which is still RED.
+mut "$B" '  if (A64FrameAdj(b, p, r, A_SCR1, A_FP, off, 0)) return 1;
+  return A64TypedMem(b, p, r, rt, A_SCR1, 0, load, pty);' '  return 1;'
+run fire "a64-framemem-no-addr"    arm64 frame "x_frame\.hc"
+
+# arm32'"'"'s HOLE, not a boundary: an A32 immediate is an 8-bit value rotated by an even amount,
+# so 1032 is unrepresentable while 1024 and 1040 are. Without the register-form fallback
+# A32AddSubImm emits NOTHING and reports it, and the frame is simply never allocated -- on
+# this arm the register form is legal, because r13 is an ordinary data-processing register.
+mut "$A" '  if (!A32AddSubImm(b, p, r, rd, rn, imm, sub)) return;
+  A32MovImm(b, p, r, M_SCR2, (U32)(imm < 0 ? -imm : imm));
+  A32AddSubReg(b, p, r, rd, rn, M_SCR2, imm < 0 ? !sub : sub, 0, 0);' '  A32AddSubImm(b, p, r, rd, rn, imm, sub);'
+run fire "a32-frame-imm-only"      arm32 frame "x_frame\.hc"
+
 echo "backend-controls: $ran control(s) ran"
 if [ -n "$SEL" ]; then
   echo "backend-controls: FILTERED by '$SEL' -- $skipped control(s) NOT run; this is not a full run"

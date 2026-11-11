@@ -420,6 +420,28 @@ static int A32Catalog(void) {
 /* The eval slot, read from the descriptor: 8 bytes here, holding an I64 as {lo@+0, hi@+4}.
  * THAT LAYOUT IS rv32's CONVENTION AND IT IS LITTLE-ENDIAN, which is why it transfers to this
  * arm and must NOT be copied to m68k (docs/MULTIARCH.md §3p). */
+/* A FRAME QUANTITY IS NOT AN IMMEDIATE QUESTION, so it does not get an immediate-shaped
+ * refusal. Every `sp`/`fp` adjustment and every `fp + local_offset` goes through here: try
+ * the immediate form, and when the bit pattern does not fit, materialise the constant and
+ * use the register form -- which is exactly what the encoder's own closing comment has
+ * always said the caller should do, and what no caller did.
+ *
+ * It replaced six sites that refused instead, with two measured boundaries behind them:
+ * arm64 compiled a 2048-byte frame and refused 4096 (the text said "24-bit immediate", which
+ * is what the LSL #12 form WOULD give if the low 12 bits were clear), and arm32's was not a
+ * boundary at all but a HOLE -- 1008 ok, 1016 refused, 1024 ok, 1032 refused, 1040 ok, 2400
+ * ok, 4096 refused -- because an A32 immediate is an 8-bit value rotated by an even amount.
+ * Adding one I64 to a function could make it uncompilable and removing it could fix it.
+ *
+ * The scratch is the eval scratch, never an argument or return register: it is dead at every
+ * caller (a prologue before the spill loop, an epilogue after the return value is placed, and
+ * the start of an IC_LEA's own lowering). */
+static void A32FrameAdj(U8 *b, U8 **p, I64 *r, int rd, int rn, I64 imm, int sub) {
+  if (!A32AddSubImm(b, p, r, rd, rn, imm, sub)) return;
+  A32MovImm(b, p, r, M_SCR2, (U32)(imm < 0 ? -imm : imm));
+  A32AddSubReg(b, p, r, rd, rn, M_SCR2, imm < 0 ? !sub : sub, 0, 0);
+}
+
 static I64 g_slot = 8;
 
 static void A32BeginCompile(Compiler *cc) { g_slot = cc->tgt->slot_size; }
@@ -720,21 +742,43 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
         return A32Refuse("more than 8 parameters: argument 9 and beyond need the second "
                          "block the frontend lays at positive fp offsets (M8 does n<=8)",
                          ic->ic_code);
-      if (A32AddSubImm(b, p, r, M_SP, M_SP, fa, 1))
-        return A32Refuse("frame size has no A32 immediate form", ic->ic_code);
+      /* A FRAME SIZE IS NOT AN IMMEDIATE QUESTION, and on THIS arm the refusal was not even
+       * a range -- it was a HOLE. An A32 data-processing immediate is an 8-bit value rotated
+       * right by an even amount, so whether a frame fits depends on its bit pattern and not
+       * its size. Measured, one local at a time: 1008 ok, 1016 REFUSED, 1024 ok, 1032
+       * REFUSED, 1040 ok, 2400 ok, 4096 REFUSED. Adding a single I64 to a function could make
+       * it uncompilable and taking it away could fix it, which is the worst shape a limit can
+       * have: it is not a boundary anyone can learn.
+       *
+       * A32MovImm handles any 32-bit value (movw + movt), so the fallback is unconditional.
+       * r12 is AAPCS's intra-procedure-call scratch and holds nothing at IC_ENTER -- the
+       * incoming arguments are in r0-r3 and in the caller's block, both of which the spill
+       * loop below still needs. */
+      A32FrameAdj(b, p, r, M_SP, M_SP, fa, 1);
       A32MemImm(b, p, r, M_LR, M_SP, 0, 0);    /* [sp+0] = return address        */
       A32MemImm(b, p, r, M_FP, M_SP, 4, 0);    /* [sp+4] = caller's frame        */
-      if (A32AddSubImm(b, p, r, M_FP, M_SP, fa, 0))
-        return A32Refuse("frame size has no A32 immediate form", ic->ic_code);
-      for (I64 i = 0; i < n; i++) {
-        I64 src = (n - 1 - i) * 8;             /* caller's block, DELTA 0 on this arm   */
-        I64 dst = -(f - 16 - i * 8);           /* the frontend's own parameter offset   */
-        if (A32MemImm(b, p, r, M_SCR0, M_FP, src + 0, 1) ||
-            A32MemImm(b, p, r, M_SCR1, M_FP, src + 4, 1) ||
-            A32MemImm(b, p, r, M_SCR0, M_FP, dst + 0, 0) ||
-            A32MemImm(b, p, r, M_SCR1, M_FP, dst + 4, 0))
-          return A32Refuse("an argument slot or parameter slot is beyond a +-4095 byte "
-                           "displacement from fp", ic->ic_code);
+      A32FrameAdj(b, p, r, M_FP, M_SP, fa, 0);
+      /* THE SPILL DESTINATIONS ARE ADDRESSED FROM A BASE, not from fp, for the reason the
+       * frame adjustment above is not an immediate either: `-(f - 16 - i*8)` is a DEEP
+       * NEGATIVE offset, and a negative offset is the narrowest form each of these arms has
+       * -- 256 bytes on arm64's unscaled `stur`, 4095 on arm32's `str`. Computing
+       * `base = fp - (f - 16)` once turns every destination into `base + i*8`, which is
+       * small, positive, and in the widest form both arms have. It is also fewer
+       * instructions than the eight that refused.
+       *
+       * The base register is not an argument register and must not be: x0-x7 (r0-r3 here)
+       * still hold the incoming arguments this loop is spilling. */
+      if (n > 0) {
+        A32FrameAdj(b, p, r, M_SCR2, M_FP, -(f - 16), 0);   /* r12, which AAPCS lends us  */
+        for (I64 i = 0; i < n; i++) {
+          I64 src = (n - 1 - i) * 8;           /* caller's block, DELTA 0 on this arm    */
+          if (A32MemImm(b, p, r, M_SCR0, M_FP,   src + 0, 1) ||
+              A32MemImm(b, p, r, M_SCR1, M_FP,   src + 4, 1) ||
+              A32MemImm(b, p, r, M_SCR0, M_SCR2, i * 8 + 0, 0) ||
+              A32MemImm(b, p, r, M_SCR1, M_SCR2, i * 8 + 4, 0))
+            return A32Refuse("an argument slot is beyond a +-4095 byte displacement from fp, "
+                             "or a parameter slot from the frame base", ic->ic_code);
+        }
       }
       *pcf = fa;
       break;
@@ -744,11 +788,10 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       I64 f = A32Frame(ic, NULL);
       I64 fa = (f + 7) & ~(I64)7;
       *pcf = -1;
-      if (A32AddSubImm(b, p, r, M_SP, M_FP, fa, 1))
-        return A32Refuse("frame size has no A32 immediate form", ic->ic_code);
+      A32FrameAdj(b, p, r, M_SP, M_FP, fa, 1);
       A32MemImm(b, p, r, M_LR, M_SP, 0, 1);
       A32MemImm(b, p, r, M_FP, M_SP, 4, 1);
-      A32AddSubImm(b, p, r, M_SP, M_SP, fa, 0);
+      A32FrameAdj(b, p, r, M_SP, M_SP, fa, 0);
       A32BxLr(b, p, r);
       break;
     }
@@ -919,7 +962,7 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       if (*psd > 0) {
         A32MemImm(b, p, r, M_ACC, M_SP, 0, 1);
         A32MemImm(b, p, r, M_ACCHI, M_SP, 4, 1);
-        if (*pcf >= 0) A32AddSubImm(b, p, r, M_SP, M_FP, *pcf, 1);
+        if (*pcf >= 0) A32FrameAdj(b, p, r, M_SP, M_FP, *pcf, 1);
         else           A32AddSubImm(b, p, r, M_SP, M_SP, *psd * g_slot, 0);
       }
       *psd = 0;
@@ -1033,8 +1076,7 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
        * every pointer comparison and the pair add that implements `ptr + n` reads garbage.
        * That is the shape of bug this arm exists to expose, so it is written out rather than
        * left to the next lowering to discover. */
-      if (A32AddSubImm(b, p, r, M_ACC, M_FP, ic->ic_data, 0))
-        return A32Refuse("a local's frame offset does not fit an add/sub immediate", ic->ic_code);
+      A32FrameAdj(b, p, r, M_ACC, M_FP, ic->ic_data, 0);
       A32MovImm(b, p, r, M_ACCHI, 0);
       break;
 
