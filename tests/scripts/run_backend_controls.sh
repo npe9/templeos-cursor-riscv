@@ -809,13 +809,41 @@ run fire "a32-imp-depth-off-by-one" arm32 import_call "x_import_call\.hc"
 #
 # EVERY NAME HERE CONTAINS `sys`, so the filter selects the group.
 #
-# The fixture is tests/x86/exec/x_sysops.hc, 16 rows, 0xFFFF. It reads the PUSHFD/POPFD
-# pair's BALANCE with SpProbe. The parked interrupt-mask word's VALUE is NOT CHECKED: HolyC
-# has no sp-reading IC, so there is no DIRECT route to it, and a scanning probe was not
-# attempted. TWO MUTATIONS THEREFORE HAVE NO CONTROL HERE -- swapping a backend's CLI and STI
-# cases, and a POPFD that pops its slot without writing the status register. Both would go
-# green. That is a gap in the testing, not an impossibility. They are listed in docs/MULTIARCH.md 3al
-# and in each backend rather than left as an absence somebody later reads as coverage.
+# The fixture is tests/x86/exec/x_sysops.hc, 19 rows, 0x7FFFF. It reads the PUSHFD/POPFD
+# pair's BALANCE with SpProbe, and -- since the two rows added after this group was first
+# written -- the parked word's VALUE as well. Source cannot NAME that word's address, HolyC
+# having no sp-reading IC, but SpProbe sits a FIXED distance below it, so a window above the
+# probe can be compared across snapshots. An earlier version of this header said the value was
+# unreachable and that swapping CLI and STI therefore had no control; both halves were wrong,
+# and the first scan that "proved" them was confounded by its own source (MULTIARCH 3al).
+#
+# THE ROW NEEDED A FOURTH SNAPSHOT TO MEAN WHAT IT SAID. With three (entry, after CLI, after
+# STI) a CLI that does NOTHING passes on every arm: the harness enters MASKED, so entry ==
+# afterCLI holds whether or not the instruction has an effect, and the count stays 1. Only
+# re-masking from the UNMASKED state demands the instruction do something, so a second CLI
+# after the STI was added, with its own row (0x40000) and the two `-cli-noop` controls below.
+#
+# AND THE SNAPSHOTS NEEDED THE SAME FLAGS. The last compare before each one used to be
+# `if (i == 2)`, whose outcome differs at exactly the STI snapshot -- and on arm32, x86 and
+# m68k the CONDITION flags share the parked word with the interrupt bit, so the row could
+# have been reporting the compare rather than STI. x86 was already cleared by its swap
+# control; arm32 and m68k were not, which is what the two `-sti-noop` controls below settle.
+# The fixture now ends every iteration with the same `g_zero == 0` compare.
+#
+# WHAT HAS NO CONTROL HERE, as a LIST rather than a count -- a count of these has been wrong
+# five times in this group alone:
+#
+#   - a POPFD that pops its slot and never writes the status register. Detecting it needs
+#     snapshots from DIFFERENT code paths, and the mask that isolates the interrupt bit from
+#     the condition flags is per-arm -- which a single-reference differential cannot state.
+#   - a dead PAUSE, or HLT and INT swapped: none of the three has a value row, because `wfi`
+#     and `stop` would hang the harness and a breakpoint trap has no agreed answer to print.
+#   - a CLI/STI pair that consistently masks the WRONG bit. The rows compare snapshots against
+#     each other, so any bit masked at entry and toggled consistently scores as the right one
+#     does. NOT MEASURED -- stated as expected.
+#
+# Listed in docs/MULTIARCH.md 3al and in each backend rather than left as an absence somebody
+# later reads as coverage.
 #
 # Predictions are written before the run. The ones that say "no ORACLE line" break WHERE THE
 # STACK ENDS UP rather than what a row computes, and a stack that walks into the frame does
@@ -846,7 +874,8 @@ run fire "a64-sys-park-no-sp-adjust" arm64 sysops "x_sysops\.hc"
 # PREDICTED: no ORACLE line, on the reasoning that the harness sets SCTLR.SA (exec_arm64.S:186,
 # "keep stack-pointer alignment CHECKED") and a misaligned sp-relative access would fault.
 # MEASURED: 0xFF34 -- it fired, but as an ordinary balance loss, the same value the two
-# whole-slot controls give. THE BIT IS SET AND QEMU DID NOT ENFORCE IT. That is worth more
+# whole-slot controls give (0x7FF34 on the arm32 and x86 twins; see the next control for why
+# those two keep the flag-tracking rows and this one does not). THE BIT IS SET AND QEMU DID NOT ENFORCE IT. That is worth more
 # than the prediction was: a misaligned-sp bug passes this harness and would fault on real
 # hardware, so SP alignment joins the list of things only a board can tell us. The prediction
 # is left above rather than quietly rewritten.
@@ -858,9 +887,15 @@ run fire "a64-sys-unpark-eight-not-slot" arm64 sysops "x_sysops\.hc"
 # THE UNPARK'"'"'S SP ADJUSTMENT, dropped. sp sinks one slot per pair instead of returning, so
 # every BALANCE row fails while every VALUE row still passes -- locals are reached through fp,
 # which is untouched, and the epilogue restores sp from fp on the way out. This is the control
-# that shows the fixture is reading the stack and not the arithmetic. Predicted: 0xFF34, i.e.
-# 0xFFFF without 0x0001, 0x0002, 0x0008, 0x0040 and 0x0080 -- the three counter-path rows
-# (0x2000/0x4000/0x8000) survive, having no PUSHFD pair of their own.
+# that shows the fixture is reading the stack and not the arithmetic. Predicted: 0x7FF34,
+# i.e. 0x7FFFF without the five balance rows. PREDICTED that the flag-reading rows would go
+# too, since
+# each Snap call's pair drifts; MEASURED that they go on arm64 (0xFF34) and SURVIVE on arm32
+# and x86 (0x7FF34). The prediction missed why: a drift of a whole eval slot shifts all four
+# snapshots EQUALLY, and the rows compare snapshots against each other, so a uniform shift
+# cancels. arm64 loses them because unparking 8 against a 16-byte slot is a HALF-slot drift,
+# which misaligns the window rather than translating it. The three counter-path rows
+# (0x2000/0x4000/0x8000) survive everywhere, having no PUSHFD pair of their own.
 mut "$A" '      if (A32AddSubImm(b, p, r, M_SP, M_SP, g_slot, 0))
         return A32Refuse("flag unpark: sp adjust", ic->ic_code);' '      /* control: sp sinks one slot per pair and never comes back */'
 run fire "a32-sys-unpark-no-sp-adjust" arm32 sysops "x_sysops\.hc"
@@ -874,10 +909,51 @@ mut "$K" '      if (M68LeaDisp(b, p, r, K_A7, K_A7, -g_slot))
         return KRefuse("flag park: sp adjust", ic->ic_code);'
 run fire "k-sys-park-sp-wrong-direction" m68k sysops "x_sysops\.hc"
 
+# THE CLI/STI SWAP, which this group could NOT catch until the fixture learned to read the
+# parked word. Rows 0x10000/0x20000 take three snapshots from one call site -- entry, after
+# CLI, after STI -- and count the slots satisfying `entry == afterCLI && entry != afterSTI`.
+# Swapping the two cases makes that count 0 and the reverse count 1. No bit index is named,
+# so the same control works on an arm whose mask bit is in a different place and has the
+# opposite sense. Predicted: 0xFFFF, i.e. 0x7FFFF without the three flag-reading rows, every other
+# row untouched because nothing about the BALANCE changes.
+mut "$B" '    case IC_CLI:   A64MsrDaifSet(b, p, r, 2); break;   /* mask IRQs   <- csrci mstatus,8 */
+    case IC_STI:   A64MsrDaifClr(b, p, r, 2); break;   /* unmask IRQs <- csrsi mstatus,8 */' '    case IC_CLI:   A64MsrDaifClr(b, p, r, 2); break;   /* control: swapped */
+    case IC_STI:   A64MsrDaifSet(b, p, r, 2); break;   /* control: swapped */'
+run fire "a64-sys-cli-sti-swapped" arm64 sysops "x_sysops\.hc"
+mut "$X" '    case IC_CLI:    Cli(b, p, r);    break;
+    case IC_STI:    Sti(b, p, r);    break;' '    case IC_CLI:    Sti(b, p, r);    break;   /* control: swapped */
+    case IC_STI:    Cli(b, p, r);    break;   /* control: swapped */'
+run fire "x86-sys-cli-sti-swapped" x86-64 sysops "x_sysops\.hc"
+
+# CLI THAT DOES NOTHING, which the first three snapshots could not catch for the reason in
+# the group header. Row 0x40000 is the only one that demands CLI have an effect, so this is
+# the control that proves the fourth snapshot earns its place.
+# Predicted: 0x3FFFF -- 0x7FFFF without 0x40000, every other row untouched.
+mut "$B" '    case IC_CLI:   A64MsrDaifSet(b, p, r, 2); break;   /* mask IRQs   <- csrci mstatus,8 */' '    case IC_CLI:   break;   /* control: CLI does nothing */'
+run fire "a64-sys-cli-noop" arm64 sysops "x_sysops\.hc"
+mut "$X" '    case IC_CLI:    Cli(b, p, r);    break;' '    case IC_CLI:    break;   /* control: CLI does nothing */'
+run fire "x86-sys-cli-noop" x86-64 sysops "x_sysops\.hc"
+
+# STI THAT DOES NOTHING, on the two arms whose CONDITION flags share the parked word and
+# which have no swap control to clear them. This is the discriminator: if rows 0x10000 and
+# 0x40000 are reading the INTERRUPT bit, a dead STI leaves all four snapshots equal and both
+# rows fail while 0x20000 (which wants a count of zero) survives. If instead they were
+# reading the `if (i == 2)` compare's flags, the value would come back 0xFFFF, because with
+# the uniform `g_zero == 0` compare in place there would then be no signal at all.
+# Predicted: 0x2FFFF on both -- rows 0x10000 and 0x40000 lost, 0x20000 kept because it asks
+# for a count of ZERO. The DISCRIMINATOR is row 0x10000: if the loop's own compare were moving
+# the slot, removing STI would leave it moving and that row would SURVIVE (0x3FFFF/0x7FFFF).
+# MEASURED: 0x2FFFF on both -- so arm32's and m68k's rows read the INTERRUPT bit, not the
+# condition flags that share the word with it. The confound is ruled out by experiment.
+mut "$A" '    case IC_STI:   A32Cpsie(b, p, r, 0x80); break;   /* unmask IRQs <- csrsi mstatus,8 */' '    case IC_STI:   break;   /* control: STI does nothing */'
+run fire "a32-sys-sti-noop" arm32 sysops "x_sysops\.hc"
+mut "$K" '    case IC_STI:   M68AndiSr(b, p, r, 0xF8FF); break;  /* IPL <- 0        <- csrsi mstatus,8 */' '    case IC_STI:   break;   /* control: STI does nothing */'
+run fire "k-sys-sti-noop" m68k sysops "x_sysops\.hc"
+
 # THE POP, on the one arm where the whole unpark is a single byte. `pushfq` moves rsp by 8
 # itself, so deleting `popfq` is the same damage as deleting the three other arms'"'"' sp
 # adjustment and their load at once -- and it is a one-character edit, which is the argument
-# for having the control. Predicted: 0xFF34, the same rows as the arm32 control above.
+# for having the control. Predicted: 0x7FF34, the same rows as the arm32 control above.
 mut "$X" '    case IC_POPFD:  Popfq(b, p, r);  break;' '    case IC_POPFD:  break;   /* control: the park is never unwound */'
 run fire "x86-sys-popfd-no-pop" x86-64 sysops "x_sysops\.hc"
 

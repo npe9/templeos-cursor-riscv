@@ -4016,7 +4016,7 @@ The system-op group -- `PUSHFD POPFD CLI STI PAUSE HLT INT`, seven statements Ho
 accepts spelled as x86 opcodes -- now has a `case` on all five arms. 223 of the group's
 230 occurrences in the REPL image were the first six; `INT` is lowered too, though the
 image does not demand it. Gap **10 -> 4** on each of the four arms, floor **32 -> 33**,
-encoder catalog **271 -> 289**.
+encoder catalog **271 -> 291**.
 
 The lowerings themselves are small. `mstatus.MIE` on the reference becomes DAIF on arm64,
 CPSR on arm32, the status register's three-bit interrupt PRIORITY LEVEL on m68k, and the
@@ -4055,6 +4055,9 @@ reasoning:
 | seven ICs lowered, no guard | **SILENT** | **SILENT** | **SILENT** | **SILENT** |
 | guard shared into the neutral walk | `0x1FFF` | `0x1FFF` | `0x1FFF` | `0x1FFF` |
 
+(`0x1FFF` is what the fixture was worth when this was measured -- thirteen rows. It has since
+grown twice, to nineteen; the current value is `0x7FFFF`.)
+
 Not a wrong value on any of them -- silence, because the discarded park compounds until the
 eval stack walks up into the frame. The guard now runs once in the neutral IC walk, after
 the backend hook returns, in BOTH the sizing and the emit pass (they must agree instruction
@@ -4085,41 +4088,89 @@ byte-identical, checked on exit status and non-empty output rather than on `cmp`
 
 `tests/x86/exec/x_sysops.hc` (`0xFFFF`) reads the pair's BALANCE with the `SpProbe()` idiom -- a
 callee's frame begins at whatever `sp` held at the call, so two probes at the same eval
-depth are equal exactly when the stack returned. Sixteen rows: a bare pair, a pair with one
+depth are equal exactly when the stack returned. Nineteen rows: a bare pair, a pair with one
 statement in it, a wide window with CLI and STI around three statements, nested pairs, a
-pair in a 64-iteration loop, and a callee that parks flags itself.
+pair in a 64-iteration loop, a callee that parks flags itself, and three that read the
+parked word's VALUE.
 
-The parked **value** is not checkable. **HolyC has no sp-reading IC** -- `IC_RBP` reads the
-frame pointer, and nothing reads `sp`. So no source on any arm can load the word back and
-look at it. Two mutations therefore pass every gate in this tree:
+It was written here twice that the parked **value** is not checkable, on the grounds that
+**HolyC has no sp-reading IC** -- `IC_RBP` reads the frame pointer, and nothing reads `sp`,
+so no source on any arm can name the parked word's address. That rules out a DIRECT route
+only, and the indirect one works. Of the mutations once listed as uncatchable:
 
-1. **Swapping a backend's `CLI` and `STI` cases.**
-2. **A `POPFD` that pops its slot and never writes the status register.**
+1. ~~Swapping a backend's `CLI` and `STI` cases.~~ **CLOSED** -- see below.
+2. ~~A `CLI` that does nothing.~~ **CLOSED**, but only on the second attempt: the first
+   version of the reading rows passed it on all five arms.
+3. **A `POPFD` that pops its slot and never writes the status register.** Still open, and now
+   for a measured reason rather than an assumed one.
 
-Both are named in each backend and in `run_backend_controls.sh` rather than left as an
-absence a later reader mistakes for coverage. The encoder catalog pins each encoder's
-BYTES on arm64, arm32 and m68k; it cannot pin which case calls which. **x86 has no catalog
-at all**, so its seven one-byte opcodes are compared against nothing -- the cheapest
-lowerings in the backend and the worst checked, which is exactly the trap.
+**What is known to pass, as a LIST and not a count.** The count in this paragraph has been
+wrong five times -- "two mutations", then "one", each stated as though it were exhaustive --
+so what follows is enumerated and explicitly open-ended:
 
-**The scanning probe was tried, and it does not work.** `SpProbe()` sits a fixed distance
-below the parked word, so a window above it can be compared across two parks differing only
-in `CLI` vs `STI` -- with the mask change BEFORE the park, since `PUSHFD` saves the state
-that precedes it, and an outer pair to restore the caller's. Measured over a 24-slot window:
+- the `POPFD` above;
+- **a dead `PAUSE`, or `HLT` and `INT` swapped for each other**: none of the three has a value
+  row, because `wfi`/`stop` would hang the harness and a breakpoint trap has no agreed answer
+  to print. Their bytes are pinned by the catalog on three arms and by nothing on x86;
+- **a `CLI`/`STI` pair that consistently masks the WRONG bit** -- arm64 `daifset/daifclr #1`
+  (FIQ) instead of `#2` (IRQ). The rows compare snapshots against each other, so any bit
+  masked at entry and toggled consistently scores exactly as the right one does. **Not
+  measured**, and stated as expected rather than as a finding.
 
-| | rv64 | x86-64 | arm32 | m68k |
-|---|---:|---:|---:|---:|
-| slots differing, CLI vs STI | 5 | 5 | 7 | 8 |
-| slots differing, SAME argument twice | 3 | 3 | 4 | — |
+The encoder catalog pins each encoder's BYTES on arm64, arm32 and m68k; it cannot pin which
+case calls which. **x86 has no catalog at all**, so its seven one-byte opcodes are compared
+against nothing -- the cheapest lowerings in the backend and the worst checked.
 
-**The noise floor is 3-4 slots and the signal is 2-4.** Two identical calls already disagree
-about that much of the window, so no threshold separates the mask word from call-to-call
-stack churn. And even isolated it would not catch the CLI/STI swap, because the mask bit's
-position AND SENSE are per-arm -- DAIF bit 1 set means MASKED, `RFLAGS` bit 9 set means
-ENABLED, and m68k has a three-bit LEVEL rather than a bit -- so no portable row can name the
-value it expects. Closing this needs an sp-reading IC, a frontend change. The backends and
-the fixture therefore say "not checked here", which is now a measurement rather than a
-guess.
+**The scanning probe WORKS, and the first write-up here was wrong.** "Does not work" came
+from a probe confounded by its own source: the two snapshots used different buffers (`g_a`
+vs `g_b`, so a differing parameter slot), were taken from two call sites (a differing return
+address), and the read loop's temporaries held buffer-derived addresses. That predicts a
+baseline near three slots -- which is what was measured, and then misread as noise.
+
+Deconfounded (ONE call site, ONE buffer, no argument, the caller choosing the state, and the
+differing slot INDICES reported instead of a count) the signal is isolated on every arm:
+
+| | rv64 | x86-64 | arm64 | arm32 | m68k |
+|---|---|---|---|---|---|
+| slots differing, CLI vs STI | **2**, 10-12 | **3**, 12-14 | **3**, 13-15 | **2**, 10-12 | **3**, 11-13 |
+
+One low slot, plus a contiguous run of three that is the loop's own `i`/`j`/`dst`. So the
+fixture takes snapshots from one call site and counts the slots that move between them.
+Counting rather than naming an index is what makes it portable: it needs no bit position and
+no per-arm sense, so it works on an arm whose mask bit sits elsewhere and reads the opposite
+way -- DAIF is a MASK where `mstatus.MIE` is an ENABLE, and m68k's is a three-bit LEVEL.
+
+**Three snapshots were not enough, and the gap was in the direction the rows could not see.**
+Entry, after `CLI`, after `STI`, counting `entry == afterCLI && entry != afterSTI`, gives one
+on every arm and zero for the reverse (rows `0x10000`/`0x20000`) -- which catches the swap,
+and doubles as proof every harness enters MASKED. But **the harness entering masked is
+exactly what makes `CLI` idempotent there**: a `CLI` lowered to nothing leaves
+`entry == afterCLI` true for the same reason a working one does, so the count stays 1 and a
+dead `CLI` passes on all five arms. Only re-masking from the UNMASKED state demands the
+instruction have an effect, so a FOURTH snapshot was added -- `CLI` again after the `STI` --
+with its own row (`0x40000`) requiring that slot back at its entry value.
+
+**And the snapshots had to be given the same condition flags.** The last compare before each
+was `if (i == 2)`, whose outcome differs at exactly the `STI` snapshot -- and on arm32, x86
+and m68k the condition flags ride in the parked word with the interrupt bit, so the rows
+could have been reporting the loop's own compare rather than `STI`. x86 was already cleared
+by its swap control (a flags-only reading would have scored the swap as a PASS, since the
+compare's pattern is the same either way), and arm64 and rv64 keep their flags in a different
+register entirely; arm32 and
+m68k had nothing to clear them. Every iteration now ends with the same `g_zero == 0` compare,
+and the two `-sti-noop` controls settle it by measurement.
+
+Fixture value: **`0x7FFFF` on all five arms.**
+
+**The third mutation stays open, and now for a measured reason.** Detecting a `POPFD` that
+never writes the status register means comparing snapshots from DIFFERENT code paths, and on
+three of the five arms the CONDITION FLAGS ride in the same word as the interrupt bit --
+arm32's NZCV in CPSR, x86's ZF/CF in RFLAGS, m68k's CCR in SR. Unmasked, arm32 reports the
+restore as broken although `msr CPSR_c` restores the I bit correctly; masked to `0xFF`, arm32
+and arm64 pass while x86 (IF is bit 9) and m68k (IPL is bits 10..8) report it broken. The
+mask that isolates the bit is per-arm, and a single-reference differential cannot state a
+per-arm answer -- the limit 3u already names. That cost one false "arm32's POPFD is broken"
+conclusion on the way.
 
 **One lowering was simply wrong and is fixed.** arm32's `IC_INT` first used `udf`, with a
 comment asserting ARM state has no resumable breakpoint reachable from user code. It does:
@@ -4130,24 +4181,44 @@ the split immediate (bits 19..8 high, 3..0 low) pinned by two catalog rows -- `b
 five arms. Only m68k still conflates them, because `trap #n` needs a vector table this
 compiler does not own.
 
-#### Six controls
+#### Twelve controls
 
-**All six went RED as required**, in the group `sys`, with predictions written before the
-run -- five exactly right and one right for the wrong reason:
+**All twelve went RED as required**, in the group `sys`, with predictions written before each
+run. The fixture grew three times while these were written, so the hex moved with it; what is
+recorded is what the final fixture (`0x7FFFF`) measures:
 
 | control | predicted | measured |
 |---|---|---|
 | `c-sys-guard-dropped` | no ORACLE line | **the REFERENCE broke** -- rv64 printed none |
 | `a64-sys-park-no-sp-adjust` | no ORACLE line | no ORACLE line |
-| `a64-sys-unpark-eight-not-slot` | no ORACLE line (SCTLR.SA fault) | **`0x1F34`** -- no fault |
-| `a32-sys-unpark-no-sp-adjust` | `0x1F34` | `0x1F34` |
+| `a64-sys-unpark-eight-not-slot` | no ORACLE line (SCTLR.SA fault) | `0xFF34` -- **no fault** |
+| `a32-sys-unpark-no-sp-adjust` | `0x7FF34` | `0x7FF34` |
 | `k-sys-park-sp-wrong-direction` | no ORACLE line | no ORACLE line |
-| `x86-sys-popfd-no-pop` | `0x1F34` | `0x1F34` |
+| `x86-sys-popfd-no-pop` | `0x7FF34` | `0x7FF34` |
+| `a64-sys-cli-sti-swapped` | `0xFFFF` | **`0xFFFF`** |
+| `x86-sys-cli-sti-swapped` | `0xFFFF` | **`0xFFFF`** |
+| `a64-sys-cli-noop` | `0x3FFFF` | **`0x3FFFF`** |
+| `x86-sys-cli-noop` | `0x3FFFF` | **`0x3FFFF`** |
+| `a32-sys-sti-noop` | `0x2FFFF` | **`0x2FFFF`** |
+| `k-sys-sti-noop` | `0x2FFFF` | **`0x2FFFF`** |
 
-`0x1F34` is `0x1FFF` without the five balance rows, every value row still passing -- locals
-are reached through `fp`, which is untouched, and the epilogue restores `sp` from `fp` on the
-way out. That the two independent arms landed on the same predicted hex is the fixture saying
-it reads the stack and not the arithmetic.
+`0x7FF34` is `0x7FFFF` without the five balance rows; every value row still passes, because
+locals are reached through `fp` and the epilogue restores `sp` from `fp` on the way out.
+**arm64 loses more** (`0xFF34`): unparking 8 against a 16-byte slot is a HALF-slot drift,
+which misaligns the snapshot window rather than translating it, so the flag-reading rows go
+too. On arm32 and x86 the drift is a whole slot, shifts all four snapshots equally, and a
+comparison between snapshots cancels it -- predicted wrong, and the reason is worth more than
+the prediction was.
+
+The last four are the ones that make the reading rows mean what they say. The `-cli-noop`
+pair fails **only** row `0x40000`, which is the whole argument for the fourth snapshot: with
+three, a `CLI` lowered to nothing scores exactly as a working one. The `-sti-noop` pair is
+the discriminator for the condition-flag confound -- `0x2FFFF` says rows `0x10000`/`0x40000`
+lost their signal because the interrupt bit stopped moving. `0x2FFFF` is also what
+all-snapshots-equal scores -- row `0x20000` asks for a count of ZERO -- so the discriminator
+is not a third value but whether row `0x10000` SURVIVES: if the loop's own compare were moving
+the slot, removing `STI` would leave it moving and that row would live. Both arms came back
+`0x2FFFF`, so arm32 and m68k read the interrupt bit, measured rather than argued.
 
 **Two things the run corrected.** The guard control breaks **rv64**, not an arm: moving
 `FnParksFlags` into the neutral walk means the reference now depends on the same code path

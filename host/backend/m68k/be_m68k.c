@@ -407,9 +407,14 @@ static void M68Illegal(U8 *b, U8 **p, I64 *r) { M68W(b, p, r, 0x4AFCu); }
  * would have to use `move.w %ccr,Dn` and would then be saving the CONDITION bits only, which
  * is a different instruction answering a different question.
  *
- * WHAT IS NOT CHECKED HERE: the parked word's VALUE -- HolyC has no sp-reading IC, so there
- * is no DIRECT route to it; a scanning probe was not attempted. Balance is checked. See be_arm64.c's
- * longer note and docs/MULTIARCH.md 3al. */
+ * THE PARKED VALUE IS CHECKED, by comparing a window above SpProbe's return across three
+ * snapshots, so a CLI/STI swap is caught even though this arm's "mask" is a three-bit LEVEL
+ * rather than a bit -- the row names no bit index. The CCR sharing this word could have faked
+ * that signal, and k-sys-sti-noop rules it out by measurement: 0x2FFFF, where row 0x10000
+ * SURVIVING would have meant the compare, not STI, moved the slot. What is
+ * NOT checked is a POPFD that never
+ * writes SR: the CCR shares the word, and the isolating mask is per-arm (IPL is bits 10..8
+ * here, bit 9 on x86). See be_arm64.c's note and docs/MULTIARCH.md 3al. */
 static void M68MoveSrToD(U8 *b, U8 **p, I64 *r, int dn) {
   M68W(b, p, r, 0x40C0u | (U32)EA_D(dn));
 }

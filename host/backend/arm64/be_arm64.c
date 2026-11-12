@@ -246,17 +246,26 @@ static void A64Brk(U8 *b, U8 **p, I64 *r) {
  * WHAT THE ORACLE CAN AND CANNOT SEE. PUSHFD parks the mask word on the MACHINE stack and
  * POPFD pops it, so the pair's BALANCE is observable from source: a discarded or leaked slot
  * moves the sp a later callee's frame starts at, which tests/x86/exec/x_sysops.hc reads with
- * SpProbe. The mask VALUE is NOT CHECKED HERE. There is no DIRECT route to it: HolyC has no
- * sp-reading IC -- only IC_RBP, which reads the FRAME pointer -- so source cannot name the
- * parked word's address. A scanning probe WAS TRIED -- SpProbe sits a fixed distance below
- * the park, so a window above it can be compared across two parks differing only in CLI vs
- * STI -- and it does not work: over 24 slots the noise floor between two IDENTICAL calls is
- * 3-4 slots and the CLI/STI signal is 2-4, so no threshold separates them (MULTIARCH 3al has
- * the numbers). Isolating it would not be enough either, since the mask bit's position and
- * SENSE are per-arm. So two mutations pass every gate in this tree: swapping the CLI and STI cases, and a
- * POPFD that pops its slot and never writes DAIF. The catalog pins each encoder's BYTES; it
- * cannot pin which case calls which. Stated plainly in docs/MULTIARCH.md 3al rather than
- * left for the next reader to discover. */
+ * SpProbe.
+ *
+ * AND THE MASK VALUE IS READABLE TOO, which an earlier version of this comment denied. Source
+ * cannot NAME the parked word's address -- there is no sp-reading IC, only IC_RBP, which
+ * reads the FRAME pointer -- but SpProbe sits a FIXED distance below it, so a window above
+ * the probe can be compared across snapshots. x_sysops.hc takes FOUR from ONE call site
+ * (entry, after CLI, after STI, after CLI again) and counts the slots satisfying
+ * `entry == afterCLI && entry != afterSTI`: exactly one on every arm, zero for the reverse.
+ * The fourth exists because the first three pass a CLI that does NOTHING -- the harness
+ * enters masked, so `entry == afterCLI` holds either way; only re-masking from UNMASKED asks
+ * the instruction to do something (a64-sys-cli-noop). That names no bit
+ * index, so it catches a CLI/STI swap here and on an arm whose mask bit sits elsewhere and
+ * reads the opposite way. The first attempt reported this impossible; it was confounded by
+ * using two buffers and two call sites (MULTIARCH 3al).
+ *
+ * WHAT IS STILL NOT CHECKED: a POPFD that pops its slot and never writes DAIF. Detecting it
+ * needs snapshots from DIFFERENT code paths, and on arm32, x86 and m68k the CONDITION FLAGS
+ * share the word with the interrupt bit, so the mask that isolates it is per-arm -- which a
+ * single-reference differential cannot state. The catalog pins each encoder's BYTES; it
+ * cannot pin which case calls which. */
 static void A64MrsDaif(U8 *b, U8 **p, I64 *r, int rt) {
   A64W(b, p, r, 0xD53B4220u | (U32)(rt & 31));
 }

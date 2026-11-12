@@ -340,9 +340,16 @@ static void A32Udf(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xE7F000F0u); }
  * with the mrs is deliberate and is the kind of thing a single "write CPSR" encoder would
  * have hidden.
  *
- * WHAT IS NOT CHECKED HERE: the parked word's VALUE. There is no sp-reading IC in HolyC
- * (IC_RBP reads the frame pointer), so there is no DIRECT route to it; a scanning probe was
- * not attempted. Balance is checked; content is not. See be_arm64.c's longer note and MULTIARCH 3al. */
+ * THE PARKED VALUE IS CHECKED, by comparing a window above SpProbe's return across three
+ * snapshots -- so a CLI/STI swap here is caught (x_sysops.hc rows 0x10000/0x20000/0x40000,
+ * the third of which is what catches a CLI lowered to nothing). The NZCV sharing this word
+ * could have faked that signal, and a32-sys-sti-noop rules it out by measurement: 0x2FFFF,
+ * 0x2FFFF, where row 0x10000 SURVIVING would have meant the compare, not STI, moved the
+ * slot. What is
+ * NOT checked is a POPFD that never writes CPSR: this arm's NZCV ride in the same word as
+ * the I bit, so snapshots from different code paths differ for reasons unrelated to the
+ * restore, and the mask that isolates the bit is per-arm. Measured: unmasked this arm reports
+ * its own (correct) restore as broken. See be_arm64.c's note and MULTIARCH 3al. */
 static void A32MrsCpsr(U8 *b, U8 **p, I64 *r, int rd) {
   A32W(b, p, r, 0xE10F0000u | ((U32)(rd & 15) << 12));
 }
