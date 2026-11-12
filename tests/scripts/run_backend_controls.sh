@@ -109,6 +109,66 @@ if t.count(old) < 1:
 open(p, "w").write(t.replace(old, new, 1))
 ' "$@"; }
 
+# ── PREFLIGHT: EVERY ANCHOR MUST MATCH EXACTLY ONCE ────────────────────────────────────────
+#
+# mut() replaces only the FIRST occurrence and is satisfied by a count of one OR MORE, so an
+# anchor that matches twice silently mutates whichever site comes first in the FILE rather
+# than the site its comment names.
+#
+# That is not hypothetical. Hoisting the I64<->F64 conversion into A32ConvertSlot put its
+# `(v ^ m) - m` sign fixup ABOVE `case IC_FNEG:`, and a32-fneg-wrong-half's anchor was that
+# one line -- so it would have mutated the CONVERSION. It would still have gone RED, because
+# the case it checks converts as well, and the suite would have stayed green while the control
+# measured something else. A control that cannot fail for its own reason is worse than no
+# control, so this refuses to run until every anchor is unique.
+if ! python3 -I - "$ROOT" <<'PYEOF'
+import sys, os
+root = sys.argv[1]
+files = {'A': 'host/backend/arm32/be_arm32.c', 'K': 'host/backend/m68k/be_m68k.c',
+         'X': 'host/backend/x86/be_x86.c',     'B': 'host/backend/arm64/be_arm64.c'}
+text = {k: open(os.path.join(root, v)).read() for k, v in files.items()}
+src = open(os.path.join(root, 'tests/scripts/run_backend_controls.sh')).read()
+
+def read_sq(s, i):            # s[i] is the opening quote; shell spells an inner quote '\''
+    i += 1; out = []
+    while True:
+        j = s.index("'", i); out.append(s[i:j])
+        if s[j:j+4] == "'\\''":
+            out.append("'"); i = j + 4; continue
+        return ''.join(out), j + 1
+
+i = 0; bad = []; n = 0
+while True:
+    # A REAL NEWLINE, so this scan cannot match its own source: the two characters in this
+    # file are a backslash and an n, not the newline a `mut` call is preceded by. Without it
+    # the preflight found the literal below, read the next character as an arm letter, and
+    # died with KeyError: "'" -- a checker whose first victim was itself.
+    k = src.find('\nmut "$', i)
+    if k < 0: break
+    var = src[k+7]
+    q = src.index("'", k)
+    old, q = read_sq(src, q)
+    while src[q] == ' ': q += 1
+    _new, q = read_sq(src, q)
+    rl = src.index('\nrun ', q)
+    name = src[rl+1:src.index('\n', rl+1)].split('"')[1]
+    c = text[var].count(old); n += 1
+    if c != 1:
+        bad.append((name, files[var], c, old.split('\n')[0].strip()[:62]))
+    i = q
+for name, path, c, first in bad:
+    print('backend-controls: ANCHOR NOT UNIQUE  %-26s matches %d time(s) in %s' % (name, c, path))
+    print('backend-controls:   first line: %s' % first)
+if bad:
+    print('backend-controls: %d of %d anchors would mutate an unintended site -- refusing to run' % (len(bad), n))
+    sys.exit(1)
+print('backend-controls: preflight OK -- all %d anchors match exactly once' % n)
+PYEOF
+then
+  echo "backend-controls: FAIL (anchor preflight)"
+  exit 1
+fi
+
 echo "backend-controls: control 0 first -- if it is RED, nothing below it means anything"
 run pass "0-baseline-arm32"  arm32 div      "x_div\.hc"
 run pass "0-baseline-m68k"   m68k  params   "x_params\.hc"
@@ -202,7 +262,9 @@ run fire "a64-fneg-sets-not-flips" arm64 float "x_float\.hc"
 # high half in opposite registers (AAPCS r5, m68k d0). This is the control that makes 0.1's
 # two distinct 32-bit halves load-bearing: with 1.5 or 2.0 the low half is zero and flipping
 # its bit 31 would still be visible, but a value whose halves are equal would hide a swap.
-mut "$A" 'A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_ACCHI, M_ACCHI, M_SCR2);' 'A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_ACC, M_ACC, M_SCR2);'
+mut "$A" '      A32MovImm(b, p, r, M_SCR2, 0x80000000u);
+      A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_ACCHI, M_ACCHI, M_SCR2);' '      A32MovImm(b, p, r, M_SCR2, 0x80000000u);
+      A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_ACC, M_ACC, M_SCR2);'
 run fire "a32-fneg-wrong-half"     arm32 float "x_float\.hc"
 mut "$K" 'M68LogicDD(b, p, r, K_LOG_EOR, K_ACCHI, K_SCR1);' 'M68LogicDD(b, p, r, K_LOG_EOR, K_ACCLO, K_SCR1);'
 run fire "k-fneg-wrong-half"       m68k  float "x_float\.hc"
@@ -309,7 +371,7 @@ run fire "x86-cvt-rounds"          x86-64 f64_conv "x_f64_conv\.hc"
 
 # THE LOW HALF IS UNSIGNED. Converting it as signed subtracts 2^32 whenever bit 31 is set,
 # which no value below 2^31 can show -- hence the 0xFFFFFFFF and -2147483648 rows.
-mut "$A" '        A32VcvtF64Int(b, p, r, 2, 8, 0);                      /* d2 = (double)(u32)lo */' '        A32VcvtF64Int(b, p, r, 2, 8, 1);                      /* d2 = (double)(u32)lo */'
+mut "$A" '    A32VcvtF64Int(b, p, r, 2, 8, 0);                      /* d2 = (double)(u32)lo */' '    A32VcvtF64Int(b, p, r, 2, 8, 1);                      /* d2 = (double)(u32)lo */'
 run fire "a32-lo-half-signed"      arm32 f64_conv "x_f64_conv\.hc"
 
 # VCVTR ROUNDS, VCVT TRUNCATES: one bit apart on this arm too.
@@ -326,9 +388,9 @@ run fire "a32-cvt-signed-i64"      arm32 f64_conv "x_f64_conv\.hc"
 
 # THE 68k HAS NO UNSIGNED CONVERT AT ALL, so its low half goes through two 16-bit pieces.
 # Doing it in one signed piece is the shortcut that looks right and loses bit 31.
-mut "$K" '        M68MoveDD(b, p, r, K_SCR0LO, K_ACCLO);
-        M68MoveImmToD(b, p, r, K_SCR1, 16);' '        M68MoveDD(b, p, r, K_SCR0LO, K_ACCLO);
-        M68MoveImmToD(b, p, r, K_SCR1, 0);'
+mut "$K" '    M68MoveDD(b, p, r, K_SCR0LO, K_ACCLO);
+    M68MoveImmToD(b, p, r, K_SCR1, 16);' '    M68MoveDD(b, p, r, K_SCR0LO, K_ACCLO);
+    M68MoveImmToD(b, p, r, K_SCR1, 0);'
 run fire "k-lo-half-one-piece"     m68k  f64_conv "x_f64_conv\.hc"
 
 # AND THE HIGH HALF PEELS TOO, for the same reason one power of two further up: `fmove.l` is
@@ -337,27 +399,27 @@ run fire "k-lo-half-one-piece"     m68k  f64_conv "x_f64_conv\.hc"
 # magnitude is below 2^63 and wrong for exactly one that is not. It should therefore drop the
 # 0x100000 row and NOTHING else; a fire that drops more rows means the peel is broken, not
 # that this row guards the high half, so the expected value is recorded here: 0x0FFFFF.
-mut "$K" '        M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
-        M68FpScale(b, p, r, 1, -48);
-        M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_ACCHI));           /* c3, at most 2^15 */
-        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_ACCHI));
-        M68FpScale(b, p, r, 1, 48);
-        M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
-        M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
-        M68FpScale(b, p, r, 1, -32);
-        M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_SCR0LO));          /* c2 */
-        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_SCR0LO));
-        M68FpScale(b, p, r, 1, 32);
-        M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
-        M68MoveImmToD(b, p, r, K_SCR1, 16);
-        M68ShiftL(b, p, r, K_SH_LS, 1, 0, K_SCR1, K_ACCHI);      /* lsl.l d4,d0 */
-        M68LogicDD(b, p, r, K_LOG_OR, K_ACCHI, K_SCR0LO);        /* hi = c3:c2 */' '        M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
-        M68FpScale(b, p, r, 1, -32);
-        M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_ACCHI));
-        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_ACCHI));
-        M68FpScale(b, p, r, 1, 32);
-        M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
-        M68MoveImmToD(b, p, r, K_SCR1, 16);'
+mut "$K" '    M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
+    M68FpScale(b, p, r, 1, -48);
+    M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_ACCHI));           /* c3, at most 2^15 */
+    M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_ACCHI));
+    M68FpScale(b, p, r, 1, 48);
+    M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
+    M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
+    M68FpScale(b, p, r, 1, -32);
+    M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_SCR0LO));          /* c2 */
+    M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_SCR0LO));
+    M68FpScale(b, p, r, 1, 32);
+    M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
+    M68MoveImmToD(b, p, r, K_SCR1, 16);
+    M68ShiftL(b, p, r, K_SH_LS, 1, 0, K_SCR1, K_ACCHI);      /* lsl.l d4,d0 */
+    M68LogicDD(b, p, r, K_LOG_OR, K_ACCHI, K_SCR0LO);        /* hi = c3:c2 */' '    M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
+    M68FpScale(b, p, r, 1, -32);
+    M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_ACCHI));
+    M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_ACCHI));
+    M68FpScale(b, p, r, 1, 32);
+    M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
+    M68MoveImmToD(b, p, r, K_SCR1, 16);'
 run fire "k-hi-half-one-piece"     m68k  f64_conv "x_f64_conv\.hc"
 
 # THE ROUNDING MODE IS THE INSTRUCTION HERE. Without the FPCR change, `fmove.l fpN,Dn` rounds
@@ -367,11 +429,11 @@ run fire "k-cvt-rounds"            m68k  f64_conv "x_f64_conv\.hc"
 
 # THE SIGN IS READ BEFORE THE HIGH HALF IS REUSED. Moving that load after the result is built
 # reads the RESULT's high half instead of the operand's.
-mut "$K" '        M68LoadDFromDisp(b, p, r, K_SCR0HI, K_A7, off);          /* the sign, BEFORE it is reused */
-        M68MoveImmToD(b, p, r, K_SCR1, 31);
-        M68ShiftL(b, p, r, K_SH_AS, 0, 0, K_SCR1, K_SCR0HI);     /* asr.l d4,d2 -> mask */
-        M68FpRR(b, p, r, K_FOP_ABS, 0, 0);' '        M68FpRR(b, p, r, K_FOP_ABS, 0, 0);
-        M68MoveImmToD(b, p, r, K_SCR1, 31);'
+mut "$K" '    M68LoadDFromDisp(b, p, r, K_SCR0HI, K_A7, off);          /* the sign, BEFORE it is reused */
+    M68MoveImmToD(b, p, r, K_SCR1, 31);
+    M68ShiftL(b, p, r, K_SH_AS, 0, 0, K_SCR1, K_SCR0HI);     /* asr.l d4,d2 -> mask */
+    M68FpRR(b, p, r, K_FOP_ABS, 0, 0);' '    M68FpRR(b, p, r, K_FOP_ABS, 0, 0);
+    M68MoveImmToD(b, p, r, K_SCR1, 31);'
 run fire "k-sign-read-too-late"    m68k  f64_conv "x_f64_conv\.hc"
 
 # IC_FNEG PUSHES -- the push is in EmitF64Op's shared tail, after the if/else. A version that
@@ -438,8 +500,8 @@ mut "$K" '      M68MoveImmToD(b, p, r, K_ACCHI, 0);
 run fire "k-cmp-high-half-dirty"   m68k  f64_cmp "x_f64_cmp\.hc"
 mut "$X" '      AndAccOne(b, p, r);' '      /* control: the mask is not narrowed */'
 run fire "x86-cmpsd-mask-not-1"    x86-64 f64_cmp "x_f64_cmp\.hc"
-mut "$A" '      A32MovImm(b, p, r, M_ACCHI, 0);
-      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);' '      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);'
+mut "$A" '      A32MovImmCond(b, p, r, cc, M_ACC, 1);
+      A32MovImm(b, p, r, M_ACCHI, 0);' '      A32MovImmCond(b, p, r, cc, M_ACC, 1);'
 run fire "a32-cmp-high-half-dirty" arm32 f64_cmp "x_f64_cmp\.hc"
 
 # ── the four F64 compound assignments ───────────────────────────────────────────────────────
@@ -497,6 +559,52 @@ mut "$A" '        case IC_FSUB_EQU: bin.ic_code = IC_FSUB; break;' '        case
 run fire "a32-fequ-not-reentered"   arm32 f64_equ "x_f64_equ\.hc"
 mut "$K" '        case IC_FDIV_EQU: bin.ic_code = IC_FDIV; break;' '        case IC_FDIV_EQU: bin.ic_code = IC_FMUL; break;'
 run fire "k-fequ-not-reentered"     m68k  f64_equ "x_f64_equ\.hc"
+
+# ── F64 modulo ──────────────────────────────────────────────────────────────────────────────
+#
+# IC_FMOD is the one F64 operation that is not an instruction on any of these arms, so what
+# the controls have to pin is not an encoding -- it is that the five-step lowering was copied
+# from the reference rather than improved on. Two of them do exactly that, and their masks are
+# the two claims x_f64_mod.hc makes in its header.
+
+# THE NATIVE INSTRUCTION IS A DIFFERENT FUNCTION. m68k has an FMOD opmode; using it computes
+# the EXACT remainder instead of `a - trunc(a/b)*b`, and the two disagree in exactly three
+# places: 1e17 % 3.0 (exact 1.0, reference 0.0) and the two rows whose result is a zero whose
+# sign IEEE subtraction makes positive and a real fmod takes from the dividend. Predicted:
+# 0x3FC7F -- those three rows and nothing else.
+mut "$K" '      M68FpRR(b, p, r, K_FOP_MUL, 1, 2);                   /* fp2 = t*right                */
+      M68FpRR(b, p, r, K_FOP_SUB, 2, 0);                   /* fp0 = left - t*right         */' '      M68FpRR(b, p, r, K_FOP_FMOD, 1, 0);'
+run fire "k-fmod-native"           m68k  f64_mod "x_f64_mod\.hc"
+
+# AND TRUNCATING IN THE FP UNIT IS A DIFFERENT FUNCTION TOO, in exactly one place. FINTRZ
+# keeps the sign of a zero; the reference's round trip through a signed 64-bit integer loses
+# it, so -0.0 % 3.0 is -0.0 one way and +0.0 the other. Predicted: 0x3FFEF -- ONE row. That
+# number is the justification for that row existing: nothing else in the fixture, and nothing
+# that could be added to it, separates these two lowerings.
+mut "$K" '      if (KConvertSlot(b, p, r, 0, 0) ||                   /* q -> trunc(q) as a signed i64 */
+          KConvertSlot(b, p, r, 0, 1))                     /* ... and back to a double      */
+        return KRefuse("F64 modulo: the quotient slot is beyond a 16-bit displacement", ic->ic_code);' '      M68FpRR(b, p, r, K_FOP_INTRZ, 2, 2);
+      if (M68FpMemD(b, p, r, 2, K_A7, 0, 1))
+        return KRefuse("F64 modulo: the quotient slot is beyond a 16-bit displacement", ic->ic_code);'
+run fire "k-fmod-fintrz"           m68k  f64_mod "x_f64_mod\.hc"
+
+# THE TRUNCATION IS LOAD-BEARING, which is worth a row on both of the arms that do it in one
+# instruction and on one that does it in a sequence. Without it the result is `a - (a/b)*b`,
+# which is 0 whenever the quotient is exact -- so the five rows that EXPECT 0 still pass and
+# every other row drops. Predicted 0x003E0 on each.
+mut "$B" '      A64FpXfer(b, p, r, A64_FCVTZS, A_ACC, A_FD2);        /* trunc, VIA a signed i64      */
+      A64FpXfer(b, p, r, A64_SCVTF,  A_FD2, A_ACC);        /* ... and back                 */' ''
+run fire "a64-fmod-no-trunc"       arm64 f64_mod "x_f64_mod\.hc"
+mut "$A" '      if (A32ConvertSlot(b, p, r, 0, 0) ||                 /* q -> trunc(q) as a signed i64 */
+          A32ConvertSlot(b, p, r, 0, 1))                   /* ... and back to a double      */
+        return A32Refuse("F64 modulo: the quotient slot is beyond +-4095 from sp", ic->ic_code);' ''
+run fire "a32-fmod-no-trunc"       arm32 f64_mod "x_f64_mod\.hc"
+
+# TOWARD ZERO, NOT TO NEAREST. cvttsd2si and cvtsd2si differ by ONE BYTE (0x2C vs 0x2D) and
+# the wrong one rounds the quotient to nearest, which changes the answer wherever the
+# quotient's fraction is at least a half. Predicted 0x047F0.
+mut "$X" '      Cvttsd2si(b, p, r, X_ACC, X_XMM2);                   /* trunc, VIA a signed i64      */' '      SseRegReg(b, p, r, 0xF2, 0x2D, 1, X_ACC, X_XMM2);'
+run fire "x86-fmod-cvt-rounds"     x86-64 f64_mod "x_f64_mod\.hc"
 
 echo "backend-controls: $ran control(s) ran"
 if [ -n "$SEL" ]; then

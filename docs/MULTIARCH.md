@@ -3564,6 +3564,139 @@ plausible explanations of `IC_FNEG` were wrong for the same reason -- a story th
 every observation is not yet a mechanism.
 
 
+### 3ai. Two instructions that do the job, and both are the wrong job (2026-11-11)
+
+`a % b` on a double is the only F64 operation that no arm here has an instruction for --
+meaning no instruction computing the function the REFERENCE computes, which is the
+distinction this whole section turns on. The reference spells it `a - trunc(a/b)*b` in five steps, three of them
+rounded. Two instructions look like they would shorten that -- m68k's `FMOD` opmode, which
+is the whole computation, and an FP round-toward-zero, which is step two -- and **each of
+them computes a different function than the reference does.** That is the whole content of
+this increment, because neither difference is visible without a row written for it.
+
+**m68k has an FMOD opmode.** It computes the EXACT remainder. `1e17 % 3.0` is exactly
+`1.0`; three rounded steps give `0.0`, because `a/b` lands far above 2^53 and the quotient
+it rounds to is not the true one. The oracle compares bit for bit with rv64, so **being
+more correct than the reference is a failure.** `k-fmod-native` swaps the lowering for the
+real opmode and drops **exactly three rows** -- predicted `0x3FC7F`, measured `0x3FC7F`:
+that one, and the two whose result is a zero. Those two are the subtler half: when the
+quotient is exact the subtraction is `x - x`, which IEEE says is `+0.0`, while a real
+`fmod` returns a zero carrying the DIVIDEND's sign. Every positive row agrees either way.
+
+**And m68k has an `FINTRZ`**, a round-toward-zero in the FP unit, which is the obvious
+way to spell step two and is also wrong, in exactly one place. The
+reference truncates by going THROUGH A SIGNED 64-BIT INTEGER, and that round trip
+**destroys the sign of a zero**:
+
+| | `-0.0 % 3.0` |
+|---|---|
+| reference | `q = -0.0` → integer `0`, sign gone → `+0.0` → `+0.0*3 = +0.0` → `-0.0 - +0.0` = **`-0.0`** |
+| `FINTRZ` | `q = -0.0` → trunc keeps `-0.0` → `-0.0*3 = -0.0` → `-0.0 - -0.0` = **`+0.0`** |
+
+`k-fmod-fintrz` drops **exactly one row** -- predicted `0x3FFEF`, measured `0x3FFEF`. That
+number is the entire justification for `-0.0 % 3.0` existing in the fixture: nothing else
+in it, and nothing that could be added to it, separates those two lowerings. Everywhere
+else they agree, including above 2^53, where every double is already an integer. Note also
+that a native `fmod` agrees with the reference on that row, so the two controls are
+checking genuinely different things and both are needed.
+
+The other three arms each already had an integer round trip to reuse -- arm64
+`fcvtzs`/`scvtf`, x86 `cvttsd2si`/`cvtsi2sd`, arm32 its own helper -- so all three take the
+reference's path. But **it is worth being exact about which of them could have gone wrong
+here**, and the answer is not what a glance at the backends suggests. Asked of each arm's
+OWN assembler, rather than inferred:
+
+| | FP round-toward-zero | available? |
+|---|---|---|
+| m68k | `fintrz.x` | yes, and the control mutates to it |
+| arm64 | `frintz d0,d1` → `1e65c020` | **yes, baseline, no flags** |
+| arm32 | `vrintz.f64 d0,d1` | **no** -- rejected at default, needs `-march=armv8-a -mfpu=fp-armv8`, and the oracle runs `-cpu cortex-a15` (ARMv7) |
+| x86 | `roundsd $3,%xmm1,%xmm0` → `66 0f 3a 0b c1 03` | assembles, but it is SSE4.1 |
+
+So **arm64 could have made exactly m68k's mistake** and did not. There is no second control
+for it, and it does not need one: the fixture row is shared, so if arm64's lowering were
+changed to `frintz` that row would diverge from rv64 there too. What `k-fmod-fintrz` buys
+is the proof that the ROW HAS THAT POWER, measured once; the row then protects every arm
+that could reach the instruction.
+
+x86's line is a warning about a different gate. `roundsd` assembles fine with
+`x86_64-elf-as`, and the oracle launches x86 with **`-cpu max`** -- QEMU's "everything the
+accelerator can do" model, rather than a baseline one. **What is measured here is the
+absence of a gate, not the presence of the feature:** this backend is SSE2 throughout and
+says so in a comment, and nothing in the harness enforces it, so an SSE4.1 instruction
+would be caught by no gate we have. Whether `-cpu max` would actually EXECUTE `roundsd` was
+not measured -- doing so needs a 3-byte-opcode-plus-imm8 encoder this arm has no catalog
+for -- so the claim is only that the oracle's CPU model is chosen to be more capable than
+the ISA the backend targets, and that the difference is unpoliced. (The same
+shape as [§3ad](#3ad-present-is-not-enabled-the-fp-unit-on-four-harnesses-2026-11-11) and
+the `SCTLR_EL1.SA` note at the top of `be_arm64.c`, where QEMU does not raise an alignment
+check the hardware specifies: the emulator not objecting is not the hardware agreeing.) x86 gets the nearby mistake as its control instead -- `x86-fmod-cvt-rounds`
+switches the convert's own rounding mode from truncate to nearest, dropping to `0x047F0`.
+
+A second reason not to use either m68k instruction, which is in the backend comment and not
+in any control: **on a real 68040 both `FMOD` and `FINTRZ` are unimplemented and trap to
+the FPSP**, Motorola's software package (`smod` for `FMOD`, `sint.sa` for `FINTRZ`). So on
+that hardware the one-instruction form is a trap into a software routine -- whether that is
+faster or slower than the five-step sequence was not measured and the claim is not made.
+Either way it is not the simple win it looks like, and it is not something a QEMU-backed
+oracle can discover: it came from reading Motorola's source. It is recorded in the backend
+because the next person to see `K_FOP_FMOD` in the opmode table will wonder why it is
+defined and never used.
+
+Both m68k opmodes are **named in the backend the arm does not use them in**, with encoder
+catalog rows, so GNU `as` is what says `0x21` and `0x03` are right. Without that a wrong
+opmode would make both controls fail for the wrong reason while still going RED -- the
+shape [§3ah](#3ah-a-width-that-was-right-by-coincidence-2026-11-11) and the anchor
+preflight below are both about.
+
+**The refactor came first, and a pure move has a better gate than a control.** arm32 and
+m68k truncate by a SEQUENCE, not an instruction, and those sequences clobber every
+register an operand could live in -- m68k's four-way 16-bit peel even changes FPCR. So
+FMOD needed them as helpers, and both operands had to stay in their eval-stack slots
+across the call with a third slot carrying the quotient. That constraint shaped the
+lowering; it was not a preference. The move itself was checked by **byte identity**: every
+F64 case in the corpus compiled to the same bytes on all four arms before and after, same
+combined hash. A control can only say a mutation is visible; byte identity says nothing
+changed at all.
+
+**The move broke a control, silently, and that is the more useful finding.** Hoisting
+`A32ConvertSlot` above `A32EmitOneIC` put its `(v ^ m) - m` sign fixup ABOVE `case
+IC_FNEG:` in the file. `a32-fneg-wrong-half`'s anchor was that one line, and `mut()`
+replaces only the FIRST occurrence and is satisfied by a count of one OR MORE -- so the
+control would have mutated the CONVERSION. **It would still have gone RED**, because the
+case it checks also converts, so the suite would have stayed green with the control
+measuring something else entirely. The suite now refuses to run unless all 64 anchors
+match exactly once, and the preflight is proven to exit 1 on a duplicate. Its own first
+victim was itself: scanning for `mut "$` it matched the literal in its own source, read
+the next character as an arm letter and died with `KeyError: "'"`.
+
+**Then the fixture's own operands turned out to be wrong.** Its first run returned
+`0x3E7FF` instead of `0x3FFFF` **with all five arms agreeing** -- which is the shape of a
+frontend defect, not a backend one, and it was: `0.75` and `0.375` are both exactly
+representable and the lexer produces both **+1 ULP high**. That is
+[#35](HOLYC_STRUCT_LIMITS.md), documented two commits earlier in the same session, and
+avoided deliberately for the large values (`10^17` is built by multiplication) before
+being walked into on two innocuous fractions. The rows are now built by exact division.
+`0.25` and `0.5` are exact while `0.75` is not, so **there is no digit-count rule** -- each
+literal has to be checked, and `make fixture-literals-check` now checks all 41 of them
+before the oracle runs. Its failure message says not to record the lexer's value as
+expected, because that pins the defect into the corpus.
+
+**One more frontend defect fell out of reading the parser for this.** `%=` on a double
+emits the INTEGER `IC_MOD_EQU` on the two bit patterns: it sits in the branch it shares
+with `<<=` and `>>=`, which has no F64 test, and no `IC_FMOD_EQU` exists for it to emit.
+Measured, not predicted: `F64 a = 7.5; a %= 2.0;` leaves `a` at `4.1720134847010026e-308`,
+while `a = a % b` is correct on all five arms. Oracle-blind for the same reason as the
+literal: shared frontend, every arm agrees. Recorded as
+[#36](HOLYC_STRUCT_LIMITS.md), not worked around.
+
+**What this increment is really about** is that three separate things went wrong in ways a
+green suite reports as success -- a control mutating the wrong site, a fixture asserting
+the wrong operand, and a frontend defect every arm reproduces identically -- and each one
+needed a different kind of check to see it: byte identity, correct rounding, and reading
+the parser. The oracle found none of them.
+
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in

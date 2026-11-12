@@ -261,6 +261,7 @@ static void A64FpCmp(U8 *b, U8 **p, I64 *r, int dn, int dm) {
 }
 #define A_FD0 0
 #define A_FD1 1
+#define A_FD2 2   /* the quotient, which must survive the convert round trip */
 static void A64FpXfer(U8 *b, U8 **p, I64 *r, U32 base, int rd, int rn) {
   A64W(b, p, r, base | ((U32)rn << 5) | (U32)rd);
 }
@@ -717,6 +718,52 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD0, A_ACC);
       A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD1, A_SCR1);
       A64FpBin(b, p, r, fop, A_FD0, A_FD0, A_FD1);
+      A64FpXfer(b, p, r, A64_FMOV_F2X, A_ACC, A_FD0);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+    }
+
+    /* `a % b`, AND IT IS NOT AN INSTRUCTION ANYWHERE. The reference spells it
+     * `a - trunc(a/b)*b` in five steps, THREE OF THEM ROUNDED, and every arm has to
+     * replicate those exact five -- not reach for a remainder instruction.
+     *
+     * x86-64 HAS FPREM and m68k HAS an FMOD opmode. Both compute the EXACT remainder, which
+     * is a DIFFERENT NUMBER: `1e17 % 3.0` is exactly 1.0, and three rounded steps give 0.0,
+     * because a/b is far above 2^53 and the quotient it rounds to is not the true one. The
+     * oracle compares bit for bit with rv64, so being more correct than the reference is a
+     * failure. x_f64_mod.hc has that row.
+     *
+     * AND THE TRUNCATION GOES THROUGH A SIGNED 64-BIT INTEGER, not through an FP
+     * round-toward-zero, which is a second thing that looks like a free choice and is not.
+     * The integer round trip DESTROYS THE SIGN OF A ZERO and fcvtzs does not keeps it:
+     *   reference:  -0.0/3.0 = -0.0 -> integer 0 -> +0.0 -> +0.0*3.0 = +0.0 -> -0.0 - +0.0 = -0.0
+     *   fcvtzs:    -0.0/3.0 = -0.0 -> -0.0        -> -0.0*3.0 = -0.0 -> -0.0 - -0.0 = +0.0
+     * One row, `-0.0 % 3.0`, opposite patterns, and it is the only row that can tell them
+     * apart: everywhere else the two agree, including above 2^53 where every double is
+     * already an integer. */
+    case IC_FMOD: {
+      /* `a % b` = `a - trunc(a/b)*b`. THIS ARM HAS `frintz` AND MUST NOT USE IT for the
+       * truncation. It is baseline AArch64 -- `frintz d0,d1` assembles with no flags at all
+       * (1e65c020) -- so it is the obvious shortcut, and it is wrong in exactly one place:
+       * it truncates in the FP unit, which KEEPS the sign of a zero, where the reference's
+       * trip through a signed 64-bit integer destroys it. `-0.0 % 3.0` is -0.0 the
+       * reference's way and +0.0 with frintz, and this arm would be the only one disagreeing.
+       * So FCVTZS/SCVTF below are deliberate and the pair must stay.
+       *
+       * There is no a64 control for this: x_f64_mod.hc's `-0.0 % 3.0` row is SHARED, so the
+       * same row diverges here too, and k-fmod-fintrz measures once that the row has that
+       * power (it drops exactly that one row, 0x3FFEF). See docs/MULTIARCH.md 3ai. */
+      if (*psd == 1) A64Push(b, p, r, psd, A_ACC);
+      if (*psd < 2) return A64Refuse("F64 modulo with fewer than 2 eval-stack operands", ic->ic_code);
+      A64Pop(b, p, r, psd, A_SCR1);                        /* right */
+      A64Pop(b, p, r, psd, A_ACC);                         /* left  */
+      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD0, A_ACC);
+      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD1, A_SCR1);
+      A64FpBin(b, p, r, A64_FDIV, A_FD2, A_FD0, A_FD1);    /* q = a/b                      */
+      A64FpXfer(b, p, r, A64_FCVTZS, A_ACC, A_FD2);        /* trunc, VIA a signed i64      */
+      A64FpXfer(b, p, r, A64_SCVTF,  A_FD2, A_ACC);        /* ... and back                 */
+      A64FpBin(b, p, r, A64_FMUL, A_FD2, A_FD2, A_FD1);
+      A64FpBin(b, p, r, A64_FSUB, A_FD0, A_FD0, A_FD2);
       A64FpXfer(b, p, r, A64_FMOV_F2X, A_ACC, A_FD0);
       A64Push(b, p, r, psd, A_ACC);
       break;

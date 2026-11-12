@@ -117,7 +117,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check arm-harness-check encoder-check backend-controls repl-arch-gap
+.PHONY: codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check arm-harness-check encoder-check backend-controls repl-arch-gap fixture-literals-check
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -179,6 +179,13 @@ cross-exec-oracle:
 	# wrong opcode bit and a wrong lowering are indistinguishable in a blob that prints
 	# nothing.
 	@$(MAKE) encoder-check
+	# AND THE FIXTURES' OWN OPERANDS BEFORE THE LOWERINGS, which is the same argument a third
+	# time. A decimal F64 literal that the lexer rounds wrong (limit #35) makes a case assert
+	# something other than what it reads as, and because the defect is in the SHARED frontend
+	# every arm gets the same wrong constant and AGREES -- so the oracle reports a pass. This
+	# caught x_f64_mod.hc returning 0x3E7FF with all five arms in agreement: `0.75` and
+	# `0.375` each lexed +1 ULP high.
+	@$(MAKE) fixture-literals-check
 	@tests/scripts/run_exec_oracle.sh $(CASE)
 
 # Alias kept because docs/MULTIARCH.md sections 3i-3l and this tree's negative-control notes
@@ -205,6 +212,13 @@ arm-harness-check:
 encoder-check:
 	@chmod +x tests/scripts/check_encoder_catalog.sh
 	@tests/scripts/check_encoder_catalog.sh
+
+# Every decimal F64 literal in a gated exec fixture must be one the lexer reproduces exactly.
+# See the script's header: an operand that is off by an ULP is invisible to the oracle, because
+# the frontend is shared and every arm agrees on the same wrong value.
+fixture-literals-check:
+	@chmod +x tests/scripts/check_fixture_literals.sh
+	@tests/scripts/check_fixture_literals.sh
 
 # X0 of docs/MULTIARCH.md 3v: every x86 construct the compiler DROPS, pinned by name in
 # tests/asm_skips.tsv. The report has existed since the registry landed (HOLYC_ASM_SKIPS=1);
@@ -1630,7 +1644,8 @@ lint-sh:
 	  tests/scripts/run_compiler_prop.sh \
 	  tests/scripts/run_exec_oracle.sh \
 	  tests/scripts/check_arch_neutral.sh \
-	  tests/scripts/check_encoder_catalog.sh; do \
+	  tests/scripts/check_encoder_catalog.sh \
+	  tests/scripts/check_fixture_literals.sh; do \
 	  shellcheck -S error -x "$$f"; \
 	done
 	@echo '✓ shellcheck (CI scripts)'

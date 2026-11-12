@@ -2226,3 +2226,51 @@ Correct rounding means keeping the digits as an integer significand with a decim
 doing one scaled division at the end, or carrying the fraction in extended precision — a rewrite
 of `LexNumber`, which every numeric literal in the tree goes through. Same reasoning as #34:
 its own commit and its own gate. Recorded, not changed.
+
+## 36. `%=` on a double performs an INTEGER modulo on the BIT PATTERNS — OPEN, and SILENT
+
+`+=`, `-=`, `*=` and `/=` each test the operand type and emit an F64 IC when it is
+`RT_F64` (`host/parser.c`, the `bool f64 = (cc->last_expr_type == RT_F64);` line in each
+of the four blocks). `%=` is handled in a DIFFERENT branch -- the one it shares with
+`<<=` and `>>=`, where integer-only is correct -- and that branch has no such test:
+
+```c
+  if (cc->lex.token == TK_SHL_EQU || cc->lex.token == TK_SHR_EQU || cc->lex.token == TK_MOD_EQU) {
+    int op = cc->lex.token == TK_SHL_EQU ? IC_SHL_EQU : cc->lex.token == TK_SHR_EQU ? IC_SHR_EQU : IC_MOD_EQU;
+    ...
+    ICAdd(cc, op, 0, RT_I64);          // <- unconditionally the INTEGER modulo
+```
+
+There is also no `IC_FMOD_EQU` for it to emit: the F64 compound-assign ICs stop at
+`IC_FDIV_EQU` (`host/holyc_compiler.h`). So `f %= g` on two doubles takes the two 64-bit
+IEEE-754 bit patterns, computes a signed integer remainder of them, and stores that back
+into the double.
+
+Note what is NOT wrong: the branch does run `cw = CompoundStoreType(cc)` and set
+`arg1_type_pointed_to = cw`, exactly as the four F64 blocks do, so the STORE is the right
+width at the right address. Only the arithmetic is integer. That is why the result is a
+well-formed double in the right variable rather than a corrupted neighbour, and it is the
+reason the symptom is a plausible number instead of a crash.
+
+**How it fails.** Silently, with a result that is a valid double rather than a crash.
+MEASURED on rv64, not predicted: `F64 a = 7.5; a %= 2.0;` divides `0x401E000000000000`
+by `0x4000000000000000`, gets a quotient of 1 and a remainder of `0x001E000000000000`,
+which as a double is **4.1720134847010026e-308**. The same file's `b = b % 2.0` returns
+`0x3FF8000000000000` — 1.5, correct. A value a hair above zero is the single most
+plausible-looking wrong answer a remainder could have, which is why this had not been
+noticed.
+
+**Oracle-blind.** The defect is in the shared frontend, so every backend receives the same
+`IC_MOD_EQU` and every arm produces the same wrong bits. `make cross-exec-oracle` passes
+by agreement, which is exactly what it is designed to report. The same shape as
+[#33](#33-a-compound-assignment-as-the-whole-right-hand-side-of-an-assignment-swaps-the-two-lvalues--open-and-silent),
+[#34](#34-a-decimal-literal-whose-digits-exceed-i64-range-wraps--open-and-silent)
+and [#35](#35-decimal-f64-literals-are-not-correctly-rounded--open-and-silent).
+
+**The spelling that works** is `a = a % b`, which goes through `IC_FMOD` and is correct on
+all five arms (`tests/x86/exec/x_f64_mod.hc`).
+
+**The fix** is a fourth F64 arm in that branch plus a new `IC_FMOD_EQU`, which means the
+reference lowering and four backends — the same shape as the increment that added
+`IC_FADD_EQU`..`IC_FDIV_EQU`, where each arm routed the new IC into the compound
+assignment it already had. Not done here.

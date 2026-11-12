@@ -55,7 +55,12 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 HOLYC="$ROOT/holyc-riscv"
-CASES="$ROOT/tests/x86/exec"
+# EXEC_CASES points this at a DIFFERENT directory of x_*.hc cases. It exists so that an
+# ad-hoc probe never has to be written into the tracked case directory: doing that once
+# overwrote a COMMITTED case (x_probe.hc), and the resulting deletion sat in `git status`
+# looking deliberate. A probe belongs in tests/scratch/ or the session scratchpad, and the
+# floor check below is skipped whenever this is set, because a probe directory has no floor.
+CASES="${EXEC_CASES:-$ROOT/tests/x86/exec}"
 FLOOR="$ROOT/tests/exec_oracle_floor.tsv"
 OUT="$ROOT/build/execoracle"
 
@@ -347,7 +352,11 @@ for a in $ARMS; do
   # "BELOW FLOOR: a lowering that used to agree no longer does" on perfectly good code. That
   # is the form this script's own header recommends for negative controls, so the ratchet
   # would have spuriously failed every control run and been worked around within a day.
-  if [ -n "$SEL" ]; then
+  if [ -n "${EXEC_CASES:-}" ]; then
+    # A probe directory is not the corpus and has no floor; checking one here would fail
+    # every ad-hoc run and teach the next person to set the floor to 0.
+    note="  (floor not checked: EXEC_CASES points at $CASES)"
+  elif [ -n "$SEL" ]; then
     note="  (floor $fl not checked: CASE=$SEL selects a subset)"
   elif [ "$agree" -lt "$fl" ]; then
     note="  <-- BELOW FLOOR $fl: a lowering that used to agree no longer does"

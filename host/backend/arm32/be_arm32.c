@@ -788,6 +788,56 @@ static int A32CondInv(int cond) {
   }
 }
 
+/* I64 <-> F64 ON ONE EVAL-STACK SLOT, IN PLACE -- lifted verbatim out of the IC_TO_F64 /
+ * IC_TO_I64 case so that IC_FMOD can use the same two sequences. FMOD is
+ * `a - trunc(a/b)*b` and the reference truncates by going THROUGH A SIGNED 64-BIT INTEGER
+ * (fcvt.l.d then fcvt.d.l), not with an FP round-to-zero -- so it needs both directions,
+ * and a second copy of either would be a place for them to drift apart. Returns nonzero if
+ * the slot is out of immediate reach, which is the caller's refusal to report.
+ *
+ * The move is PURE and was checked as one: every F64 case in the corpus compiled to
+ * BYTE-IDENTICAL output on all four arms before and after. */
+static int A32ConvertSlot(U8 *b, U8 **p, I64 *r, I64 off, int to_f64) {
+  if (A32MemImm(b, p, r, M_ACC, M_SP, off, 1) ||
+      A32MemImm(b, p, r, M_ACCHI, M_SP, off + 4, 1))
+    return 1;
+  if (to_f64) {
+    A32VmovSR(b, p, r, 8, M_ACCHI, 0);
+    A32VcvtF64Int(b, p, r, 1, 8, 1);                      /* d1 = (double)(s32)hi */
+    A32VmovSR(b, p, r, 8, M_ACC, 0);
+    A32VcvtF64Int(b, p, r, 2, 8, 0);                      /* d2 = (double)(u32)lo */
+    A32MovImm64(b, p, r, M_SCR0, M_SCR1, (I64)0x41F0000000000000LL);
+    A32VmovDRR(b, p, r, 3, M_SCR0, M_SCR1, 0);            /* d3 = 2^32 */
+    A32VfpBin(b, p, r, A32_VMUL, 1, 1, 3);
+    A32VfpBin(b, p, r, A32_VADD, 1, 1, 2);                /* the one rounding */
+    A32VmovDRR(b, p, r, 1, M_ACC, M_ACCHI, 1);
+  } else {
+    A32DpShiftImm(b, p, r, A32_AL, A32_MOV, 0, M_SCR2, 0, M_ACCHI, A32_ASR, 31);
+    A32VmovDRR(b, p, r, 1, M_ACC, M_ACCHI, 0);
+    A32VabsF64(b, p, r, 1, 1);                            /* d1 = |x| */
+    A32MovImm64(b, p, r, M_SCR0, M_SCR1, (I64)0x3DF0000000000000LL);
+    A32VmovDRR(b, p, r, 3, M_SCR0, M_SCR1, 0);            /* d3 = 2^-32 */
+    A32VfpBin(b, p, r, A32_VMUL, 2, 1, 3);
+    A32VcvtU32F64(b, p, r, 8, 2);                         /* s8 = hi, toward zero */
+    A32VmovSR(b, p, r, 8, M_ACCHI, 1);
+    A32VcvtF64Int(b, p, r, 2, 8, 0);                      /* back, exactly */
+    A32MovImm64(b, p, r, M_SCR0, M_SCR1, (I64)0x41F0000000000000LL);
+    A32VmovDRR(b, p, r, 3, M_SCR0, M_SCR1, 0);            /* d3 = 2^32 */
+    A32VfpBin(b, p, r, A32_VMUL, 2, 2, 3);
+    A32VfpBin(b, p, r, A32_VSUB, 1, 1, 2);                /* rem, exactly */
+    A32VcvtU32F64(b, p, r, 8, 1);
+    A32VmovSR(b, p, r, 8, M_ACC, 1);
+    /* (v ^ m) - m, branchlessly: m is 0 or -1, and is its own high half. */
+    A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_ACC,   M_ACC,   M_SCR2);
+    A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_ACCHI, M_ACCHI, M_SCR2);
+    A32DpReg(b, p, r, A32_AL, A32_SUB, 1, M_ACC,   M_ACC,   M_SCR2);   /* subs */
+    A32DpReg(b, p, r, A32_AL, A32_SBC, 0, M_ACCHI, M_ACCHI, M_SCR2);
+  }
+  A32MemImm(b, p, r, M_ACC, M_SP, off, 0);
+  A32MemImm(b, p, r, M_ACCHI, M_SP, off + 4, 0);
+  return 0;
+}
+
 static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I64 *prip,
                         I64 *psd, I64 *pcf, I64 data_base, Bool is_function, Bool has_call) {
   U8 *b = buf; U8 **p = pptr; I64 *r = prip;
@@ -1143,50 +1193,14 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
      * to happen here: the high half is reused as the result's high half four instructions on. */
     case IC_TO_F64: case IC_TO_I64: {
       I64 off = ic->ic_data * g_slot;
-      if (A32MemImm(b, p, r, M_ACC, M_SP, off, 1) ||
-          A32MemImm(b, p, r, M_ACCHI, M_SP, off + 4, 1))
+      if (A32ConvertSlot(b, p, r, off, ic->ic_code == IC_TO_F64))
         return A32Refuse("eval slot out of reach for a conversion", ic->ic_code);
-      if (ic->ic_code == IC_TO_F64) {
-        A32VmovSR(b, p, r, 8, M_ACCHI, 0);
-        A32VcvtF64Int(b, p, r, 1, 8, 1);                      /* d1 = (double)(s32)hi */
-        A32VmovSR(b, p, r, 8, M_ACC, 0);
-        A32VcvtF64Int(b, p, r, 2, 8, 0);                      /* d2 = (double)(u32)lo */
-        A32MovImm64(b, p, r, M_SCR0, M_SCR1, (I64)0x41F0000000000000LL);
-        A32VmovDRR(b, p, r, 3, M_SCR0, M_SCR1, 0);            /* d3 = 2^32 */
-        A32VfpBin(b, p, r, A32_VMUL, 1, 1, 3);
-        A32VfpBin(b, p, r, A32_VADD, 1, 1, 2);                /* the one rounding */
-        A32VmovDRR(b, p, r, 1, M_ACC, M_ACCHI, 1);
-      } else {
-        A32DpShiftImm(b, p, r, A32_AL, A32_MOV, 0, M_SCR2, 0, M_ACCHI, A32_ASR, 31);
-        A32VmovDRR(b, p, r, 1, M_ACC, M_ACCHI, 0);
-        A32VabsF64(b, p, r, 1, 1);                            /* d1 = |x| */
-        A32MovImm64(b, p, r, M_SCR0, M_SCR1, (I64)0x3DF0000000000000LL);
-        A32VmovDRR(b, p, r, 3, M_SCR0, M_SCR1, 0);            /* d3 = 2^-32 */
-        A32VfpBin(b, p, r, A32_VMUL, 2, 1, 3);
-        A32VcvtU32F64(b, p, r, 8, 2);                         /* s8 = hi, toward zero */
-        A32VmovSR(b, p, r, 8, M_ACCHI, 1);
-        A32VcvtF64Int(b, p, r, 2, 8, 0);                      /* back, exactly */
-        A32MovImm64(b, p, r, M_SCR0, M_SCR1, (I64)0x41F0000000000000LL);
-        A32VmovDRR(b, p, r, 3, M_SCR0, M_SCR1, 0);            /* d3 = 2^32 */
-        A32VfpBin(b, p, r, A32_VMUL, 2, 2, 3);
-        A32VfpBin(b, p, r, A32_VSUB, 1, 1, 2);                /* rem, exactly */
-        A32VcvtU32F64(b, p, r, 8, 1);
-        A32VmovSR(b, p, r, 8, M_ACC, 1);
-        /* (v ^ m) - m, branchlessly: m is 0 or -1, and is its own high half. */
-        A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_ACC,   M_ACC,   M_SCR2);
-        A32DpReg(b, p, r, A32_AL, A32_EOR, 0, M_ACCHI, M_ACCHI, M_SCR2);
-        A32DpReg(b, p, r, A32_AL, A32_SUB, 1, M_ACC,   M_ACC,   M_SCR2);   /* subs */
-        A32DpReg(b, p, r, A32_AL, A32_SBC, 0, M_ACCHI, M_ACCHI, M_SCR2);
-      }
-      A32MemImm(b, p, r, M_ACC, M_SP, off, 0);
-      A32MemImm(b, p, r, M_ACCHI, M_SP, off + 4, 0);
       if (ic->ic_data) {
         A32MemImm(b, p, r, M_ACC, M_SP, 0, 1);
         A32MemImm(b, p, r, M_ACCHI, M_SP, 4, 1);
       }
       break;
     }
-
     case IC_FADD: case IC_FSUB: case IC_FMUL: case IC_FDIV: {
       /* d1 = LEFT, d2 = RIGHT; VSUB/VDIV compute d1 OP d2, so the pop order is the operand
        * order. VDIV is NOT in the 0xEE?00B00 run the other three share -- it is 0xEE800B00. */
@@ -1201,6 +1215,62 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       A32VfpBin(b, p, r, vop, 1, 1, 2);
       A32VmovDRR(b, p, r, 1, M_ACC, M_ACCHI, 1);
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+    }
+
+    case IC_FMOD: {
+      /* `a % b` = `a - trunc(a/b)*b`, five steps, three of them rounded, replicated from the
+       * reference rather than taken from an instruction -- this arm has no remainder
+       * instruction at all, so the only question was HOW TO TRUNCATE. VCVT.S32.F64 would be
+       * one instruction and is WRONG TWICE: it is 32-bit, and an FP round-toward-zero KEEPS
+       * THE SIGN OF A ZERO where the reference's trip through a signed 64-bit integer
+       * destroys it, so `-0.0 % 3.0` would come out +0.0 here and -0.0 everywhere else.
+       *
+       * SO IT CALLS A32ConvertSlot TWICE, which is why that helper exists. And that decides
+       * the shape of everything else: the helper clobbers ACC, ACCHI, SCR0, SCR1, SCR2, d1,
+       * d2, d3 and s8 -- every register this lowering could have held an operand in -- so
+       * BOTH OPERANDS STAY IN THEIR EVAL-STACK SLOTS across it and a THIRD slot carries the
+       * quotient. d0 holds the quotient only until it is pushed, and d0 is chosen because s8
+       * is d4's low half and d1-d3 are the helper's. */
+      if (*psd == 1) A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      if (*psd < 2) return A32Refuse("F64 modulo with fewer than 2 eval-stack operands", ic->ic_code);
+      /* q = left / right, read straight out of the two slots: [left, right] with right on top */
+      if (A32MemImm(b, p, r, M_ACC,  M_SP, g_slot,     1) ||
+          A32MemImm(b, p, r, M_ACCHI, M_SP, g_slot + 4, 1) ||
+          A32MemImm(b, p, r, M_SCR0, M_SP, 0,          1) ||
+          A32MemImm(b, p, r, M_SCR1, M_SP, 4,          1))
+        return A32Refuse("F64 modulo: an operand slot is beyond +-4095 from sp", ic->ic_code);
+      A32VmovDRR(b, p, r, 1, M_ACC,  M_ACCHI, 0);          /* d1 = left                    */
+      A32VmovDRR(b, p, r, 2, M_SCR0, M_SCR1,  0);          /* d2 = right                   */
+      A32VfpBin(b, p, r, A32_VDIV, 0, 1, 2);               /* d0 = a/b                     */
+      A32VmovDRR(b, p, r, 0, M_ACC, M_ACCHI, 1);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);           /* [left, right, q]             */
+      if (A32ConvertSlot(b, p, r, 0, 0) ||                 /* q -> trunc(q) as a signed i64 */
+          A32ConvertSlot(b, p, r, 0, 1))                   /* ... and back to a double      */
+        return A32Refuse("F64 modulo: the quotient slot is beyond +-4095 from sp", ic->ic_code);
+      /* [left, right, t] -- rebuild left - t*right, every operand reloaded from its slot */
+      if (A32MemImm(b, p, r, M_ACC,  M_SP, 0,              1) ||
+          A32MemImm(b, p, r, M_ACCHI, M_SP, 4,             1) ||
+          A32MemImm(b, p, r, M_SCR0, M_SP, g_slot,         1) ||
+          A32MemImm(b, p, r, M_SCR1, M_SP, g_slot + 4,     1))
+        return A32Refuse("F64 modulo: a slot is beyond +-4095 from sp", ic->ic_code);
+      A32VmovDRR(b, p, r, 1, M_ACC,  M_ACCHI, 0);          /* d1 = t                       */
+      A32VmovDRR(b, p, r, 2, M_SCR0, M_SCR1,  0);          /* d2 = right                   */
+      A32VfpBin(b, p, r, A32_VMUL, 1, 1, 2);               /* d1 = t*right                 */
+      if (A32MemImm(b, p, r, M_SCR0, M_SP, 2 * g_slot,     1) ||
+          A32MemImm(b, p, r, M_SCR1, M_SP, 2 * g_slot + 4, 1))
+        return A32Refuse("F64 modulo: the left slot is beyond +-4095 from sp", ic->ic_code);
+      A32VmovDRR(b, p, r, 2, M_SCR0, M_SCR1, 0);           /* d2 = left                    */
+      A32VfpBin(b, p, r, A32_VSUB, 1, 2, 1);               /* d1 = left - t*right          */
+      A32VmovDRR(b, p, r, 1, M_ACC, M_ACCHI, 1);
+      /* Drop the quotient slot and the right operand, KEEPING LEFT'S for the result: the
+       * value is already in the accumulator pair, so one store finishes it. */
+      if (A32AddSubImm(b, p, r, M_SP, M_SP, 2 * g_slot, 0))
+        return A32Refuse("F64 modulo: two slots have no immediate form", ic->ic_code);
+      *psd -= 2;
+      if (A32MemImm(b, p, r, M_ACC, M_SP, 0, 0) ||
+          A32MemImm(b, p, r, M_ACCHI, M_SP, 4, 0))
+        return A32Refuse("F64 modulo: the result slot is beyond +-4095 from sp", ic->ic_code);
       break;
     }
 

@@ -284,6 +284,18 @@ static void M68MulL(U8 *b, U8 **p, I64 *r, int src, int dl, int dh, int sgn, int
 #define K_FOP_ADD   0x22
 #define K_FOP_MUL   0x23
 #define K_FOP_DIV   0x20
+/* THE TWO OPMODES THIS ARM DELIBERATELY DOES NOT USE, named because the controls that prove
+ * why have to name them and because a wrong opmode would make those controls fail for the
+ * wrong reason. Both have catalog rows below, so GNU `as` -- not this comment -- is what says
+ * the values are right.
+ *   FMOD   computes the EXACT remainder, a DIFFERENT NUMBER from the reference's three
+ *          rounded steps: `1e17 % 3.0` is exactly 1.0 and the reference gives 0.0. (It also
+ *          traps to the FPSP on a real 68040.)  k-fmod-native drops exactly three rows.
+ *   FINTRZ truncates IN THE FP UNIT, which keeps the sign of a zero where the reference's
+ *          trip through a signed 64-bit integer destroys it.  k-fmod-fintrz drops exactly
+ *          ONE row, `-0.0 % 3.0`, which is the whole reason that row is in the fixture. */
+#define K_FOP_FMOD  0x21
+#define K_FOP_INTRZ 0x03
 #define K_FOP_CMP   0x38
 /* The 68881 FPcc table has TWO halves. 0x00-0x0F are the IEEE NON-AWARE (non-signalling)
  * predicates and 0x10-0x1F the signalling ones, whose names read more naturally -- GT, GE, LT,
@@ -495,6 +507,8 @@ static int M68Catalog(void) {
   CatBegin(); M68FpRR(CB, K_FOP_ADD, 1, 0);                         rc |= CatEnd("fadd.x %fp1,%fp0", 0);
   CatBegin(); M68FpRR(CB, K_FOP_MUL, 1, 0);                         rc |= CatEnd("fmul.x %fp1,%fp0", 0);
   CatBegin(); M68FpRR(CB, K_FOP_DIV, 1, 0);                         rc |= CatEnd("fdiv.x %fp1,%fp0", 0);
+  CatBegin(); M68FpRR(CB, K_FOP_FMOD, 1, 0);                        rc |= CatEnd("fmod.x %fp1,%fp0", 0);
+  CatBegin(); M68FpRR(CB, K_FOP_INTRZ, 2, 2);                       rc |= CatEnd("fintrz.x %fp2,%fp2", 0);
   CatBegin(); M68FpRR(CB, K_FOP_CMP, 1, 0);                         rc |= CatEnd("fcmp.x %fp1,%fp0", 0);
   CatBegin(); rc |= CatEnd("fsolt %d0", M68FScc(CB, K_D0, K_FPCC_OLT));
   CatBegin(); rc |= CatEnd("fsne %d1",  M68FScc(CB, K_D1, K_FPCC_NE));
@@ -992,6 +1006,93 @@ static int KPairCmp(U8 *b, U8 **p, I64 *r, I64 *psd, U8 code) {
   return cond;
 }
 
+/* I64 <-> F64 ON ONE EVAL-STACK SLOT, IN PLACE -- lifted verbatim out of the IC_TO_F64 /
+ * IC_TO_I64 case so that IC_FMOD can use the same two sequences. FMOD is
+ * `a - trunc(a/b)*b`, and the reference truncates BY GOING THROUGH A SIGNED 64-BIT INTEGER
+ * rather than with an FP round-to-zero. That is not a stylistic difference: FINTRZ keeps the
+ * sign of a zero and the integer round trip destroys it, so `-0.0 % 3.0` is -0.0 the
+ * reference's way and +0.0 the other, and this arm would be the only one disagreeing. (On a
+ * real 68040 FINTRZ also traps to the FPSP, which is a second reason.) So FMOD needs both
+ * directions of this, and a second copy of either -- particularly the four-way 16-bit peel
+ * below -- would be a place for them to drift apart. Returns nonzero if the slot is beyond a
+ * 16-bit displacement, which is the caller's refusal to report.
+ *
+ * The move is PURE and was checked as one: every F64 case in the corpus compiled to
+ * BYTE-IDENTICAL output on all four arms before and after. */
+static int KConvertSlot(U8 *b, U8 **p, I64 *r, I64 off, int to_f64) {
+  if (off < -32768 || off > 32767) return 1;
+  if (to_f64) {
+    M68LoadDFromDisp(b, p, r, K_ACCHI, K_A7, off);
+    M68LoadDFromDisp(b, p, r, K_ACCLO, K_A7, off + 4);
+    M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 0, EA_D(K_ACCHI));
+    M68FpScale(b, p, r, 0, 32);
+    /* the low half as UNSIGNED, in two non-negative 16-bit pieces */
+    M68MoveDD(b, p, r, K_SCR0LO, K_ACCLO);
+    M68MoveImmToD(b, p, r, K_SCR1, 16);
+    M68ShiftL(b, p, r, K_SH_LS, 0, 0, K_SCR1, K_SCR0LO);     /* lsr.l d4,d3 */
+    M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_SCR0LO));
+    M68FpScale(b, p, r, 1, 16);
+    M68MoveDD(b, p, r, K_SCR0HI, K_ACCLO);
+    M68AndiL(b, p, r, K_SCR0HI, 0xFFFFu);
+    M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 2, EA_D(K_SCR0HI));
+    M68FpRR(b, p, r, K_FOP_ADD, 2, 1);                       /* fp1 = lo, exactly */
+    M68FpRR(b, p, r, K_FOP_ADD, 1, 0);                       /* the one rounding */
+  } else {
+    M68FpMemD(b, p, r, 0, K_A7, off, 0);
+    M68LoadDFromDisp(b, p, r, K_SCR0HI, K_A7, off);          /* the sign, BEFORE it is reused */
+    M68MoveImmToD(b, p, r, K_SCR1, 31);
+    M68ShiftL(b, p, r, K_SH_AS, 0, 0, K_SCR1, K_SCR0HI);     /* asr.l d4,d2 -> mask */
+    M68FpRR(b, p, r, K_FOP_ABS, 0, 0);
+    M68FpSetRound(b, p, r, K_FPCR_RZ);                       /* truncate toward zero */
+    /* PEEL SIXTEEN BITS AT A TIME, FOUR TIMES. The obvious shape -- take the high 32 bits,
+     * subtract, take the low 32 -- works until the one in-range value whose HIGH half is
+     * 2^31: -2^63. `fmove.l` is SIGNED, so 2^31 does not fit and the arm answered
+     * 0x8000000100000000 while the other four were right. Sixteen-bit pieces are each
+     * below 2^16, and the top one is at most 2^15 -- EXACTLY 2^15 at |v| = 2^63, the value
+     * that forced this rewrite, which is still far inside a SIGNED 32-bit fmove.l. Every
+     * scale is a power of two and so exact, and every subtraction is exact, so this is
+     * correct across the whole I64 range rather than across the range a test happened to
+     * cover. */
+    M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
+    M68FpScale(b, p, r, 1, -48);
+    M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_ACCHI));           /* c3, at most 2^15 */
+    M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_ACCHI));
+    M68FpScale(b, p, r, 1, 48);
+    M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
+    M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
+    M68FpScale(b, p, r, 1, -32);
+    M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_SCR0LO));          /* c2 */
+    M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_SCR0LO));
+    M68FpScale(b, p, r, 1, 32);
+    M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
+    M68MoveImmToD(b, p, r, K_SCR1, 16);
+    M68ShiftL(b, p, r, K_SH_LS, 1, 0, K_SCR1, K_ACCHI);      /* lsl.l d4,d0 */
+    M68LogicDD(b, p, r, K_LOG_OR, K_ACCHI, K_SCR0LO);        /* hi = c3:c2 */
+    M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
+    M68FpScale(b, p, r, 1, -16);
+    M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_ACCLO));           /* c1 */
+    M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_ACCLO));
+    M68FpScale(b, p, r, 1, 16);
+    M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
+    M68FpToEa(b, p, r, K_FMT_L, 0, EA_D(K_SCR0LO));          /* c0 */
+    M68FpSetRound(b, p, r, K_FPCR_RN);                       /* back to the harness's mode */
+    M68ShiftL(b, p, r, K_SH_LS, 1, 0, K_SCR1, K_ACCLO);      /* lsl.l d4,d1 */
+    M68LogicDD(b, p, r, K_LOG_OR, K_ACCLO, K_SCR0LO);        /* lo = c1:c0 */
+    /* (v ^ m) - m, branchlessly; m is 0 or -1 and is its own high half */
+    M68LogicDD(b, p, r, K_LOG_EOR, K_ACCLO, K_SCR0HI);
+    M68LogicDD(b, p, r, K_LOG_EOR, K_ACCHI, K_SCR0HI);
+    M68AddSubDD(b, p, r, K_ACCLO, K_SCR0HI, 1);
+    M68AddSubXDD(b, p, r, K_ACCHI, K_SCR0HI, 1);
+  }
+  if (to_f64) {
+    M68FpMemD(b, p, r, 0, K_A7, off, 1);
+  } else {
+    M68StoreDToDisp(b, p, r, K_ACCHI, K_A7, off);
+    M68StoreDToDisp(b, p, r, K_ACCLO, K_A7, off + 4);
+  }
+  return 0;
+}
+
 static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I64 *prip,
                       I64 *psd, I64 *pcf, I64 data_base, Bool is_function, Bool has_call) {
   U8 *b = buf; U8 **p = pptr; I64 *r = prip;
@@ -1330,83 +1431,14 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
      * exactly the order a double wants, so the slot is already an IEEE pattern. */
     case IC_TO_F64: case IC_TO_I64: {
       I64 off = ic->ic_data * g_slot;
-      if (off < -32768 || off > 32767) return KRefuse("eval slot out of reach for a conversion", ic->ic_code);
-      if (ic->ic_code == IC_TO_F64) {
-        M68LoadDFromDisp(b, p, r, K_ACCHI, K_A7, off);
-        M68LoadDFromDisp(b, p, r, K_ACCLO, K_A7, off + 4);
-        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 0, EA_D(K_ACCHI));
-        M68FpScale(b, p, r, 0, 32);
-        /* the low half as UNSIGNED, in two non-negative 16-bit pieces */
-        M68MoveDD(b, p, r, K_SCR0LO, K_ACCLO);
-        M68MoveImmToD(b, p, r, K_SCR1, 16);
-        M68ShiftL(b, p, r, K_SH_LS, 0, 0, K_SCR1, K_SCR0LO);     /* lsr.l d4,d3 */
-        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_SCR0LO));
-        M68FpScale(b, p, r, 1, 16);
-        M68MoveDD(b, p, r, K_SCR0HI, K_ACCLO);
-        M68AndiL(b, p, r, K_SCR0HI, 0xFFFFu);
-        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 2, EA_D(K_SCR0HI));
-        M68FpRR(b, p, r, K_FOP_ADD, 2, 1);                       /* fp1 = lo, exactly */
-        M68FpRR(b, p, r, K_FOP_ADD, 1, 0);                       /* the one rounding */
-      } else {
-        M68FpMemD(b, p, r, 0, K_A7, off, 0);
-        M68LoadDFromDisp(b, p, r, K_SCR0HI, K_A7, off);          /* the sign, BEFORE it is reused */
-        M68MoveImmToD(b, p, r, K_SCR1, 31);
-        M68ShiftL(b, p, r, K_SH_AS, 0, 0, K_SCR1, K_SCR0HI);     /* asr.l d4,d2 -> mask */
-        M68FpRR(b, p, r, K_FOP_ABS, 0, 0);
-        M68FpSetRound(b, p, r, K_FPCR_RZ);                       /* truncate toward zero */
-        /* PEEL SIXTEEN BITS AT A TIME, FOUR TIMES. The obvious shape -- take the high 32 bits,
-         * subtract, take the low 32 -- works until the one in-range value whose HIGH half is
-         * 2^31: -2^63. `fmove.l` is SIGNED, so 2^31 does not fit and the arm answered
-         * 0x8000000100000000 while the other four were right. Sixteen-bit pieces are each
-         * below 2^16, and the top one is at most 2^15 -- EXACTLY 2^15 at |v| = 2^63, the value
-         * that forced this rewrite, which is still far inside a SIGNED 32-bit fmove.l. Every
-         * scale is a power of two and so exact, and every subtraction is exact, so this is
-         * correct across the whole I64 range rather than across the range a test happened to
-         * cover. */
-        M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
-        M68FpScale(b, p, r, 1, -48);
-        M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_ACCHI));           /* c3, at most 2^15 */
-        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_ACCHI));
-        M68FpScale(b, p, r, 1, 48);
-        M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
-        M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
-        M68FpScale(b, p, r, 1, -32);
-        M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_SCR0LO));          /* c2 */
-        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_SCR0LO));
-        M68FpScale(b, p, r, 1, 32);
-        M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
-        M68MoveImmToD(b, p, r, K_SCR1, 16);
-        M68ShiftL(b, p, r, K_SH_LS, 1, 0, K_SCR1, K_ACCHI);      /* lsl.l d4,d0 */
-        M68LogicDD(b, p, r, K_LOG_OR, K_ACCHI, K_SCR0LO);        /* hi = c3:c2 */
-        M68FpRR(b, p, r, K_FOP_MOVE, 0, 1);
-        M68FpScale(b, p, r, 1, -16);
-        M68FpToEa(b, p, r, K_FMT_L, 1, EA_D(K_ACCLO));           /* c1 */
-        M68FpFromEa(b, p, r, K_FMT_L, K_FOP_MOVE, 1, EA_D(K_ACCLO));
-        M68FpScale(b, p, r, 1, 16);
-        M68FpRR(b, p, r, K_FOP_SUB, 1, 0);
-        M68FpToEa(b, p, r, K_FMT_L, 0, EA_D(K_SCR0LO));          /* c0 */
-        M68FpSetRound(b, p, r, K_FPCR_RN);                       /* back to the harness's mode */
-        M68ShiftL(b, p, r, K_SH_LS, 1, 0, K_SCR1, K_ACCLO);      /* lsl.l d4,d1 */
-        M68LogicDD(b, p, r, K_LOG_OR, K_ACCLO, K_SCR0LO);        /* lo = c1:c0 */
-        /* (v ^ m) - m, branchlessly; m is 0 or -1 and is its own high half */
-        M68LogicDD(b, p, r, K_LOG_EOR, K_ACCLO, K_SCR0HI);
-        M68LogicDD(b, p, r, K_LOG_EOR, K_ACCHI, K_SCR0HI);
-        M68AddSubDD(b, p, r, K_ACCLO, K_SCR0HI, 1);
-        M68AddSubXDD(b, p, r, K_ACCHI, K_SCR0HI, 1);
-      }
-      if (ic->ic_code == IC_TO_F64) {
-        M68FpMemD(b, p, r, 0, K_A7, off, 1);
-      } else {
-        M68StoreDToDisp(b, p, r, K_ACCHI, K_A7, off);
-        M68StoreDToDisp(b, p, r, K_ACCLO, K_A7, off + 4);
-      }
+      if (KConvertSlot(b, p, r, off, ic->ic_code == IC_TO_F64))
+        return KRefuse("eval slot out of reach for a conversion", ic->ic_code);
       /* ACC mirrors the TOP of the eval stack either way: slot 0 is the result when that is
        * what was converted, and the untouched top otherwise. One reload covers both. */
       M68LoadDFromDisp(b, p, r, K_ACCHI, K_A7, 0);
       M68LoadDFromDisp(b, p, r, K_ACCLO, K_A7, 4);
       break;
     }
-
     case IC_FADD: case IC_FSUB: case IC_FMUL: case IC_FDIV: {
       /* fp0 = LEFT (the deeper slot), fp1 = RIGHT (the top), and every opmode here computes
        * DESTINATION op SOURCE -- so `M68FpRR(op, 1, 0)` is left op right, which is the order
@@ -1424,6 +1456,55 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       (*psd)--;
       M68FpMemD(b, p, r, 0, K_A7, 0, 1);
       M68LoadDFromDisp(b, p, r, K_ACCHI, K_A7, 0);
+      M68LoadDFromDisp(b, p, r, K_ACCLO, K_A7, 4);
+      break;
+    }
+
+    case IC_FMOD: {
+      /* `a % b` = `a - trunc(a/b)*b`, five steps, three of them rounded. THIS ARM HAS AN
+       * FMOD OPMODE (0x21) AND MUST NOT USE IT: it computes the EXACT remainder, which is a
+       * different number -- `1e17 % 3.0` is exactly 1.0 and three rounded steps give 0.0 --
+       * and on a real 68040 it traps to the FPSP's `smod` anyway. FINTRZ is the other
+       * tempting shortcut and is also wrong: it keeps the sign of a zero where the
+       * reference's trip through a signed 64-bit integer destroys it, so `-0.0 % 3.0` would
+       * be +0.0 here and -0.0 on the other four arms.
+       *
+       * SO IT CALLS KConvertSlot TWICE. That helper is a four-way 16-bit peel with its own
+       * FPCR mode change and it clobbers ACC, SCR0, SCR1, fp0 and fp1 -- so BOTH OPERANDS
+       * STAY IN THEIR SLOTS across it and a THIRD slot carries the quotient. fp2 holds the
+       * quotient only until it is stored. */
+      if (*psd == 1) KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      if (*psd < 2) return KRefuse("F64 modulo with fewer than 2 eval-stack operands", ic->ic_code);
+      if (M68FpMemD(b, p, r, 0, K_A7, g_slot, 0) ||        /* fp0 = left                   */
+          M68FpMemD(b, p, r, 1, K_A7, 0, 0))               /* fp1 = right                  */
+        return KRefuse("F64 modulo: an operand slot is beyond a 16-bit displacement", ic->ic_code);
+      M68FpRR(b, p, r, K_FOP_MOVE, 0, 2);                  /* fp2 = left                   */
+      M68FpRR(b, p, r, K_FOP_DIV, 1, 2);                   /* fp2 = left / right           */
+      /* push the quotient as a slot, then convert that slot in place, twice */
+      if (M68LeaDisp(b, p, r, K_A7, K_A7, -g_slot))
+        return KRefuse("F64 modulo: the quotient slot has no displacement form", ic->ic_code);
+      (*psd)++;
+      if (M68FpMemD(b, p, r, 2, K_A7, 0, 1))
+        return KRefuse("F64 modulo: the quotient slot is beyond a 16-bit displacement", ic->ic_code);
+      if (KConvertSlot(b, p, r, 0, 0) ||                   /* q -> trunc(q) as a signed i64 */
+          KConvertSlot(b, p, r, 0, 1))                     /* ... and back to a double      */
+        return KRefuse("F64 modulo: the quotient slot is beyond a 16-bit displacement", ic->ic_code);
+      /* [left, right, t] -- rebuild left - t*right from the slots */
+      if (M68FpMemD(b, p, r, 0, K_A7, 2 * g_slot, 0) ||    /* fp0 = left                   */
+          M68FpMemD(b, p, r, 1, K_A7, g_slot, 0) ||        /* fp1 = right                  */
+          M68FpMemD(b, p, r, 2, K_A7, 0, 0))               /* fp2 = t                      */
+        return KRefuse("F64 modulo: a slot is beyond a 16-bit displacement", ic->ic_code);
+      M68FpRR(b, p, r, K_FOP_MUL, 1, 2);                   /* fp2 = t*right                */
+      M68FpRR(b, p, r, K_FOP_SUB, 2, 0);                   /* fp0 = left - t*right         */
+      /* Drop the quotient slot and the right operand and KEEP LEFT'S, which the result is
+       * written into -- rather than dropping all three and pushing, which would store the
+       * accumulator's stale contents and then immediately overwrite them. */
+      if (M68LeaDisp(b, p, r, K_A7, K_A7, 2 * g_slot))
+        return KRefuse("F64 modulo: two slots have no displacement form", ic->ic_code);
+      *psd -= 2;
+      if (M68FpMemD(b, p, r, 0, K_A7, 0, 1))
+        return KRefuse("F64 modulo: the result slot is beyond a 16-bit displacement", ic->ic_code);
+      M68LoadDFromDisp(b, p, r, K_ACCHI, K_A7, 0);         /* ACC mirrors the top          */
       M68LoadDFromDisp(b, p, r, K_ACCLO, K_A7, 4);
       break;
     }

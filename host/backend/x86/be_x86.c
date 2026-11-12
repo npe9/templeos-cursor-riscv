@@ -266,6 +266,7 @@ static void SseRegReg(U8 *b, U8 **p, I64 *r, U8 pfx, U8 op, int w, int reg, int 
 }
 #define X_XMM0 0
 #define X_XMM1 1
+#define X_XMM2 2   /* the quotient, which must survive the convert round trip */
 /* movq xmm, r64 */
 static void MovqToXmm(U8 *b, U8 **p, I64 *r, int x, int g)  { SseRegReg(b, p, r, 0x66, 0x6E, 1, x, g); }
 /* movq r64, xmm */
@@ -1083,6 +1084,45 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       MovqFromXmm(b, p, r, X_ACC, X_XMM0);
       PushVal(b, p, r, psd, X_ACC);
       break;
+
+    /* `a % b`, AND IT IS NOT AN INSTRUCTION ANYWHERE. The reference spells it
+     * `a - trunc(a/b)*b` in five steps, THREE OF THEM ROUNDED, and every arm has to
+     * replicate those exact five -- not reach for a remainder instruction.
+     *
+     * x86-64 HAS FPREM and m68k HAS an FMOD opmode. Both compute the EXACT remainder, which
+     * is a DIFFERENT NUMBER: `1e17 % 3.0` is exactly 1.0, and three rounded steps give 0.0,
+     * because a/b is far above 2^53 and the quotient it rounds to is not the true one. The
+     * oracle compares bit for bit with rv64, so being more correct than the reference is a
+     * failure. x_f64_mod.hc has that row.
+     *
+     * AND THE TRUNCATION GOES THROUGH A SIGNED 64-BIT INTEGER, not through an FP
+     * round-toward-zero, which is a second thing that looks like a free choice and is not.
+     * The integer round trip DESTROYS THE SIGN OF A ZERO and cvttsd2si does not keeps it:
+     *   reference:  -0.0/3.0 = -0.0 -> integer 0 -> +0.0 -> +0.0*3.0 = +0.0 -> -0.0 - +0.0 = -0.0
+     *   cvttsd2si: -0.0/3.0 = -0.0 -> -0.0        -> -0.0*3.0 = -0.0 -> -0.0 - -0.0 = +0.0
+     * One row, `-0.0 % 3.0`, opposite patterns, and it is the only row that can tell them
+     * apart: everywhere else the two agree, including above 2^53 where every double is
+     * already an integer. */
+    case IC_FMOD: {
+      if (*psd == 1) PushVal(b, p, r, psd, X_ACC);
+      if (*psd < 2) return X86Refuse(ic, "F64 modulo with fewer than 2 eval-stack operands");
+      PopVal(b, p, r, psd, X_SCR1);                        /* right */
+      PopVal(b, p, r, psd, X_ACC);                         /* left  */
+      MovqToXmm(b, p, r, X_XMM0, X_ACC);
+      MovqToXmm(b, p, r, X_XMM1, X_SCR1);
+      /* xmm2 starts as a COPY OF THE LEFT OPERAND, taken from ACC rather than with a
+       * register-to-register move: ACC still holds left's bits, so this needs no movapd and
+       * therefore no new encoder row on the one arm that has no encoder catalog. */
+      MovqToXmm(b, p, r, X_XMM2, X_ACC);
+      Divsd(b, p, r, X_XMM2, X_XMM1);                      /* q = a/b                      */
+      Cvttsd2si(b, p, r, X_ACC, X_XMM2);                   /* trunc, VIA a signed i64      */
+      Cvtsi2sd(b, p, r, X_XMM2, X_ACC);                    /* ... and back                 */
+      Mulsd(b, p, r, X_XMM2, X_XMM1);
+      Subsd(b, p, r, X_XMM0, X_XMM2);
+      MovqFromXmm(b, p, r, X_ACC, X_XMM0);
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+    }
 
     case IC_FLESS: case IC_FLESS_EQU: case IC_FGREATER: case IC_FGREATER_EQU:
     case IC_FEQU_EQU: case IC_FNOT_EQU: {
