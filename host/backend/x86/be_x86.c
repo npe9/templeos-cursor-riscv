@@ -473,6 +473,31 @@ static void JmpReg(U8 *b, U8 **p, I64 *r, int rd) {
  * by construction: the reference traps too, so there is no agreed answer to compare. */
 static void Ud2(U8 *b, U8 **p, I64 *r) { U8 o[2]; o[0] = 0x0F; o[1] = 0x0B; Eb(b, p, r, o, 2); }
 
+/* ── THE SYSTEM-OP GROUP ────────────────────────────────────────────────────────────────────
+ *
+ * These seven statements are SPELLED as x86 opcodes in HolyC source (`PUSHFD CLI ... POPFD`,
+ * `PAUSE`, `HLT`, `INT n`) because TempleOS was an x86 operating system, and on this arm
+ * alone the spelling and the instruction are the same thing. That makes these the cheapest
+ * lowerings in the backend and the WORST CHECKED, for two compounding reasons:
+ *
+ *   1. x86 HAS NO ENCODER CATALOG in this tree (check_encoder_catalog.sh scans arm64, arm32
+ *      and m68k only). Those three arms have every byte below compared against GNU `as`;
+ *      these bytes are compared against nothing.
+ *   2. The parked flags VALUE is unreadable from source on every arm -- HolyC has no
+ *      sp-reading IC, only IC_RBP, which reads the frame pointer. So a POPFD that pops its
+ *      slot without loading RFLAGS, or a swap of the CLI and STI cases, passes every gate.
+ *
+ * What IS checked is the pair's BALANCE, which tests/x86/exec/x_sysops.hc reads with SpProbe
+ * on all five arms. Written out here rather than in the doc alone, because the one-byte
+ * opcodes below look too obvious to be worth checking and that is exactly the trap. */
+static void Pushfq(U8 *b, U8 **p, I64 *r) { U8 o[1]; o[0] = 0x9C; Eb(b, p, r, o, 1); }
+static void Popfq(U8 *b, U8 **p, I64 *r)  { U8 o[1]; o[0] = 0x9D; Eb(b, p, r, o, 1); }
+static void Cli(U8 *b, U8 **p, I64 *r)    { U8 o[1]; o[0] = 0xFA; Eb(b, p, r, o, 1); }
+static void Sti(U8 *b, U8 **p, I64 *r)    { U8 o[1]; o[0] = 0xFB; Eb(b, p, r, o, 1); }
+static void Pause(U8 *b, U8 **p, I64 *r)  { U8 o[2]; o[0] = 0xF3; o[1] = 0x90; Eb(b, p, r, o, 2); }
+static void Hlt(U8 *b, U8 **p, I64 *r)    { U8 o[1]; o[0] = 0xF4; Eb(b, p, r, o, 1); }
+static void Int3(U8 *b, U8 **p, I64 *r)   { U8 o[1]; o[0] = 0xCC; Eb(b, p, r, o, 1); }
+
 /* Address of a planted global (__try_top, __task, Fs) into rd, PC-relative into the data
  * section. Refuses rather than falling back on the reference's absolute host pointer, which is
  * meaningless on a cross target -- see the arm64 twin for the full reasoning. 0 ok, 2 none. */
@@ -1342,6 +1367,31 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       PushVal(b, p, r, psd, X_ACC);
       break;
     }
+
+    /* ── THE SYSTEM-OP GROUP ─────────────────────────────────────────────────────────────
+     * See Pushfq above for why these are the least-checked bytes in the tree.
+     *
+     * `pushfq` MOVES rsp BY 8 ITSELF, which is this arm's g_slot, so the park needs no
+     * separate sp adjustment -- the other three arms spell it out as a sub/store pair. *psd
+     * is not touched on any of them: the parked word is not an eval-stack value, and a
+     * function that parks flags has IC_END_EXP's frame-pointer unwind disabled by
+     * FnParksFlags in the neutral walk, or `rsp = rbp - frame` would discard the park at the
+     * next statement boundary and `popfq` would then load a FRAME SLOT into RFLAGS. That is
+     * not a quiet wrong answer on this arm: a frame slot with bit 8 set turns on TF and the
+     * next instruction single-steps into the harness's trap handler. */
+    case IC_PUSHFD: Pushfq(b, p, r); break;
+    case IC_POPFD:  Popfq(b, p, r);  break;
+    case IC_CLI:    Cli(b, p, r);    break;
+    case IC_STI:    Sti(b, p, r);    break;
+    case IC_PAUSE:  Pause(b, p, r);  break;
+    case IC_HLT:    Hlt(b, p, r);    break;
+    /* `INT n` is debugger entry, and int3 is exactly that on this arm -- the one case in the
+     * group where the HolyC spelling, the reference's intent (`ebreak`) and the native
+     * instruction all agree. n is ignored because the reference ignores it. Ud2 above argues
+     * for an invalid opcode INSTEAD of int3 for the NO-HANDLER trap, which is a different
+     * question: there the point is to fault unconditionally, here it is to enter a debugger.
+     * Unreachable from the oracle either way. */
+    case IC_INT:    Int3(b, p, r);   break;
 
     /* ── UNWINDING ──────────────────────────────────────────────────────────────────
      * A four-field record {prev, sp, fp, catch_pc} in a frame local, whose address IC_LEA has

@@ -233,6 +233,42 @@ static void A64Brk(U8 *b, U8 **p, I64 *r) {
   A64W(b, p, r, 0xD4200000u);
 }
 
+/* ── THE SYSTEM-OP GROUP ────────────────────────────────────────────────────────────────────
+ *
+ * Seven statements HolyC accepts bare, spelled as x86 opcodes: `PUSHFD CLI ... POPFD`,
+ * `PAUSE`, `HLT`, `INT n` (host/parser.c, the sys_ic table). The reference lowers them to CSR
+ * work on mstatus.MIE (host/compiler.c:1128); here they are DAIF, the AArch64 mask bits.
+ *
+ * DAIF IS A MASK AND mstatus.MIE IS AN ENABLE, so the two arms read OPPOSITE: `daifset` means
+ * CLI and `daifclr` means STI. Writing that pair the other way round is the mutation this
+ * tree cannot catch -- see below.
+ *
+ * WHAT THE ORACLE CAN AND CANNOT SEE. PUSHFD parks the mask word on the MACHINE stack and
+ * POPFD pops it, so the pair's BALANCE is observable from source: a discarded or leaked slot
+ * moves the sp a later callee's frame starts at, which tests/x86/exec/x_sysops.hc reads with
+ * SpProbe. The mask VALUE is not observable. HolyC has no sp-reading IC -- only IC_RBP, which
+ * reads the FRAME pointer -- so no source on any arm can load the parked word back. Two
+ * mutations therefore pass every gate in this tree: swapping the CLI and STI cases, and a
+ * POPFD that pops its slot and never writes DAIF. The catalog pins each encoder's BYTES; it
+ * cannot pin which case calls which. Stated plainly in docs/MULTIARCH.md 3al rather than
+ * left for the next reader to discover. */
+static void A64MrsDaif(U8 *b, U8 **p, I64 *r, int rt) {
+  A64W(b, p, r, 0xD53B4220u | (U32)(rt & 31));
+}
+static void A64MsrDaif(U8 *b, U8 **p, I64 *r, int rt) {
+  A64W(b, p, r, 0xD51B4220u | (U32)(rt & 31));
+}
+/* msr daifset/daifclr, #imm4 -- the immediate is a BIT MASK over {D,A,I,F}, not a value, and
+ * #2 is the I bit alone: the IRQ enable that mstatus.MIE names on the reference. */
+static void A64MsrDaifSet(U8 *b, U8 **p, I64 *r, int imm4) {
+  A64W(b, p, r, 0xD50340DFu | ((U32)(imm4 & 15) << 8));
+}
+static void A64MsrDaifClr(U8 *b, U8 **p, I64 *r, int imm4) {
+  A64W(b, p, r, 0xD50340FFu | ((U32)(imm4 & 15) << 8));
+}
+static void A64Yield(U8 *b, U8 **p, I64 *r) { A64W(b, p, r, 0xD503203Fu); }
+static void A64Wfi(U8 *b, U8 **p, I64 *r)   { A64W(b, p, r, 0xD503207Fu); }
+
 /* The three-register logical ops, plus ORN, which is how `~x` is spelled (`mvn` is ORN with
  * xzr). Register 31 is XZR in all of these -- a data-processing form -- which is the aliasing
  * regs.h refuses to hide in the role map. */
@@ -1103,6 +1139,41 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       break;
     }
 
+    /* ── THE SYSTEM-OP GROUP ─────────────────────────────────────────────────────────────
+     * What is and is not checkable here is written out at A64MrsDaif above.
+     *
+     * THE PARK IS ONE SLOT AND IT DOES NOT TOUCH *psd. sp must stay 16-aligned on this arm
+     * (SCTLR.SA faults a misaligned sp-relative access), so the slot is g_slot = 16 rather
+     * than the 8 bytes the reference parks. *psd stays untouched because the parked word is
+     * NOT an eval-stack value -- the frontend counts no slot for it, exactly as the
+     * reference's EmitSysIntrinsic parks mstatus outside stack_depth. That untracked slot is
+     * why a function containing PUSHFD must not unwind IC_END_EXP from the frame pointer:
+     * `sp = fp - frame` would discard the park. The guard is FnParksFlags, applied once in
+     * the neutral walk (host/compiler.c) so every arm gets it from one place. */
+    case IC_PUSHFD:
+      A64MrsDaif(b, p, r, A_SCR0);
+      if (A64AddSubImm(b, p, r, A_SP, A_SP, g_slot, 1))
+        return A64Refuse("flag park: sp adjust", ic->ic_code);
+      if (A64MemImm(b, p, r, A_SCR0, A_SP, 0, 0))
+        return A64Refuse("flag park: store", ic->ic_code);
+      break;
+    case IC_POPFD:
+      if (A64MemImm(b, p, r, A_SCR0, A_SP, 0, 1))
+        return A64Refuse("flag unpark: load", ic->ic_code);
+      if (A64AddSubImm(b, p, r, A_SP, A_SP, g_slot, 0))
+        return A64Refuse("flag unpark: sp adjust", ic->ic_code);
+      A64MsrDaif(b, p, r, A_SCR0);
+      break;
+    case IC_CLI:   A64MsrDaifSet(b, p, r, 2); break;   /* mask IRQs   <- csrci mstatus,8 */
+    case IC_STI:   A64MsrDaifClr(b, p, r, 2); break;   /* unmask IRQs <- csrsi mstatus,8 */
+    case IC_PAUSE: A64Yield(b, p, r); break;           /* the reference spells this `nop` */
+    case IC_HLT:   A64Wfi(b, p, r); break;
+    /* `INT n` is debugger entry; the reference emits a bare `ebreak` and ignores n, so this
+     * ignores n too. brk #0 is this arm's resumable breakpoint -- the same instruction
+     * A64Brk emits for a throw with no handler, and unreachable from the oracle for the same
+     * reason: the reference traps as well, so there is no agreed answer to compare. */
+    case IC_INT:   A64Brk(b, p, r); break;
+
     /* ── UNWINDING ───────────────────────────────────────────────────────────────────────
      * The handler context is four 8-byte fields {prev, sp, fp, catch_pc} in a frame local,
      * whose address IC_LEA has left in ACC (it does not push, so *psd is untouched here and
@@ -1425,6 +1496,15 @@ static int A64Catalog(void) {
   CatBegin(); A64Blr(CB, A_SCR0);        rc |= CatEnd("blr x10", 0);
   CatBegin(); rc |= CatEnd("adr x9, . + 1029", A64Adr(CB, A_ACC, 1029));
   CatBegin(); A64Ret(CB);                rc |= CatEnd("ret", 0);
+  /* the system-op group. DAIF is a MASK, so `daifset` is CLI and `daifclr` is STI; the #0x2
+   * is the I bit on its own. `yield` and `wfi` are both in the hint space and differ by one
+   * nibble, which is exactly the neighbour pair the catalog exists to separate. */
+  CatBegin(); A64MrsDaif(CB, A_SCR0);    rc |= CatEnd("mrs x10, daif", 0);
+  CatBegin(); A64MsrDaif(CB, A_SCR0);    rc |= CatEnd("msr daif, x10", 0);
+  CatBegin(); A64MsrDaifSet(CB, 2);      rc |= CatEnd("msr daifset, #0x2", 0);
+  CatBegin(); A64MsrDaifClr(CB, 2);      rc |= CatEnd("msr daifclr, #0x2", 0);
+  CatBegin(); A64Yield(CB);              rc |= CatEnd("yield", 0);
+  CatBegin(); A64Wfi(CB);                rc |= CatEnd("wfi", 0);
   /* logic, including the ORN that spells `~x`, and the SUB that spells `-x` */
   CatBegin(); A64Logic(CB, A64_AND, A_ACC, A_SCR0, A_SCR1); rc |= CatEnd("and x9, x10, x11", 0);
   CatBegin(); A64Logic(CB, A64_ORR, A_ACC, A_SCR0, A_SCR1); rc |= CatEnd("orr x9, x10, x11", 0);

@@ -50,7 +50,12 @@ A=host/backend/arm32/be_arm32.c
 K=host/backend/m68k/be_m68k.c
 X=host/backend/x86/be_x86.c
 B=host/backend/arm64/be_arm64.c
-FILES="$A $K $X $B"
+# host/compiler.c IS SNAPSHOTTED, unlike parser.c. The neutral IC walk now carries one thing
+# every backend depends on and no backend can see -- FlagParkGuard, which withdraws the frame
+# size for a function that parks interrupt flags. Leaving it outside this file would have left
+# the single most load-bearing line of the system-op group with no control at all.
+C=host/compiler.c
+FILES="$A $K $X $B $C"
 SNAP="$(mktemp -d "${TMPDIR:-/tmp}/bectl.XXXXXX")" || exit 1
 restore() { local f; for f in $FILES; do cp "$SNAP/$(basename "$f")" "$f"; done; }
 cleanup() { restore; rm -rf "$SNAP"; make -s >/dev/null 2>&1; }
@@ -125,7 +130,8 @@ if ! python3 -I - "$ROOT" <<'PYEOF'
 import sys, os
 root = sys.argv[1]
 files = {'A': 'host/backend/arm32/be_arm32.c', 'K': 'host/backend/m68k/be_m68k.c',
-         'X': 'host/backend/x86/be_x86.c',     'B': 'host/backend/arm64/be_arm64.c'}
+         'X': 'host/backend/x86/be_x86.c',     'B': 'host/backend/arm64/be_arm64.c',
+         'C': 'host/compiler.c'}
 text = {k: open(os.path.join(root, v)).read() for k, v in files.items()}
 src = open(os.path.join(root, 'tests/scripts/run_backend_controls.sh')).read()
 
@@ -798,6 +804,81 @@ run fire "a64-imp-depth-off-by-one" arm64 import_call "x_import_call\.hc"
 mut "$A" '        return A32Refuse("import slot load", ic->ic_code);' '        return A32Refuse("import slot load", ic->ic_code);
       (*psd)--;   /* control: as if the target had been popped off the eval stack */'
 run fire "a32-imp-depth-off-by-one" arm32 import_call "x_import_call\.hc"
+
+# ══ SYSTEM OPS: PUSHFD POPFD CLI STI PAUSE HLT INT ═══════════════════════════════════
+#
+# EVERY NAME HERE CONTAINS `sys`, so the filter selects the group.
+#
+# The fixture is tests/x86/exec/x_sysops.hc, 13 rows, 0x1FFF. It reads the PUSHFD/POPFD
+# pair's BALANCE with SpProbe, because that is the only part of this group a differential
+# can see: HolyC has no sp-reading IC, so the parked interrupt-mask word's VALUE cannot be
+# loaded back by source on any arm. TWO MUTATIONS THEREFORE HAVE NO CONTROL HERE AND CANNOT
+# HAVE ONE -- swapping a backend's CLI and STI cases, and a POPFD that pops its slot without
+# writing the status register. Both would go green. They are listed in docs/MULTIARCH.md 3al
+# and in each backend rather than left as an absence somebody later reads as coverage.
+#
+# Predictions are written before the run. The ones that say "no ORACLE line" break WHERE THE
+# STACK ENDS UP rather than what a row computes, and a stack that walks into the frame does
+# not produce a wrong number, it produces silence -- which is what the unguarded four arms
+# did when this group was first run.
+
+# THE GUARD ITSELF, and it is the finding of this increment. IC_END_EXP unwinds the eval
+# stack from the frame pointer whenever one is live; that restore knows nothing about a
+# parked flags slot and discards it, so a PUSHFD, any ordinary statement, then POPFD pops the
+# wrong word and leaves sp one slot high. The reference has guarded this since Spawn/TaskExe
+# hit it; the other four arms never had a copy. MEASURED, before the guard was shared: x86-64,
+# arm64, arm32 and m68k ALL went silent -- not a wrong value, no ORACLE line on any of them.
+# Predicted: no ORACLE line.
+mut "$C" '  if (ic->ic_code == IC_ENTER && FnParksFlags(ic)) *pcf = -1;' '  (void)ic; (void)pcf;   /* control: the four arms that never had this all went silent */'
+run fire "c-sys-guard-dropped" arm64 sysops "x_sysops\.hc"
+
+# THE PARK'"'"'S SP ADJUSTMENT. Without it the mask word is stored ON TOP of the eval stack
+# instead of below it, and POPFD still adds a slot -- so every pair climbs 16 bytes on this
+# arm and the 64-iteration loop row climbs a kilobyte. Predicted: no ORACLE line.
+mut "$B" '      if (A64AddSubImm(b, p, r, A_SP, A_SP, g_slot, 1))
+        return A64Refuse("flag park: sp adjust", ic->ic_code);' '      /* control: the word is stored on top of the eval stack, not below it */'
+run fire "a64-sys-park-no-sp-adjust" arm64 sysops "x_sysops\.hc"
+
+# THE SLOT SIZE, WHICH IS 16 ON THIS ARM AND 8 ON EVERY OTHER. Unparking 8 against a park of
+# 16 leaks 8 bytes per pair and leaves sp 8-mod-16. A backend author porting the reference's 8
+# would write exactly this.
+#
+# PREDICTED: no ORACLE line, on the reasoning that the harness sets SCTLR.SA (exec_arm64.S:186,
+# "keep stack-pointer alignment CHECKED") and a misaligned sp-relative access would fault.
+# MEASURED: 0x1F34 -- it fired, but as an ordinary balance loss, the same value the two
+# whole-slot controls give. THE BIT IS SET AND QEMU DID NOT ENFORCE IT. That is worth more
+# than the prediction was: a misaligned-sp bug passes this harness and would fault on real
+# hardware, so SP alignment joins the list of things only a board can tell us. The prediction
+# is left above rather than quietly rewritten.
+mut "$B" '      if (A64AddSubImm(b, p, r, A_SP, A_SP, g_slot, 0))
+        return A64Refuse("flag unpark: sp adjust", ic->ic_code);' '      if (A64AddSubImm(b, p, r, A_SP, A_SP, 8, 0))   /* control: the reference'"'"'s 8, not this arm'"'"'s slot */
+        return A64Refuse("flag unpark: sp adjust", ic->ic_code);'
+run fire "a64-sys-unpark-eight-not-slot" arm64 sysops "x_sysops\.hc"
+
+# THE UNPARK'"'"'S SP ADJUSTMENT, dropped. sp sinks one slot per pair instead of returning, so
+# every BALANCE row fails while every VALUE row still passes -- locals are reached through fp,
+# which is untouched, and the epilogue restores sp from fp on the way out. This is the control
+# that shows the fixture is reading the stack and not the arithmetic. Predicted: 0x1F34, i.e.
+# 0x1FFF without 0x0001, 0x0002, 0x0008, 0x0040 and 0x0080.
+mut "$A" '      if (A32AddSubImm(b, p, r, M_SP, M_SP, g_slot, 0))
+        return A32Refuse("flag unpark: sp adjust", ic->ic_code);' '      /* control: sp sinks one slot per pair and never comes back */'
+run fire "a32-sys-unpark-no-sp-adjust" arm32 sysops "x_sysops\.hc"
+
+# THE PARK'"'"'S DIRECTION. A positive displacement moves sp UP before the store, so the mask
+# word lands in the caller'"'"'s live data and sp climbs two slots per pair. The sign of a
+# stack adjustment is the one bit of a push that no amount of balance arithmetic recovers.
+# Predicted: no ORACLE line.
+mut "$K" '      if (M68LeaDisp(b, p, r, K_A7, K_A7, -g_slot))
+        return KRefuse("flag park: sp adjust", ic->ic_code);' '      if (M68LeaDisp(b, p, r, K_A7, K_A7, g_slot))   /* control: the stack grows DOWN here */
+        return KRefuse("flag park: sp adjust", ic->ic_code);'
+run fire "k-sys-park-sp-wrong-direction" m68k sysops "x_sysops\.hc"
+
+# THE POP, on the one arm where the whole unpark is a single byte. `pushfq` moves rsp by 8
+# itself, so deleting `popfq` is the same damage as deleting the three other arms'"'"' sp
+# adjustment and their load at once -- and it is a one-character edit, which is the argument
+# for having the control. Predicted: 0x1F34, the same rows as the arm32 control above.
+mut "$X" '    case IC_POPFD:  Popfq(b, p, r);  break;' '    case IC_POPFD:  break;   /* control: the park is never unwound */'
+run fire "x86-sys-popfd-no-pop" x86-64 sysops "x_sysops\.hc"
 
 echo "backend-controls: $ran control(s) ran"
 if [ -n "$SEL" ]; then

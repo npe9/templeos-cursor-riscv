@@ -391,6 +391,49 @@ static void M68JmpInd(U8 *b, U8 **p, I64 *r, int an) {
  * might define. rv64 spells it ebreak, arm64 brk, arm32 udf, x86 ud2. Unreachable from the
  * oracle by construction: the reference traps too, so there is no agreed answer to compare. */
 static void M68Illegal(U8 *b, U8 **p, I64 *r) { M68W(b, p, r, 0x4AFCu); }
+
+/* ── THE SYSTEM-OP GROUP ────────────────────────────────────────────────────────────────────
+ *
+ * The reference's mstatus.MIE work (host/compiler.c:1128) is the 68k STATUS REGISTER here,
+ * and this arm disagrees with the other four about what "the interrupt flag" even is: rv64,
+ * arm64, arm32 and x86 all have a single ENABLE or MASK bit, while the 68000 has a
+ * three-bit PRIORITY LEVEL in SR bits 10..8. There is no bit to toggle. CLI raises the level
+ * to 7 (mask everything below the non-maskable level) and STI lowers it to 0, so both are
+ * read-modify-writes of a FIELD rather than a flag -- which is why they are `ori.w`/`andi.w`
+ * against %sr and not a one-word instruction like `cpsid`/`cli`.
+ *
+ * `move.w %sr,Dn` IS PRIVILEGED on the 68010 and later (it was user-readable on the 68000).
+ * Every exec harness here runs in supervisor mode, so both forms are legal; a user-mode port
+ * would have to use `move.w %ccr,Dn` and would then be saving the CONDITION bits only, which
+ * is a different instruction answering a different question.
+ *
+ * WHAT THE ORACLE CANNOT SEE: the parked word's VALUE -- HolyC has no sp-reading IC, so no
+ * source on any arm can load it back. Balance is checkable and is checked. See be_arm64.c's
+ * longer note and docs/MULTIARCH.md 3al. */
+static void M68MoveSrToD(U8 *b, U8 **p, I64 *r, int dn) {
+  M68W(b, p, r, 0x40C0u | (U32)EA_D(dn));
+}
+static void M68MoveDToSr(U8 *b, U8 **p, I64 *r, int dn) {
+  M68W(b, p, r, 0x46C0u | (U32)EA_D(dn));
+}
+static void M68OriSr(U8 *b, U8 **p, I64 *r, U32 imm16) {
+  M68W(b, p, r, 0x007Cu); M68W(b, p, r, imm16 & 0xFFFFu);
+}
+static void M68AndiSr(U8 *b, U8 **p, I64 *r, U32 imm16) {
+  M68W(b, p, r, 0x027Cu); M68W(b, p, r, imm16 & 0xFFFFu);
+}
+static void M68Nop(U8 *b, U8 **p, I64 *r) { M68W(b, p, r, 0x4E71u); }
+/* stop #imm16 -- and it is NOT `wfi`. `stop` LOADS the status register from its immediate
+ * and then halts, so it decides the interrupt level on the way in; wfi, cpsid-less `wfi` and
+ * x86's `hlt` all leave the mask exactly as they found it. `CLI; HLT` therefore comes back
+ * with interrupts ENABLED on this arm and MASKED on the other four. The immediate below
+ * keeps wfi's INTENT (sleep until an interrupt arrives, so IPL 0) at the cost of that
+ * divergence; #0x2700 would keep the mask and never wake. Unreachable from the oracle -- a
+ * case that halts has no answer to print -- so no gate here can notice either choice, which
+ * is the reason it is argued in the comment instead of being left to the encoding. */
+static void M68Stop(U8 *b, U8 **p, I64 *r, U32 imm16) {
+  M68W(b, p, r, 0x4E72u); M68W(b, p, r, imm16 & 0xFFFFu);
+}
 /* lea (d16,PC),An — the PC-relative address form; the displacement's base is the EXTENSION
  * word's address, i.e. the instruction + 2, same as a branch. */
 /* IT ALWAYS EMITS, for the same reason A32AdrAdd does: during the sizing passes `target` may
@@ -512,6 +555,14 @@ static int M68Catalog(void) {
   CatBegin(); M68JmpInd(CB, K_A0);         rc |= CatEnd("jmp (%a0)", 0);
   CatBegin(); M68JmpInd(CB, K_SCR4);       rc |= CatEnd("jmp (%a2)", 0);
   CatBegin(); M68Illegal(CB);              rc |= CatEnd("illegal", 0);
+  /* the system-op group. The SR moves differ by ONE NIBBLE (0x40C0 vs 0x46C0) and the
+   * ori/andi forms by one bit of their first word, so each gets its own row. */
+  CatBegin(); M68MoveSrToD(CB, K_SCR0LO); rc |= CatEnd("move.w %sr,%d3", 0);
+  CatBegin(); M68MoveDToSr(CB, K_SCR0LO); rc |= CatEnd("move.w %d3,%sr", 0);
+  CatBegin(); M68OriSr(CB, 0x0700);       rc |= CatEnd("ori.w #0x0700,%sr", 0);
+  CatBegin(); M68AndiSr(CB, 0xF8FF);      rc |= CatEnd("andi.w #0xf8ff,%sr", 0);
+  CatBegin(); M68Nop(CB);                 rc |= CatEnd("nop", 0);
+  CatBegin(); M68Stop(CB, 0x2000);        rc |= CatEnd("stop #0x2000", 0);
   CatBegin(); rc |= CatEnd("lea (. + 16,%pc),%a0", M68LeaPC(CB, K_A0, 16));
   CatBegin(); M68Rts(CB);                  rc |= CatEnd("rts", 0);
   /* floating point: the four extension-word FORMS, which differ only in their top bits, plus
@@ -1413,6 +1464,39 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       }
       *psd = 0;
       break;
+
+    /* ── THE SYSTEM-OP GROUP ─────────────────────────────────────────────────────────────
+     * Encoders, and why CLI/STI are field writes rather than flag writes, are at
+     * M68MoveSrToD above. The park is ONE g_slot and does not touch *psd. The 16-bit SR
+     * travels in the LOW 32 bits of K_SCR0LO and the slot's 32-bit half is at +4, the same
+     * big-endian convention KPushPair states for the eval stack -- this slot is private to
+     * the pair, so the offset is a CONVENTION rather than a requirement, and it follows the
+     * arm's own so that nobody has to work out a second one. A function that parks flags has
+     * IC_END_EXP's frame-pointer unwind disabled by FnParksFlags in the neutral walk. */
+    case IC_PUSHFD:
+      M68MoveSrToD(b, p, r, K_SCR0LO);
+      if (M68LeaDisp(b, p, r, K_A7, K_A7, -g_slot))
+        return KRefuse("flag park: sp adjust", ic->ic_code);
+      if (M68StoreDToDisp(b, p, r, K_SCR0LO, K_A7, 4))
+        return KRefuse("flag park: store", ic->ic_code);
+      break;
+    case IC_POPFD:
+      if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_A7, 4))
+        return KRefuse("flag unpark: load", ic->ic_code);
+      if (M68LeaDisp(b, p, r, K_A7, K_A7, g_slot))
+        return KRefuse("flag unpark: sp adjust", ic->ic_code);
+      M68MoveDToSr(b, p, r, K_SCR0LO);
+      break;
+    case IC_CLI:   M68OriSr(b, p, r, 0x0700); break;   /* IPL <- 7 (mask) <- csrci mstatus,8 */
+    case IC_STI:   M68AndiSr(b, p, r, 0xF8FF); break;  /* IPL <- 0        <- csrsi mstatus,8 */
+    case IC_PAUSE: M68Nop(b, p, r); break;             /* the reference spells this `nop` too */
+    case IC_HLT:   M68Stop(b, p, r, 0x2000); break;    /* see M68Stop: NOT wfi's semantics */
+    /* `INT n` is debugger entry and the reference emits a bare `ebreak`, ignoring n. The
+     * 68000's resumable software trap is `trap #n`, but its vector table is the harness's,
+     * not this compiler's, and a `trap` into an uninstalled vector is a double fault rather
+     * than a debugger entry. ILLEGAL is the honest choice until a port owns the vectors --
+     * and like arm32, that makes INT and the no-handler trap the same instruction here. */
+    case IC_INT:   M68Illegal(b, p, r); break;
 
     /* ── UNWINDING ──────────────────────────────────────────────────────────────────
      * Four 8-byte fields {prev, sp, fp, catch_pc} in a frame local whose address IC_LEA left

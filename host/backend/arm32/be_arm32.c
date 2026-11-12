@@ -324,6 +324,37 @@ static void A32Bx(U8 *b, U8 **p, I64 *r, int rm) { A32W(b, p, r, 0xE12FFF10u | (
  * so there is no agreed answer to compare against. */
 static void A32Udf(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xE7F000F0u); }
 
+/* ── THE SYSTEM-OP GROUP ────────────────────────────────────────────────────────────────────
+ *
+ * The reference's mstatus.MIE work (host/compiler.c:1128) is CPSR here. Two spellings exist
+ * and BOTH are used below, for the reason each is better at one job:
+ *
+ *   mrs/msr  reads and writes the WHOLE word, which is what PUSHFD/POPFD need -- the point of
+ *            the pair is to restore every bit the caller had, not just the I bit.
+ *   cpsid/cpsie  change ONE flag and touch nothing else, which is what CLI/STI need; doing
+ *            them with a read-modify-write through mrs/msr would clobber the condition flags
+ *            between a compare and its branch.
+ *
+ * `msr CPSR_c, Rm` writes the CONTROL byte only (bits 0..7: mode and the I/F masks), never
+ * the flags byte -- so POPFD here restores the mask without disturbing NZCV. That asymmetry
+ * with the mrs is deliberate and is the kind of thing a single "write CPSR" encoder would
+ * have hidden.
+ *
+ * WHAT THE ORACLE CANNOT SEE: the parked word's VALUE. There is no sp-reading IC in HolyC
+ * (IC_RBP reads the frame pointer), so source cannot load it back on any arm. Balance is
+ * checkable and is checked; content is not. See be_arm64.c's longer note and MULTIARCH 3al. */
+static void A32MrsCpsr(U8 *b, U8 **p, I64 *r, int rd) {
+  A32W(b, p, r, 0xE10F0000u | ((U32)(rd & 15) << 12));
+}
+static void A32MsrCpsrC(U8 *b, U8 **p, I64 *r, int rm) {
+  A32W(b, p, r, 0xE121F000u | (U32)(rm & 15));
+}
+/* cpsid/cpsie #iflags -- the operand is a MASK over {A,I,F} in bits 8..6; 0x80 is I alone. */
+static void A32Cpsid(U8 *b, U8 **p, I64 *r, U32 iflags) { A32W(b, p, r, 0xF10C0000u | iflags); }
+static void A32Cpsie(U8 *b, U8 **p, I64 *r, U32 iflags) { A32W(b, p, r, 0xF1080000u | iflags); }
+static void A32Yield(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xE320F001u); }
+static void A32Wfi(U8 *b, U8 **p, I64 *r)   { A32W(b, p, r, 0xE320F003u); }
+
 /* b{cond} / bl: the offset field counts words from PC, and PC is this instruction + 8. The
  * condition is a parameter rather than a second encoder because a fused compare-and-branch is
  * the same instruction with a different four bits, and two encoders would be two places for a
@@ -437,6 +468,14 @@ static int A32Catalog(void) {
   CatBegin(); A32Bx(CB, M_SCR0);                                        rc |= CatEnd("bx r6", 0);
   CatBegin(); A32Blx(CB, M_SCR0);                                       rc |= CatEnd("blx r6", 0);
   CatBegin(); A32Udf(CB);                                               rc |= CatEnd("udf #0", 0);
+  /* the system-op group. cpsid/cpsie are UNCONDITIONAL-space words (0xF1..), a different
+   * encoding family from everything else here, and their #0x80 is the I bit alone. */
+  CatBegin(); A32MrsCpsr(CB, M_SCR0);   rc |= CatEnd("mrs r6, CPSR", 0);
+  CatBegin(); A32MsrCpsrC(CB, M_SCR0);  rc |= CatEnd("msr CPSR_c, r6", 0);
+  CatBegin(); A32Cpsid(CB, 0x80);       rc |= CatEnd("cpsid i", 0);
+  CatBegin(); A32Cpsie(CB, 0x80);       rc |= CatEnd("cpsie i", 0);
+  CatBegin(); A32Yield(CB);             rc |= CatEnd("yield", 0);
+  CatBegin(); A32Wfi(CB);               rc |= CatEnd("wfi", 0);
   CatBegin(); rc |= CatEnd("bl . - 8", A32Branch(CB, A32_AL, -8, 1));
   CatBegin(); A32Blx(CB, M_SCR2);  rc |= CatEnd("blx r12", 0);
   CatBegin(); A32BxLr(CB);         rc |= CatEnd("bx lr", 0);
@@ -1179,6 +1218,39 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       }
       *psd = 0;
       break;
+
+    /* ── THE SYSTEM-OP GROUP ─────────────────────────────────────────────────────────────
+     * Encoders and what is checkable are at A32MrsCpsr above. The park is ONE g_slot (8
+     * bytes, AAPCS alignment) holding a 32-bit CPSR in its low half -- the high half is
+     * never read, so it is never written. *psd is NOT touched: the parked word is not an
+     * eval-stack value, and a function that parks flags has IC_END_EXP's frame-pointer
+     * unwind disabled by FnParksFlags in the neutral walk, or `sp = fp - frame` would throw
+     * the park away at the next statement boundary. */
+    case IC_PUSHFD:
+      A32MrsCpsr(b, p, r, M_SCR0);
+      if (A32AddSubImm(b, p, r, M_SP, M_SP, g_slot, 1))
+        return A32Refuse("flag park: sp adjust", ic->ic_code);
+      if (A32MemImm(b, p, r, M_SCR0, M_SP, 0, 0))
+        return A32Refuse("flag park: store", ic->ic_code);
+      break;
+    case IC_POPFD:
+      if (A32MemImm(b, p, r, M_SCR0, M_SP, 0, 1))
+        return A32Refuse("flag unpark: load", ic->ic_code);
+      if (A32AddSubImm(b, p, r, M_SP, M_SP, g_slot, 0))
+        return A32Refuse("flag unpark: sp adjust", ic->ic_code);
+      A32MsrCpsrC(b, p, r, M_SCR0);
+      break;
+    case IC_CLI:   A32Cpsid(b, p, r, 0x80); break;   /* mask IRQs   <- csrci mstatus,8 */
+    case IC_STI:   A32Cpsie(b, p, r, 0x80); break;   /* unmask IRQs <- csrsi mstatus,8 */
+    case IC_PAUSE: A32Yield(b, p, r); break;
+    case IC_HLT:   A32Wfi(b, p, r); break;
+    /* `INT n` is debugger entry and the reference emits a bare `ebreak`, ignoring n. This arm
+     * has no resumable breakpoint reachable from user code in the A32 encoding space, so INT
+     * and the no-handler trap are the SAME instruction here -- `udf #0`. That is a real loss
+     * of distinction against rv64 and arm64, where `ebreak`/`brk` are resumable, and it is
+     * written down rather than hidden: a debugger attached to this arm cannot tell an INT
+     * from a throw that found no handler. Unreachable from the oracle either way. */
+    case IC_INT:   A32Udf(b, p, r); break;
 
     /* ── UNWINDING ──────────────────────────────────────────────────────────────────
      * The handler context is four 8-byte fields {prev, sp, fp, catch_pc} in a frame local

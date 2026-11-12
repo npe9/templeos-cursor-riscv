@@ -4010,6 +4010,118 @@ doing exactly the job it was added for -- a duplicated line is not a style probl
 gate addresses code by its text -- and the fix belongs on the new side,
 which now spells the call out with a comment saying why.
 
+### 3al. The guard four backends never had, and the two mutations nothing here can catch (2026-11-12)
+
+The system-op group -- `PUSHFD POPFD CLI STI PAUSE HLT INT`, seven statements HolyC
+accepts spelled as x86 opcodes -- now has a `case` on all five arms. 223 of the group's
+230 occurrences in the REPL image were the first six; `INT` is lowered too, though the
+image does not demand it. Gap **10 -> 4** on each of the four arms, floor **32 -> 33**,
+encoder catalog **271 -> 289**.
+
+The lowerings themselves are small. `mstatus.MIE` on the reference becomes DAIF on arm64,
+CPSR on arm32, the status register's three-bit interrupt PRIORITY LEVEL on m68k, and the
+native instructions on x86. Three of those disagree with the reference in a way worth
+writing down:
+
+- **DAIF is a MASK where `mstatus.MIE` is an ENABLE**, so `daifset` is CLI and `daifclr`
+  is STI -- the two arms read opposite.
+- **m68k has no interrupt bit at all.** It has a three-bit level in SR bits 10..8, so CLI
+  and STI are `ori.w`/`andi.w` read-modify-writes of a FIELD, not a flag write.
+- **m68k's `stop` is not `wfi`.** It LOADS the status register from its immediate and then
+  halts, so `CLI; HLT` comes back with interrupts enabled here and masked on the other
+  four. The immediate keeps `wfi`'s intent (sleep until an interrupt, so IPL 0) and pays
+  that divergence; `#0x2700` would keep the mask and never wake. No gate can see either
+  choice, which is why it is argued in `M68Stop`'s comment instead of left to the encoding.
+
+#### The guard, which is the actual finding
+
+`IC_END_EXP` unwinds the eval stack from the FRAME POINTER whenever one is live:
+`sp = fp - frame`. That restore knows nothing about a parked flags slot. `PUSHFD` parks the
+mask word on the machine stack and `POPFD` pops it, and NEITHER IS COUNTED in the
+frontend's eval-stack depth -- so a `PUSHFD`, any ordinary statement, then `POPFD` pops the
+wrong word and leaves `sp` one slot high.
+
+The reference has guarded this since Spawn and TaskExe hit it: `FnParksFlags` withdraws the
+frame size at `IC_ENTER`, and `IC_END_EXP` falls back to popping the counter. **That guard
+sat inside the rv64 backend's own `IC_ENTER`, where no other arm could reach it** --
+`FnParksFlags` is `static` in `compiler.c` and the four other backends are separate
+translation units behind the `emit_one_ic` vtable hook.
+
+Measured both ways, which is the only reason it is stated as a finding rather than as
+reasoning:
+
+| | x86-64 | arm64 | arm32 | m68k |
+|---|---|---|---|---|
+| seven ICs lowered, no guard | **SILENT** | **SILENT** | **SILENT** | **SILENT** |
+| guard shared into the neutral walk | `0x1FFF` | `0x1FFF` | `0x1FFF` | `0x1FFF` |
+
+Not a wrong value on any of them -- silence, because the discarded park compounds until the
+eval stack walks up into the frame. The guard now runs once in the neutral IC walk, after
+the backend hook returns, in BOTH the sizing and the emit pass (they must agree instruction
+for instruction, and x86's `lea` and `add imm` are different lengths). A sixth backend
+inherits it without knowing it exists, which is the whole argument for the position.
+
+**The shape generalises past this one guard.** It is a frontend invariant that no backend
+can see, enforced in one backend's private code. `*pcf` was audited before the move: every
+read in all five backends is an `if (*pcf >= 0)` with a counter-path fallback, so -1 for a
+whole real function is tolerated by construction.
+
+#### What a `PUSHFD` fixture cannot check, on any arm
+
+`tests/x86/exec/x_sysops.hc` reads the pair's BALANCE with the `SpProbe()` idiom -- a
+callee's frame begins at whatever `sp` held at the call, so two probes at the same eval
+depth are equal exactly when the stack returned. Thirteen rows: a bare pair, a pair with one
+statement in it, a wide window with CLI and STI around three statements, nested pairs, a
+pair in a 64-iteration loop, and a callee that parks flags itself.
+
+The parked **value** is not checkable. **HolyC has no sp-reading IC** -- `IC_RBP` reads the
+frame pointer, and nothing reads `sp`. So no source on any arm can load the word back and
+look at it. Two mutations therefore pass every gate in this tree:
+
+1. **Swapping a backend's `CLI` and `STI` cases.**
+2. **A `POPFD` that pops its slot and never writes the status register.**
+
+Both are named in each backend and in `run_backend_controls.sh` rather than left as an
+absence a later reader mistakes for coverage. The encoder catalog pins each encoder's
+BYTES on arm64, arm32 and m68k; it cannot pin which case calls which. **x86 has no catalog
+at all**, so its seven one-byte opcodes are compared against nothing -- the cheapest
+lowerings in the backend and the worst checked, which is exactly the trap.
+
+Closing either blind spot needs an sp-reading IC, which is a frontend change and not one
+this increment makes.
+
+#### Six controls
+
+**All six went RED as required**, in the group `sys`, with predictions written before the
+run -- five exactly right and one right for the wrong reason:
+
+| control | predicted | measured |
+|---|---|---|
+| `c-sys-guard-dropped` | no ORACLE line | **the REFERENCE broke** -- rv64 printed none |
+| `a64-sys-park-no-sp-adjust` | no ORACLE line | no ORACLE line |
+| `a64-sys-unpark-eight-not-slot` | no ORACLE line (SCTLR.SA fault) | **`0x1F34`** -- no fault |
+| `a32-sys-unpark-no-sp-adjust` | `0x1F34` | `0x1F34` |
+| `k-sys-park-sp-wrong-direction` | no ORACLE line | no ORACLE line |
+| `x86-sys-popfd-no-pop` | `0x1F34` | `0x1F34` |
+
+`0x1F34` is `0x1FFF` without the five balance rows, every value row still passing -- locals
+are reached through `fp`, which is untouched, and the epilogue restores `sp` from `fp` on the
+way out. That the two independent arms landed on the same predicted hex is the fixture saying
+it reads the stack and not the arithmetic.
+
+**Two things the run corrected.** The guard control breaks **rv64**, not an arm: moving
+`FnParksFlags` into the neutral walk means the reference now depends on the same code path
+every other arm does, which is a stronger statement than the original rv64-only guard could
+make. And the arm64 slot-size control did NOT fault: `exec_arm64.S:186` sets `SCTLR.SA`
+("keep stack-pointer alignment CHECKED") and **QEMU did not enforce it**, so sp misalignment
+joins the list of defects only real hardware can show (3ac). Both predictions are left in the
+script beside what was measured rather than quietly rewritten.
+
+`host/compiler.c` joined the control harness's snapshot set for the guard control -- the
+first non-backend file there, taking the preflight from 83 anchors to 89. `parser.c` is still
+excluded.
+
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in
@@ -4201,12 +4313,52 @@ The 2026-09 version of this section suggested a `choice ARCH` Kconfig stub and
    move into the kernel as HolyC + per-ISA `asm{}` once, or §2's "no new
    per-arch C runtime" is revisited in writing. Deciding it after the third
    backend has copied the seam twice is the expensive order.
-3. **M4e**, then **M5** (`AbiDesc` + `IC_RAW`) — M5 touches `host/parser.c`,
-   which another session has held dirty; coordinate before starting.
-4. **M6 AArch64** as the first real second backend, because it adds exactly one
-   axis (flags) and reuses everything else.
-5. Only then x86-64 (M7), which is where `relax.c` finally gets wired in and
-   where the in-tree TempleOS encoder gets ported rather than reinvented.
+3. ~~**M4e**, then **M5**~~ — **DONE.** Floating point landed across all four
+   arms (19 ICs), as did try/throw, `IC_CALL_INDIRECT2` and six of the nine
+   system-group ICs.
+4. ~~**M6 AArch64** as the first real second backend~~ — **DONE**, and it was
+   not the only one: AArch64, x86-64, ARM32 and m68k were brought up
+   *together*, which is the method the user asked for ("do all the different
+   isas at once as a way of ensure that weird hacks aren't done in the name of
+   portability"). It paid for itself repeatedly — §3af (register 31 is XZR),
+   §3ah (MMU off means Device memory), §3ai (an IC's push living in a shared
+   tail), §3al (a guard four backends never had).
+5. ~~Only then x86-64 (M7)~~ — **DONE**, though `relax.c` is still not wired in
+   and **x86 still has no encoder catalog**: `check_encoder_catalog.sh` scans
+   arm64/arm32/m68k only, so every x86 byte is gated by execution alone. That
+   is the largest standing hole in this tree's checking and it is named in
+   `be_x86.c` as well as here.
+
+**What is actually next, as of 2026-11-12.** All five arms agree on the whole
+33-case cross-ISA corpus (`tests/exec_oracle_floor.tsv`), and the REPL arch gap
+is **4 ICs on each of the four arms**, none of which is a missing instruction
+selection:
+
+| left | occurrences | what it is |
+|---|---:|---|
+| `IC_RAW_RV` | 984 | RISC-V instruction words in the PRODUCT's own HolyC |
+| `IC_REGS_SNAP` | 5 | embeds a host function pointer; meaningless cross-target |
+| `IC_LOCK_ENTER` / `IC_LOCK_LEAVE` | 1 + 1 | spin on a FIXED RISC-V physical address |
+
+6. **The lock pair, as a portability cleanup rather than a lowering.**
+   `HOLYC_STMT_LOCK_ADDR` is `0x87001F00` — a hardcoded RISC-V kernel RAM
+   address unmapped on every other arm. Plant `__stmt_lock` as a fifth compiler
+   global beside `__try_top`/`__task`/`Fs`/`Gs` (`compiler.c`'s `names[]`, whose
+   entries are `HashAdd`ed so SOURCE CAN NAME THEM); every arm then reaches it
+   through the `GlblAddr` helper it already has. Unlike the system-op group this
+   is **genuinely testable** — source can read the lock word while it is held —
+   and it exercises five real atomics: `amoswap.d.aq`, `ldaxr`/`stlxr`,
+   `ldrex`/`strex`, m68k's `tas` (a BYTE where the others are word/dword) and
+   `lock xchg`. Gap 4 → 2.
+7. **The 984 is not a backend's debt.** It is the mirror image of the x86-isms
+   this plan started from, concentrated in `KUtilsRV.HC` (65 `asm{}` blocks),
+   `RVExplore.HC` (13), `StrA_RV.HC` (10) and `RVDisasm.HC` (10) — most already
+   `*_RV` by name, so the shape of the fix is per-arch siblings.
+8. **The dominant remaining cost is not ICs at all.** A second arch's
+   self-hosted REPL needs ~4,500 lines of per-ISA guest assembler and
+   disassembler (`Asm_RV.HC` 2,666, `RVDisasm.HC` 1,801, `RVAsmRepl.HC` 371),
+   and the guest side has no `TargetBackend` equivalent to share them the way
+   the host does. Boot/console per board (P0/P2) is the other half.
 
 Implementation still starts **on request** (§4 gate 5) — this file is the plan.
 

@@ -2212,6 +2212,21 @@ static void IcOptimize(Compiler *cc) {
   HolyProgress("optimize done (%d iters)", guard);
 }
 
+/* THE PARKED FLAGS SLOT IS INVISIBLE TO EVERY BACKEND'S UNWIND, so the guard is applied here
+ * rather than in five copies of IC_ENTER. A backend sets *pcf to the frame size it just built;
+ * if this function parks flags, that size is withdrawn and IC_END_EXP falls back to popping the
+ * eval-stack counter. The four arms that had no copy of this ALL DIED on the first fixture row
+ * with an ordinary statement between a PUSHFD and its POPFD -- not a wrong value, SILENCE on
+ * x86-64, arm64, arm32 and m68k alike, because `sp = fp - frame` threw the park away and the
+ * eval stack then walked up into the frame. Applying it after the hook means a sixth backend
+ * inherits it without knowing it exists, which is the whole argument for the position.
+ *
+ * Both walks must call it: the sizing pass and the emit pass must agree instruction for
+ * instruction, and x86's `lea` and `add imm` are different lengths. */
+static void FlagParkGuard(CIntermediateCode *ic, I64 *pcf) {
+  if (ic->ic_code == IC_ENTER && FnParksFlags(ic)) *pcf = -1;
+}
+
 /* Unified IC->machine lowering, shared by the sizing/relaxation pass and the final
  * emit pass (PR-0b). Mutable state is threaded by pointer; data_base is 0 during
  * sizing (addresses not yet placed) and the real base during emit. Extracted from
@@ -2222,7 +2237,8 @@ static void EmitOneIC(Compiler *cc, CIntermediateCode *ic,
   switch (ic->ic_code) {
       case IC_ENTER:
         (*pcf) = EmitIC_ENTER(buf, pptr, prip, ic);
-        if (FnParksFlags(ic)) (*pcf) = -1;   // keep the static pop; see FnParksFlags
+        // The FnParksFlags guard used to sit HERE, where only this backend had it. It is now
+        // applied once in the neutral walk below, after the hook returns — see FlagParkGuard.
         break;
       case IC_LEAVE:
         // A stale (*pcf) past the end of a function would aim `addi sp,s0,-N` at a foreign s0.
@@ -2928,6 +2944,7 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
       if (getenv("HOLYC_IC_TRACE")) IcTrace("size", ic, stack_depth_pass, cur_frame);
       if (cc->be->emit_one_ic(cc, ic, pass_buf, &pass_ptr, &rip, &stack_depth_pass, &cur_frame, 0, is_function, has_call))
         return NULL;   // backend refused this IC; it printed the reason. No buffer yet.
+      FlagParkGuard(ic, &cur_frame);
 
     ic = ic->next;
   }
@@ -3016,6 +3033,7 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
 #endif
         return NULL;   // backend refused this IC; it printed the reason
       }
+      FlagParkGuard(ic, &cur_frame);
       
       ic = ic->next;
     }
