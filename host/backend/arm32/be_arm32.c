@@ -314,6 +314,15 @@ static void A32PopMask(U8 *b, U8 **p, I64 *r, U32 mask)  { A32W(b, p, r, 0xE8BD0
 
 static void A32BxLr(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xE12FFF1Eu); }
 static void A32Blx(U8 *b, U8 **p, I64 *r, int rm) { A32W(b, p, r, 0xE12FFF30u | (U32)rm); }
+/* bx rm -- an indirect jump that does NOT link, two nibbles from the BLX above and from the
+ * `bx lr` this arm already had. IC_THROW must not leave a return address: the frame it would
+ * return to has just been discarded. */
+static void A32Bx(U8 *b, U8 **p, I64 *r, int rm) { A32W(b, p, r, 0xE12FFF10u | (U32)rm); }
+/* udf #0 -- ARM's PERMANENTLY undefined encoding (the architecture guarantees it stays
+ * undefined, unlike an arbitrary unallocated word). The no-handler trap; rv64 uses ebreak,
+ * arm64 brk, x86 ud2. Unreachable from the oracle by construction -- the reference traps too,
+ * so there is no agreed answer to compare against. */
+static void A32Udf(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xE7F000F0u); }
 
 /* b{cond} / bl: the offset field counts words from PC, and PC is this instruction + 8. The
  * condition is a parameter rather than a second encoder because a fused compare-and-branch is
@@ -349,6 +358,17 @@ static int A32Branch(U8 *b, U8 **p, I64 *r, int cond, I64 target, int link) {
  * its own address + 8, so the displacement is measured from *r + 16. Measuring it from *r
  * leaves every address eight bytes short -- which still points INSIDE a long string and prints
  * a plausible tail. */
+/* Address of a planted global (__try_top, __task, Fs) into rd. Refuses rather than falling
+ * back on the reference's absolute HOST pointer, which is meaningless on a cross target --
+ * see the arm64 twin. 0 ok, 2 no addressable global. */
+static void A32AdrFar(U8 *b, U8 **p, I64 *r, int rd, I64 target);
+static int A32GlblAddr(U8 *b, U8 **p, I64 *r, Compiler *cc, int rd, CHashGlblVar *g, I64 data_base) {
+  I64 goff = 0;
+  if (!g || !HolyAotGlobalBlobOff(cc, (I64)g->data_addr, data_base, &goff)) return 2;
+  A32AdrFar(b, p, r, rd, goff);
+  return 0;
+}
+
 static void A32AdrFar(U8 *b, U8 **p, I64 *r, int rd, I64 target) {
   I64 d = target - (*r + 16);
   A32MovAddr(b, p, r, rd, (U32)d);
@@ -411,6 +431,12 @@ static int A32Catalog(void) {
   rc |= CatEnd("pop {r4, r5, r11, lr}", 0);
   /* branches BOTH ways: a +8 PC bias error is invisible in only one direction */
   CatBegin(); rc |= CatEnd("b . + 16", A32Branch(CB, A32_AL, 16, 0));
+  /* The unwind's two. BX is two nibbles from the BLX this arm already had, and UDF is the
+   * encoding the architecture PROMISES stays undefined -- both exactly the kind of row where
+   * an assembler's opinion is worth more than mine. */
+  CatBegin(); A32Bx(CB, M_SCR0);                                        rc |= CatEnd("bx r6", 0);
+  CatBegin(); A32Blx(CB, M_SCR0);                                       rc |= CatEnd("blx r6", 0);
+  CatBegin(); A32Udf(CB);                                               rc |= CatEnd("udf #0", 0);
   CatBegin(); rc |= CatEnd("bl . - 8", A32Branch(CB, A32_AL, -8, 1));
   CatBegin(); A32Blx(CB, M_SCR2);  rc |= CatEnd("blx r12", 0);
   CatBegin(); A32BxLr(CB);         rc |= CatEnd("bx lr", 0);
@@ -1117,6 +1143,104 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       }
       *psd = 0;
       break;
+
+    /* ── UNWINDING ──────────────────────────────────────────────────────────────────
+     * The handler context is four 8-byte fields {prev, sp, fp, catch_pc} in a frame local
+     * whose address IC_LEA left in the accumulator's LOW half.
+     *
+     * THREE OF THE FOUR FIELDS HOLD 32-BIT QUANTITIES ON THIS ARM, and every one of them is
+     * written and read ONLY by the three cases below -- so the layout is private and the
+     * low-half-plus-zero convention this arm uses for pointers (§3p, and IC_LEA's comment
+     * above) is followed rather than invented: the address in the low word, zero in the high
+     * one. That matters for __try_top, which is an 8-byte GLOBAL: a stale high half there
+     * would make the null test below read a non-zero value for an empty chain.
+     *
+     * THE EXCEPTION IS THE CODE ITSELF. `except_ch` is an I64 that HolyC reads back through
+     * `Fs->except_ch`, so it goes through A32TypedStore at RT_I64 -- both halves. x_try.hc
+     * reads the two 32-bit halves of an eight-character code SEPARATELY for that reason: a
+     * store and a load that drop the same half agree with each other and with nothing else. */
+    case IC_TRY_ENTER: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return A32Refuse("try with no catch label", ic->ic_code);
+      if (A32GlblAddr(b, p, r, cc, M_SCR0, cc->try_top_var, data_base))
+        return A32Refuse("try with no addressable __try_top global", ic->ic_code);
+      A32MovImm(b, p, r, M_SCR2, 0);                                  /* the zero high halves */
+      if (A32MemImm(b, p, r, M_SCR1, M_SCR0, 0, 1)) return A32Refuse("__try_top load (enter)", ic->ic_code);
+      if (A32MemImm(b, p, r, M_SCR1, M_ACC, 0, 0) ||
+          A32MemImm(b, p, r, M_SCR2, M_ACC, 4, 0))  return A32Refuse("ctx->prev store", ic->ic_code);
+      if (A32MemImm(b, p, r, M_SP, M_ACC, 8, 0) ||
+          A32MemImm(b, p, r, M_SCR2, M_ACC, 12, 0)) return A32Refuse("ctx->sp store", ic->ic_code);
+      if (A32MemImm(b, p, r, M_FP, M_ACC, 16, 0) ||
+          A32MemImm(b, p, r, M_SCR2, M_ACC, 20, 0)) return A32Refuse("ctx->fp store", ic->ic_code);
+      A32AdrFar(b, p, r, M_SCR1, lb->addr);                           /* scr1 = catch pc      */
+      if (A32MemImm(b, p, r, M_SCR1, M_ACC, 24, 0) ||
+          A32MemImm(b, p, r, M_SCR2, M_ACC, 28, 0)) return A32Refuse("ctx->pc store", ic->ic_code);
+      if (A32MemImm(b, p, r, M_ACC, M_SCR0, 0, 0) ||
+          A32MemImm(b, p, r, M_SCR2, M_SCR0, 4, 0)) return A32Refuse("__try_top store (enter)", ic->ic_code);
+      break;
+    }
+
+    case IC_TRY_LEAVE: {
+      if (A32GlblAddr(b, p, r, cc, M_SCR0, cc->try_top_var, data_base))
+        return A32Refuse("try-leave with no addressable __try_top global", ic->ic_code);
+      A32MovImm(b, p, r, M_SCR2, 0);
+      if (A32MemImm(b, p, r, M_SCR1, M_SCR0, 0, 1)) return A32Refuse("__try_top load (leave)", ic->ic_code);
+      if (A32MemImm(b, p, r, M_SCR1, M_SCR1, 0, 1)) return A32Refuse("ctx->prev load (leave)", ic->ic_code);
+      if (A32MemImm(b, p, r, M_SCR1, M_SCR0, 0, 0) ||
+          A32MemImm(b, p, r, M_SCR2, M_SCR0, 4, 0)) return A32Refuse("__try_top store (leave)", ic->ic_code);
+      break;
+    }
+
+    case IC_THROW: {
+      if (*psd > 0) A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);         /* the code, if pushed  */
+      if (A32GlblAddr(b, p, r, cc, M_SCR0, cc->except_ch_var, data_base))
+        return A32Refuse("throw with no addressable __task global", ic->ic_code);
+      if (A32TypedStore(b, p, r, M_ACC, M_ACCHI, M_SCR0, 0, RT_I64))
+        return A32Refuse("except_ch store", ic->ic_code);
+      /* And Fs->except_ch, the cell HolyC catchers read. Kernel-free it is the SAME cell, so
+       * only x_try.hc's last row separates the two stores -- it keeps a handle on __task
+       * before repointing Fs at a local, and reads the code back through BOTH pointers. */
+      {
+        CHashClass *tcls = (CHashClass *)HashFind("CTask", cc->hash_table, HTT_CLASS);
+        CMemberLst *m = NULL;
+        for (CHashClass *c = tcls; c && !m; c = c->base_class)
+          for (CMemberLst *mm = c->member_lst; mm; mm = mm->next)
+            if (mm->str && strcmp(mm->str, "except_ch") == 0) { m = mm; break; }
+        if (m && cc->fs_var && m->offset >= 0 && m->offset < 2048 &&
+            !A32GlblAddr(b, p, r, cc, M_SCR0, cc->fs_var, data_base)) {
+          if (A32MemImm(b, p, r, M_SCR1, M_SCR0, 0, 1)) return A32Refuse("Fs load", ic->ic_code);
+          A32DpImm(b, p, r, A32_AL, A32_CMP, 1, 0, M_SCR1, 0);
+          /* Branch over BOTH halves when Fs is null. A32Branch's target is an absolute blob
+           * offset and its encoding already accounts for the +8 pipeline, so skipping the two
+           * 4-byte stores that follow is `*r + 4 + 8`. A32MemImm takes no condition code, so
+           * predicating the stores -- which would be this ISA's own idiom and shorter -- is
+           * not available without a cond-capable variant, and inventing one for two
+           * instructions would be a worse trade than the branch. */
+          A32Branch(b, p, r, A32_EQ, *r + 12, 0);
+          if (A32MemImm(b, p, r, M_ACC, M_SCR1, m->offset, 0))
+            return A32Refuse("Fs->except_ch store", ic->ic_code);
+          if (A32MemImm(b, p, r, M_ACCHI, M_SCR1, m->offset + 4, 0))
+            return A32Refuse("Fs->except_ch store high", ic->ic_code);
+        }
+      }
+      if (A32GlblAddr(b, p, r, cc, M_SCR0, cc->try_top_var, data_base))
+        return A32Refuse("throw with no addressable __try_top global", ic->ic_code);
+      if (A32MemImm(b, p, r, M_SCR1, M_SCR0, 0, 1)) return A32Refuse("__try_top load (throw)", ic->ic_code);
+      A32DpImm(b, p, r, A32_AL, A32_CMP, 1, 0, M_SCR1, 0);
+      A32Branch(b, p, r, A32_NE, *r + 8, 0);                          /* over the udf         */
+      A32Udf(b, p, r);
+      A32MovImm(b, p, r, M_SCR2, 0);
+      if (A32MemImm(b, p, r, M_ACC, M_SCR1, 0, 1)) return A32Refuse("ctx->prev load (throw)", ic->ic_code);
+      if (A32MemImm(b, p, r, M_ACC, M_SCR0, 0, 0) ||
+          A32MemImm(b, p, r, M_SCR2, M_SCR0, 4, 0)) return A32Refuse("__try_top store (throw)", ic->ic_code);
+      /* sp LAST: the two loads below still read the record, which lives in the frame sp is
+       * about to be re-aimed at. */
+      if (A32MemImm(b, p, r, M_SCR2, M_SCR1, 24, 1)) return A32Refuse("ctx->pc load", ic->ic_code);
+      if (A32MemImm(b, p, r, M_FP, M_SCR1, 16, 1))   return A32Refuse("ctx->fp load", ic->ic_code);
+      if (A32MemImm(b, p, r, M_SP, M_SCR1, 8, 1))    return A32Refuse("ctx->sp load", ic->ic_code);
+      A32Bx(b, p, r, M_SCR2);
+      break;
+    }
 
     case IC_EVAL_DROP: {
       I64 slots = ic->ic_data / 8;             /* the frontend's byte count, 8 per slot (§3o) */

@@ -218,6 +218,21 @@ static void A64Blr(U8 *b, U8 **p, I64 *r, int rn) {
   A64W(b, p, r, 0xD63F0000u | ((U32)rn << 5));
 }
 
+/* br Xn -- an indirect jump that does NOT link. One bit apart from BLR above (0xD61F vs
+ * 0xD63F), and the difference is the whole point: IC_THROW jumps to the handler and must not
+ * leave a return address, because the frame it would return to has just been discarded. */
+static void A64Br(U8 *b, U8 **p, I64 *r, int rn) {
+  A64W(b, p, r, 0xD61F0000u | ((U32)rn << 5));
+}
+
+/* brk #0 -- the no-handler trap. rv64 spells this `ebreak`; a throw with __try_top empty is a
+ * program error and every arm must stop there rather than jump through a null record. It is
+ * unreachable from the oracle BY CONSTRUCTION: the reference traps too, so a case that threw
+ * with no handler would have no agreed answer to compare. */
+static void A64Brk(U8 *b, U8 **p, I64 *r) {
+  A64W(b, p, r, 0xD4200000u);
+}
+
 /* The three-register logical ops, plus ORN, which is how `~x` is spelled (`mvn` is ORN with
  * xzr). Register 31 is XZR in all of these -- a data-processing form -- which is the aliasing
  * regs.h refuses to hide in the role map. */
@@ -327,6 +342,24 @@ static int A64Extend(U8 *b, U8 **p, I64 *r, int rd, int rn, int bits, int sgn) {
                   default: return 1; }
   A64W(b, p, r, (sgn ? 0x93400000u : 0xD3400000u) | (imms << 10) | ((U32)rn << 5) | (U32)rd);
   return 0;
+}
+
+/* The address of a PLANTED GLOBAL (__try_top, __task, Fs) into rd, PC-relative into the data
+ * section, exactly as IC_IMM_I64's ICF_GLBL_ADDR path does it.
+ *
+ * It REFUSES rather than falling back to the absolute address. The reference's EmitGlobalAddr
+ * ends in `EmitLoadImm64(rd, g->data_addr)` when there is no AOT layout -- which is a HOST
+ * pointer, correct for the in-process REPL that path exists for and meaningless on a cross
+ * target, where it would compile clean and jump somewhere arbitrary. A missing global gives 0
+ * there, which is worse: a store through null. Both become refusals here, which is the
+ * direction a new arm should fail in.
+ *
+ * Returns 0 ok, 1 out of ADR's range on the final pass, 2 no addressable global. */
+static int A64Adr(U8 *b, U8 **p, I64 *r, int rd, I64 target);
+static int A64GlblAddr(U8 *b, U8 **p, I64 *r, Compiler *cc, int rd, CHashGlblVar *g, I64 data_base) {
+  I64 goff = 0;
+  if (!g || !HolyAotGlobalBlobOff(cc, (I64)g->data_addr, data_base, &goff)) return 2;
+  return (A64Adr(b, p, r, rd, goff) && b) ? 1 : 0;
 }
 
 /* adr Xd, target — PC-relative, +-1 MiB, byte granular. */
@@ -1021,6 +1054,99 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       break;
     }
 
+    /* ── UNWINDING ───────────────────────────────────────────────────────────────────────
+     * The handler context is four 8-byte fields {prev, sp, fp, catch_pc} in a frame local,
+     * whose address IC_LEA has left in ACC (it does not push, so *psd is untouched here and
+     * must stay untouched -- the reference's EmitTryEnter/EmitTryLeave take no stack depth
+     * at all). __try_top is a planted global; a chain of records hangs off it.
+     *
+     * SP CANNOT BE NAMED BY THE REGISTER FORMS ON THIS ARM. A_SP is register 31, which the
+     * data-processing and load/store register forms read as XZR -- so `A64MovReg(scr, A_SP)`
+     * assembles as `mov scr, xzr` and stores ZERO, and `A64MemImm(A_SP, ...)` with sp as the
+     * TRANSFER register stores zero too. Only the add-immediate form and the load/store BASE
+     * field mean sp by that number. So sp travels through a GPR in both directions, via
+     * `add Xn, sp, #0`. This is the same aliasing that made a deep frame return through a
+     * zero LR (docs/MULTIARCH.md 3af) and it is why neither direction below is a plain mov. */
+    case IC_TRY_ENTER: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return A64Refuse("try with no catch label", ic->ic_code);
+      if (!cc->try_top_var) return A64Refuse("try with no __try_top global", ic->ic_code);
+      A64MovReg(b, p, r, A_SCR2, A_ACC);                      /* scr2 = ctx (out of ACC)    */
+      if (A64GlblAddr(b, p, r, cc, A_SCR1, cc->try_top_var, data_base))
+        return A64Refuse("__try_top is further than ADR's +-1 MiB from the reference", ic->ic_code);
+      if (A64MemImm(b, p, r, A_SCR0, A_SCR1, 0, 1)) return A64Refuse("__try_top load (enter)", ic->ic_code);
+      if (A64MemImm(b, p, r, A_SCR0, A_SCR2, 0, 0)) return A64Refuse("ctx->prev store", ic->ic_code);
+      A64AddSubImm(b, p, r, A_SCR0, A_SP, 0, 0);               /* scr0 = sp, NOT a mov       */
+      if (A64MemImm(b, p, r, A_SCR0, A_SCR2, 8, 0)) return A64Refuse("ctx->sp store", ic->ic_code);
+      if (A64MemImm(b, p, r, A_FP, A_SCR2, 16, 0))  return A64Refuse("ctx->fp store", ic->ic_code);
+      if (A64Adr(b, p, r, A_SCR0, lb->addr) && b)
+        return A64Refuse("catch target beyond ADR's +-1 MiB", ic->ic_code);
+      if (A64MemImm(b, p, r, A_SCR0, A_SCR2, 24, 0)) return A64Refuse("ctx->pc store", ic->ic_code);
+      if (A64MemImm(b, p, r, A_SCR2, A_SCR1, 0, 0))  return A64Refuse("__try_top store (enter)", ic->ic_code);
+      break;
+    }
+
+    case IC_TRY_LEAVE: {
+      if (!cc->try_top_var) return A64Refuse("try-leave with no __try_top global", ic->ic_code);
+      if (A64GlblAddr(b, p, r, cc, A_SCR1, cc->try_top_var, data_base))
+        return A64Refuse("__try_top is further than ADR's +-1 MiB from the reference", ic->ic_code);
+      if (A64MemImm(b, p, r, A_SCR2, A_SCR1, 0, 1)) return A64Refuse("__try_top load (leave)", ic->ic_code);
+      if (A64MemImm(b, p, r, A_SCR0, A_SCR2, 0, 1)) return A64Refuse("ctx->prev load (leave)", ic->ic_code);
+      if (A64MemImm(b, p, r, A_SCR0, A_SCR1, 0, 0)) return A64Refuse("__try_top store (leave)", ic->ic_code);
+      break;
+    }
+
+    case IC_THROW: {
+      if (!cc->try_top_var || !cc->except_ch_var)
+        return A64Refuse("throw with no __try_top / __task global", ic->ic_code);
+      /* The code: popped if it was pushed, else already in ACC. Mirrors EmitThrow, which
+       * pops only when the depth is non-zero. */
+      if (*psd > 0) A64Pop(b, p, r, psd, A_ACC);
+      if (A64GlblAddr(b, p, r, cc, A_SCR1, cc->except_ch_var, data_base))
+        return A64Refuse("__task is further than ADR's +-1 MiB from the reference", ic->ic_code);
+      if (A64MemImm(b, p, r, A_ACC, A_SCR1, 0, 0)) return A64Refuse("except_ch store", ic->ic_code);
+      /* AND THE CELL EVERY HolyC CATCHER ACTUALLY READS, Fs->except_ch. Kernel-free that is
+       * the SAME cell as above (except_ch is __task's first field and the entry chunk sets
+       * Fs = &__task), so only a fixture that repoints Fs can tell the two stores apart --
+       * x_try.hc's last row does exactly that. The member's offset is looked up rather than
+       * assumed because kernel sources define a CTask over a kilobyte long. */
+      {
+        CHashClass *tcls = (CHashClass *)HashFind("CTask", cc->hash_table, HTT_CLASS);
+        CMemberLst *m = NULL;
+        for (CHashClass *c = tcls; c && !m; c = c->base_class)
+          for (CMemberLst *mm = c->member_lst; mm; mm = mm->next)
+            if (mm->str && strcmp(mm->str, "except_ch") == 0) { m = mm; break; }
+        if (m && cc->fs_var && m->offset >= 0 && m->offset < 2048) {
+          if (A64GlblAddr(b, p, r, cc, A_SCR1, cc->fs_var, data_base))
+            return A64Refuse("Fs is further than ADR's +-1 MiB from the reference", ic->ic_code);
+          if (A64MemImm(b, p, r, A_SCR1, A_SCR1, 0, 1)) return A64Refuse("Fs load", ic->ic_code);
+          A64CmpImm(b, p, r, A_SCR1, 0);
+          if (A64BCond(b, p, r, A64_EQ, *r + 8) && b)
+            return A64Refuse("Fs null skip out of range", ic->ic_code);
+          if (A64MemImm(b, p, r, A_ACC, A_SCR1, m->offset, 0))
+            return A64Refuse("Fs->except_ch store", ic->ic_code);
+        }
+      }
+      /* The unwind. __try_top empty is a program error: trap, do not jump through null. */
+      if (A64GlblAddr(b, p, r, cc, A_SCR1, cc->try_top_var, data_base))
+        return A64Refuse("__try_top is further than ADR's +-1 MiB from the reference", ic->ic_code);
+      if (A64MemImm(b, p, r, A_SCR2, A_SCR1, 0, 1)) return A64Refuse("__try_top load (throw)", ic->ic_code);
+      A64CmpImm(b, p, r, A_SCR2, 0);
+      if (A64BCond(b, p, r, A64_NE, *r + 8) && b)
+        return A64Refuse("no-handler skip out of range", ic->ic_code);
+      A64Brk(b, p, r);
+      if (A64MemImm(b, p, r, A_SCR0, A_SCR2, 0, 1)) return A64Refuse("ctx->prev load (throw)", ic->ic_code);
+      if (A64MemImm(b, p, r, A_SCR0, A_SCR1, 0, 0)) return A64Refuse("__try_top store (throw)", ic->ic_code);
+      /* sp LAST of the three restores, because the two loads below still use the record, and
+       * the record lives in the frame sp is about to be re-aimed at. */
+      if (A64MemImm(b, p, r, A_SCR0, A_SCR2, 24, 1)) return A64Refuse("ctx->pc load", ic->ic_code);
+      if (A64MemImm(b, p, r, A_FP, A_SCR2, 16, 1))   return A64Refuse("ctx->fp load", ic->ic_code);
+      if (A64MemImm(b, p, r, A_SCR1, A_SCR2, 8, 1))  return A64Refuse("ctx->sp load", ic->ic_code);
+      A64AddSubImm(b, p, r, A_SP, A_SCR1, 0, 0);               /* sp = scr1, NOT a mov       */
+      A64Br(b, p, r, A_SCR0);
+      break;
+    }
+
     case IC_UNARY_MINUS: case IC_NOT: case IC_COM:
       if (*psd > 0) A64Pop(b, p, r, psd, A_ACC);
       if (ic->ic_code == IC_UNARY_MINUS)   A64Neg(b, p, r, A_ACC, A_ACC);
@@ -1207,6 +1333,12 @@ static int A64Catalog(void) {
   CatBegin(); A64AddSubReg(CB, A_ACC, A_SCR0, A_SCR1, 0); rc |= CatEnd("add x9, x10, x11", 0);
   CatBegin(); A64AddSubReg(CB, A_ACC, A_SCR0, A_SCR1, 1); rc |= CatEnd("sub x9, x10, x11", 0);
   CatBegin(); A64MovReg(CB, A_ACC, A_SCR0);               rc |= CatEnd("mov x9, x10", 0);
+  /* The unwind's two: an indirect jump that does not link, and the no-handler trap. BR is one
+   * nibble from the BLR this arm already had, which is exactly the pair GNU as should be
+   * asked to distinguish. */
+  CatBegin(); A64Br(CB, A_SCR0);                          rc |= CatEnd("br x10", 0);
+  CatBegin(); A64Blr(CB, A_SCR0);                         rc |= CatEnd("blr x10", 0);
+  CatBegin(); A64Brk(CB);                                 rc |= CatEnd("brk #0", 0);
   /* floating point. The two conversions carry the bits that are easy to get wrong -- `sf`,
    * which makes it a 32-bit convert, and `rmode`, which makes `fcvtzs` round to nearest
    * instead of truncating. Both wrong forms agree with rv64 on every value this corpus would

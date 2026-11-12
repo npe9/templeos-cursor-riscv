@@ -606,6 +606,142 @@ run fire "a32-fmod-no-trunc"       arm32 f64_mod "x_f64_mod\.hc"
 mut "$X" '      Cvttsd2si(b, p, r, X_ACC, X_XMM2);                   /* trunc, VIA a signed i64      */' '      SseRegReg(b, p, r, 0xF2, 0x2D, 1, X_ACC, X_XMM2);'
 run fire "x86-fmod-cvt-rounds"     x86-64 f64_mod "x_f64_mod\.hc"
 
+# ══ UNWINDING: try{} catch{} and throw() ═════════════════════════════════════════════
+#
+# EVERY NAME HERE CONTAINS `unw`, so `run_backend_controls.sh unw` selects the whole group.
+# That is not cosmetic: the filter matches the control's NAME, and the first version of this
+# group was named after the IC each one breaks (-throw-, -leave-, -try-), so a run filtered
+# on `try` silently executed ONE of the eleven and still printed "OK -- every control behaved
+# as required". The line that saved it was the FILTERED warning, which reports how many were
+# skipped; without reading that number the run looks like a pass.
+#
+# PREDICTIONS ARE WRITTEN HERE BEFORE THE RUN. Nine of these are now exact hex values; the
+# four that corrupt the frame pointer or re-aim sp at garbage do not produce an arithmetically
+# predictable answer, so for those the honest prediction is the MECHANISM and a direction. For
+# those the assertion is that the run goes RED, and for the two
+# stale-handler controls specifically that x_try.hc's own WRONG-PATH markers (0x100000 and
+# above, which a passing run leaves clear) appear in the measured value. That is a stronger
+# check than "a bit went missing": it says the unwind reached a handler it had already left.
+#
+# FIVE OF THIS GROUP'S ELEVEN CONTROLS PASSED ON THEIR FIRST RUN (it holds thirteen now),
+# which is the group earning its keep: five of
+# my eleven mechanisms were not tested by the fixture at all. Both causes were in x_try.hc, not
+# in the lowerings, and both are now fixed there:
+#
+#   * The two half-drop controls were masked because IC_THROW's two stores hit ONE CELL
+#     kernel-free (except_ch is __task's first field and the entry chunk emits Fs = &__task),
+#     so each store repaired the other's missing half in either direction. The fixture's last
+#     row now separates them: it keeps a handle on __task (t0 = Fs, taken BEFORE Fs moves),
+#     repoints Fs at a local CTask, and reads the code back through EACH pointer.
+#
+#     I FIRST CONCLUDED THE __task STORE WAS UNREACHABLE kernel-free and said so in the commit
+#     and the docs -- that nothing could name the planted block, so no control aimed at it
+#     could ever fire. It was wrong, in the direction that costs coverage: Fs already holds
+#     the pointer, and a fixture only has to keep it. Measured 0xFFFFF with both reads. There
+#     are now FOUR half-drop controls, one per store per pair arm, where I had argued myself
+#     down to two.
+#   * The three stack-leak controls were masked because a constant stack offset is HARMLESS:
+#     the eval stack stays self-consistent and every local is reached through fp, so every
+#     expression after the catch still computes the right answer. The fixture now READS sp --
+#     a callee's frame starts at whatever sp held at the call, so the address of a local inside
+#     one moves exactly as sp does, and one leaked unwind is enough.
+#
+#     THE FIRST ATTEMPT AT THAT FIX FAILED and the reason is the useful part: it threw 4096
+#     times to exhaust the stack, and NONE OF THE FOUR IMAGES HAS A GUARD PAGE. Each stack is a
+#     16 KiB `.space` in .bss (all four -- the 4 KiB regions in those harnesses are page tables
+#     and trap stacks, not the main stack), and below it is simply more RAM. m68k's 4-byte
+#     `jsr` drift landed 16 KiB down, exactly on the trap stack, and nothing read it. A bigger
+#     count only moves the scribble into the harness's own .text and can hang rather than
+#     answer. A leak is a difference in sp, so the fixture reads sp instead of waiting for it
+#     to collide with something.
+#
+# Both fixes are mutations of the TEST, found by a control going the wrong way -- not changes
+# to the thing under test. The lowerings were right the whole time; the evidence was not.
+
+# THE SHARPEST FOUR, because they are exact: one per STORE per PAIR ARM. except_ch is an I64,
+# and x_try.hc's last row reads an eight-character code's two 32-bit halves back through BOTH
+# pointers -- ct (which only the Fs store can write) and t0 (which only the __task store can
+# write). Feeding the low half to the high slot on a pair arm therefore loses a named bit.
+#
+# EACH IS A ONE-REGISTER SUBSTITUTION, not a deleted store, on purpose: both arms branch over
+# the Fs stores when Fs is null and compute that branch's displacement from the stores' own
+# measured size, so deleting one would ALSO mis-aim the null skip. That second break is
+# unreachable here (Fs is never null in this fixture) and therefore worse than useless -- a
+# change the fixture cannot see, inside a control whose whole job is to be seen.
+
+# THE Fs STORE, the cell a HolyC catcher reads. Predicted 0xEFFFE: bit 0x10000 (ct's high
+# half) goes, and so does row 0x0001 -- which reads Fs->except_ch while Fs STILL POINTS AT
+# __task, where both stores land, and the Fs store runs SECOND, so its mutated low half
+# overwrites the correct high half the __task store had just written. That ordering was
+# measured, not designed; an earlier run predicted 0xFFFF here and got 0xFFFE for this reason.
+mut "$A" '          if (A32MemImm(b, p, r, M_ACCHI, M_SCR1, m->offset + 4, 0))' '          if (A32MemImm(b, p, r, M_ACC, M_SCR1, m->offset + 4, 0))'
+run fire "a32-unw-fs-high-dropped" arm32 try "x_try\.hc"
+mut "$K" '          if (M68StoreDToDisp(b, p, r, K_ACCHI, K_A0, m->offset) ||' '          if (M68StoreDToDisp(b, p, r, K_ACCLO, K_A0, m->offset) ||'
+run fire "k-unw-fs-high-dropped" m68k try "x_try\.hc"
+
+# THE __task STORE -- the two controls I argued myself out of writing. Predicted 0xBFFFF: bit
+# 0x40000 (t0's high half) goes and NOTHING ELSE does, because row 0x0001 reads the same cell
+# through Fs and the unmutated Fs store writes it correctly afterwards. The asymmetry with the
+# pair above is the ordering again, from the other side.
+mut "$A" '      if (A32TypedStore(b, p, r, M_ACC, M_ACCHI, M_SCR0, 0, RT_I64))' '      if (A32TypedStore(b, p, r, M_ACC, M_ACC, M_SCR0, 0, RT_I64))'
+run fire "a32-unw-task-high-dropped" arm32 try "x_try\.hc"
+mut "$K" '      if (M68StoreDToDisp(b, p, r, K_ACCHI, K_SCR2, 0) ||     /* high half FIRST: big-endian  */' '      if (M68StoreDToDisp(b, p, r, K_ACCLO, K_SCR2, 0) ||     /* high half FIRST: big-endian  */'
+run fire "k-unw-task-high-dropped" m68k try "x_try\.hc"
+
+# THE TWO PER-ARM TRAPS THIS GROUP EXISTS TO CATCH.
+# arm64: register 31 is XZR in the register forms, so `mov scr, sp` stores ZERO and the throw
+# re-aims sp at 0. Predicted: no ORACLE line -- it faults rather than answering wrongly.
+mut "$B" '      A64AddSubImm(b, p, r, A_SCR0, A_SP, 0, 0);               /* scr0 = sp, NOT a mov       */' '      A64MovReg(b, p, r, A_SCR0, A_SP);'
+run fire "a64-unw-sp-is-xzr"       arm64 try "x_try\.hc"
+# m68k: big-endian, so a 32-bit pointer in an 8-byte field is at +4 and the zero at +0. Reading
+# sp from +8 instead of +12 reads the ZERO half. Predicted: no ORACLE line.
+mut "$K" '      if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_A0, 12)) return KRefuse("ctx->sp load", ic->ic_code);' '      if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_A0, 8)) return KRefuse("ctx->sp load", ic->ic_code);'
+run fire "k-unw-sp-from-high-half" m68k try "x_try\.hc"
+
+# THE STALE HANDLER. TRY_LEAVE stops popping __try_top, so a try that COMPLETED is still the
+# innermost handler and the next throw unwinds into a catch it had already left. Predicted
+# RED with 0x100000 and/or 0x400000 SET -- the fixture's markers for exactly this.
+# Predicted 0x5FFFFF on both: the whole pass value plus both stale-handler markers.
+mut "$B" '      if (A64MemImm(b, p, r, A_SCR0, A_SCR1, 0, 0)) return A64Refuse("__try_top store (leave)", ic->ic_code);' '      /* control: the record is never popped */'
+run fire "a64-unw-leave-no-pop"        arm64 try "x_try\.hc"
+mut "$X" '      StoreMem(b, p, r, X_SCR0, 0, X_SCR1, RT_I64);            /* __try_top = prev          */' '      /* control: the record is never popped */'
+run fire "x86-unw-leave-no-pop"        x86-64 try "x_try\.hc"
+
+# THE FRAME POINTER. Row 0x0004 reads a local of main AFTER a throw two frames down; without
+# the fp restore it is read off the frame that threw. Predicted RED.
+mut "$B" '      if (A64MemImm(b, p, r, A_FP, A_SCR2, 16, 1))   return A64Refuse("ctx->fp load", ic->ic_code);' '      /* control: fp is not restored */'
+run fire "a64-unw-no-fp-restore"         arm64 try "x_try\.hc"
+mut "$X" '      LoadMem(b, p, r, X_BP,  X_SCR1, 16, RT_I64);             /* fp                        */' '      /* control: fp is not restored */'
+run fire "x86-unw-no-fp-restore"         x86-64 try "x_try\.hc"
+
+# THE STACK POINTER. Its first version cited the deep expression after a catch, which was
+# WRONG: a constant offset leaves that expression correct, and this control passed. What
+# catches it is the fixture's sp probe, which reads sp through the address of a callee's local
+# either side of a throw. Predicted exactly 0xF7FFF -- bit 0x8000 (the throw FROM A CALLEE,
+# which discards a frame) goes, and bit 0x80000 (the throw in main's OWN frame) SURVIVES,
+# because once the code is popped sp there already equals the sp the record saved, so there is
+# nothing for the missing restore to get wrong. This control is what MEASURES that sentence;
+# it was reasoning when the fixture had only the callee row, and the two rows exist to make
+# the difference between the two faults visible rather than asserted.
+mut "$A" '      if (A32MemImm(b, p, r, M_SP, M_SCR1, 8, 1))    return A32Refuse("ctx->sp load", ic->ic_code);' '      /* control: sp is not restored */'
+run fire "a32-unw-no-sp-restore"         arm32 try "x_try\.hc"
+
+# THE NON-LINKING JUMP. Using the CALL form instead pushes a return address past the sp the
+# throw has just restored -- 8 bytes on x86, 4 on 32-bit m68k -- which no value in this fixture
+# depends on until sp itself is read. Predicted exactly 0x77FFF on both -- BOTH sp bits go,
+# unlike the control above, because a pushed return address does not care whether the throw
+# discarded a frame. That difference is the point of having two sp rows.
+#
+# x86 HAS NO ENCODER CATALOG AT ALL (0 rows; check_encoder_catalog.sh scans only arm64, arm32
+# and m68k), so the /2 vs /4 reg field is checked by nothing but this control. m68k's pair has
+# rows -- `jmp (%a0)` and `jsr (%a0)`, both assembled by GNU as -- which gates the ENCODER;
+# this control gates the CALL SITE, that IC_THROW reaches for the non-linking one. They are
+# different claims and both are wanted.
+mut "$X" '  o[n++] = (U8)(0xC0 | (4 << 3) | (rd & 7));' '  o[n++] = (U8)(0xC0 | (2 << 3) | (rd & 7));'
+run fire "x86-unw-jmp-is-call"   x86-64 try "x_try\.hc"
+mut "$K" '  M68W(b, p, r, 0x4EC0u | (U32)EA_AIND(an));' '  M68W(b, p, r, 0x4E80u | (U32)EA_AIND(an));'
+run fire "k-unw-jmp-is-jsr"      m68k try "x_try\.hc"
+
 echo "backend-controls: $ran control(s) ran"
 if [ -n "$SEL" ]; then
   echo "backend-controls: FILTERED by '$SEL' -- $skipped control(s) NOT run; this is not a full run"

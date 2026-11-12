@@ -451,6 +451,38 @@ static void CallReg(U8 *b, U8 **p, I64 *r, int rd) {
   Eb(b, p, r, o, n);
 }
 
+/* jmp r64 -- `FF /4`, one reg field away from the `FF /2` call above and the whole difference
+ * between returning to a discarded frame and not. Same no-REX.W rule as CallReg.
+ *
+ * THIS ARM HAS NO ENCODER CATALOG, so neither this nor Ud2 below is checked by GNU as; the
+ * only thing that says these bytes are right is x_try.hc running. The /2 vs /4 pair is
+ * exactly the kind of single-field slip the catalog exists to catch on the other arms, so
+ * tests/scripts/run_backend_controls.sh mutates this field deliberately -- the control is
+ * named x86-unw-jmp-is-call, and it is the ONLY gate on these two bytes. */
+static void JmpReg(U8 *b, U8 **p, I64 *r, int rd) {
+  U8 o[3]; int n = 0;
+  if (rd & 8) o[n++] = 0x41;
+  o[n++] = 0xFF;
+  o[n++] = (U8)(0xC0 | (4 << 3) | (rd & 7));
+  Eb(b, p, r, o, n);
+}
+
+/* ud2 -- the no-handler trap. rv64 spells it `ebreak` and arm64 `brk #0`. `int3` would need an
+ * IDT the exec harness does not install, and would be SILENTLY SWALLOWED if one existed with a
+ * handler that returns; an invalid opcode faults unconditionally. Unreachable from the oracle
+ * by construction: the reference traps too, so there is no agreed answer to compare. */
+static void Ud2(U8 *b, U8 **p, I64 *r) { U8 o[2]; o[0] = 0x0F; o[1] = 0x0B; Eb(b, p, r, o, 2); }
+
+/* Address of a planted global (__try_top, __task, Fs) into rd, PC-relative into the data
+ * section. Refuses rather than falling back on the reference's absolute host pointer, which is
+ * meaningless on a cross target -- see the arm64 twin for the full reasoning. 0 ok, 2 none. */
+static int X86GlblAddr(U8 *b, U8 **p, I64 *r, Compiler *cc, int rd, CHashGlblVar *g, I64 data_base) {
+  I64 goff = 0;
+  if (!g || !HolyAotGlobalBlobOff(cc, (I64)g->data_addr, data_base, &goff)) return 2;
+  LeaRip(b, p, r, rd, goff);
+  return 0;
+}
+
 /* Condition codes (the low nibble of Jcc/SETcc). The B/AE/BE/A set is the UNSIGNED family
  * and the L/GE/LE/G set the signed one; x86 spells the distinction in the condition while
  * RISC-V spells it in the instruction (sltu vs slt). Picking a signed code for an unsigned
@@ -1260,6 +1292,86 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
         CallReg(b, p, r, argc > X86_NARG ? X_SCR1 : X_SCR0);
         if (nstack > 0) AddRegImm(b, p, r, X_SP, nstack * 8, 0); }
       PushVal(b, p, r, psd, X_ACC);     /* same convention as IC_CALL -- a call is a value */
+      break;
+    }
+
+    /* ── UNWINDING ──────────────────────────────────────────────────────────────────
+     * A four-field record {prev, sp, fp, catch_pc} in a frame local, whose address IC_LEA has
+     * left in ACC without pushing.
+     *
+     * THIS ARM HAS TWO SCRATCH REGISTERS, not three (SCR0 = R10, SCR1 = R11), so the record's
+     * address STAYS IN ACC through TRY_ENTER instead of being moved out of the way as it is on
+     * arm64. Nothing else wants ACC here. In THROW the code must survive two stores, after
+     * which ACC is free and carries prev and then the catch address.
+     *
+     * SP and BP are ordinary registers in every x86 form, so unlike arm64 nothing has to route
+     * sp through a scratch -- which is exactly why running only this arm would have hidden
+     * that trap. */
+    case IC_TRY_ENTER: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return X86Refuse(ic, "try with no catch label");
+      if (X86GlblAddr(b, p, r, cc, X_SCR0, cc->try_top_var, data_base))
+        return X86Refuse(ic, "try with no addressable __try_top global");
+      LoadMem(b, p, r, X_SCR1, X_SCR0, 0, RT_I64);             /* scr1 = __try_top (prev)   */
+      StoreMem(b, p, r, X_ACC, 0, X_SCR1, RT_I64);             /* ctx->prev                 */
+      StoreMem(b, p, r, X_ACC, 8, X_SP, RT_I64);               /* ctx->sp                   */
+      StoreMem(b, p, r, X_ACC, 16, X_BP, RT_I64);              /* ctx->fp                   */
+      LeaRip(b, p, r, X_SCR1, lb->addr);                       /* scr1 = catch pc           */
+      StoreMem(b, p, r, X_ACC, 24, X_SCR1, RT_I64);            /* ctx->pc                   */
+      StoreMem(b, p, r, X_SCR0, 0, X_ACC, RT_I64);             /* __try_top = ctx           */
+      break;
+    }
+
+    case IC_TRY_LEAVE: {
+      if (X86GlblAddr(b, p, r, cc, X_SCR0, cc->try_top_var, data_base))
+        return X86Refuse(ic, "try-leave with no addressable __try_top global");
+      LoadMem(b, p, r, X_SCR1, X_SCR0, 0, RT_I64);             /* scr1 = ctx                */
+      LoadMem(b, p, r, X_SCR1, X_SCR1, 0, RT_I64);             /* scr1 = ctx->prev          */
+      StoreMem(b, p, r, X_SCR0, 0, X_SCR1, RT_I64);            /* __try_top = prev          */
+      break;
+    }
+
+    case IC_THROW: {
+      if (*psd > 0) PopVal(b, p, r, psd, X_ACC);               /* the code, if pushed       */
+      if (X86GlblAddr(b, p, r, cc, X_SCR0, cc->except_ch_var, data_base))
+        return X86Refuse(ic, "throw with no addressable __task global");
+      StoreMem(b, p, r, X_SCR0, 0, X_ACC, RT_I64);             /* except_ch = code          */
+      /* And Fs->except_ch, the cell HolyC catchers read. Kernel-free it is the SAME cell as
+       * above (except_ch is __task's first field and the entry chunk sets Fs = &__task), so
+       * only x_try.hc's repointed-Fs row can tell the two stores apart. The offset is looked
+       * up because kernel sources define a CTask over a kilobyte long. */
+      {
+        CHashClass *tcls = (CHashClass *)HashFind("CTask", cc->hash_table, HTT_CLASS);
+        CMemberLst *m = NULL;
+        for (CHashClass *c = tcls; c && !m; c = c->base_class)
+          for (CMemberLst *mm = c->member_lst; mm; mm = mm->next)
+            if (mm->str && strcmp(mm->str, "except_ch") == 0) { m = mm; break; }
+        if (m && cc->fs_var && m->offset >= 0 && m->offset < 2048 &&
+            !X86GlblAddr(b, p, r, cc, X_SCR0, cc->fs_var, data_base)) {
+          LoadMem(b, p, r, X_SCR0, X_SCR0, 0, RT_I64);         /* scr0 = Fs                 */
+          TestRegReg(b, p, r, X_SCR0, X_SCR0);
+          /* Jump over exactly the store that follows. Its length depends on the register
+           * numbers and the displacement, so it is MEASURED by emitting it with a null buffer
+           * (emit_bytes only advances rip then) rather than assumed. */
+          { I64 sz = 0; StoreMem(NULL, NULL, &sz, X_SCR0, m->offset, X_ACC, RT_I64);
+            Jcc32(b, p, r, XCC_E, *r + 6 + sz); }
+          StoreMem(b, p, r, X_SCR0, m->offset, X_ACC, RT_I64); /* Fs->except_ch = code      */
+        }
+      }
+      if (X86GlblAddr(b, p, r, cc, X_SCR0, cc->try_top_var, data_base))
+        return X86Refuse(ic, "throw with no addressable __try_top global");
+      LoadMem(b, p, r, X_SCR1, X_SCR0, 0, RT_I64);             /* scr1 = ctx                */
+      TestRegReg(b, p, r, X_SCR1, X_SCR1);
+      Jcc32(b, p, r, XCC_NE, *r + 6 + 2);                      /* over the 2-byte ud2       */
+      Ud2(b, p, r);                                            /* no handler: stop          */
+      LoadMem(b, p, r, X_ACC, X_SCR1, 0, RT_I64);              /* acc = ctx->prev (code dead) */
+      StoreMem(b, p, r, X_SCR0, 0, X_ACC, RT_I64);             /* __try_top = prev          */
+      /* sp LAST: the two loads below still read the record, which lives in the frame sp is
+       * about to be re-aimed at. */
+      LoadMem(b, p, r, X_ACC, X_SCR1, 24, RT_I64);             /* acc = catch pc            */
+      LoadMem(b, p, r, X_BP,  X_SCR1, 16, RT_I64);             /* fp                        */
+      LoadMem(b, p, r, X_SP,  X_SCR1, 8,  RT_I64);             /* sp                        */
+      JmpReg(b, p, r, X_ACC);
       break;
     }
 

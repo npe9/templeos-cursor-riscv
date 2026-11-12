@@ -3697,6 +3697,226 @@ needed a different kind of check to see it: byte identity, correct rounding, and
 the parser. The oracle found none of them.
 
 
+### 3aj. Unwinding, and the IC that cannot be tested at all (2026-11-12)
+
+`try{} catch{} throw()` is three ICs and 217 occurrences, and it is now lowered on all four
+arms. `x_try.hc` returns `0xFFFFF` -- twenty rows -- identically on rv64, rv32, x86-64,
+arm64, arm32 and m68k. The REPL arch gap goes **14 to 11**, and the oracle floor 30 to **31**.
+
+**The increment began by abandoning a different one -- for a reason that turned out to be
+wrong; see the correction below.** `IC_CALL_INDIRECT2` is the largest single IC left (157
+occurrences) and was the obvious next target. It was argued to be, with this harness,
+**untestable**: the oracle turns each blob into an object with `objcopy -I binary`,
+so the image has no symbols and nothing can resolve an import slot. A call through it would
+jump through a zero. Four lowerings could have been written and the only gate able to say
+anything would have been the gap number going down -- no oracle row, and **no control could
+ever be RED**, because a control needs a running case to change the answer of. That is
+recorded here rather than attempted: the gap cannot reach 0 until the harness resolves
+imports, which is a harness increment, not a backend one.
+
+So the question "which IC is biggest" was replaced by "which IC can be *measured*", and
+try/throw wins it: kernel-free, executable, and three ICs instead of one.
+
+**That abandonment rested on a false premise, and the premise was checked only after the
+commit was written.** "`IC_CALL_INDIRECT2` cannot be tested at all" was reasoned from how the
+harness links blobs, never measured -- the same shape as the `__task` claim retracted below,
+which also sounded like a disclosure and was also false. **It is false.** `EmitCallDispatch`
+(`host/parser.c:629`) emits the IC through `fn->import_var->data_addr`, and that import slot
+is **an ordinary global named `__imp_<Fn>`, added to the hash table** by the same code that
+creates it (`host/parser.c:1092-1104`). A kernel-free unit can therefore declare the extern,
+**plant the slot itself**, and call through it:
+
+```c
+extern I64 Target();
+I64 Real() { return 0x1234; }
+I64 main() { __imp_Target = &Real; return Target() == 0x1234; }
+```
+
+Measured: rv64 runs it and the four arms refuse with `no lowering yet for -- IC_CALL_INDIRECT2
+(0x5e)`. So there *is* an oracle row, a control *can* be RED, and the largest single IC left
+is a normal increment rather than a harness blocker. The sentence that kept it off the list
+for a whole increment was reasoning dressed as a measurement -- twice in one commit, which is
+the finding, not the IC.
+
+**The mechanism is four fields and no new idea.** `IC_TRY_ENTER` writes `{prev, sp, fp,
+catch_pc}` through the address `IC_LEA` left in ACC and publishes the record as `__try_top`;
+`IC_TRY_LEAVE` pops `__try_top` back to `prev`; `IC_THROW` stores the code, loads the record,
+restores `sp` and `fp` and jumps to `catch_pc`.
+
+**Why restoring only `sp` and `fp` is enough -- and why that is incidental.** Nothing saves a
+callee-saved register, which looks like a bug until you find the reason: register promotion
+(`host/compiler.c`) **bails out of any function that takes the address of a frame slot**, and
+a try always does, because the record is a local reached by `IC_LEA`. On top of that all four
+arms answer `lowers_reg_local` 0, so promotion never runs for them at all. Neither fact is
+stated anywhere near the throw, and neither is a decision about exceptions -- they are
+consequences. An arm that starts promoting has to revisit this, so the fixture says so in its
+header rather than leaving it to be rediscovered.
+
+**What the four arms disagreed about**, which is the entire argument for doing them together:
+
+| arm | the thing only this arm has to get right |
+|---|---|
+| arm64 | `A_SP` is **register 31**, which every register form reads as XZR. `mov scr, sp` stores **zero**; sp travels through a GPR via `add Xn, sp, #0` in both directions. |
+| m68k | **big-endian**: a 32-bit pointer in an 8-byte field is at **+4**, the zero at +0 -- the *opposite* of arm32, where the address is at +0. |
+| arm32 | the address at +0, and `except_ch` needs **both halves** stored because HolyC reads the code back as an I64. |
+| x86 | **two scratch registers**, not three, so the record's address stays in ACC rather than being moved aside. |
+
+The two pair arms are the useful half of that table: they read *the same record layout at
+different byte offsets*, so a lowering that hardcoded either offset passes on one and fails on
+the other. A single 32-bit arm would have made that choice invisible.
+
+**Each arm also needed a non-linking indirect jump and a trap**, and on every one of them the
+jump is a bit or a field away from a call the arm already had: `br`/`blr`, `bx`/`blx`,
+`jmp (An)`/`jsr (An)`, and x86's `FF /4` against `FF /2`. That is the single-field slip the
+encoder catalog exists for -- and the catalog **failed first**, correctly, because arm64's
+rows were added and arm32's forgotten. 262 to **271 rows**, all byte-identical to each ISA's
+own assembler. x86 has no catalog at all, so its `/2` vs `/4` is checked by nothing but a
+control that swaps the field deliberately.
+
+**The traps are unreachable by construction and that is stated, not glossed.** A throw with
+`__try_top` empty is a program error, and the reference traps there too -- so there is no
+agreed answer for the oracle to compare and no row can reach it. `brk`, `udf`, `illegal` and
+`ud2` are therefore gated only by the catalog's bytes, which is what the catalog is for.
+
+**Three of my own mistakes, since they are the part worth keeping.**
+
+1. **A row that asserted the wrong thing.** The three-deep row originally read
+   `try { throw('Mid'); } catch { r |= 0x40000; }` with a comment calling that catch "already
+   left, must not run" -- but it is the innermost *active* handler for its own throw, so of
+   course it runs. rv64 returned `0xC37FF`. **The lowering was right and the fixture was
+   wrong**, which is the same shape as the literal contamination in
+   [§3ai](#3ai-two-instructions-that-do-the-job-and-both-are-the-wrong-job-2026-11-11) one
+   commit earlier, and the second time in two increments that a fixture asserted something
+   other than what it claimed.
+2. **A comment that described code I had not written.** On arm32 I wrote that the two
+   `Fs->except_ch` stores were "predicated NE, so nothing has to know their length" -- and
+   emitted them unconditionally. `A32MemImm` takes no condition code. With `Fs` null that
+   stores through zero. It is a branch now, and the comment says why the ISA's own idiom was
+   *not* available rather than claiming it was used.
+3. **An unbounded throw.** The three-deep row's second `throw('Last')` sat after a catch that
+   falls through to it. An arm whose `THROW` failed to pop the record it unwound past would
+   re-enter that catch and reach the same throw again -- **an infinite loop, not a wrong
+   answer**. A hang is the worse failure: it reads as a timeout, which is also what a broken
+   emulator looks like. It is `if (mid == 1) throw('Last')` now, bounded the way the rethrow
+   row above it already was.
+
+**And one near-miss in the gate itself, which is the finding most worth carrying.** The
+control filter matches a control's **name**. The eleven controls this group held at the time
+(thirteen now) were named after the IC each breaks -- `-throw-`, `-leave-`, `-try-` -- so a
+run filtered on `try` executed **one of the eleven** and finished with `OK -- every control
+behaved as required`. Nothing was wrong;
+the run simply had not done what I thought I had asked for. The only line that distinguished
+it from a real pass was the `FILTERED ... 74 control(s) NOT run` warning, which is a number
+you have to actually read. Every name in the group now contains `unw`, and the script says
+why. Same family as the dead `grep -qi 'skip'` in
+[§3v](#3v-cleaning-out-the-x86-isms-the-plan-2026-11-10), which had never been able to match
+its own producer's output: a gate that reports success for work it never did.
+
+**FIVE OF THE ELEVEN CONTROLS PASSED ON THEIR FIRST RUN**, and that is the most useful thing
+in this section. Eleven mutations were written, one per mechanism, each with its prediction
+recorded before the run. Six went RED. Five came back `WRONG WAY: wanted fire, got pass` --
+meaning five of the eleven mechanisms I had just claimed to have tested were **not tested at
+all**, and `x_try.hc` returning the right answer on five arms had said nothing about them.
+Both causes were in the fixture, not in the lowerings. The lowerings were right the whole
+time; the evidence was not.
+
+**Cause one: IC_THROW's two stores are one cell.** `IC_THROW` stores the code to the planted
+`__task` block *and* through `Fs->except_ch`. Kernel-free those are the **same address** --
+`except_ch` is `__task`'s first field and the entry chunk emits `Fs = &__task` -- so each
+store repaired whatever half the other dropped, in either direction, and the two half-drop
+controls were invisible. The fix is in the fixture: its last row keeps a handle on `__task`
+(`t0 = Fs`, taken **before** `Fs` moves), repoints `Fs` at a local `CTask`, and reads an
+eight-character code's two 32-bit halves back through **each** pointer. With `Fs` at `ct`,
+only the `Fs` store can write `ct` and only the `__task` store can write `*t0`.
+
+**A claim published here and now retracted.** The first version of this section said the
+`__task` store was **unobservable** kernel-free -- that nothing could name the planted block,
+so no control aimed at it could ever fire -- and used that to justify retargeting both
+half-drop controls at the `Fs` store. It is false, and false in the direction that costs
+coverage: `Fs` already holds `&__task` at entry, and a fixture only has to keep the pointer
+before repointing it. Measured `0xFFFFF` with both reads live. There are now **four** half-drop
+controls, one per store per pair arm, where that claim had talked me down to two, and the two
+it cost are `0x20000` and `0x40000`. The honest-sounding sentence -- "saying so is better than
+implying the fixture covers it" -- was doing the opposite: it dressed an untested assumption
+as a disclosure.
+
+Predicted `0xFFFF` on both; **measured `0xFFFE`**, and the extra lost bit is worth the
+paragraph. (Those figures are from the eleven-control run; with both reads live the same two
+controls now predict and measure `0xEFFFE`, and the two new `__task` ones `0xBFFFF` -- the
+asymmetry between the pairs being this same ordering seen from each side.)
+
+Row `0x0001` reads `Fs->except_ch` while `Fs` still points at `__task`, where both
+stores land -- and the `Fs` store runs **second**, so its mutated low-half value overwrites
+the correct high half the `__task` store had just written. The prediction stands as written
+and the measurement is recorded next to it: the two stores are ordered, which no row had been
+designed to show.
+
+**Cause two: a stack leak is harmless until something reads `sp`.** The other three controls
+break the stack pointer -- one deletes the `sp` restore, two swap the non-linking jump for the
+call form, which pushes a return address past the `sp` the throw has just restored. All three
+passed, because a *constant* stack offset is harmless: the eval stack stays self-consistent,
+every local is reached through `fp`, and so every expression after the catch still computes
+the right answer. The fixture's deep arithmetic row, written precisely to catch this, cannot.
+
+**The first fix for that was wrong, and it is the better finding.** I made the fixture throw
+4096 times, meaning to exhaust the stack, picked the count from the harness stack sizes, and
+ran it. All three still passed. **None of the four images has a guard page.** Each stack is a
+16 KiB `.space` in `.bss` (all four of them -- the 4 KiB regions in those harness files are
+page tables, IDTs and trap stacks, not the main stack, which an earlier note in this session
+had wrong), and what lies below it is simply more RAM. m68k made the arithmetic exact: `jsr`
+pushes a **4-byte** return address on a 32-bit arm, so 4096 throws drifted exactly 16 KiB --
+landing precisely on the trap stack, where nothing ever read it. Raising the count does not
+fix that; it only moves the scribble into the harness's own `.text`, corrupting the code that
+does the printing, which can **hang** instead of answering. A hang is the worse failure, for
+the reason already recorded two mistakes above.
+
+So read `sp` instead of waiting for it to collide with something. A callee's frame begins at
+whatever `sp` held at the call, so **the address of a local inside a callee is a reading of
+`sp`**:
+
+```c
+I64 SpProbe() { I64 x; x = 0; return (I64)(&x); }
+...
+a = SpProbe();
+try { Thrower(); } catch { }     /* the throw must come FROM A CALLEE */
+b = SpProbe();
+if (a == b)  r |= 0x8000;
+```
+
+One leaked unwind is enough -- no iteration count, no dependence on what happens to sit below
+the stack -- and only the *equality* reaches the oracle line, so the per-arm addresses never
+enter the comparison.
+
+**The throw has to come from a callee, and the fixture now measures that rather than asserting
+it.** Thrown in `main`'s own frame nothing is discarded: the code is pushed and `IC_THROW` pops
+it, so `sp` at the throw already equals the `sp` the record saved and a missing restore leaks
+nothing. That was reasoning when the fixture had only the callee row. It carries a row of its
+own now, and the two controls separate the two faults exactly as predicted: deleting the `sp`
+restore gives `0xF7FFF` -- the callee bit goes, **the in-frame bit survives** -- while the
+linking jump gives `0x77FFF`, losing both, because a pushed return address does not care
+whether a frame was discarded. Nine exact hex predictions written before the run, nine hit.
+**13/13 RED.**
+
+**A structural gap this turned up: x86 has no encoder catalog at all.** 0 `CatBegin` rows,
+and `check_encoder_catalog.sh` scans only `be_arm64.c`, `be_arm32.c` and `be_m68k.c`. arm64,
+arm32 and m68k each have ~90 rows that GNU `as` checks byte for byte; every x86 encoding in
+this tree is gated by execution alone. That is why `x86-unw-jmp-is-call` is the only thing
+standing between `FF /4` and `FF /2`. m68k's pair *does* have rows -- `jmp (%a0)` and
+`jsr (%a0)` -- which gates the **encoder**; the control gates the **call site**, that
+`IC_THROW` reaches for the non-linking one. Different claims, both wanted. Giving x86 a
+catalog is its own increment and is not done here.
+
+**What is still lowered but not exercised.** arm32 zeroes the high half of `__try_top` and
+nothing reads it: that store is defensive and **ungated** -- and given the paragraph above,
+read that as a thing to go and test, not a thing to be comfortable about. On the `__task`
+store's history, which is worth not garbling:
+`tests/exec/cases/e_throw_fs_except_ch.hc` records that storing to `__task` **alone** was the
+bug -- once the kernel repoints `Fs` at its own `CTask`, `PutExcept` and the REPL's `ExePutS`
+catch read 0, and on the HiFive Unmatched a missing `Print` argument came out as silence with
+`ans=0`. The `Fs->except_ch` store is the fix that case pins, which is why it is the one
+`x_try.hc` goes to the trouble of isolating.
+
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in

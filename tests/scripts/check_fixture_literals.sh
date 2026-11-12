@@ -17,6 +17,12 @@
 # What to do when this fails: build the value by exact arithmetic on literals that pass
 # (`FId(3.0) / FId(4.0)` for 0.75), or pick a different operand. Do NOT record the lexer's
 # value as expected -- that pins the defect into the corpus.
+#
+# WHAT THIS DOES NOT COVER, stated so the count below is not mistaken for more than it is: the
+# scan matches `digits.digits` only, so it sees F64 literals and NOT plain decimal integers.
+# Limit #34 -- a decimal integer whose digits exceed I64 range wraps -- is therefore ungated
+# here, and a fixture using such a constant would be wrong in the same invisible, all-arms-
+# agree way. Nothing in the corpus does today; this is not a claim that nothing could.
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT" || exit 1

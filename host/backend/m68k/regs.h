@@ -68,6 +68,15 @@ enum {
  * had to take its spare pair out of r0-r3. */
 #define K_SCR3HI K_D5
 #define K_SCR3LO K_D6
+/* A SECOND ADDRESS SCRATCH, which RegFile cannot name either -- its roles stop at ROLE_SCR2
+ * and that one is already an address register (K_A1). The unwind needs TWO live addresses at
+ * once: the handler context record and the address of __try_top, and on this arm a store
+ * through either has to go via an address register because there is no data-register
+ * addressing mode. a2 is free -- a0 appears only in catalog rows and in lowerings that finish
+ * with it, a3-a5 are untouched -- and taking a2 rather than a0 keeps the unwind clear of
+ * IC_LEA and IC_DEREF, which both use a0 as their working address. */
+#define K_SCR4  K_A2
+
 #define K_FP    K_A6
 #define K_SP    K_A7
 

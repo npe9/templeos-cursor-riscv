@@ -380,6 +380,17 @@ static int M68Branch(U8 *b, U8 **p, I64 *r, int cond, I64 target) {
 static void M68JsrInd(U8 *b, U8 **p, I64 *r, int an) {
   M68W(b, p, r, 0x4E80u | (U32)EA_AIND(an));
 }
+/* jmp (An) -- an indirect jump that does not push a return address. One bit from the JSR
+ * above (0x4EC0 vs 0x4E80), and the difference is the whole point: IC_THROW's target frame
+ * has just been discarded, so there is nothing to return to. */
+static void M68JmpInd(U8 *b, U8 **p, I64 *r, int an) {
+  M68W(b, p, r, 0x4EC0u | (U32)EA_AIND(an));
+}
+/* ILLEGAL -- the no-handler trap. The 68000 family RESERVES this word permanently for the
+ * purpose, which is why it is used rather than some unallocated encoding that a later part
+ * might define. rv64 spells it ebreak, arm64 brk, arm32 udf, x86 ud2. Unreachable from the
+ * oracle by construction: the reference traps too, so there is no agreed answer to compare. */
+static void M68Illegal(U8 *b, U8 **p, I64 *r) { M68W(b, p, r, 0x4AFCu); }
 /* lea (d16,PC),An — the PC-relative address form; the displacement's base is the EXTENSION
  * word's address, i.e. the instruction + 2, same as a branch. */
 /* IT ALWAYS EMITS, for the same reason A32AdrAdd does: during the sizing passes `target` may
@@ -496,6 +507,11 @@ static int M68Catalog(void) {
   CatBegin(); rc |= CatEnd("bra.w . + 16", M68Branch(CB, KC_T, 16));
   CatBegin(); rc |= CatEnd("bsr.w . - 8",  M68Branch(CB, KC_F, -8));
   CatBegin(); M68JsrInd(CB, K_A0);         rc |= CatEnd("jsr (%a0)", 0);
+  /* The unwind's two: JMP is one bit from the JSR above, and ILLEGAL is the word the family
+   * reserves permanently for a trap. */
+  CatBegin(); M68JmpInd(CB, K_A0);         rc |= CatEnd("jmp (%a0)", 0);
+  CatBegin(); M68JmpInd(CB, K_SCR4);       rc |= CatEnd("jmp (%a2)", 0);
+  CatBegin(); M68Illegal(CB);              rc |= CatEnd("illegal", 0);
   CatBegin(); rc |= CatEnd("lea (. + 16,%pc),%a0", M68LeaPC(CB, K_A0, 16));
   CatBegin(); M68Rts(CB);                  rc |= CatEnd("rts", 0);
   /* floating point: the four extension-word FORMS, which differ only in their top bits, plus
@@ -1356,6 +1372,141 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       }
       *psd = 0;
       break;
+
+    /* ── UNWINDING ──────────────────────────────────────────────────────────────────
+     * Four 8-byte fields {prev, sp, fp, catch_pc} in a frame local whose address IC_LEA left
+     * in the accumulator's LOW half.
+     *
+     * THIS ARM IS BIG-ENDIAN, SO EVERY ONE OF THOSE OFFSETS MOVES. A 32-bit pointer in an
+     * 8-byte field lives at +4 here, with the zero at +0 -- the exact opposite of arm32, where
+     * the address is at +0. KPushPair says so for the eval stack ("big-endian: the HIGH half is
+     * at +0") and the same rule governs these fields and the 8-byte __try_top global. So the
+     * two pair arms read the SAME record layout at DIFFERENT byte offsets, which is why both
+     * are in this differential: a lowering that used +0 on both would pass on arm32 and fail
+     * here, and one that hardcoded +4 would do the reverse.
+     *
+     * The code itself is a full I64 and goes out as a pair, high half first, because HolyC
+     * reads it back through `Fs->except_ch` -- hence x_try.hc reading an eight-character
+     * code's two halves separately.
+     *
+     * TWO ADDRESS REGISTERS ARE LIVE AT ONCE (a0 = the record, a1 = &__try_top) and a third
+     * carries the catch address, because nothing can be stored through a data register on this
+     * ISA. K_SCR4 (a2) exists for that; see regs.h. */
+    case IC_TRY_ENTER: {
+      CLabel *lb = (CLabel *)ic->ic_data;
+      if (!lb) return KRefuse("try with no catch label", ic->ic_code);
+      if (!cc->try_top_var) return KRefuse("try with no __try_top global", ic->ic_code);
+      { I64 goff = 0;
+        if (!HolyAotGlobalBlobOff(cc, (I64)cc->try_top_var->data_addr, data_base, &goff))
+          return KRefuse("__try_top is not an addressable global", ic->ic_code);
+        if (M68LeaPC(b, p, r, K_SCR2, goff) && b)
+          return KRefuse("__try_top is beyond a 16-bit PC displacement", ic->ic_code); }
+      M68MoveDToA(b, p, r, K_A0, K_ACCLO);                   /* a0 = ctx                      */
+      M68MoveImmToD(b, p, r, K_SCR1, 0);                     /* d4 = the zero high halves     */
+      if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_SCR2, 4))    /* prev, at +4: BIG-ENDIAN       */
+        return KRefuse("__try_top load (enter)", ic->ic_code);
+      if (M68StoreDToDisp(b, p, r, K_SCR1,   K_A0, 0) ||
+          M68StoreDToDisp(b, p, r, K_SCR0LO, K_A0, 4))  return KRefuse("ctx->prev store", ic->ic_code);
+      M68MoveAToD(b, p, r, K_SCR0LO, K_SP);
+      if (M68StoreDToDisp(b, p, r, K_SCR1,   K_A0, 8) ||
+          M68StoreDToDisp(b, p, r, K_SCR0LO, K_A0, 12)) return KRefuse("ctx->sp store", ic->ic_code);
+      M68MoveAToD(b, p, r, K_SCR0LO, K_FP);
+      if (M68StoreDToDisp(b, p, r, K_SCR1,   K_A0, 16) ||
+          M68StoreDToDisp(b, p, r, K_SCR0LO, K_A0, 20)) return KRefuse("ctx->fp store", ic->ic_code);
+      if (M68LeaPC(b, p, r, K_SCR4, lb->addr) && b)
+        return KRefuse("catch target beyond a 16-bit PC displacement", ic->ic_code);
+      M68MoveAToD(b, p, r, K_SCR0LO, K_SCR4);
+      if (M68StoreDToDisp(b, p, r, K_SCR1,   K_A0, 24) ||
+          M68StoreDToDisp(b, p, r, K_SCR0LO, K_A0, 28)) return KRefuse("ctx->pc store", ic->ic_code);
+      M68MoveAToD(b, p, r, K_SCR0LO, K_A0);                  /* __try_top = ctx               */
+      if (M68StoreDToDisp(b, p, r, K_SCR1,   K_SCR2, 0) ||
+          M68StoreDToDisp(b, p, r, K_SCR0LO, K_SCR2, 4)) return KRefuse("__try_top store (enter)", ic->ic_code);
+      break;
+    }
+
+    case IC_TRY_LEAVE: {
+      if (!cc->try_top_var) return KRefuse("try-leave with no __try_top global", ic->ic_code);
+      { I64 goff = 0;
+        if (!HolyAotGlobalBlobOff(cc, (I64)cc->try_top_var->data_addr, data_base, &goff))
+          return KRefuse("__try_top is not an addressable global", ic->ic_code);
+        if (M68LeaPC(b, p, r, K_SCR2, goff) && b)
+          return KRefuse("__try_top is beyond a 16-bit PC displacement", ic->ic_code); }
+      M68MoveImmToD(b, p, r, K_SCR1, 0);
+      if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_SCR2, 4)) return KRefuse("__try_top load (leave)", ic->ic_code);
+      M68MoveDToA(b, p, r, K_A0, K_SCR0LO);                  /* a0 = ctx                      */
+      if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_A0, 4))   return KRefuse("ctx->prev load (leave)", ic->ic_code);
+      if (M68StoreDToDisp(b, p, r, K_SCR1,   K_SCR2, 0) ||
+          M68StoreDToDisp(b, p, r, K_SCR0LO, K_SCR2, 4)) return KRefuse("__try_top store (leave)", ic->ic_code);
+      break;
+    }
+
+    case IC_THROW: {
+      if (!cc->try_top_var || !cc->except_ch_var)
+        return KRefuse("throw with no __try_top / __task global", ic->ic_code);
+      if (*psd > 0) KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);   /* the code, if pushed        */
+      { I64 goff = 0;
+        if (!HolyAotGlobalBlobOff(cc, (I64)cc->except_ch_var->data_addr, data_base, &goff))
+          return KRefuse("__task is not an addressable global", ic->ic_code);
+        if (M68LeaPC(b, p, r, K_SCR2, goff) && b)
+          return KRefuse("__task is beyond a 16-bit PC displacement", ic->ic_code); }
+      if (M68StoreDToDisp(b, p, r, K_ACCHI, K_SCR2, 0) ||     /* high half FIRST: big-endian  */
+          M68StoreDToDisp(b, p, r, K_ACCLO, K_SCR2, 4)) return KRefuse("except_ch store", ic->ic_code);
+      /* And Fs->except_ch, the cell HolyC catchers read. Kernel-free it is the SAME cell as
+       * above, so only x_try.hc's last row separates the two stores -- it keeps a handle on
+       * __task before repointing Fs at a local, and reads back through BOTH pointers. */
+      {
+        CHashClass *tcls = (CHashClass *)HashFind("CTask", cc->hash_table, HTT_CLASS);
+        CMemberLst *m = NULL;
+        I64 goff = 0;
+        for (CHashClass *c = tcls; c && !m; c = c->base_class)
+          for (CMemberLst *mm = c->member_lst; mm; mm = mm->next)
+            if (mm->str && strcmp(mm->str, "except_ch") == 0) { m = mm; break; }
+        if (m && cc->fs_var && m->offset >= 0 && m->offset < 2048 &&
+            HolyAotGlobalBlobOff(cc, (I64)cc->fs_var->data_addr, data_base, &goff)) {
+          if (M68LeaPC(b, p, r, K_SCR2, goff) && b)
+            return KRefuse("Fs is beyond a 16-bit PC displacement", ic->ic_code);
+          if (M68LoadDFromDisp(b, p, r, K_SCR1, K_SCR2, 4)) return KRefuse("Fs load", ic->ic_code);
+          M68TstL(b, p, r, K_SCR1);
+          /* Over both halves when Fs is null. The two stores are 4 bytes each here (a
+           * displacement word on each), and the branch's own displacement is measured from
+           * the extension word, which M68Branch's `*r + 2` already accounts for. */
+          { I64 sz = 0;
+            M68StoreDToDisp(NULL, NULL, &sz, K_ACCHI, K_A0, m->offset);
+            M68StoreDToDisp(NULL, NULL, &sz, K_ACCLO, K_A0, m->offset + 4);
+            if (M68Branch(b, p, r, KC_EQ, *r + 4 + sz) && b)
+              return KRefuse("Fs null skip beyond +-32 KiB", ic->ic_code); }
+          M68MoveDToA(b, p, r, K_A0, K_SCR1);                 /* a0 = Fs                      */
+          if (M68StoreDToDisp(b, p, r, K_ACCHI, K_A0, m->offset) ||
+              M68StoreDToDisp(b, p, r, K_ACCLO, K_A0, m->offset + 4))
+            return KRefuse("Fs->except_ch store", ic->ic_code);
+        }
+      }
+      { I64 goff = 0;
+        if (!HolyAotGlobalBlobOff(cc, (I64)cc->try_top_var->data_addr, data_base, &goff))
+          return KRefuse("__try_top is not an addressable global", ic->ic_code);
+        if (M68LeaPC(b, p, r, K_SCR2, goff) && b)
+          return KRefuse("__try_top is beyond a 16-bit PC displacement", ic->ic_code); }
+      if (M68LoadDFromDisp(b, p, r, K_SCR1, K_SCR2, 4)) return KRefuse("__try_top load (throw)", ic->ic_code);
+      M68TstL(b, p, r, K_SCR1);
+      if (M68Branch(b, p, r, KC_NE, *r + 4 + 2) && b)        /* over the 2-byte ILLEGAL       */
+        return KRefuse("no-handler skip beyond +-32 KiB", ic->ic_code);
+      M68Illegal(b, p, r);
+      M68MoveDToA(b, p, r, K_A0, K_SCR1);                    /* a0 = ctx                      */
+      M68MoveImmToD(b, p, r, K_SCR1, 0);
+      if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_A0, 4))  return KRefuse("ctx->prev load (throw)", ic->ic_code);
+      if (M68StoreDToDisp(b, p, r, K_SCR1,   K_SCR2, 0) ||
+          M68StoreDToDisp(b, p, r, K_SCR0LO, K_SCR2, 4)) return KRefuse("__try_top store (throw)", ic->ic_code);
+      /* sp LAST: the two loads below still read the record, which lives in the frame sp is
+       * about to be re-aimed at. */
+      if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_A0, 28)) return KRefuse("ctx->pc load", ic->ic_code);
+      M68MoveDToA(b, p, r, K_SCR4, K_SCR0LO);                /* a2 = catch pc                 */
+      if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_A0, 20)) return KRefuse("ctx->fp load", ic->ic_code);
+      M68MoveDToA(b, p, r, K_FP, K_SCR0LO);
+      if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_A0, 12)) return KRefuse("ctx->sp load", ic->ic_code);
+      M68MoveDToA(b, p, r, K_SP, K_SCR0LO);
+      M68JmpInd(b, p, r, K_SCR4);
+      break;
+    }
 
     case IC_EVAL_DROP: {
       I64 slots = ic->ic_data / 8;
