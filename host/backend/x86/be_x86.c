@@ -483,9 +483,10 @@ static void Ud2(U8 *b, U8 **p, I64 *r) { U8 o[2]; o[0] = 0x0F; o[1] = 0x0B; Eb(b
  *   1. x86 HAS NO ENCODER CATALOG in this tree (check_encoder_catalog.sh scans arm64, arm32
  *      and m68k only). Those three arms have every byte below compared against GNU `as`;
  *      these bytes are compared against nothing.
- *   2. The parked flags VALUE is unreadable from source on every arm -- HolyC has no
- *      sp-reading IC, only IC_RBP, which reads the frame pointer. So a POPFD that pops its
- *      slot without loading RFLAGS, or a swap of the CLI and STI cases, passes every gate.
+ *   2. The parked flags VALUE is NOT CHECKED. HolyC has no sp-reading IC -- only IC_RBP,
+ *      which reads the frame pointer -- so there is no DIRECT route to it, and a scanning
+ *      probe was not attempted. Until one is, a POPFD that pops its slot without loading
+ *      RFLAGS, or a swap of the CLI and STI cases, passes every gate.
  *
  * What IS checked is the pair's BALANCE, which tests/x86/exec/x_sysops.hc reads with SpProbe
  * on all five arms. Written out here rather than in the doc alone, because the one-byte

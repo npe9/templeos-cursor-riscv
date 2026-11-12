@@ -407,8 +407,8 @@ static void M68Illegal(U8 *b, U8 **p, I64 *r) { M68W(b, p, r, 0x4AFCu); }
  * would have to use `move.w %ccr,Dn` and would then be saving the CONDITION bits only, which
  * is a different instruction answering a different question.
  *
- * WHAT THE ORACLE CANNOT SEE: the parked word's VALUE -- HolyC has no sp-reading IC, so no
- * source on any arm can load it back. Balance is checkable and is checked. See be_arm64.c's
+ * WHAT IS NOT CHECKED HERE: the parked word's VALUE -- HolyC has no sp-reading IC, so there
+ * is no DIRECT route to it; a scanning probe was not attempted. Balance is checked. See be_arm64.c's
  * longer note and docs/MULTIARCH.md 3al. */
 static void M68MoveSrToD(U8 *b, U8 **p, I64 *r, int dn) {
   M68W(b, p, r, 0x40C0u | (U32)EA_D(dn));

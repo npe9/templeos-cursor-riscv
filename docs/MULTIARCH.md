@@ -4062,15 +4062,30 @@ for instruction, and x86's `lea` and `add imm` are different lengths). A sixth b
 inherits it without knowing it exists, which is the whole argument for the position.
 
 **The shape generalises past this one guard.** It is a frontend invariant that no backend
-can see, enforced in one backend's private code. `*pcf` was audited before the move: every
-read in all five backends is an `if (*pcf >= 0)` with a counter-path fallback, so -1 for a
-whole real function is tolerated by construction.
+can see, enforced in one backend's private code.
+
+**What the guard COSTS, which the grep did not answer.** Withdrawing the frame size forces
+`IC_END_EXP` down its eval-stack COUNTER path for the *whole* of every flag-parking function
+-- and each backend's comment on that path warns it "diverges from the real depth whenever a
+branch skips a push". Auditing `*pcf` only showed that a fallback EXISTS. The group's 223
+occurrences sit in kernel functions full of `&&`, so the shape is not theoretical. Measured:
+`x_sysops.hc` rows `0x2000`-`0x8000` run `&&`, `||`, `?:` and a chained relation -- each with
+a skipped right-hand operand -- between two `SpProbe`s in `main`, which parks; `SkipRows()`
+runs the same four on the frame path so a loss is attributable. `HOLYC_IC_TRACE` confirms the
+attribution: `SkipRows` takes 22 `IC_END_EXP` at `cf=48`, `main` takes its at `cf=-1`, with
+depth 1 occurring so the body is not skipped. **All five arms pass both halves.**
+
+**And rv64's bytes did not move.** `codegen-bytediff` is 981 outputs byte-identical, but its
+corpus is `e_*.hc` and **not one of them contains a PUSHFD** -- so it could not have seen this
+change. Compiling with the pre-move compiler from a scratch worktree and with HEAD:
+`kernel_bin_probe.hc` (2 PUSHFD, 594,984 bytes) and the 4,562,680-byte REPL image are both
+byte-identical, checked on exit status and non-empty output rather than on `cmp` alone.
 
 #### What a `PUSHFD` fixture cannot check, on any arm
 
-`tests/x86/exec/x_sysops.hc` reads the pair's BALANCE with the `SpProbe()` idiom -- a
+`tests/x86/exec/x_sysops.hc` (`0xFFFF`) reads the pair's BALANCE with the `SpProbe()` idiom -- a
 callee's frame begins at whatever `sp` held at the call, so two probes at the same eval
-depth are equal exactly when the stack returned. Thirteen rows: a bare pair, a pair with one
+depth are equal exactly when the stack returned. Sixteen rows: a bare pair, a pair with one
 statement in it, a wide window with CLI and STI around three statements, nested pairs, a
 pair in a 64-iteration loop, and a callee that parks flags itself.
 
@@ -4087,8 +4102,33 @@ BYTES on arm64, arm32 and m68k; it cannot pin which case calls which. **x86 has 
 at all**, so its seven one-byte opcodes are compared against nothing -- the cheapest
 lowerings in the backend and the worst checked, which is exactly the trap.
 
-Closing either blind spot needs an sp-reading IC, which is a frontend change and not one
-this increment makes.
+**The scanning probe was tried, and it does not work.** `SpProbe()` sits a fixed distance
+below the parked word, so a window above it can be compared across two parks differing only
+in `CLI` vs `STI` -- with the mask change BEFORE the park, since `PUSHFD` saves the state
+that precedes it, and an outer pair to restore the caller's. Measured over a 24-slot window:
+
+| | rv64 | x86-64 | arm32 | m68k |
+|---|---:|---:|---:|---:|
+| slots differing, CLI vs STI | 5 | 5 | 7 | 8 |
+| slots differing, SAME argument twice | 3 | 3 | 4 | — |
+
+**The noise floor is 3-4 slots and the signal is 2-4.** Two identical calls already disagree
+about that much of the window, so no threshold separates the mask word from call-to-call
+stack churn. And even isolated it would not catch the CLI/STI swap, because the mask bit's
+position AND SENSE are per-arm -- DAIF bit 1 set means MASKED, `RFLAGS` bit 9 set means
+ENABLED, and m68k has a three-bit LEVEL rather than a bit -- so no portable row can name the
+value it expects. Closing this needs an sp-reading IC, a frontend change. The backends and
+the fixture therefore say "not checked here", which is now a measurement rather than a
+guess.
+
+**One lowering was simply wrong and is fixed.** arm32's `IC_INT` first used `udf`, with a
+comment asserting ARM state has no resumable breakpoint reachable from user code. It does:
+`bkpt #0` is `0xE1200070`. `udf` would have made a debugger entry and a
+throw-with-no-handler the same instruction on that arm alone. `A32Bkpt` now encodes it, with
+the split immediate (bits 19..8 high, 3..0 low) pinned by two catalog rows -- `bkpt #0` and
+`bkpt #0x1234` -- so the catalog is 291, and INT stays distinct from the trap on four of the
+five arms. Only m68k still conflates them, because `trap #n` needs a vector table this
+compiler does not own.
 
 #### Six controls
 
@@ -4340,16 +4380,32 @@ selection:
 | `IC_REGS_SNAP` | 5 | embeds a host function pointer; meaningless cross-target |
 | `IC_LOCK_ENTER` / `IC_LOCK_LEAVE` | 1 + 1 | spin on a FIXED RISC-V physical address |
 
-6. **The lock pair, as a portability cleanup rather than a lowering.**
-   `HOLYC_STMT_LOCK_ADDR` is `0x87001F00` — a hardcoded RISC-V kernel RAM
-   address unmapped on every other arm. Plant `__stmt_lock` as a fifth compiler
-   global beside `__try_top`/`__task`/`Fs`/`Gs` (`compiler.c`'s `names[]`, whose
-   entries are `HashAdd`ed so SOURCE CAN NAME THEM); every arm then reaches it
-   through the `GlblAddr` helper it already has. Unlike the system-op group this
-   is **genuinely testable** — source can read the lock word while it is held —
-   and it exercises five real atomics: `amoswap.d.aq`, `ldaxr`/`stlxr`,
-   `ldrex`/`strex`, m68k's `tas` (a BYTE where the others are word/dword) and
-   `lock xchg`. Gap 4 → 2.
+6. **The lock pair — a design question to settle BEFORE writing any lowering.**
+   `HOLYC_STMT_LOCK_ADDR` is `0x87001F00`, a hardcoded RISC-V kernel RAM address
+   unmapped on every other arm, and the obvious fix — plant `__stmt_lock` beside
+   `__try_top`/`__task`/`Fs`/`Gs` — **is not obviously right**. The constant is
+   defined TWICE, and there are **two independent implementations of the same
+   lock** that agree only because both hardcode the literal: the compiler's
+   `IC_LOCK_ENTER`/`IC_LOCK_LEAVE` emit an `amoswap` spin on it, while
+   `bootstrap/holy_rt.h:300` has `HolyLock()`/`HolyUnlock()` doing
+   `__atomic_exchange_n` on the very same address for the C-runtime path.
+   `tests/compiler/cases/c_lock_stmt.hc` hardcodes the literal a third time.
+   Plant a per-image global and those two become DIFFERENT LOCKS, silently —
+   the worst possible failure for a lock, and the same class as a missing
+   import filled by the C runtime (3ab).
+
+   So the choice is: make the address a per-target/board property that BOTH
+   halves derive from one place (keeps the "one physical word" semantics SMP
+   needs), or plant a global AND re-point `HolyLock()` at the same symbol,
+   accepting the guest-BIN import-alias path. The first looks right, because
+   the portability defect is that the constant is RISC-V's MEMORY MAP, not that
+   it is an address at all. Either wire it as an import (see the
+   planted-global import alias trap in the archive notes) or make the address a
+   per-target/board property. Decide that first; then the pair is worth doing,
+   because unlike the system-op group it is **genuinely testable** — source can
+   read the lock word while it is held — and it exercises five real atomics:
+   `amoswap.d.aq`, `ldaxr`/`stlxr`, `ldrex`/`strex`, m68k's `tas` (a BYTE where
+   the others are word/dword) and `lock xchg`. Gap 4 → 2.
 7. **The 984 is not a backend's debt.** It is the mirror image of the x86-isms
    this plan started from, concentrated in `KUtilsRV.HC` (65 `asm{}` blocks),
    `RVExplore.HC` (13), `StrA_RV.HC` (10) and `RVDisasm.HC` (10) — most already

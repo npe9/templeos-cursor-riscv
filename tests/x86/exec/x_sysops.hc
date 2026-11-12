@@ -12,10 +12,13 @@
  * callee's frame begins at whatever `sp` held at the call, so two probes taken at the same
  * eval depth are equal exactly when the stack came back to where it started.
  *
- * The parked VALUE is NOT observable. HolyC has no sp-reading IC -- IC_RBP reads the FRAME
- * pointer -- so no source on any arm can load the word back and look at it. Two mutations
- * therefore pass every gate in this tree: swapping a backend's CLI and STI cases, and a
- * POPFD that pops its slot and never writes the status register. They are named in
+ * The parked VALUE is NOT CHECKED HERE. There is no DIRECT route to it -- HolyC has no
+ * sp-reading IC, only IC_RBP, which reads the FRAME pointer, so source cannot name the
+ * parked word's address. A scanning probe WAS TRIED and does not work: over a 24-slot
+ * window the noise between two IDENTICAL calls is 3-4 slots and the CLI/STI signal is only
+ * 2-4, and the mask bit's position and SENSE are per-arm anyway (MULTIARCH 3al). So two
+ * mutations pass every gate in this tree: swapping a backend's CLI and STI cases, and a POPFD that pops its slot and never
+ * writes the status register. They are named in
  * docs/MULTIARCH.md 3al and in each backend, so that the next reader does not have to
  * rediscover that these rows stop short of the interrupt state itself.
  *
@@ -32,7 +35,16 @@
  * the FUNCTION STILL RETURNS THE RIGHT ANSWER, because IC_LEAVE restores sp from fp on the
  * way out. Only a probe that reads sp INSIDE the function can see the leak at all.
  *
- * Expected: 0x1FFF */
+ * WHAT THE GUARD COSTS, AND WHY ROWS 0x2000 AND UP EXIST. Withdrawing the frame size forces
+ * IC_END_EXP down its EVAL-STACK COUNTER path for the WHOLE of every flag-parking function,
+ * and each backend's comment on that path warns it "diverges from the real depth whenever a
+ * branch skips a push". The 223 occurrences of this group in the REPL image sit in kernel
+ * functions full of `&&`, so that is not a theoretical shape. main() parks flags, so every
+ * row here is already on the counter path; the rows below are the ones with a push the
+ * fall-through makes and a branch SKIPS. SkipRows() runs the same four on the FRAME path, so
+ * a loss is attributable to one path rather than to the rows.
+ *
+ * Expected: 0xFFFF */
 
 I64 SpProbe()
 {
@@ -44,6 +56,39 @@ I64 SpProbe()
 I64 Adder(I64 n)
 {
   return n + 1;
+}
+
+I64 g_hit;
+I64 Zero() { return 0; }
+I64 One()  { return 1; }
+I64 Bump() { g_hit = g_hit + 1; return 1; }
+
+/* The four branch-skip rows on the FRAME-POINTER path: this function parks nothing, so its
+ * IC_END_EXP keeps the frame size. The twin of the rows main() runs on the counter path. */
+I64 SkipRows()
+{
+  I64 r;
+  I64 a;
+  I64 b;
+  I64 x;
+  r = 0;
+  a = SpProbe();
+  x = Zero() && Bump();
+  b = SpProbe();
+  if (a == b) r |= 0x1;
+  a = SpProbe();
+  x = One() || Bump();
+  b = SpProbe();
+  if (a == b) r |= 0x2;
+  a = SpProbe();
+  x = One() ? Zero() : Bump();
+  b = SpProbe();
+  if (a == b) r |= 0x4;
+  a = SpProbe();
+  x = 1 < 2 < 3;
+  b = SpProbe();
+  if (a == b) r |= 0x8;
+  return r;
 }
 
 /* A CALLEE THAT PARKS FLAGS ITSELF: its own window has a statement in it, so this function
@@ -146,6 +191,36 @@ I64 main()
    * machine stack. 2 + 3 * 4 - 5 = 9. */
   x = Adder(1) + Adder(2) * Adder(3) - Adder(4);
   if (x == 9) r |= 0x1000;
+
+  /* 0x2000 — THE FOUR BRANCH-SKIP SHAPES, here on the COUNTER path, because main parks
+   * flags. Each right-hand operand is skipped, so the fall-through path's push is never
+   * made; a counter that assumed it was would unwind past the frame base. */
+  g_hit = 0;
+  y = 0;
+  a = SpProbe();
+  x = Zero() && Bump();
+  b = SpProbe();
+  if (a == b) y |= 0x1;
+  a = SpProbe();
+  x = One() || Bump();
+  b = SpProbe();
+  if (a == b) y |= 0x2;
+  a = SpProbe();
+  x = One() ? Zero() : Bump();
+  b = SpProbe();
+  if (a == b) y |= 0x4;
+  a = SpProbe();
+  x = 1 < 2 < 3;
+  b = SpProbe();
+  if (a == b) y |= 0x8;
+  if (y == 0xF) r |= 0x2000;
+
+  /* 0x4000 — the same four on the FRAME path, so a loss above is attributable to the path
+   * and not to the rows. */
+  if (SkipRows() == 0xF) r |= 0x4000;
+
+  /* 0x8000 — and the skips really were taken, or the rows above asserted nothing. */
+  if (g_hit == 0) r |= 0x8000;
 
   return r;
 }

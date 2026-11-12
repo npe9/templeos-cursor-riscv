@@ -340,9 +340,9 @@ static void A32Udf(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xE7F000F0u); }
  * with the mrs is deliberate and is the kind of thing a single "write CPSR" encoder would
  * have hidden.
  *
- * WHAT THE ORACLE CANNOT SEE: the parked word's VALUE. There is no sp-reading IC in HolyC
- * (IC_RBP reads the frame pointer), so source cannot load it back on any arm. Balance is
- * checkable and is checked; content is not. See be_arm64.c's longer note and MULTIARCH 3al. */
+ * WHAT IS NOT CHECKED HERE: the parked word's VALUE. There is no sp-reading IC in HolyC
+ * (IC_RBP reads the frame pointer), so there is no DIRECT route to it; a scanning probe was
+ * not attempted. Balance is checked; content is not. See be_arm64.c's longer note and MULTIARCH 3al. */
 static void A32MrsCpsr(U8 *b, U8 **p, I64 *r, int rd) {
   A32W(b, p, r, 0xE10F0000u | ((U32)(rd & 15) << 12));
 }
@@ -354,6 +354,14 @@ static void A32Cpsid(U8 *b, U8 **p, I64 *r, U32 iflags) { A32W(b, p, r, 0xF10C00
 static void A32Cpsie(U8 *b, U8 **p, I64 *r, U32 iflags) { A32W(b, p, r, 0xF1080000u | iflags); }
 static void A32Yield(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xE320F001u); }
 static void A32Wfi(U8 *b, U8 **p, I64 *r)   { A32W(b, p, r, 0xE320F003u); }
+/* bkpt #imm16 -- the resumable DEBUG breakpoint, and it DOES exist in ARM state: `bkpt #0`
+ * assembles to 0xE1200070. An earlier version of this file claimed it did not and used `udf`
+ * for IC_INT, which would have made a debugger entry and a throw-with-no-handler the same
+ * instruction on this arm alone. The immediate is split: bits 19..8 hold imm16's high 12,
+ * bits 3..0 the low 4. */
+static void A32Bkpt(U8 *b, U8 **p, I64 *r, U32 imm16) {
+  A32W(b, p, r, 0xE1200070u | ((imm16 & 0xFFF0u) << 4) | (imm16 & 0xFu));
+}
 
 /* b{cond} / bl: the offset field counts words from PC, and PC is this instruction + 8. The
  * condition is a parameter rather than a second encoder because a fused compare-and-branch is
@@ -476,6 +484,8 @@ static int A32Catalog(void) {
   CatBegin(); A32Cpsie(CB, 0x80);       rc |= CatEnd("cpsie i", 0);
   CatBegin(); A32Yield(CB);             rc |= CatEnd("yield", 0);
   CatBegin(); A32Wfi(CB);               rc |= CatEnd("wfi", 0);
+  CatBegin(); A32Bkpt(CB, 0);           rc |= CatEnd("bkpt #0", 0);
+  CatBegin(); A32Bkpt(CB, 0x1234);      rc |= CatEnd("bkpt #0x1234", 0);
   CatBegin(); rc |= CatEnd("bl . - 8", A32Branch(CB, A32_AL, -8, 1));
   CatBegin(); A32Blx(CB, M_SCR2);  rc |= CatEnd("blx r12", 0);
   CatBegin(); A32BxLr(CB);         rc |= CatEnd("bx lr", 0);
@@ -1244,13 +1254,12 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     case IC_STI:   A32Cpsie(b, p, r, 0x80); break;   /* unmask IRQs <- csrsi mstatus,8 */
     case IC_PAUSE: A32Yield(b, p, r); break;
     case IC_HLT:   A32Wfi(b, p, r); break;
-    /* `INT n` is debugger entry and the reference emits a bare `ebreak`, ignoring n. This arm
-     * has no resumable breakpoint reachable from user code in the A32 encoding space, so INT
-     * and the no-handler trap are the SAME instruction here -- `udf #0`. That is a real loss
-     * of distinction against rv64 and arm64, where `ebreak`/`brk` are resumable, and it is
-     * written down rather than hidden: a debugger attached to this arm cannot tell an INT
-     * from a throw that found no handler. Unreachable from the oracle either way. */
-    case IC_INT:   A32Udf(b, p, r); break;
+    /* `INT n` is debugger entry and the reference emits a bare `ebreak`, ignoring n. `bkpt` is
+     * this arm's resumable breakpoint, so INT and the no-handler trap (`udf`) stay DISTINCT
+     * here, as they do on rv64, arm64 and x86. This case first said ARM state had no such
+     * instruction and used `udf`; that was simply wrong -- `bkpt #0` is 0xE1200070, and the
+     * catalog now pins it. Unreachable from the oracle: the reference traps too. */
+    case IC_INT:   A32Bkpt(b, p, r, 0); break;
 
     /* ── UNWINDING ──────────────────────────────────────────────────────────────────
      * The handler context is four 8-byte fields {prev, sp, fp, catch_pc} in a frame local

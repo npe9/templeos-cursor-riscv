@@ -809,12 +809,12 @@ run fire "a32-imp-depth-off-by-one" arm32 import_call "x_import_call\.hc"
 #
 # EVERY NAME HERE CONTAINS `sys`, so the filter selects the group.
 #
-# The fixture is tests/x86/exec/x_sysops.hc, 13 rows, 0x1FFF. It reads the PUSHFD/POPFD
-# pair's BALANCE with SpProbe, because that is the only part of this group a differential
-# can see: HolyC has no sp-reading IC, so the parked interrupt-mask word's VALUE cannot be
-# loaded back by source on any arm. TWO MUTATIONS THEREFORE HAVE NO CONTROL HERE AND CANNOT
-# HAVE ONE -- swapping a backend's CLI and STI cases, and a POPFD that pops its slot without
-# writing the status register. Both would go green. They are listed in docs/MULTIARCH.md 3al
+# The fixture is tests/x86/exec/x_sysops.hc, 16 rows, 0xFFFF. It reads the PUSHFD/POPFD
+# pair's BALANCE with SpProbe. The parked interrupt-mask word's VALUE is NOT CHECKED: HolyC
+# has no sp-reading IC, so there is no DIRECT route to it, and a scanning probe was not
+# attempted. TWO MUTATIONS THEREFORE HAVE NO CONTROL HERE -- swapping a backend's CLI and STI
+# cases, and a POPFD that pops its slot without writing the status register. Both would go
+# green. That is a gap in the testing, not an impossibility. They are listed in docs/MULTIARCH.md 3al
 # and in each backend rather than left as an absence somebody later reads as coverage.
 #
 # Predictions are written before the run. The ones that say "no ORACLE line" break WHERE THE
@@ -845,7 +845,7 @@ run fire "a64-sys-park-no-sp-adjust" arm64 sysops "x_sysops\.hc"
 #
 # PREDICTED: no ORACLE line, on the reasoning that the harness sets SCTLR.SA (exec_arm64.S:186,
 # "keep stack-pointer alignment CHECKED") and a misaligned sp-relative access would fault.
-# MEASURED: 0x1F34 -- it fired, but as an ordinary balance loss, the same value the two
+# MEASURED: 0xFF34 -- it fired, but as an ordinary balance loss, the same value the two
 # whole-slot controls give. THE BIT IS SET AND QEMU DID NOT ENFORCE IT. That is worth more
 # than the prediction was: a misaligned-sp bug passes this harness and would fault on real
 # hardware, so SP alignment joins the list of things only a board can tell us. The prediction
@@ -858,8 +858,9 @@ run fire "a64-sys-unpark-eight-not-slot" arm64 sysops "x_sysops\.hc"
 # THE UNPARK'"'"'S SP ADJUSTMENT, dropped. sp sinks one slot per pair instead of returning, so
 # every BALANCE row fails while every VALUE row still passes -- locals are reached through fp,
 # which is untouched, and the epilogue restores sp from fp on the way out. This is the control
-# that shows the fixture is reading the stack and not the arithmetic. Predicted: 0x1F34, i.e.
-# 0x1FFF without 0x0001, 0x0002, 0x0008, 0x0040 and 0x0080.
+# that shows the fixture is reading the stack and not the arithmetic. Predicted: 0xFF34, i.e.
+# 0xFFFF without 0x0001, 0x0002, 0x0008, 0x0040 and 0x0080 -- the three counter-path rows
+# (0x2000/0x4000/0x8000) survive, having no PUSHFD pair of their own.
 mut "$A" '      if (A32AddSubImm(b, p, r, M_SP, M_SP, g_slot, 0))
         return A32Refuse("flag unpark: sp adjust", ic->ic_code);' '      /* control: sp sinks one slot per pair and never comes back */'
 run fire "a32-sys-unpark-no-sp-adjust" arm32 sysops "x_sysops\.hc"
@@ -876,7 +877,7 @@ run fire "k-sys-park-sp-wrong-direction" m68k sysops "x_sysops\.hc"
 # THE POP, on the one arm where the whole unpark is a single byte. `pushfq` moves rsp by 8
 # itself, so deleting `popfq` is the same damage as deleting the three other arms'"'"' sp
 # adjustment and their load at once -- and it is a one-character edit, which is the argument
-# for having the control. Predicted: 0x1F34, the same rows as the arm32 control above.
+# for having the control. Predicted: 0xFF34, the same rows as the arm32 control above.
 mut "$X" '    case IC_POPFD:  Popfq(b, p, r);  break;' '    case IC_POPFD:  break;   /* control: the park is never unwound */'
 run fire "x86-sys-popfd-no-pop" x86-64 sysops "x_sysops\.hc"
 
