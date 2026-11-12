@@ -276,6 +276,37 @@ static void Cvtsi2sd(U8 *b, U8 **p, I64 *r, int x, int g)   { SseRegReg(b, p, r,
 static void Cvttsd2si(U8 *b, U8 **p, I64 *r, int g, int x)  { SseRegReg(b, p, r, 0xF2, 0x2C, 1, g, x); }
 /* addsd xmm, xmm */
 static void Addsd(U8 *b, U8 **p, I64 *r, int xd, int xs)    { SseRegReg(b, p, r, 0xF2, 0x58, 0, xd, xs); }
+/* The SSE2 scalar-double group is one opcode byte apart: 58 add, 59 mul, 5C sub, 5E div. This
+ * arm has NO encoder catalog, so these four bytes are checked only by x_f64_arith.hc running --
+ * which is why that file tests both operand orders rather than one row per operator. */
+static void Subsd(U8 *b, U8 **p, I64 *r, int xd, int xs)    { SseRegReg(b, p, r, 0xF2, 0x5C, 0, xd, xs); }
+static void Mulsd(U8 *b, U8 **p, I64 *r, int xd, int xs)    { SseRegReg(b, p, r, 0xF2, 0x59, 0, xd, xs); }
+static void Divsd(U8 *b, U8 **p, I64 *r, int xd, int xs)    { SseRegReg(b, p, r, 0xF2, 0x5E, 0, xd, xs); }
+
+/* CMPSD xmm, xmm, imm8 -- F2 0F C2 /r ib. All six comparisons go through this one instruction
+ * rather than `ucomisd` + setcc, because ucomisd reports UNORDERED as ZF=PF=CF=1: `setb` and
+ * `sete` are then both TRUE for a NaN, and getting the five false-on-NaN comparisons right
+ * would need a second setcc and an AND on each. The cmpsd predicates are ORDERED (false when
+ * unordered) for 0..2, and 4 is NEQ_UQ, which is TRUE when unordered -- exactly the reference's
+ * split. The result is a MASK of all ones or all zeros, so `and rax, 1` makes it a 0/1. */
+#define X_CMP_EQ_OQ   0   /* == , false if unordered */
+#define X_CMP_LT_OS   1   /* <  , false if unordered */
+#define X_CMP_LE_OS   2   /* <= , false if unordered */
+#define X_CMP_NEQ_UQ  4   /* != , TRUE  if unordered */
+static void Cmpsd(U8 *b, U8 **p, I64 *r, int xd, int xs, U8 imm) {
+  U8 o[6]; int n = 0;
+  o[n++] = 0xF2;
+  if ((xd & 8) || (xs & 8)) o[n++] = Rex(0, xd, xs);
+  o[n++] = 0x0F; o[n++] = 0xC2;
+  o[n++] = (U8)(0xC0 | ((xd & 7) << 3) | (xs & 7));
+  o[n++] = imm;
+  Eb(b, p, r, o, n);
+}
+/* and rax, 1 -- turns cmpsd's all-ones mask into the integer 1. */
+static void AndAccOne(U8 *b, U8 **p, I64 *r) {
+  U8 o[4] = { 0x48, 0x83, 0xE0, 0x01 };
+  Eb(b, p, r, o, 4);
+}
 
 static void ImulRegReg(U8 *b, U8 **p, I64 *r, int dst, int src) {
   U8 o[4]; int n = 0;
@@ -1016,17 +1047,44 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       break;
     }
 
-    case IC_FADD:
+    case IC_FADD: case IC_FSUB: case IC_FMUL: case IC_FDIV:
+      /* XMM0 is LEFT and XMM1 is RIGHT, and subsd/divsd compute dst OP src -- so the pop order
+       * here is what makes `a - b` rather than `b - a`. */
       if (*psd == 1) PushVal(b, p, r, psd, X_ACC);
       if (*psd < 2) return X86Refuse(ic, "F64 binary op with fewer than 2 eval-stack operands");
       PopVal(b, p, r, psd, X_SCR1);            /* right */
       PopVal(b, p, r, psd, X_ACC);             /* left  */
       MovqToXmm(b, p, r, X_XMM0, X_ACC);
       MovqToXmm(b, p, r, X_XMM1, X_SCR1);
-      Addsd(b, p, r, X_XMM0, X_XMM1);
+      if      (ic->ic_code == IC_FADD) Addsd(b, p, r, X_XMM0, X_XMM1);
+      else if (ic->ic_code == IC_FSUB) Subsd(b, p, r, X_XMM0, X_XMM1);
+      else if (ic->ic_code == IC_FMUL) Mulsd(b, p, r, X_XMM0, X_XMM1);
+      else                             Divsd(b, p, r, X_XMM0, X_XMM1);
       MovqFromXmm(b, p, r, X_ACC, X_XMM0);
       PushVal(b, p, r, psd, X_ACC);
       break;
+
+    case IC_FLESS: case IC_FLESS_EQU: case IC_FGREATER: case IC_FGREATER_EQU:
+    case IC_FEQU_EQU: case IC_FNOT_EQU: {
+      /* `>` and `>=` have no cmpsd predicate of their own: they are `<` and `<=` with the
+       * operands the other way round, which is why the destination register differs rather
+       * than the immediate. The result is an INTEGER 0/1, not a double. */
+      int swap = ic->ic_code == IC_FGREATER || ic->ic_code == IC_FGREATER_EQU;
+      U8 pred = ic->ic_code == IC_FLESS    || ic->ic_code == IC_FGREATER     ? X_CMP_LT_OS
+              : ic->ic_code == IC_FLESS_EQU || ic->ic_code == IC_FGREATER_EQU ? X_CMP_LE_OS
+              : ic->ic_code == IC_FEQU_EQU  ? X_CMP_EQ_OQ : X_CMP_NEQ_UQ;
+      if (*psd == 1) PushVal(b, p, r, psd, X_ACC);
+      if (*psd < 2) return X86Refuse(ic, "F64 compare with fewer than 2 eval-stack operands");
+      PopVal(b, p, r, psd, X_SCR1);            /* right */
+      PopVal(b, p, r, psd, X_ACC);             /* left  */
+      MovqToXmm(b, p, r, X_XMM0, X_ACC);
+      MovqToXmm(b, p, r, X_XMM1, X_SCR1);
+      if (swap) { Cmpsd(b, p, r, X_XMM1, X_XMM0, pred); MovqFromXmm(b, p, r, X_ACC, X_XMM1); }
+      else      { Cmpsd(b, p, r, X_XMM0, X_XMM1, pred); MovqFromXmm(b, p, r, X_ACC, X_XMM0); }
+      AndAccOne(b, p, r);
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+    }
 
     /* ── control flow ───────────────────────────────────────────────────────────────── */
     case IC_JMP: {

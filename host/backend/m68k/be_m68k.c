@@ -282,6 +282,20 @@ static void M68MulL(U8 *b, U8 **p, I64 *r, int src, int dl, int dh, int sgn, int
 #define K_FOP_MOVE  0x00
 #define K_FOP_ABS   0x18
 #define K_FOP_ADD   0x22
+#define K_FOP_MUL   0x23
+#define K_FOP_DIV   0x20
+#define K_FOP_CMP   0x38
+/* The 68881 FPcc table has TWO halves. 0x00-0x0F are the IEEE NON-AWARE (non-signalling)
+ * predicates and 0x10-0x1F the signalling ones, whose names read more naturally -- GT, GE, LT,
+ * LE -- and which raise Invalid on a quiet NaN. The ordered non-signalling four are what the
+ * reference's semantics ask for: false when unordered, no exception. EQ is false when
+ * unordered and NE is true, which is the asymmetry IC_FNOT_EQU needs. */
+#define K_FPCC_EQ   0x01
+#define K_FPCC_OGT  0x02
+#define K_FPCC_OGE  0x03
+#define K_FPCC_OLT  0x04
+#define K_FPCC_OLE  0x05
+#define K_FPCC_NE   0x0E
 #define K_FOP_SUB   0x28
 #define K_FOP_SCALE 0x26
 #define K_FMT_L     0      /* a 32-bit SIGNED integer */
@@ -317,6 +331,16 @@ static int M68FpMemD(U8 *b, U8 **p, I64 *r, int fp, int an, I64 d, int store) {
   if (store) M68FpToEa(b, p, r, K_FMT_D, fp, EA_ADISP(an));
   else       M68FpFromEa(b, p, r, K_FMT_D, K_FOP_MOVE, fp, EA_ADISP(an));
   M68W(b, p, r, (U32)(d & 0xFFFF));
+  return 0;
+}
+/* FScc Dn -- set a BYTE to 0xFF or 0x00 from the FPU condition codes. It writes only the low
+ * eight bits and leaves the other twenty-four ALONE, so the register must be cleared first and
+ * the 0xFF narrowed to 1 afterwards; a lowering that skips either step returns 0xFF or a value
+ * with the old high bits still in it, and every row in x_f64_cmp.hc compares against an exact
+ * 0 or 1 to catch that. */
+static int M68FScc(U8 *b, U8 **p, I64 *r, int dn, U32 cond) {
+  M68W(b, p, r, (U16)(0xF240u | (U32)dn));
+  M68W(b, p, r, (U16)(cond & 0x3F));
   return 0;
 }
 /* fscale.l #n,FPm -- multiply by a power of two, EXACTLY, with no constant to materialise. */
@@ -469,6 +493,11 @@ static int M68Catalog(void) {
   CatBegin(); rc |= CatEnd("fmove.d (8,%a7),%fp0", M68FpMemD(CB, 0, K_SP, 8, 0));
   CatBegin(); rc |= CatEnd("fmove.d %fp0,(8,%a7)", M68FpMemD(CB, 0, K_SP, 8, 1));
   CatBegin(); M68FpRR(CB, K_FOP_ADD, 1, 0);                         rc |= CatEnd("fadd.x %fp1,%fp0", 0);
+  CatBegin(); M68FpRR(CB, K_FOP_MUL, 1, 0);                         rc |= CatEnd("fmul.x %fp1,%fp0", 0);
+  CatBegin(); M68FpRR(CB, K_FOP_DIV, 1, 0);                         rc |= CatEnd("fdiv.x %fp1,%fp0", 0);
+  CatBegin(); M68FpRR(CB, K_FOP_CMP, 1, 0);                         rc |= CatEnd("fcmp.x %fp1,%fp0", 0);
+  CatBegin(); rc |= CatEnd("fsolt %d0", M68FScc(CB, K_D0, K_FPCC_OLT));
+  CatBegin(); rc |= CatEnd("fsne %d1",  M68FScc(CB, K_D1, K_FPCC_NE));
   CatBegin(); M68FpRR(CB, K_FOP_SUB, 1, 0);                         rc |= CatEnd("fsub.x %fp1,%fp0", 0);
   CatBegin(); M68FpRR(CB, K_FOP_ABS, 0, 0);                         rc |= CatEnd("fabs.x %fp0,%fp0", 0);
   CatBegin(); M68FpScale(CB, 0, 32);                                rc |= CatEnd("fscale.l #32,%fp0", 0);
@@ -1378,20 +1407,53 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       break;
     }
 
-    case IC_FADD:
+    case IC_FADD: case IC_FSUB: case IC_FMUL: case IC_FDIV: {
+      /* fp0 = LEFT (the deeper slot), fp1 = RIGHT (the top), and every opmode here computes
+       * DESTINATION op SOURCE -- so `M68FpRR(op, 1, 0)` is left op right, which is the order
+       * FSUB and FDIV depend on and FADD and FMUL cannot see. */
+      U32 fop = ic->ic_code == IC_FADD ? K_FOP_ADD : ic->ic_code == IC_FSUB ? K_FOP_SUB
+              : ic->ic_code == IC_FMUL ? K_FOP_MUL : K_FOP_DIV;
       if (*psd == 1) KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
       if (*psd < 2) return KRefuse("F64 binary op with fewer than 2 eval-stack operands", ic->ic_code);
       /* Read both operands as doubles straight out of their slots -- there is no register
        * path for a double on this arm -- then collapse the two slots into one. */
       M68FpMemD(b, p, r, 1, K_A7, 0, 0);
       M68FpMemD(b, p, r, 0, K_A7, g_slot, 0);
-      M68FpRR(b, p, r, K_FOP_ADD, 1, 0);
+      M68FpRR(b, p, r, fop, 1, 0);
       M68LeaDisp(b, p, r, K_A7, K_A7, g_slot);
       (*psd)--;
       M68FpMemD(b, p, r, 0, K_A7, 0, 1);
       M68LoadDFromDisp(b, p, r, K_ACCHI, K_A7, 0);
       M68LoadDFromDisp(b, p, r, K_ACCLO, K_A7, 4);
       break;
+    }
+
+    case IC_FLESS: case IC_FLESS_EQU: case IC_FGREATER: case IC_FGREATER_EQU:
+    case IC_FEQU_EQU: case IC_FNOT_EQU: {
+      /* Same slot dance as the binary ops -- read both doubles out of their slots, collapse the
+       * two slots into one -- but what goes back is an INTEGER PAIR, not a double. */
+      U32 cc = ic->ic_code == IC_FLESS        ? K_FPCC_OLT : ic->ic_code == IC_FLESS_EQU    ? K_FPCC_OLE
+             : ic->ic_code == IC_FGREATER     ? K_FPCC_OGT : ic->ic_code == IC_FGREATER_EQU ? K_FPCC_OGE
+             : ic->ic_code == IC_FEQU_EQU     ? K_FPCC_EQ  : K_FPCC_NE;
+      if (*psd == 1) KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      if (*psd < 2) return KRefuse("F64 compare with fewer than 2 eval-stack operands", ic->ic_code);
+      M68FpMemD(b, p, r, 1, K_A7, 0, 0);               /* fp1 = right (the top slot) */
+      M68FpMemD(b, p, r, 0, K_A7, g_slot, 0);          /* fp0 = left                 */
+      M68FpRR(b, p, r, K_FOP_CMP, 1, 0);               /* fp0 ? fp1, in that order   */
+      M68LeaDisp(b, p, r, K_A7, K_A7, g_slot);
+      (*psd)--;
+      /* FScc writes only the low BYTE, leaving the other 24 bits alone -- but `andi.l #1`
+       * has to run anyway to turn 0xFF into 1, and it clears those 24 bits as a side effect,
+       * so a separate clear before the FScc would be dead work. Both halves of that are
+       * controlled: k-fscc-no-andi drops the narrowing. */
+      M68FScc(b, p, r, K_ACCLO, cc);
+      M68AndiL(b, p, r, K_ACCLO, 1);                   /* 0xFF -> 1, and the stale high bits go */
+      M68MoveImmToD(b, p, r, K_ACCHI, 0);
+      if (M68StoreDToDisp(b, p, r, K_ACCHI, K_A7, 0) ||
+          M68StoreDToDisp(b, p, r, K_ACCLO, K_A7, 4))
+        return KRefuse("F64 compare: result slot is out of displacement range", ic->ic_code);
+      break;
+    }
 
     case IC_UNARY_MINUS: case IC_COM:
       if (*psd > 0) KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);

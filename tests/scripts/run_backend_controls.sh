@@ -388,6 +388,60 @@ mut "$B" '      A64Push(b, p, r, psd, A_ACC);
     /* THE CONVERSION ADDRESSES AN EVAL SLOT'
 run fire "a64-fneg-does-not-push"  arm64 f64_conv "x_f64_conv\.hc"
 
+# ── the rest of the binary group, and the six comparisons ───────────────────────────────────
+
+# OPERAND ORDER. FADD and FMUL cannot see this at all; FSUB and FDIV are the only ICs in the
+# corpus that can, which is why x_f64_arith.hc checks BOTH orders of every pair. Predicted
+# before running: the four FSUB rows, the four FDIV rows and the two non-commutative argument
+# rows drop, leaving the FADD and FMUL rows -- 0x1070 of 0x3FFF.
+mut "$B" '      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD0, A_ACC);
+      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD1, A_SCR1);
+      A64FpBin(b, p, r, fop, A_FD0, A_FD0, A_FD1);' '      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD1, A_ACC);
+      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD0, A_SCR1);
+      A64FpBin(b, p, r, fop, A_FD0, A_FD0, A_FD1);'
+run fire "a64-fsub-operands-swapped" arm64 f64_arith "x_f64_arith\.hc"
+
+# THE SSE2 SCALAR-DOUBLE OPCODES ARE ONE BYTE APART and this arm has NO encoder catalog, so
+# these two controls are the only thing standing between a typo and a silently wrong answer.
+mut "$X" 'static void Subsd(U8 *b, U8 **p, I64 *r, int xd, int xs)    { SseRegReg(b, p, r, 0xF2, 0x5C, 0, xd, xs); }' 'static void Subsd(U8 *b, U8 **p, I64 *r, int xd, int xs)    { SseRegReg(b, p, r, 0xF2, 0x58, 0, xd, xs); }'
+run fire "x86-subsd-is-addsd"      x86-64 f64_arith "x_f64_arith\.hc"
+mut "$X" 'static void Divsd(U8 *b, U8 **p, I64 *r, int xd, int xs)    { SseRegReg(b, p, r, 0xF2, 0x5E, 0, xd, xs); }' 'static void Divsd(U8 *b, U8 **p, I64 *r, int xd, int xs)    { SseRegReg(b, p, r, 0xF2, 0x59, 0, xd, xs); }'
+run fire "x86-divsd-is-mulsd"      x86-64 f64_arith "x_f64_arith\.hc"
+
+# THE CONDITION THAT IS TRUE FOR A NaN. On both ARM arms, unordered sets N=0 Z=0 C=1 V=1, so LT
+# (`N != V`) and LE are TRUE for a NaN while MI and LS are false. Swapping them is the single
+# most plausible mistake in the whole comparison group -- the mnemonic even reads correctly --
+# and it is invisible to every ordered row. Predicted: ONLY the two NaN rows of that operator
+# drop, 0x3FFFFFFE7 for `<` and 0x3FFFFFCFF for `<=`.
+mut "$B" '      int cc = ic->ic_code == IC_FLESS        ? A64_MI' '      int cc = ic->ic_code == IC_FLESS        ? A64_LT'
+run fire "a64-fcmp-lt-not-mi"      arm64 f64_cmp "x_f64_cmp\.hc"
+mut "$B" 'ic->ic_code == IC_FLESS_EQU    ? A64_LS' 'ic->ic_code == IC_FLESS_EQU    ? A64_LE'
+run fire "a64-fcmp-le-not-ls"      arm64 f64_cmp "x_f64_cmp\.hc"
+mut "$A" '      int cc = ic->ic_code == IC_FLESS        ? A32_CC_MI' '      int cc = ic->ic_code == IC_FLESS        ? 11'
+run fire "a32-fcmp-lt-not-mi"      arm32 f64_cmp "x_f64_cmp\.hc"
+
+# THE 68k SPELLS IT A THIRD WAY: the predicate, not the condition code. 0x04 is OLT (ordered,
+# false for a NaN) and 0x0C is ULT (unordered OR less, TRUE for a NaN) -- adjacent values in
+# the same table. Note that the SIGNALLING half (0x14, "LT") would NOT make a good control: it
+# has the same truth table as OLT and differs only in raising BSUN, which nothing here reads.
+mut "$K" '#define K_FPCC_OLT  0x04' '#define K_FPCC_OLT  0x0C'
+run fire "k-fcmp-unordered-pred"   m68k  f64_cmp "x_f64_cmp\.hc"
+
+# A COMPARISON RETURNS AN INTEGER 0 OR 1, and three arms can get that wrong in ways no amount
+# of comparing is responsible for: FScc writes 0xFF into a BYTE, cmpsd writes a 64-bit MASK of
+# all ones, and the two pair arms must zero the high half rather than leave the left operand's
+# there. Every row in x_f64_cmp.hc compares against an exact 0 or 1 so that all three show up.
+mut "$K" '      M68AndiL(b, p, r, K_ACCLO, 1);                   /* 0xFF -> 1, and the stale high bits go */' '      /* control: no narrowing */'
+run fire "k-fscc-no-andi"          m68k  f64_cmp "x_f64_cmp\.hc"
+mut "$K" '      M68MoveImmToD(b, p, r, K_ACCHI, 0);
+      if (M68StoreDToDisp(b, p, r, K_ACCHI, K_A7, 0) ||' '      if (M68StoreDToDisp(b, p, r, K_ACCHI, K_A7, 0) ||'
+run fire "k-cmp-high-half-dirty"   m68k  f64_cmp "x_f64_cmp\.hc"
+mut "$X" '      AndAccOne(b, p, r);' '      /* control: the mask is not narrowed */'
+run fire "x86-cmpsd-mask-not-1"    x86-64 f64_cmp "x_f64_cmp\.hc"
+mut "$A" '      A32MovImm(b, p, r, M_ACCHI, 0);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);' '      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);'
+run fire "a32-cmp-high-half-dirty" arm32 f64_cmp "x_f64_cmp\.hc"
+
 echo "backend-controls: $ran control(s) ran"
 if [ -n "$SEL" ]; then
   echo "backend-controls: FILTERED by '$SEL' -- $skipped control(s) NOT run; this is not a full run"

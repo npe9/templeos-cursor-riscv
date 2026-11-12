@@ -139,6 +139,31 @@ enum { A32_AND = 0x0, A32_EOR = 0x1, A32_SUB = 0x2, A32_SBC = 0x6, A32_ORR = 0xC
 #define A32_VADD 0xEE300B00u
 #define A32_VSUB 0xEE300B40u
 #define A32_VMUL 0xEE200B00u
+#define A32_VDIV 0xEE800B00u
+
+/* VCMP.F64 Dd, Dm, then VMRS APSR_nzcv, FPSCR to get the flags into the integer condition
+ * codes. UNORDERED arrives as N=0 Z=0 C=1 V=1, the same as AArch64 -- so the conditions are MI
+ * and LS, NOT LT and LE, which are both TRUE for a NaN. VCMP (E=0) is the non-signalling form;
+ * VCMPE would raise Invalid on a quiet NaN, which this compiler never reads but which is the
+ * wrong instruction for a `<` that must simply answer false. */
+#define A32_VCMP 0xEEB40B40u
+#define A32_CC_EQ 0
+#define A32_CC_NE 1
+#define A32_CC_MI 4
+#define A32_CC_LS 9
+#define A32_CC_GE 10
+#define A32_CC_GT 12
+static void A32Vcmp(U8 *b, U8 **p, I64 *r, int dd, int dm) {
+  A32W(b, p, r, A32_VCMP | ((U32)dd << 12) | (U32)dm);
+}
+static void A32Vmrs(U8 *b, U8 **p, I64 *r) {
+  A32W(b, p, r, 0xEEF1FA10u);
+}
+/* mov<cond> Rd, #imm8 -- A32MovImm is unconditional (it hard-codes 0xE) and picks its own
+ * encoding by value, so the conditional form is its own encoder with its own catalog row. */
+static void A32MovImmCond(U8 *b, U8 **p, I64 *r, int cond, int rd, U32 imm8) {
+  A32W(b, p, r, ((U32)cond << 28) | 0x03A00000u | ((U32)rd << 12) | (imm8 & 0xFF));
+}
 static void A32VfpBin(U8 *b, U8 **p, I64 *r, U32 base, int dd, int dn, int dm) {
   A32W(b, p, r, base | ((U32)dn << 16) | ((U32)dd << 12) | (U32)dm);
 }
@@ -408,6 +433,11 @@ static int A32Catalog(void) {
    * bits 19:16) and the VCVT form (bit 22 / bits 15:12), so ODD single registers get their
    * own rows. A wrong split still assembles -- as a different register. */
   CatBegin(); A32VfpBin(CB, A32_VADD, 1, 1, 2);     rc |= CatEnd("vadd.f64 d1, d1, d2", 0);
+  CatBegin(); A32VfpBin(CB, A32_VDIV, 1, 1, 2);     rc |= CatEnd("vdiv.f64 d1, d1, d2", 0);
+  CatBegin(); A32Vcmp(CB, 1, 2);                    rc |= CatEnd("vcmp.f64 d1, d2", 0);
+  CatBegin(); A32Vmrs(CB);                          rc |= CatEnd("vmrs APSR_nzcv, fpscr", 0);
+  CatBegin(); A32MovImmCond(CB, A32_CC_MI, 0, 1);   rc |= CatEnd("movmi r0, #1", 0);
+  CatBegin(); A32MovImmCond(CB, A32_CC_LS, 0, 1);   rc |= CatEnd("movls r0, #1", 0);
   CatBegin(); A32VfpBin(CB, A32_VSUB, 1, 1, 2);     rc |= CatEnd("vsub.f64 d1, d1, d2", 0);
   CatBegin(); A32VfpBin(CB, A32_VMUL, 1, 1, 3);     rc |= CatEnd("vmul.f64 d1, d1, d3", 0);
   CatBegin(); A32VabsF64(CB, 1, 1);                 rc |= CatEnd("vabs.f64 d1, d1", 0);
@@ -1157,17 +1187,45 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       break;
     }
 
-    case IC_FADD:
+    case IC_FADD: case IC_FSUB: case IC_FMUL: case IC_FDIV: {
+      /* d1 = LEFT, d2 = RIGHT; VSUB/VDIV compute d1 OP d2, so the pop order is the operand
+       * order. VDIV is NOT in the 0xEE?00B00 run the other three share -- it is 0xEE800B00. */
+      U32 vop = ic->ic_code == IC_FADD ? A32_VADD : ic->ic_code == IC_FSUB ? A32_VSUB
+              : ic->ic_code == IC_FMUL ? A32_VMUL : A32_VDIV;
       if (*psd == 1) A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
       if (*psd < 2) return A32Refuse("F64 binary op with fewer than 2 eval-stack operands", ic->ic_code);
       A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);     /* right */
       A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);     /* left  */
       A32VmovDRR(b, p, r, 1, M_ACC, M_ACCHI, 0);
       A32VmovDRR(b, p, r, 2, M_SCR0, M_SCR1, 0);
-      A32VfpBin(b, p, r, A32_VADD, 1, 1, 2);
+      A32VfpBin(b, p, r, vop, 1, 1, 2);
       A32VmovDRR(b, p, r, 1, M_ACC, M_ACCHI, 1);
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
       break;
+    }
+
+    case IC_FLESS: case IC_FLESS_EQU: case IC_FGREATER: case IC_FGREATER_EQU:
+    case IC_FEQU_EQU: case IC_FNOT_EQU: {
+      /* The result is an INTEGER 0 or 1 in a REGISTER PAIR, so the high half is written too --
+       * leaving it holding the left operand's high word would pass every row that only tests
+       * truthiness and fail every row that compares against an exact 1. */
+      int cc = ic->ic_code == IC_FLESS        ? A32_CC_MI : ic->ic_code == IC_FLESS_EQU    ? A32_CC_LS
+             : ic->ic_code == IC_FGREATER     ? A32_CC_GT : ic->ic_code == IC_FGREATER_EQU ? A32_CC_GE
+             : ic->ic_code == IC_FEQU_EQU     ? A32_CC_EQ : A32_CC_NE;
+      if (*psd == 1) A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      if (*psd < 2) return A32Refuse("F64 compare with fewer than 2 eval-stack operands", ic->ic_code);
+      A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);     /* right */
+      A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);     /* left  */
+      A32VmovDRR(b, p, r, 1, M_ACC, M_ACCHI, 0);
+      A32VmovDRR(b, p, r, 2, M_SCR0, M_SCR1, 0);
+      A32Vcmp(b, p, r, 1, 2);                       /* left ? right */
+      A32Vmrs(b, p, r);
+      A32MovImm(b, p, r, M_ACC, 0);
+      A32MovImmCond(b, p, r, cc, M_ACC, 1);
+      A32MovImm(b, p, r, M_ACCHI, 0);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+    }
 
     case IC_UNARY_MINUS: case IC_COM:
       if (*psd > 0) A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);

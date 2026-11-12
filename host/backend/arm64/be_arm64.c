@@ -242,6 +242,23 @@ static void A64Logic(U8 *b, U8 **p, I64 *r, U32 op, int rd, int rn, int rm) {
 #define A64_FMOV_X2F 0x9E670000u   /* fmov   d<Rd>, x<Rn>   raw bits, no conversion       */
 #define A64_FMOV_F2X 0x9E660000u   /* fmov   x<Rd>, d<Rn>   raw bits, no conversion       */
 #define A64_FADD     0x1E602800u   /* fadd   d<Rd>, d<Rn>, d<Rm>                          */
+/* FP data-processing, 2 source, double (size=01). Bits 15:12 pick the operation:
+ * 0000 FMUL, 0001 FDIV, 0010 FADD, 0011 FSUB -- so these four differ by one nibble, which is
+ * exactly the kind of neighbour the encoder catalog exists to separate. */
+#define A64_FSUB     0x1E603800u
+#define A64_FMUL     0x1E600800u
+#define A64_FDIV     0x1E601800u
+
+/* FCMP Dn, Dm sets NZCV; UNORDERED gives N=0 Z=0 C=1 V=1. That is why the conditions below are
+ * MI and LS rather than the LT and LE a reader expects: LT is `N != V`, which unordered makes
+ * TRUE, and LE likewise. GT (`Z==0 && N==V`) and GE (`N==V`) are already false when unordered,
+ * so they need no substitute, and NE is TRUE when unordered -- which is exactly what IC_FNOT_EQU
+ * wants. Picking LT/LE here would pass every ordered row in x_f64_cmp.hc and fail only its ten
+ * NaN rows. */
+#define A64_FCMP     0x1E602000u
+static void A64FpCmp(U8 *b, U8 **p, I64 *r, int dn, int dm) {
+  A64W(b, p, r, A64_FCMP | ((U32)dm << 16) | ((U32)dn << 5));
+}
 #define A_FD0 0
 #define A_FD1 1
 static void A64FpXfer(U8 *b, U8 **p, I64 *r, U32 base, int rd, int rn) {
@@ -666,17 +683,42 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     /* The F64 binary ops pop RIGHT then LEFT and push one result, exactly as the integer
      * group does -- taken from EmitF64Op, not assumed, because IC_FNEG's contract is NOT the
      * integer one (it does not push). */
-    case IC_FADD:
+    case IC_FADD: case IC_FSUB: case IC_FMUL: case IC_FDIV: {
+      /* LEFT ends up in FD0 and RIGHT in FD1, and the non-commutative two depend on it: the
+       * reference pops right first and computes fop(left, right), so popping into the other
+       * order would agree on every FADD/FMUL row and get FSUB and FDIV backwards. */
+      U32 fop = ic->ic_code == IC_FADD ? A64_FADD : ic->ic_code == IC_FSUB ? A64_FSUB
+              : ic->ic_code == IC_FMUL ? A64_FMUL : A64_FDIV;
       if (*psd == 1) A64Push(b, p, r, psd, A_ACC);
       if (*psd < 2) return A64Refuse("F64 binary op with fewer than 2 eval-stack operands", ic->ic_code);
       A64Pop(b, p, r, psd, A_SCR1);            /* right */
       A64Pop(b, p, r, psd, A_ACC);             /* left  */
       A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD0, A_ACC);
       A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD1, A_SCR1);
-      A64FpBin(b, p, r, A64_FADD, A_FD0, A_FD0, A_FD1);
+      A64FpBin(b, p, r, fop, A_FD0, A_FD0, A_FD1);
       A64FpXfer(b, p, r, A64_FMOV_F2X, A_ACC, A_FD0);
       A64Push(b, p, r, psd, A_ACC);
       break;
+    }
+
+    case IC_FLESS: case IC_FLESS_EQU: case IC_FGREATER: case IC_FGREATER_EQU:
+    case IC_FEQU_EQU: case IC_FNOT_EQU: {
+      /* The result is an INTEGER 0 or 1, not a double -- the shared tail pushes whatever the
+       * accumulator holds, and the reference puts an integer there. */
+      int cc = ic->ic_code == IC_FLESS        ? A64_MI : ic->ic_code == IC_FLESS_EQU    ? A64_LS
+             : ic->ic_code == IC_FGREATER     ? A64_GT : ic->ic_code == IC_FGREATER_EQU ? A64_GE
+             : ic->ic_code == IC_FEQU_EQU     ? A64_EQ : A64_NE;
+      if (*psd == 1) A64Push(b, p, r, psd, A_ACC);
+      if (*psd < 2) return A64Refuse("F64 compare with fewer than 2 eval-stack operands", ic->ic_code);
+      A64Pop(b, p, r, psd, A_SCR1);            /* right */
+      A64Pop(b, p, r, psd, A_ACC);             /* left  */
+      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD0, A_ACC);
+      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD1, A_SCR1);
+      A64FpCmp(b, p, r, A_FD0, A_FD1);         /* left ? right, in that order */
+      A64Cset(b, p, r, A_ACC, cc);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+    }
 
     case IC_PUSH_ARG:
       A64Push(b, p, r, psd, A_ACC);
@@ -1105,6 +1147,10 @@ static int A64Catalog(void) {
   CatBegin(); A64FpXfer(CB, A64_FMOV_X2F, A_FD0, A_ACC);  rc |= CatEnd("fmov d0, x9", 0);
   CatBegin(); A64FpXfer(CB, A64_FMOV_F2X, A_ACC, A_FD0);  rc |= CatEnd("fmov x9, d0", 0);
   CatBegin(); A64FpBin(CB, A64_FADD, A_FD0, A_FD0, A_FD1); rc |= CatEnd("fadd d0, d0, d1", 0);
+  CatBegin(); A64FpBin(CB, A64_FSUB, A_FD0, A_FD0, A_FD1);   rc |= CatEnd("fsub d0, d0, d1", 0);
+  CatBegin(); A64FpBin(CB, A64_FMUL, A_FD0, A_FD0, A_FD1);   rc |= CatEnd("fmul d0, d0, d1", 0);
+  CatBegin(); A64FpBin(CB, A64_FDIV, A_FD0, A_FD0, A_FD1);   rc |= CatEnd("fdiv d0, d0, d1", 0);
+  CatBegin(); A64FpCmp(CB, A_FD0, A_FD1);                    rc |= CatEnd("fcmp d0, d1", 0);
   /* immediates: one half, four halves, and the inverted (negative) form */
   CatBegin(); A64MovImm(CB, A_ACC, 0x1234);               rc |= CatEnd("movz x9, #0x1234", 0);
   CatBegin(); A64MovImm(CB, A_ACC, 0x1122334455667788LL);
