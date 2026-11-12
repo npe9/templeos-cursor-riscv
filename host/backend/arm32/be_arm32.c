@@ -1134,6 +1134,42 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       break;
     }
 
+    /* ── CALL THROUGH AN IMPORT SLOT ─────────────────────────────────────────────────────
+     * IC_CALL_INDIRECT with one step changed: the target is LOADED FROM A GLOBAL rather than
+     * popped off the eval stack. The slot is an ordinary global named __imp_<Fn> that the
+     * parser creates beside the function (host/parser.c:1092-1104); be_arm64.c carries the
+     * full reasoning, including why the `&fn->exe_addr` producer is refused.
+     *
+     * THE SLOT IS EIGHT BYTES AND AN ADDRESS HERE IS FOUR, so only half of it is the target
+     * -- the same split IC_CALL_INDIRECT names when it pops a pair and uses the low half.
+     * Little-endian puts that half at +0. THE SAME SLOT IS READ AT +4 ON m68k, which is the
+     * pair-arm disagreement that the unwinding increment hit in IC_THROW's record and is the
+     * reason both 32-bit arms exist in this tree rather than one standing in for the other.
+     *
+     * NOTHING WAS PUSHED FOR THE TARGET, so *psd is untouched before the argument block, and
+     * getting that wrong is LOUD rather than quiet: the a32-imp-depth-off-by-one control
+     * decrements it and the compiler refuses on an eval-stack depth guard before emitting
+     * anything. An earlier draft of this comment called it the silent failure; it is not. */
+    case IC_CALL_INDIRECT2: {
+      CHashGlblVar *g = (CHashGlblVar *)ic->ic_class;
+      I64 argc = ic->ic_flags;
+      if (!g) return A32Refuse("call through exe_addr, not an import slot", ic->ic_code);
+      if (A32GlblAddr(b, p, r, cc, M_SCR0, g, data_base))
+        return A32Refuse("import slot is not an addressable global", ic->ic_code);
+      if (A32MemImm(b, p, r, M_SCR0, M_SCR0, 0, 1))   /* LOW half at +0: little-endian */
+        return A32Refuse("import slot load", ic->ic_code);
+      A32Blx(b, p, r, M_SCR0);
+      if (argc > 0) {
+        if (A32AddSubImm(b, p, r, M_SP, M_SP, argc * g_slot, 0))
+          return A32Refuse("argument block larger than an A32 immediate", ic->ic_code);
+        *psd -= argc;
+      }
+      A32MovReg(b, p, r, M_ACC, M_R0);
+      A32MovReg(b, p, r, M_ACCHI, M_R1);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+    }
+
     case IC_END_EXP:
       if (*psd > 0) {
         A32MemImm(b, p, r, M_ACC, M_SP, 0, 1);

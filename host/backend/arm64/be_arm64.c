@@ -1054,6 +1054,55 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       break;
     }
 
+    /* ── CALL THROUGH AN IMPORT SLOT ─────────────────────────────────────────────────────
+     * IC_CALL_INDIRECT2 is a call to a NAMED function whose body this unit does not have.
+     * host/parser.c's EmitCallDispatch emits it through `fn->import_var->data_addr`, and that
+     * import slot is AN ORDINARY GLOBAL named __imp_<Fn>, created and hash-added beside the
+     * function (host/parser.c:1092-1104). So this is IC_CALL_INDIRECT with exactly one step
+     * changed: the target is LOADED FROM THAT GLOBAL instead of popped off the eval stack.
+     * Nothing was pushed for it, so *psd is untouched here. THAT IS NOT A SILENT TRAP, which
+     * is worth saying because the first draft of this comment claimed it was: the eval-stack
+     * depth guards catch the off-by-one loudly and before a byte is emitted. The
+     * a64-imp-depth-off-by-one control decrements *psd here and the compiler refuses with
+     * "assignment without [address, value] on the eval stack -- IC_ASSIGN". Those guards are
+     * load-bearing, not decoration, and that is measured rather than assumed.
+     *
+     * THE OTHER PRODUCER CANNOT BE SERVED AND IS REFUSED. EmitCallDispatch's last arm passes
+     * `&fn->exe_addr` -- a HOST pointer into an earlier REPL unit's CHashFun, not a blob
+     * global -- and `ic_class` is NULL there. An AOT cross compile has nothing to resolve it
+     * against, so it refuses instead of emitting an address that means something only in this
+     * process. Same direction as the GlblAddr helpers: refuse, never invent.
+     *
+     * THAT THIS IS TESTABLE AT ALL WAS THE PREVIOUS COMMIT'S MISTAKE. It recorded the IC as
+     * untestable with this harness, reasoning that `objcopy -I binary` leaves no symbols to
+     * fill a slot with. True, and irrelevant: the slot is a global the SOURCE can name, so a
+     * kernel-free fixture plants it itself (`__imp_Target = &Real;`).
+     * tests/x86/exec/x_import_call.hc.
+     */
+    case IC_CALL_INDIRECT2: {
+      CHashGlblVar *g = (CHashGlblVar *)ic->ic_class;
+      I64 argc = ic->ic_flags;
+      if (argc > 8) return A64Refuse("import call passes more than 8 register arguments", ic->ic_code);
+      if (!g) return A64Refuse("call through exe_addr, not an import slot", ic->ic_code);
+      if (A64GlblAddr(b, p, r, cc, A_SCR0, g, data_base))
+        return A64Refuse("import slot is not an addressable global", ic->ic_code);
+      if (A64MemImm(b, p, r, A_SCR0, A_SCR0, 0, 1))      /* scr0 = *slot, the code address   */
+        return A64Refuse("import slot load", ic->ic_code);
+      if (argc == 1) {
+        A64Pop(b, p, r, psd, A_X0);
+      } else if (argc >= 2) {
+        for (I64 k = 0; k < argc; k++)
+          if (A64MemImm(b, p, r, (int)k, A_SP, (argc - 1 - k) * g_slot, 1))
+            return A64Refuse("argument load offset out of range", ic->ic_code);
+        A64AddSubImm(b, p, r, A_SP, A_SP, argc * g_slot, 0);
+        *psd -= argc;
+      }
+      A64Blr(b, p, r, A_SCR0);
+      A64MovReg(b, p, r, A_ACC, A_X0);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+    }
+
     /* ── UNWINDING ───────────────────────────────────────────────────────────────────────
      * The handler context is four 8-byte fields {prev, sp, fp, catch_pc} in a frame local,
      * whose address IC_LEA has left in ACC (it does not push, so *psd is untouched here and

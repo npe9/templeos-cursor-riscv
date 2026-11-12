@@ -1363,6 +1363,47 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       break;
     }
 
+    /* ── CALL THROUGH AN IMPORT SLOT ─────────────────────────────────────────────────────
+     * IC_CALL_INDIRECT with one step changed: the target is LOADED FROM A GLOBAL rather than
+     * popped off the eval stack. The slot is an ordinary global named __imp_<Fn>, created
+     * beside the function by host/parser.c:1092-1104; be_arm64.c carries the full reasoning,
+     * including why the `&fn->exe_addr` producer is refused.
+     *
+     * THE SLOT IS EIGHT BYTES AND AN ADDRESS HERE IS FOUR, AND THIS ARM IS BIG-ENDIAN, so the
+     * half that holds the target is at **+4** -- arm32 reads the very same slot at +0. That
+     * is the third time this increment and the last have met the same disagreement (IC_THROW's
+     * record, KPushPair's pair order, and now an import slot), and it is the whole argument
+     * for carrying two 32-bit arms instead of letting one stand in for the other.
+     *
+     * AND `jsr` TAKES AN EFFECTIVE ADDRESS, so the loaded target moves from a data register
+     * into an ADDRESS register before the call -- the split-register-class gap (M15) that
+     * IC_CALL_INDIRECT already pays, here in a lowering rather than a role map.
+     *
+     * NOTHING WAS PUSHED FOR THE TARGET, so *psd is untouched before the argument block --
+     * and getting that wrong is caught LOUDLY by the eval-stack depth guards, not silently;
+     * see the arm64 twin, where the control that proves it lives. */
+    case IC_CALL_INDIRECT2: {
+      CHashGlblVar *g = (CHashGlblVar *)ic->ic_class;
+      I64 argc = ic->ic_flags;
+      I64 goff = 0;
+      if (!g) return KRefuse("call through exe_addr, not an import slot", ic->ic_code);
+      if (!HolyAotGlobalBlobOff(cc, (I64)g->data_addr, data_base, &goff))
+        return KRefuse("import slot is not an addressable global", ic->ic_code);
+      if (M68LeaPC(b, p, r, K_SCR2, goff) && b)
+        return KRefuse("import slot is beyond a 16-bit PC displacement", ic->ic_code);
+      if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_SCR2, 4))   /* LOW half at +4: BIG-endian */
+        return KRefuse("import slot load", ic->ic_code);
+      M68MoveDToA(b, p, r, K_SCR2, K_SCR0LO);
+      M68JsrInd(b, p, r, K_SCR2);
+      if (argc > 0) {
+        if (M68LeaDisp(b, p, r, K_A7, K_A7, argc * g_slot))
+          return KRefuse("argument block beyond a 16-bit displacement", ic->ic_code);
+        *psd -= argc;
+      }
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+    }
+
     case IC_END_EXP:
       if (*psd > 0) {
         M68LoadDFromDisp(b, p, r, K_ACCHI, K_A7, 0);

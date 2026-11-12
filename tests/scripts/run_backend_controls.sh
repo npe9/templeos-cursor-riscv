@@ -742,6 +742,63 @@ run fire "x86-unw-jmp-is-call"   x86-64 try "x_try\.hc"
 mut "$K" '  M68W(b, p, r, 0x4EC0u | (U32)EA_AIND(an));' '  M68W(b, p, r, 0x4E80u | (U32)EA_AIND(an));'
 run fire "k-unw-jmp-is-jsr"      m68k try "x_try\.hc"
 
+# ══ IMPORT CALLS: IC_CALL_INDIRECT2 ══════════════════════════════════════════════════
+#
+# EVERY NAME HERE CONTAINS `imp`, for the reason the unwinding group's header gives: the
+# filter matches the NAME, and a group named after the IC it breaks selects one member.
+#
+# The fixture is tests/x86/exec/x_import_call.hc, 14 rows, 0x3FFF. Predictions below are
+# written before the run. Three of these break WHERE THE TARGET COMES FROM, which produces a
+# jump to a wrong address rather than a wrong number, so the honest prediction is "no ORACLE
+# line" -- the harness prints that distinctly from a mismatch, and it is the direction a bad
+# code address fails in. The other three predict exact hex.
+
+# THE HALF OF THE SLOT THAT HOLDS THE TARGET, which the two 32-bit arms disagree about: the
+# slot is 8 bytes, an address is 4, and the live half is at +0 on little-endian arm32 and +4
+# on big-endian m68k. Swapping each arm's offset for the other's reads the half that is ZERO
+# and calls through a null. Predicted: no ORACLE line on both.
+mut "$A" '      if (A32MemImm(b, p, r, M_SCR0, M_SCR0, 0, 1))   /* LOW half at +0: little-endian */' '      if (A32MemImm(b, p, r, M_SCR0, M_SCR0, 4, 1))   /* control: m68k'"'"'s offset */'
+run fire "a32-imp-slot-high-half" arm32 import_call "x_import_call\.hc"
+mut "$K" '      if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_SCR2, 4))   /* LOW half at +4: BIG-endian */' '      if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_SCR2, 0))   /* control: arm32'"'"'s offset */'
+run fire "k-imp-slot-high-half" m68k import_call "x_import_call\.hc"
+
+# THE LOAD ITSELF. Dropping it calls the slot's ADDRESS instead of its CONTENTS -- a jump into
+# the data section. This is the one-character difference between an import slot and a function
+# pointer, and nothing else in the fixture can see it. Predicted: no ORACLE line.
+mut "$B" '      if (A64MemImm(b, p, r, A_SCR0, A_SCR0, 0, 1))      /* scr0 = *slot, the code address   */
+        return A64Refuse("import slot load", ic->ic_code);' '      /* control: the slot ADDRESS is called, not its contents */'
+run fire "a64-imp-no-slot-load" arm64 import_call "x_import_call\.hc"
+
+# THE x86 REGISTER/STACK BOUNDARY. Above X86_NARG the target must move out of SCR0, because
+# SCR0 is what X86CallArgs uses to carry each stack argument; without the move the call goes
+# through whatever the last stack argument was. Rows 0x1 through 0x8 use six arguments or
+# fewer and are untouched, so this is NOT a crash-everything control -- predicted RED with the
+# 7- and 8-argument rows (0x10, 0x20, 0x80, 0x100) gone if it survives to print at all, and
+# no ORACLE line if calling through the integer 8 faults first. Either way the four rows that
+# cross the boundary are the ones that carry it.
+mut "$X" '      if (argc > X86_NARG) MovRegReg(b, p, r, X_SCR1, X_SCR0);
+      { I64 nstack = X86CallArgs(b, p, r, psd, argc);
+        if (nstack < 0) return X86Refuse(ic, "import call passes more than 8 arguments");' '      { I64 nstack = X86CallArgs(b, p, r, psd, argc);
+        if (nstack < 0) return X86Refuse(ic, "import call passes more than 8 arguments");'
+run fire "x86-imp-target-clobbered" x86-64 import_call "x_import_call\.hc"
+
+# THE EVAL-STACK DEPTH. Nothing is pushed for the target, so *psd must not be decremented for
+# it the way IC_CALL_INDIRECT does. These two controls decrement it anyway. Predicted RED on
+# both -- and the backends' comments claimed this was the SILENT way to get it wrong, so the
+# prediction was a wrong value rather than a refusal.
+#
+# MEASURED: both REFUSE, with "assignment without [address, value] on the eval stack --
+# IC_ASSIGN", before a byte is emitted. The eval-stack depth guards already catch it. The
+# controls still fire, so they stay; what changed is four comments that called a loud failure
+# a quiet one. Third claim this session where prose ran ahead of a measurement, and the
+# cheapest of the three to have checked.
+mut "$B" '        return A64Refuse("import slot load", ic->ic_code);' '        return A64Refuse("import slot load", ic->ic_code);
+      (*psd)--;   /* control: as if the target had been popped off the eval stack */'
+run fire "a64-imp-depth-off-by-one" arm64 import_call "x_import_call\.hc"
+mut "$A" '        return A32Refuse("import slot load", ic->ic_code);' '        return A32Refuse("import slot load", ic->ic_code);
+      (*psd)--;   /* control: as if the target had been popped off the eval stack */'
+run fire "a32-imp-depth-off-by-one" arm32 import_call "x_import_call\.hc"
+
 echo "backend-controls: $ran control(s) ran"
 if [ -n "$SEL" ]; then
   echo "backend-controls: FILTERED by '$SEL' -- $skipped control(s) NOT run; this is not a full run"

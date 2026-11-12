@@ -3736,7 +3736,8 @@ Measured: rv64 runs it and the four arms refuse with `no lowering yet for -- IC_
 (0x5e)`. So there *is* an oracle row, a control *can* be RED, and the largest single IC left
 is a normal increment rather than a harness blocker. The sentence that kept it off the list
 for a whole increment was reasoning dressed as a measurement -- twice in one commit, which is
-the finding, not the IC.
+the finding, not the IC. The lowering it had been blocking landed straight afterwards:
+[§3ak](#3ak-the-ic-that-was-supposed-to-be-untestable-2026-11-12).
 
 **The mechanism is four fields and no new idea.** `IC_TRY_ENTER` writes `{prev, sp, fp,
 catch_pc}` through the address `IC_LEA` left in ACC and publishes the record as `__try_top`;
@@ -3916,6 +3917,98 @@ catch read 0, and on the HiFive Unmatched a missing `Print` argument came out as
 `ans=0`. The `Fs->except_ch` store is the fix that case pins, which is why it is the one
 `x_try.hc` goes to the trouble of isolating.
 
+
+### 3ak. The IC that was supposed to be untestable (2026-11-12)
+
+`IC_CALL_INDIRECT2` -- a call to a **named** function whose body the unit does not have -- is
+lowered on all four arms. 157 occurrences, the largest single IC left.
+`tests/x86/exec/x_import_call.hc` returns **`0x3FFF`**, fourteen rows, identically on rv64,
+rv32, x86-64, arm64, arm32 and m68k. The REPL arch gap goes **11 to 10** (94/104 demanded ICs
+now have a `case`, and the occurrence count falls 1371 to 1214 -- exactly this IC's 157), and
+the oracle floor 31 to **32**.
+
+**The whole increment is one sentence of §3aj being wrong.** That section recorded this IC as
+untestable with this harness and lowered try/throw instead, reasoning that the oracle links
+blobs with `objcopy -I binary`, so the image has no symbols and nothing can fill an import
+slot. Every clause of that is true. The conclusion does not follow, because **the slot is not
+a linker artifact**. `host/parser.c:1092-1104` creates it as an ordinary global named
+`__imp_<Fn>` and `HashAdd`s it beside the function -- so *source can name it*, and a
+kernel-free fixture plants it itself:
+
+```c
+extern I64 Target();
+I64 Real() { return 0x1234; }
+I64 main() { __imp_Target = &Real; return Target() == 0x1234; }
+```
+
+One assignment is the entire difference between "needs a new harness" and "needs a normal
+lowering". The cost of not checking was a whole increment's delay, and the check took one
+compile.
+
+**The lowering is `IC_CALL_INDIRECT` with one step changed.** That IC was already lowered
+everywhere; it pops its target off the eval stack. This one loads its target from the global
+instead, and **nothing was pushed for it**, so `*psd` is left alone. Everything after --
+argument shuffle, linking indirect call, result into ACC -- is the same code.
+
+**There are THREE producers, not two, and the third is the one that matters.** Besides
+`EmitCallDispatch`'s import arm (`host/parser.c:634`), `host/compiler.c:3486-3491` *rewrites*
+`IC_CALL` into `IC_CALL_INDIRECT2` during AOT for any function whose label is in this unit but
+undefined -- and it sets `ic_class` just as the parser does. The third arm,
+`EmitCallDispatch`'s `&fn->exe_addr` (`parser.c:645`), is a *host* pointer into an earlier
+REPL unit's `CHashFun` and leaves `ic_class` NULL; it is not a blob global, an AOT cross
+compile has nothing to resolve it against, and all four arms refuse rather than emit an
+address meaningful only in this process -- the same direction as the `GlblAddr` helpers
+(§3aj).
+
+**So "all 157 are served" had to be measured, because no gate can see it.** `repl-arch-gap`
+counts `case` labels, so a refusal *inside* the new case is invisible to "94/104" -- the gap
+would read 10 whether this lowering served every occurrence or none. Counted directly, with a
+temporary tally in the rv64 case: of the `IC_CALL_INDIRECT2`s in
+`kernel_repl_exepubs_demo.hc`, **471 carry `ic_class` and 0 are NULL** (471 = 157 × the three
+emission passes). The refusal arm never fires on the REPL image.
+
+**The reach limit is pre-existing and shared.** The slot's address goes through `adr` (±1 MiB)
+on arm64 and `lea d16(PC)` (±32 KiB) on m68k, and a REPL-sized image will exceed both. That is
+not a restriction this increment adds: `IC_IMM_I64`'s `ICF_GLBL_ADDR` path
+(`be_arm64.c:668`, `be_m68k.c:1211`) already uses exactly these forms and already refuses with
+the same message, so *every* global address in the tree shares the ceiling. A far form for
+both arms is its own increment; until then the failure is a refusal, which is the right
+direction.
+
+| arm | the thing only this arm has to get right |
+|---|---|
+| x86-64 | six arguments go in registers and the rest on the stack, and `X86CallArgs` carries each stack argument **through SCR0** -- which is where the target is. Above `X86_NARG` the target must move to SCR1 first, or the call goes through the last stack argument. |
+| m68k | **big-endian**: the slot is 8 bytes and an address is 4, so the live half is at **+4**. arm32 reads the very same slot at **+0**. |
+| arm32 | the live half at +0 -- and `blx` branches through the register it loaded, where m68k cannot. |
+| m68k | `jsr` takes an effective address, so the loaded target moves from a data register into an **address** register before the call (M15, again). |
+| arm64 | SCR0 is x10, clear of the x0-x7 argument registers, so the target can be loaded before the shuffle rather than dodged around it. |
+
+That is the **third** time in two increments the two 32-bit arms have disagreed about which
+half of an 8-byte cell holds a 32-bit value -- `IC_THROW`'s record, `KPushPair`'s order, and
+now an import slot. It is the clearest standing argument for carrying both rather than letting
+one stand in for the other.
+
+**Six controls, all RED**, and two of them changed what the code says rather than what it does:
+
+- **The fixture's argument counts are the assertion.** Rows at 6, 7 and 8 arguments straddle
+  `X86_NARG`; every multi-argument row weights its parameters by distinct powers of two, so a
+  permuted argument list is a wrong answer rather than a lucky sum. `x86-imp-target-clobbered`
+  deletes the move and the case stops printing at all.
+- **`*psd` is NOT a silent trap, and four of my own comments said it was.** All four lowerings
+  were commented with "nothing was pushed for the target, so `*psd` is untouched -- the quiet
+  way to get this wrong". The two depth controls decrement it anyway, and both **refuse**:
+  `assignment without [address, value] on the eval stack -- IC_ASSIGN`, before a byte is
+  emitted. The eval-stack depth guards already catch it. The controls stay; the four comments
+  were corrected. **Third claim in two commits where prose ran ahead of a measurement**, and
+  the cheapest of the three to have checked.
+
+**And the control harness matches anchors as SUBSTRINGS.** Copying `IC_CALL_INDIRECT`'s
+`CallReg(b, p, r, argc > X86_NARG ? X_SCR1 : X_SCR0);` verbatim into the new case made the
+existing `x86-indirect-tgt-clobber` control's anchor match **twice**, and the preflight
+refused to run the entire suite rather than mutate an unintended site. That is the preflight
+doing exactly the job it was added for -- a duplicated line is not a style problem when a
+gate addresses code by its text -- and the fix belongs on the new side,
+which now spells the call out with a comment saying why.
 
 ## 4. Per-ISA phases (P0–P4)
 
