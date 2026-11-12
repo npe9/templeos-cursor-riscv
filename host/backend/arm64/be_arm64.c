@@ -486,6 +486,27 @@ static int A64CompoundAssign(U8 *b, U8 **p, I64 *r, I64 *psd, U8 ic_code, U8 pty
     case IC_DIV_EQU: A64Div(b, p, r, A_ACC, A_ACC, A_SCR1, 1); break;
     case IC_MOD_EQU: A64Div(b, p, r, A_SCR2, A_ACC, A_SCR1, 1);
                      A64Msub(b, p, r, A_ACC, A_SCR2, A_SCR1, A_ACC); break;
+    /* The four F64 compound assignments. EVERYTHING AROUND THE OPERATION IS THE INTEGER
+     * PATH'S -- the same address peeked off the eval stack, the same typed load and store
+     * (RT_F64 is eight bytes and nothing else, so it takes the 64-bit row), the same push at
+     * the end -- and only the three instructions in the middle differ. That is the point:
+     * `x op= y` and `x = x op y` then agree by construction rather than by review, which is
+     * the same reason arm32 and m68k re-enter the plain binary IC instead of copying its
+     * arithmetic into a second place.
+     *
+     * It also means the DEPTH question is already answered. The prologue above takes the rhs
+     * off the stack at depth >= 2 and out of ACC below that; whatever this arm does for
+     * `i += 1` it now does for `f += 1.0`, and no path exists here that the integer corpus
+     * has not already walked. */
+    case IC_FADD_EQU: case IC_FSUB_EQU: case IC_FMUL_EQU: case IC_FDIV_EQU: {
+      U32 fop = ic_code == IC_FADD_EQU ? A64_FADD : ic_code == IC_FSUB_EQU ? A64_FSUB
+              : ic_code == IC_FMUL_EQU ? A64_FMUL : A64_FDIV;
+      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD0, A_ACC);      /* the OLD value, just loaded    */
+      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD1, A_SCR1);     /* the rhs                       */
+      A64FpBin(b, p, r, fop, A_FD0, A_FD0, A_FD1);         /* *addr OP rhs, in THAT order   */
+      A64FpXfer(b, p, r, A64_FMOV_F2X, A_ACC, A_FD0);
+      break;
+    }
     default:
       /* IC_SHL_EQU / IC_SHR_EQU. RISC-V emits an ARITHMETIC right shift for SHR_EQU, so this
        * does too -- the difference shows only on a negative destination. */
@@ -915,6 +936,7 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     case IC_DIV_EQU: case IC_MOD_EQU:
     case IC_AND_EQU: case IC_OR_EQU:  case IC_XOR_EQU:
     case IC_SHL_EQU: case IC_SHR_EQU:
+    case IC_FADD_EQU: case IC_FSUB_EQU: case IC_FMUL_EQU: case IC_FDIV_EQU:
       if (*psd < 1) return A64Refuse("compound assignment with an empty eval stack", ic->ic_code);
       if (A64CompoundAssign(b, p, r, psd, ic->ic_code, ic->arg1_type_pointed_to))
         return A64Refuse("compound assignment: width or offset has no encoding here", ic->ic_code);

@@ -1416,7 +1416,8 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     case IC_ADD_EQU: case IC_SUB_EQU: case IC_MUL_EQU:
     case IC_DIV_EQU: case IC_MOD_EQU:
     case IC_AND_EQU: case IC_OR_EQU:  case IC_XOR_EQU:
-    case IC_SHL_EQU: case IC_SHR_EQU: {
+    case IC_SHL_EQU: case IC_SHR_EQU:
+    case IC_FADD_EQU: case IC_FSUB_EQU: case IC_FMUL_EQU: case IC_FDIV_EQU: {
       /* ── A READ-MODIFY-WRITE THAT RE-ENTERS THE BINARY OP RATHER THAN RESTATING IT ────────
        *
        * The eval stack holds [lvalue ADDRESS, rhs]. The obvious lowering loads through the
@@ -1447,6 +1448,16 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
         case IC_OR_EQU:  bin.ic_code = IC_OR;  break;
         case IC_XOR_EQU: bin.ic_code = IC_XOR; break;
         case IC_SHL_EQU: bin.ic_code = IC_SHL; break;
+        /* The four F64 forms re-enter the SAME WAY, which is why they are four lines and not
+         * a second emitter: the re-entered IC is the plain IC_FADD/FSUB/FMUL/FDIV already in
+         * this file, so `f op= g` and `f = f op g` emit the identical vfp sequence and cannot
+         * drift. The width carries itself -- RT_F64 takes A32TypedLoad's 64-bit row, the one
+         * an I64 takes -- and the ORDER is the integer path's: the loaded value is pushed
+         * first and the rhs second, so the binary IC pops rhs as the right operand. */
+        case IC_FADD_EQU: bin.ic_code = IC_FADD; break;
+        case IC_FSUB_EQU: bin.ic_code = IC_FSUB; break;
+        case IC_FMUL_EQU: bin.ic_code = IC_FMUL; break;
+        case IC_FDIV_EQU: bin.ic_code = IC_FDIV; break;
         /* `>>=` is the ARITHMETIC shift, as rv64's `sra` makes it -- the difference shows only
          * on a negative destination, which x_compound.hc has a row for. */
         default:         bin.ic_code = IC_SHR; break;

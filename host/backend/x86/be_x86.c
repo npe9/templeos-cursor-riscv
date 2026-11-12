@@ -555,6 +555,25 @@ static void X86CompoundAssign(U8 *b, U8 **p, I64 *r, I64 *psd, U8 ic_code, U8 pt
     case IC_MUL_EQU: ImulRegReg(b, p, r, X_ACC, X_SCR1);      break;
     case IC_DIV_EQU: DivideAcc(b, p, r, X_SCR1, TRUE, FALSE); break;
     case IC_MOD_EQU: DivideAcc(b, p, r, X_SCR1, TRUE, TRUE);  break;
+    /* The four F64 compound assignments. EVERYTHING AROUND THE OPERATION IS THE INTEGER
+     * PATH'S -- the same address popped into SCR0, the same typed load and store (an F64 is
+     * eight bytes and takes LoadMem's 64-bit row), the same push at the end -- and only the
+     * four instructions in the middle differ. `x op= y` and `x = x op y` then agree by
+     * construction, not by review.
+     *
+     * THE OPERAND ORDER IS THE WHOLE RISK HERE and it is not symmetric: subsd and divsd
+     * compute xmm0 OP xmm1 and write xmm0, so the OLD VALUE has to be the one in xmm0. Get
+     * it backwards and `+=` and `*=` still pass -- x_f64_equ.hc runs `-=` and `/=` in both
+     * directions for exactly that reason. */
+    case IC_FADD_EQU: case IC_FSUB_EQU: case IC_FMUL_EQU: case IC_FDIV_EQU:
+      MovqToXmm(b, p, r, X_XMM0, X_ACC);                  /* the OLD value, just loaded     */
+      MovqToXmm(b, p, r, X_XMM1, X_SCR1);                 /* the rhs                        */
+      if      (ic_code == IC_FADD_EQU) Addsd(b, p, r, X_XMM0, X_XMM1);
+      else if (ic_code == IC_FSUB_EQU) Subsd(b, p, r, X_XMM0, X_XMM1);
+      else if (ic_code == IC_FMUL_EQU) Mulsd(b, p, r, X_XMM0, X_XMM1);
+      else                             Divsd(b, p, r, X_XMM0, X_XMM1);
+      MovqFromXmm(b, p, r, X_ACC, X_XMM0);
+      break;
     default:
       /* IC_SHL_EQU / IC_SHR_EQU. The count goes in CL and nowhere else. RV uses RV_R_SRA
        * for SHR_EQU, so this is the ARITHMETIC shift -- the same reasoning as IC_SHR, and
@@ -942,6 +961,7 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     case IC_ADD_EQU: case IC_SUB_EQU: case IC_MUL_EQU: case IC_DIV_EQU: case IC_MOD_EQU:
     case IC_AND_EQU: case IC_OR_EQU:  case IC_XOR_EQU:
     case IC_SHL_EQU: case IC_SHR_EQU:
+    case IC_FADD_EQU: case IC_FSUB_EQU: case IC_FMUL_EQU: case IC_FDIV_EQU:
       /* The lvalue's address is always pushed by the time this is reached, so depth 0 means
        * the IC stream is not the shape this lowering was written against -- refuse rather
        * than pop the slot below the eval stack, which is what RISC-V would do here. */

@@ -1653,7 +1653,8 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
     case IC_ADD_EQU: case IC_SUB_EQU: case IC_MUL_EQU:
     case IC_DIV_EQU: case IC_MOD_EQU:
     case IC_AND_EQU: case IC_OR_EQU:  case IC_XOR_EQU:
-    case IC_SHL_EQU: case IC_SHR_EQU: {
+    case IC_SHL_EQU: case IC_SHR_EQU:
+    case IC_FADD_EQU: case IC_FSUB_EQU: case IC_FMUL_EQU: case IC_FDIV_EQU: {
       /* The same shape as arm32's, and for the same two reasons: the arithmetic is RE-ENTERED
        * through the plain binary IC so that `x op= y` and `x = x op y` cannot drift apart, and
        * the lvalue address is PEEKED from the eval stack twice rather than held, because the
@@ -1674,6 +1675,14 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
         case IC_OR_EQU:  bin.ic_code = IC_OR;  break;
         case IC_XOR_EQU: bin.ic_code = IC_XOR; break;
         case IC_SHL_EQU: bin.ic_code = IC_SHL; break;
+        /* The four F64 forms re-enter the SAME WAY -- the re-entered IC is the plain
+         * IC_FADD/FSUB/FMUL/FDIV already in this file, so `f op= g` and `f = f op g` emit
+         * the identical fpu sequence by construction. RT_F64 takes KTypedLoad's 64-bit row,
+         * the explicit one this arm added rather than falling through a default. */
+        case IC_FADD_EQU: bin.ic_code = IC_FADD; break;
+        case IC_FSUB_EQU: bin.ic_code = IC_FSUB; break;
+        case IC_FMUL_EQU: bin.ic_code = IC_FMUL; break;
+        case IC_FDIV_EQU: bin.ic_code = IC_FDIV; break;
         default:         bin.ic_code = IC_SHR; break;   /* `>>=` is ARITHMETIC, as rv64 has it */
       }
       if (*psd == 1) KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);

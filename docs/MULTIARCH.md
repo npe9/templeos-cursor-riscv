@@ -3490,6 +3490,80 @@ passes, which is the rule working as intended rather than a formality. The catal
 header also needed a `.fpu` line naming the same unit the harness declares -- without it `as`
 rejects every VFP row for its TEXT, which reads as fourteen encoder bugs at once.
 
+### 3ah. A width that was right by coincidence (2026-11-11)
+
+`f += g` is not `IC_FADD` with an assignment wrapped round it. The four compound
+assignments are ICs of their own with a different shape -- consume an ADDRESS and a
+right-hand side, read the old value through the address, operate, store back, and push
+the result as well -- and the natural way to implement that is to write a second emitter.
+
+**None of the four arms wrote one.** Every arm already had this exact shape for `i += 1`,
+so each routed the new ICs into it: arm64 and x86-64 added a branch to the switch inside
+their compound-assign helper, arm32 and m68k added four lines to the map that re-enters
+the plain binary IC. On the pair arms that makes `f op= g` and `f = f op g` the identical
+instruction sequence **by construction** -- the property that map was built for, when the
+thing that would otherwise exist twice was a software divide. Counted: **32 lines of
+code** across the four backends, against 149 of fixture, 56 of controls and 32 of comment
+beside the code -- before this section. That ratio is not an accident of this increment;
+it is what it costs to add an IC to four arms at once and be able to say afterwards which
+of them you actually tested.
+
+**The one thing that did not carry itself was the width,** and it is the sort of finding
+that only a question gets you -- no fixture would have failed. `host/parser.c` emits
+these ICs with `RT_F64`, and then the very next line overwrites `arg1_type_pointed_to`
+with `CompoundStoreType`'s answer, which is derived from the LVALUE: the destination's
+`IC_DEREF`, falling back to the global's declared type, falling back to `RT_I64`. For
+every F64 destination that chain lands on `RT_F64` or `RT_I64`, both eight bytes. So
+nothing was wrong -- but nothing in the chain *states* that an F64 store is eight bytes,
+and the arms do a **typed** access on that field. The reference emits an unconditional
+8-byte `fld`/`fsd`; the arms now pin `RT_F64` and agree with it by declaration.
+
+The shape worth naming: **a value that is always right is not the same as a value that is
+guaranteed right, and a typed access on it is a standing bet that the derivation never
+changes.** x86-64 would have hidden a narrow answer indefinitely, because its `LoadMem`
+reaches 64 bits through a `default:` rather than a row -- the same silent fallback that
+[§3ae](#3ae-the-first-floating-point-on-four-arms-with-no-floating-point-instruction)
+recorded when m68k's explicit refusal was what found a missing `RT_F64` row.
+
+**m68k needed the same question asked once more.** A parameter's slot is rewritten by the
+prologue at the width the body reads it at, and that width comes from a walk over the ICs
+that address the slot. The walk's list of "accesses that consume an address AND carry a
+width" had the integer ten and not the F64 four, so `F64 x` with an `x -= c` in the body
+would have answered UNKNOWN there. `KParamDeclaredWidth` answers first and has an
+explicit `RT_F64` row, so it cost nothing -- but it made the two routes' cross-check
+one-sided for the one shape that reaches it, which is the opposite of what a cross-check
+is for. The fixture's last row is an `F64` **parameter** as the destination, and it is the
+only row in the corpus that reaches that walk at all.
+
+**The control that earned the fixture's structure.** `a64-fequ-store-dropped` deletes the
+store and leaves everything else: the lowering then computes the right answer and hands
+it back as the expression's value while never writing the variable. Predicted **0x4451**
+before running, measured **0x4451** -- exactly the five rows that read the EXPRESSION
+survive and every row that reads the VARIABLE afterwards drops. That is also the only
+evidence that the push is real: those five rows can only be reading the pushed result,
+because the variables they name are stale. Two events, one control, in opposite
+directions.
+
+All six masks were written down before any of them ran and all six matched
+(0x8C0E3 / 0x4451 / 0x8EFE3 / 0x8C0E3 / 0x8EFE3 / 0x1BD0FF), which is worth recording
+only because the last increment's `x86-divsd-is-mulsd` prediction was WRONG -- 0x18FF and
+not 0x187F, because `4.0 / 1.0` survives div becoming mul. A prediction that misses names
+a weak row; a prediction that hits says the model of what each row tests is right. Both
+are results; only the unwritten prediction is not.
+
+**And one claim was walked back before it was written.** The first draft of the arm64
+comment said the depth question was "already answered" because "no path exists here that
+the integer corpus has not already walked". It is the reverse. The reference emitter has
+a second path for a right-hand side still in the accumulator; `HOLYC_IC_TRACE` finds no
+source shape that reaches it, arm32 and m68k **refuse** below depth 2, and their corpus is
+green -- which means that branch has apparently never executed for an **integer** either.
+It is pre-existing and shared, not covered. The honest claim is the narrow one: this
+change adds no new untested copy of it. Compare
+[§3ag](#3ag-the-conversion-is-where-the-isas-actually-differ), where three successive
+plausible explanations of `IC_FNEG` were wrong for the same reason -- a story that fits
+every observation is not yet a mechanism.
+
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in

@@ -442,6 +442,62 @@ mut "$A" '      A32MovImm(b, p, r, M_ACCHI, 0);
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);' '      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);'
 run fire "a32-cmp-high-half-dirty" arm32 f64_cmp "x_f64_cmp\.hc"
 
+# ── the four F64 compound assignments ───────────────────────────────────────────────────────
+#
+# Each arm routes these ICs into the compound assignment it ALREADY had for `i += 1`, so most
+# of what could go wrong here is covered by a32-compound-reversed and a32-lvalue-addr-held
+# above. What is new is the operation in the middle and the fact that `-=` and `/=` are not
+# commutative -- so these controls aim at the operand order, at whether the F mapping is
+# reached at all, and at the one claim x_f64_equ.hc makes that no other fixture makes: that
+# the STORE and the PUSH are separate events.
+
+# OPERAND ORDER, ARM64. The pair that feeds the fpu is written in the obvious order and reads
+# correctly either way round; `+=` and `*=` cannot tell. Predicted: every `-=` and `/=` row
+# drops and only the eight commutative ones survive -- 0x8C0E3 of 0xFFFFF.
+mut "$B" '      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD0, A_ACC);      /* the OLD value, just loaded    */
+      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD1, A_SCR1);     /* the rhs                       */' '      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD1, A_ACC);
+      A64FpXfer(b, p, r, A64_FMOV_X2F, A_FD0, A_SCR1);'
+run fire "a64-fequ-operands-swapped" arm64 f64_equ "x_f64_equ\.hc"
+
+# THE STORE AND THE PUSH ARE SEPARATE EVENTS, and this is the control that says so. Deleting
+# the store leaves a lowering that computes the right answer and hands it back as the
+# expression's value while never writing the variable. Predicted: the five rows that read the
+# EXPRESSION survive and every row that reads the VARIABLE afterwards drops -- 0x4451. That
+# those five still pass is also the proof that the push is real: they can only be reading the
+# pushed result, because the variable they name is stale.
+mut "$B" '  if (A64TypedMem(b, p, r, A_ACC, A_SCR0, 0, 0, pty)) return 1;
+  A64Push(b, p, r, psd, A_ACC);' '  A64Push(b, p, r, psd, A_ACC);'
+run fire "a64-fequ-store-dropped"   arm64 f64_equ "x_f64_equ\.hc"
+
+# x86-64 CALLS Subsd FROM TWO PLACES now -- the binary group and this one. x86-subsd-is-addsd
+# above mutates the HELPER and so hits both; this one mutates only the call site inside
+# X86CompoundAssign, so its RED is what says that site is reached at all. Predicted: the seven
+# `-=` rows drop, 0x8EFE3.
+mut "$X" '      else if (ic_code == IC_FSUB_EQU) Subsd(b, p, r, X_XMM0, X_XMM1);' '      else if (ic_code == IC_FSUB_EQU) Addsd(b, p, r, X_XMM0, X_XMM1);'
+run fire "x86-fequ-sub-is-add"     x86-64 f64_equ "x_f64_equ\.hc"
+
+# THE SAME ORDER MUTATION AS a32-compound-reversed, re-aimed at the F64 fixture. The two
+# controls share a mutation on purpose: that one says x_compound.hc sees a reversed integer
+# `-=`, this one says the new fixture sees a reversed F64 one, and neither claim covers the
+# other. Predicted: the same 0x8C0E3 as the arm64 swap -- the same rows, a different arm and
+# a different mechanism.
+mut "$A" '      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);          /* [addr, rhs, value]          */
+      A32MemImm(b, p, r, M_SCR0, M_SP, g_slot, 1);        /* the rhs, copied up          */
+      A32MemImm(b, p, r, M_SCR1, M_SP, g_slot + 4, 1);
+      A32PushPair(b, p, r, psd, M_SCR0, M_SCR1);          /* [addr, rhs, value, rhs]     */' '      A32MemImm(b, p, r, M_SCR0, M_SP, 0, 1);
+      A32MemImm(b, p, r, M_SCR1, M_SP, 4, 1);
+      A32PushPair(b, p, r, psd, M_SCR0, M_SCR1);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);'
+run fire "a32-fequ-order-reversed"  arm32 f64_equ "x_f64_equ\.hc"
+
+# THE RE-ENTERED IC IS THE WHOLE IMPLEMENTATION on the two pair arms, so mis-mapping one line
+# of that switch is the entire failure mode they have. Predicted: 0x8EFE3 for arm32's `-=`
+# becoming `+=`, and 0xBD0FF for m68k's `/=` becoming `*=`.
+mut "$A" '        case IC_FSUB_EQU: bin.ic_code = IC_FSUB; break;' '        case IC_FSUB_EQU: bin.ic_code = IC_FADD; break;'
+run fire "a32-fequ-not-reentered"   arm32 f64_equ "x_f64_equ\.hc"
+mut "$K" '        case IC_FDIV_EQU: bin.ic_code = IC_FDIV; break;' '        case IC_FDIV_EQU: bin.ic_code = IC_FMUL; break;'
+run fire "k-fequ-not-reentered"     m68k  f64_equ "x_f64_equ\.hc"
+
 echo "backend-controls: $ran control(s) ran"
 if [ -n "$SEL" ]; then
   echo "backend-controls: FILTERED by '$SEL' -- $skipped control(s) NOT run; this is not a full run"
