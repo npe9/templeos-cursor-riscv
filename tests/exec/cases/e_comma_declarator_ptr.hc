@@ -1,4 +1,8 @@
-// HolyC limit: the SECOND declarator in a multi-declarator pointer statement is typed I64*.
+// HolyC limit #32: the SECOND declarator in a FILE-SCOPE multi-declarator pointer statement is
+// typed I64*. NARROWED 2026-11-13: a LOCAL is not affected in any form -- bare, `= buf`, or
+// `= &buf[0]` -- measured alongside this construct in one compile
+// (tests/scratch/decl_probes/x_comma_nodeclinit.hc -> 0xFFF, where the file-scope arm is the
+// control that must fire). Everything below is file scope, which was never part of the claim.
 //
 //     U8 *a = ..., *b = ...;        // a is U8*; b comes out I64*
 //

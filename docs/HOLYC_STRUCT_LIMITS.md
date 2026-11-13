@@ -1936,6 +1936,28 @@ following `(`, which parses. The limit only reaches code that calls through the 
 
 ## 32. The SECOND declarator in a multi-declarator POINTER statement is typed `I64*` — OPEN, and SILENT
 
+> **NARROWED 2026-11-13: this is a FILE-SCOPE defect. A local is not affected, in any form.**
+> Every instance below is a global, and the heading's wording ("a multi-declarator POINTER
+> statement") claims more than was ever measured. Measured in one compile, so the arms cannot
+> be blamed on different builds (`tests/scratch/decl_probes/x_comma_nodeclinit.hc` → `0xFFF`):
+>
+> | form | scope | second declarator |
+> |---|---|---|
+> | `U8 *h, *a, *b;` (no initialiser) | local | **correct** |
+> | `U8 *ia = buf, *ib = buf;` | local | **correct** |
+> | `U8 *amp_a = &buf[0], *amp_b = &buf[0];` — the exact initialiser expression this section measures | local | **correct** |
+> | `U8 *gfirst = NULL, *gsecond = NULL;` — this section's construct | **file scope** | **`I64*`, as below** |
+>
+> The last row is the control: without it, "locals are clean" would be a statement about the
+> probe rather than the compiler. It fires, so the probe can see the defect where it lives.
+>
+> **Why it was re-measured:** `bootstrap/seed/str.hc` writes `U8 *h, *a, *b;` inside every
+> matcher, and those bodies are the source the X2a assembly conversions are taken from
+> (`docs/MULTIARCH.md` §3aq). "Can these be copied as they stand" has a different answer from
+> "is #32 open", and only the first one mattered. See [[holyc-limit-loudness-rots]]: a limit's
+> *how it fails* goes stale faster than its *that it fails*.
+
+
 ```
 U8 *a = &buf[0], *b = &buf[0];     // one statement, two declarators
 ```
