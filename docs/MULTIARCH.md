@@ -4418,59 +4418,75 @@ debugger notes), because a snapshot without a frame to put it in has nowhere to 
 nothing still reads as missing capability on every arm that lacks the label. Before implementing
 the Nth arm of anything, compile the reference arm with the thing removed and `cmp` the bytes.
 
-### 3ao. X2a is not a rewrite: the HolyC already exists, and it disagrees with the asm (2026-11-13)
+### 3ao. X2a is not a rewrite: FIVE definers of one name, and three answers (2026-11-13)
 
-§3v's X2a says "move the candidate 590 lines into HolyC, `KUtilsRV.HC` first". Before moving
-anything, two measurements changed what that sentence means.
+§3v's X2a says "move the candidate 590 lines into HolyC, `KUtilsRV.HC` first". Scoping that
+before moving anything changed what the sentence means. **An earlier version of this section got
+three of its numbers wrong; the corrections are inline below, because each was found the same
+way — by searching where the answer actually lives rather than where it was convenient.**
 
-**First, the candidate set is smaller and differently shaped than the per-block test suggested.**
-Re-running the classification with atomics in the privileged predicate (`amo*`, `lr`/`sc`, which
-the first pass omitted) and flagging blocks that read `sp`/`ra`/`gp`/`tp`/`s0`/`fp`:
+**The candidate set, with a predicate that can match a dotted mnemonic.** The first pass wrote
+`amo\w*`, which cannot match `amoswap.d`, so `LXchgI64` — a locked exchange, by name — sat in
+the candidate list. With `amo[\w.]*`:
 
-| | blocks | lines | note |
+| | blocks | lines |
+|---|---:|---:|
+| privileged or **atomic** (`LBEqu`, `LBts`, `LBtr`, `LBtc`, **`LXchgI64`**, `CPUId`, `Call`, `GetRFlags`, `SetRFlags`, `InvlPg`, `SysHlt`, `_GET_MCAUSE`) | 12 | 105 |
+| candidates (non-privileged, ends in `ret`/`jr`/`jalr`, reads no `sp`/`ra`/`gp`/`tp`/`s0`/`fp`) | **50** | **522** |
+
+A HolyC version of the five atomic ones would need `lock`, which the guest RISC-V compiler
+silently drops (§3am) — so they are not candidates at any price.
+
+**How the 50 are declared decides what converting one even means**, and the first pass searched
+only `*.HH` and therefore reported "7 undeclared, the safest pilots". Six of those seven are
+declared in a `.HC`:
+
+| declaration | blocks | lines | what conversion means |
 |---|---:|---:|---|
-| `KUtilsRV.HC` candidates after the stricter predicate | 51 | 524 | |
-| …of which declared `_extern` in `KernelB.HH` | 17 | 242 | bound to an **asm label** (`_MEMCMP`, `_MEMCPY`, …). Converting one is a wiring change, not a rewrite |
-| …of which declared `_intern` | 27 | 171 | a compiler **intrinsic** (`StrLen` is `IC_STRLEN`, `Bsf`/`Bsr`, `InU8`/`OutU8`, `Sqrt`). The asm block is the callable fallback, so "convert to HolyC" is the wrong frame |
-| …with no declaration at all | 7 | 111 | `StrCmp`, `StrCpy`, `StrCat`, `StrNCmp`, `StrMatch`, `StrICmp`, `StrIMatch` — resolved purely by name |
+| `_extern` (`Kernel/KernelB.HH` **and `Kernel/StrA.HC:308-320`**) | **22** | **338** | binds to an **asm label** (`_MEMCMP`, `_STRMATCH`, …). A wiring change, not a rewrite |
+| `_intern` | 27 | 171 | a compiler **intrinsic** (`StrLen` is `IC_STRLEN`; `Bsf`/`Bsr`, `InU8`/`OutU8`, `Sqrt`). The asm block is only the callable fallback, so "convert to HolyC" is the wrong frame |
+| none at all | **1** | 13 | `StrCat`, and only `StrCat` |
 
-`LBEqu`/`LBts`/`LBtr`/`LBtc` left the candidate set entirely: they are **atomic** bit ops, and a
-HolyC version would need `lock`, which the guest RISC-V compiler silently drops (§3am).
+**`StrMatch` has FIVE definers and THREE answers.** The portable HolyC was not missing; it
+exists twice over, and so does a C one:
 
-**Second, and this is the one that changes the plan: the portable HolyC already exists.**
-`bootstrap/seed/str.hc` defines `StrLen`, `StrCpy`, `StrCmp`, `StrCat`, `StrNCmp`, `StrICmp`,
-`StrMatch`, `StrIMatch`, `MemCpy`, `MemSet`, `MemCmp`, `MemSetI64`, `ToUpper`, `MaxI64`,
-`MinI64`, `ClampI64` — nearly the whole candidate list — in ordinary HolyC. So X2a is
-**reconciling two implementations of one name**, not authoring one.
-
-And they do not agree. `tests/scratch/x_strdiff_probe.hc` runs both `StrMatch`es over nine
-inputs and returns a bit per input set when they AGREE. Predicted `0x17F` before the run;
-**measured `0x17F` on rv64** — one zero bit, at the empty needle with an empty haystack:
-
-| input | `KUtilsRV.HC` asm | `seed/str.hc` HolyC | stock `_STRMATCH` (x86, `Kernel/StrA.HC:222`) |
+| # | definer | `StrMatch("", "")` | `StrMatch(NULL, …)` |
 |---|---|---|---|
-| ordinary hit / miss / prefix / tail (7 cases) | agree | agree | — |
-| `StrMatch("", "")` | **0** — the outer `lbu`/`beq` NUL check fires first | **`hay`** | **`hay`** — `JZ @@20` reaches `MOV RAX,RSI` without touching the loop |
-| `StrMatch(NULL, …)` or `(…, NULL)` | **faults** — no NULL test before `lbu` | `0` | `0` — `TEST RSI,RSI / JZ @@25` guards both args |
+| 1 | `Kernel/StrA.HC:222` `_STRMATCH::` — **stock TempleOS x86** | **`hay`** (`JZ @@20` → `MOV RAX,RSI`) | `0` (`TEST RSI,RSI / JZ @@25`, both args) |
+| 2 | `bootstrap/seed/str.hc:261` — HolyC | **`hay`** (`if (!*needle) return hay`) | `0` |
+| 3 | `bootstrap/boot_runtime.hc:893` — HolyC | **`hay`** | `0` |
+| 4 | `Kernel/KUtilsRV.HC:596` `StrMatch::` — **the RV port's asm** | **`0`** — the outer NUL check fires first | **faults** — no NULL test before `lbu` |
+| 5 | `bootstrap/holy_rt.h:338` `HolyStrMatch` — the **C runtime**, published as the import `StrMatch` via `holy_rt_names.h`'s `Holy##n` paste | **`0`** — `for (h = hay; *h; h++)` never runs | `0` |
 
-(The NULL row is read from both sources, not executed: the fault would abort the harness rather
-than return a row. The probe's `rv32` column is not part of the measurement — it is an rv64
-fixture, since the asm half is RISC-V.)
+`tests/scratch/x_strdiff_probe.hc` runs definers 2 and 4 over nine inputs, one bit set per input
+where they AGREE. Predicted `0x17F` before the run; **measured `0x17F` on rv64** — a single zero
+bit, at the empty needle with an empty haystack. Rows 1, 3 and 5 are read from source, not
+executed; the NULL column is read for the same reason in every row, since the fault in row 4
+would abort the harness rather than return a row.
 
-**So the RV port's assembly diverges from TempleOS twice, and the HolyC that would replace it is
-the one that matches stock.** Converting is not merely deleting assembly; it is a behaviour fix.
-That reverses the risk direction the plan assumed — the question is no longer "will HolyC be as
-correct as the asm" but "which callers depend on the asm's divergence".
+**So the RV port's assembly is one of two outliers against stock, and the C runtime is the
+other** — which matters because a name the kernel fails to define is silently filled by that
+very runtime (`KUtilsRV.HC:70` records `MemCmp` having been exactly that). Converting is a
+behaviour change in both directions depending on which definer answered before.
 
-**What this does NOT yet establish**, and the next increment owes: which of the 17 `StrMatch`/
-`StrIMatch` call sites can reach an empty needle or a NULL; whether the `_intern` 27 should be
-touched at all; and, per the advisor's standing rule, proof from the map and the import trailer
-that a converted definition is what LINKS — on rv64 a missing name is silently filled by the C
-runtime, which is how `MemCmp` once became an unresolved import (`KUtilsRV.HC:70`).
+**Two things that block "just point the kernel at the existing HolyC":**
 
-**The shape worth remembering:** before converting the Nth implementation of a primitive, check
-whether the tree already holds the (N+1)th, and diff them against the original rather than
-against each other.
+* `bootstrap/seed/str.hc` is **not in this unit's dependency closure** — checked against the
+  compiler's own `--deps` output for `kernel_repl_exepubs_demo.hc`, which names exactly one
+  `bootstrap/` file and it is not that one. These are two images, not one name with two bodies,
+  and §3v already notes the `bootstrap/` tree belongs to another session. Reusing it is a
+  cross-tree ownership question before it is a technical one.
+* The `_extern`/`_intern` split is read from **header text**, and what this compiler does with
+  those keywords is unmeasured — `MemCmp` is declared `_extern _MEMCMP` yet links to a
+  `MemCmp::` label. The next increment starts with a tiny unit per kind (declaration, HolyC
+  definition, call) read from the map and the import trailer, not with a conversion.
+
+**Call sites**, excluding prototypes and comments: `StrMatch` **21**, `StrIMatch` **8**. (The
+first pass quoted 33 and 17, which were raw grep-hit counts.)
+
+**The shape worth remembering:** before converting the Nth implementation of a primitive, count
+the implementations. Five is not a special number here — a kernel asm, a stock asm, two HolyC
+copies in a sibling tree, and a C runtime behind a token paste is what "one name" looked like.
 
 ---
 

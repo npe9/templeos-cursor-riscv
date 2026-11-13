@@ -6,7 +6,14 @@
 // implementations -- and this asks where they differ instead of reading them.
 //
 // Each bit is set when the two AGREE on that input. A zero bit is a divergence.
-// rv64 only: the asm half is RISC-V, so every other arm refuses by design.
+//
+// READ ONLY THE rv64 COLUMN. x86-64/arm64/arm32/m68k REFUSE (IC_RAW_RV: the asm half is RISC-V).
+// rv32 does NOT refuse -- it runs and returns 0, i.e. it claims the two disagree on all nine
+// inputs including the ordinary ones. That is UNEXPLAINED and was not chased; it is not a
+// finding about StrMatch. The oracle therefore exits FAIL on this probe, by rv32 alone.
+//
+// MEASURED on rv64: 0x17F -- every bit but 0x080. Five definers of this name exist and give
+// three different answers at the edges; see docs/MULTIARCH.md 3ao.
 
 // --- the KUtilsRV.HC asm, copied verbatim, renamed so it cannot collide ---
 asm {
