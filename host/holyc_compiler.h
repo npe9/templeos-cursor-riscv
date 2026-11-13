@@ -160,7 +160,8 @@ typedef bool      Bool;
 #define IC_FN_ADDR       0xB6   // ic_data = CLabel*: a function's address as a value (auipc/addi)
 #define IC_BLOCK_COPY    0xBB   // struct copy: eval stack [dst,src] (src top), ic_data = byte count; copies then leaves dst
 #define IC_RAW_RV        0xBC   // emit ic_data as one raw 32-bit RISC-V instruction word (x86-asm translation)
-#define IC_REGS_SNAP     0xBD   // inline asm{} → MEM_REGS_SNAP freeze before Reg/Regs
+#define IC_REGS_SNAP     0xBD   // RESERVED, never emitted: see host/parser.c's inline asm{} tail.
+                                // Kept so the 0xBE/0xBF opcodes and ic_names.inc do not shift.
 #define IC_LOCK_ENTER    0xBE   // `lock` stmt: atomic-exchange spin on tgt->stmt_lock_addr
 #define IC_LOCK_LEAVE    0xBF   // `lock` stmt: release-store 0 to it (cf. HolyUnlock)
 /* The HolyC `lock` word's address. ONE definition, shared with bootstrap/holy_rt.h's
@@ -724,7 +725,6 @@ bool ParseREPLStatement(Compiler *cc);  // For REPL: parse one statement
 // IC Generation
 CIntermediateCode *ICNew(Compiler *cc, U8 opcode);
 void ICAdd(Compiler *cc, U8 opcode, I64 data, U8 type);
-void ICEmitRegsSnap(Compiler *cc);
 void ICSetArg1(CIntermediateCode *ic, CICType type, I64 reg, I64 disp);
 void ICSetArg2(CIntermediateCode *ic, CICType type, I64 reg, I64 disp);
 void ICSetRes(CIntermediateCode *ic, CICType type, I64 reg, I64 disp);

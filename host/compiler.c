@@ -1387,28 +1387,6 @@ static void EmitIncDec(U8 *pass_buf, U8 **pass_ptr, I64 *rip, I64 *stack_depth, 
 }
 
 static void EmitGlobalAddr(U8 *pass_buf, U8 **pass_ptr, I64 *rip, Compiler *cc, U8 rd, CHashGlblVar *g, I64 data_base);
-static void EmitRegsSnapStub(U8 *pass_buf, U8 **pass_ptr, I64 *rip) {
-#ifdef HOLYC_STANDALONE
-  /* AOT guest (repl-holyc blob): never embed host regs_snap_only_stub PC. */
-  (void)pass_buf;
-  (void)pass_ptr;
-  (void)rip;
-  return;
-#else
-  extern void regs_snap_only_stub(void);
-  I64 addr = (I64)regs_snap_only_stub;
-  U32 hi = (U32)(((addr + 0x800) >> 12) & 0xFFFFF);
-  RVU32(pass_buf, pass_ptr, rip, 0x37 | (RV_T0 << 7) | (hi << 12));
-  I64 lo = addr - (I64)((addr + 0x800) & ~0xFFFLL);
-  if (lo)
-    RVU32(pass_buf, pass_ptr, rip, 0x13 | (RV_T0 << 7) | (RV_T0 << 15) | ((lo & 0xFFF) << 20));
-  if (addr & 0x80000000) {
-    RVU32(pass_buf, pass_ptr, rip, 0x13 | (RV_T0 << 7) | (1 << 12) | (RV_T0 << 15) | (32 << 20));
-    RVU32(pass_buf, pass_ptr, rip, 0x13 | (RV_T0 << 7) | (5 << 12) | (RV_T0 << 15) | (32 << 20));
-  }
-  RVU32(pass_buf, pass_ptr, rip, 0x67 | (RV_RA << 7) | (RV_T0 << 15));
-#endif
-}
 
 /* RvAmo (A-ext AMO encoder) moved to be_riscv.c (M4c). */
 
@@ -1508,10 +1486,6 @@ void ICAdd(Compiler *cc, U8 opcode, I64 data, U8 type) {
     cc->ic_head = ic;
   }
   cc->ic_tail = ic;
-}
-
-void ICEmitRegsSnap(Compiler *cc) {
-  ICAdd(cc, IC_REGS_SNAP, 0, RT_I0);
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -2703,9 +2677,6 @@ static void EmitOneIC(Compiler *cc, CIntermediateCode *ic,
         g_rv32_raw = 1;
         RVU32(buf, pptr, prip, (U32)ic->ic_data);   // pre-assembled RISC-V word (x86 translation)
         g_rv32_raw = 0;
-        break;
-      case IC_REGS_SNAP:
-        EmitRegsSnapStub(buf, pptr, prip);
         break;
       case IC_LOCK_ENTER:
         EmitLockEnter(buf, pptr, prip, (I64)cc->tgt->stmt_lock_addr);

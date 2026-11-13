@@ -192,7 +192,7 @@ static const char *const kIcNames[] = {
   /* 0xba */ "IC_FDIV_EQU",
   /* 0xbb */ "IC_BLOCK_COPY",
   /* 0xbc */ "IC_RAW_RV",
-  /* 0xbd */ "IC_REGS_SNAP",
+  /* 0xbd */ "IC_REGS_SNAP",   /* reserved; never emitted */
   /* 0xbe */ "IC_LOCK_ENTER",
   /* 0xbf */ "IC_LOCK_LEAVE",
 };

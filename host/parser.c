@@ -5322,8 +5322,21 @@ static bool TryAssembleRiscV(Compiler *cc) {
   #undef RV_LBL
 
   if (inline_mode) {
-    // Freeze GPRs into MEM_REGS_SNAP before the next Reg/Regs on this statement.
-    ICEmitRegsSnap(cc);
+    // No IC is appended here. An inline asm{} used to end with IC_REGS_SNAP, whose rv64
+    // lowering called regs_snap_only_stub -- a `.globl` asm label that lived in the
+    // worry_dream C guest and was deleted with it (080f7292). That guest is also what the
+    // `#ifndef HOLYC_STANDALONE` around the emitter was FOR: bootstrap/Makefile.repl compiled
+    // host/compiler.c with -DBARE_METAL and no -DHOLYC_STANDALONE, so the body was live there
+    // and nowhere else. Both went in the same commit, and every build that exists today passes
+    // -DHOLYC_STANDALONE, so the IC lowered to ZERO BYTES on the reference arm while four
+    // backends refused it. MEASURED: the gap unit
+    // (tests/exec/cases/kernel_repl_exepubs_demo.hc, all five occurrences) compiles to the
+    // same 4,562,680 bytes with and without it.
+    //
+    // The freeze itself is the GUEST's: Kernel/RVWinSerial.HC's RVWinRegsSnapOnly stores
+    // x1..x31 to MEM_REGS_SNAP in its own asm{} block, which is what dbg-regs-smoke and
+    // asm-repl-smoke assert. A per-arm register snapshot for the debugger is real work and
+    // is still open -- it belongs with that arm's trap frame, not with a vestigial IC.
     cc->asm_funcs_translated++;
     cc->last_expr_type = RT_I0;
     return true;

@@ -844,7 +844,8 @@ compiler**: `[ -x $HOLYC ] || make` silently tests a stale binary, which during 
 controls made a restored tree look like it was failing on clean code.
 
 **Still refused, by name:** F64 (~18 ICs), `IC_RAW_RV` (RISC-V `asm{}`, structurally not
-shareable), try/throw, `IC_LOCK_*`, `IC_REGS_SNAP`, `IC_BLOCK_COPY`, division and modulo,
+shareable), try/throw, `IC_LOCK_*`, `IC_REGS_SNAP` (all three since resolved — §3am, §3an),
+`IC_BLOCK_COPY`, division and modulo,
 compound assignment, increment/decrement, indirect and import calls, and 7+ argument functions.
 Port I/O remains open (§3h): these cases compute and return a value, and the HARNESS owns the
 console — the same division of labour as the RISC-V side.
@@ -1041,7 +1042,7 @@ The survey now counts OCCURRENCES, not just distinct codes, because "IC_RAW_RV a
 |---|---|---|---|
 | `asm{}` blocks — `IC_RAW_RV` | 1 | **984** | the structural wall: these carry NATIVE RISC-V instruction words. There is no x86 lowering of a RISC-V opcode; the kernel's `asm{}` bodies need per-ISA variants, and the mapping lives in `host/parser.c` (M5), which another session holds dirty |
 | F64 — `IC_IMM_F64`, `IC_TO_F64`/`IC_TO_I64`, the 14 `IC_F*` ops, 4 `IC_F*_EQU` | 19 | 1,523 | SSE2 (`movq`/`addsd`/`cvtsi2sd`/`cmpsd`) plus a second register file in the register-role table. Mechanical, but it is a new encoder family |
-| system/privileged — `IC_CLI`, `IC_PUSHFD`, `IC_POPFD`, `IC_PAUSE`, `IC_HLT`, `IC_INT`, `IC_LOCK_ENTER`/`LEAVE`, `IC_REGS_SNAP` | 9 | 230 | eight are DONE on all five arms (§3al, §3am); `IC_REGS_SNAP` still needs a trap frame this backend does not have |
+| system/privileged — `IC_CLI`, `IC_PUSHFD`, `IC_POPFD`, `IC_PAUSE`, `IC_HLT`, `IC_INT`, `IC_LOCK_ENTER`/`LEAVE`, ~~`IC_REGS_SNAP`~~ | 8 | 230 | all eight are DONE on all five arms (§3al, §3am). `IC_REGS_SNAP` is **gone**, not done: it lowered to zero bytes on the reference arm and was removed (§3an). A real per-arm register snapshot still needs a trap frame this backend does not have |
 | indirect and import calls — `IC_CALL_INDIRECT`, `IC_CALL_INDIRECT2` | 2 | 306 | the REPL's own call shape. `CALL_INDIRECT` is `call r/m64` (`FF /2`) and is testable today; `CALL_INDIRECT2` resolves through an import slot, and the x86 exec harness has **no import resolver at all** — the rv64 side calls `holy_resolve_imports` from `oracle_out.c` before entering the blob, and the x86 harness is pure assembly that just calls it. So imports are a HARNESS project, not a backend one |
 | `IC_FN_ADDR`, `IC_CHAIN_CMP`, `IC_PC` | 3 | 682 | cheap and needs no new design: a label address via `lea rip`, HolyC's chained comparison, and `$$` |
 
@@ -2990,7 +2991,7 @@ weight order:
 |---|---:|---:|---|
 | **floating point** — `IC_IMM_F64`, `IC_TO_F64`/`IC_TO_I64`, `FADD`/`FSUB`/`FMUL`/`FDIV`/`FMOD`, six F-comparisons, `FNEG`, four `F*_EQU` | 19 | 1,523 | **M5** — the soft-F64 bridge, or each arm's own FPU |
 | **`IC_RAW_RV`** — RISC-V `asm{}` *in the REPL's own sources* | 1 | **984** | **X0/X3** — portable primitives. Not a lowering: no backend can emit another ISA's instruction words |
-| **the system group** — `CLI`, `PUSHFD`, `POPFD`, `PAUSE`, `REGS_SNAP`, `HLT`, `INT`, `LOCK_ENTER`, `LOCK_LEAVE` | 9 | 230 | **X1**, already specified in §3v |
+| **the system group** — `CLI`, `PUSHFD`, `POPFD`, `PAUSE`, ~~`REGS_SNAP`~~, `HLT`, `INT`, `LOCK_ENTER`, `LOCK_LEAVE` | 9 | 230 | **X1**, already specified in §3v. As built it is **8**: the other eight are DONE on all five arms (§3al, §3am) and `REGS_SNAP` was removed rather than lowered (§3an) |
 | **try/throw** — `TRY_ENTER`, `TRY_LEAVE`, `THROW` | 3 | 217 | unowned |
 | `IC_CALL_INDIRECT2` | 1 | 157 | unowned |
 
@@ -4366,8 +4367,51 @@ to GNU `as`; the x86 `lock xchgq` was checked the same way by hand, since x86 ha
 no catalog. `make codegen-bytediff` is **981 rv64 outputs byte-identical** — the
 address moving from a macro into `tgt->stmt_lock_addr` changed no RISC-V bytes,
 as intended. The REPL arch gap is **4 → 2** on each of the four arms
-(`IC_RAW_RV` 984 and `IC_REGS_SNAP` 5 are what is left).
+(`IC_RAW_RV` 984 and `IC_REGS_SNAP` 5 are what is left — and §3an, the very next increment,
+found that the second of those emitted no code at all).
 
+### 3an. The IC that four arms were refusing to not emit (2026-11-13)
+
+`IC_REGS_SNAP` was the smaller of the two remaining gap ICs — 5 occurrences against
+`IC_RAW_RV`'s 984 — and the obvious next increment: write a register-file snapshot for
+x86-64, arm64, arm32 and m68k, the way the `lock` pair got five atomics in §3am.
+
+**It emits nothing, and in no build that exists today has it ever emitted anything.**
+
+The rv64 lowering called `regs_snap_only_stub`, a `.globl` label whose body was RISC-V asm
+storing `x1..x31` to `0x87000300`. That label lived in the **worry_dream C guest**, deleted in
+`080f7292` (2026-09-05) — and that guest is also what the `#ifndef HOLYC_STANDALONE` around the
+emitter was *for*: `bootstrap/Makefile.repl` compiled `host/compiler.c` with `-DBARE_METAL` and
+**no** `-DHOLYC_STANDALONE`, so the body was live in that build and in no other. The definition
+and the only build that compiled the call went in the same commit; what survived in
+`host/compiler.c` was an `extern` and a call under a flag that every surviving build
+(`Makefile:61`) sets.
+
+MEASURED, because an `#ifdef` read is an argument and this needed to be a fact:
+
+| question | how it was answered | answer |
+|---|---|---|
+| does the IC emit any byte on rv64? | compiled `tests/exec/cases/kernel_repl_exepubs_demo.hc` — the gap unit, holding all five occurrences — with and without the emission, and `cmp`'d | **no**: 4,562,680 bytes, byte-identical |
+| would removing it let another arm compile more? | all five sites are statement-level `asm{}` blocks that open with real RISC-V words, and no empty `asm{}` exists in the tree, so each `IC_REGS_SNAP` sits behind `IC_RAW_RV`s the four arms already refuse | **no** |
+| then what freezes the registers? | `Kernel/RVWinSerial.HC`'s `RVWinRegsSnapOnly` stores `x1..x31` to `MEM_REGS_SNAP` in **its own** `asm{}` — the guest does it, and `dbg-regs-smoke` + `asm-repl-smoke` assert it inside `qemu-integration` | **the guest** |
+
+So the increment is a **deletion**: `host/parser.c` stops appending the IC, and
+`EmitRegsSnapStub` / `ICEmitRegsSnap` go with it. Opcode `0xBD` stays reserved so `0xBE`/`0xBF`
+and every row of `host/ic_names.inc` keep their numbers.
+
+**The gap is 2 → 1 on all four arms, and that is bookkeeping, not capability.** Nothing compiles
+that did not compile before; four backends stopped refusing an IC that produced no code. The
+honest statement of the remaining distance is `IC_RAW_RV` — 984 RISC-V instruction words in the
+product's own HolyC, which is a source migration, not a lowering.
+
+**What is still open, and is NOT what this IC was.** A real per-arm register snapshot for the
+debugger — `Reg`/`Regs` on x86-64, arm64, arm32, m68k — does not exist and is not implied by
+this change. It belongs with that arm's trap frame (§3v, and the narrow-frame gap in the UART
+debugger notes), because a snapshot without a frame to put it in has nowhere to live.
+
+**The shape worth remembering:** a gap table counts `case` labels, so an IC that lowers to
+nothing still reads as missing capability on every arm that lacks the label. Before implementing
+the Nth arm of anything, compile the reference arm with the thing removed and `cmp` the bytes.
 
 ---
 
@@ -4586,7 +4630,7 @@ selection:
 | left | occurrences | what it is |
 |---|---:|---|
 | `IC_RAW_RV` | 984 | RISC-V instruction words in the PRODUCT's own HolyC |
-| `IC_REGS_SNAP` | 5 | embeds a host function pointer; meaningless cross-target |
+| ~~`IC_REGS_SNAP`~~ | ~~5~~ | **REMOVED** — it embedded a host function pointer to a label deleted with the C guest, and emitted zero bytes on rv64 (§3an) |
 | ~~`IC_LOCK_ENTER` / `IC_LOCK_LEAVE`~~ | ~~1 + 1~~ | **DONE** — see §3am |
 
 6. ~~**The lock pair — a design question to settle BEFORE writing any
