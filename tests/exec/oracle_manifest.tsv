@@ -151,3 +151,13 @@ tests/exec/cases/e_widening_cast_lvalue.hc	000015b2b4ecc592
 tests/exec/cases/e_ptrarray_chained_subscript.hc	0000fb47c157d8f2
 tests/exec/cases/e_macro_body_statements.hc	01872dc2c2ce21c5
 tests/exec/cases/e_comma_declarator_ptr.hc	0000000000000007
+# The one tests/x86/exec case listed here, and the reason it is: tests/x86/exec is the CROSS-ISA
+# corpus, and `cross-exec-oracle` compares the arms AGAINST RV64, never against a value. So it
+# cannot fail on a wrong answer the shared frontend gives every arm alike (the Makefile says this
+# of a mis-lexed literal; it is equally true of the one portable BODY all five arms compile).
+# MEASURED 2026-11-13: deleting `*dst = 0;` from StrCat in Kernel/KUtilsPortable.HC moved rv64
+# from 0x1ff to 0x83 and all five arms AGREED -- `exec-oracle: OK`. This row is what turns that
+# same mutation into `FAIL ... expected 00...1ff got 00...83`. A primitive moved out of asm
+# belongs in BOTH gates: exec_oracle_floor.tsv for the fact that four more arms can compile it
+# at all, this one for what it computes. Neither claim implies the other.
+tests/x86/exec/x_strcat.hc	00000000000001ff

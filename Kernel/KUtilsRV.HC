@@ -87,27 +87,9 @@ asm {
 	li	a0,0
 	ret
 }
-// U8 *StrCat(U8 *dst=a0, U8 *src=a1); appends src at dst's NUL, returns dst. Two loops: walk dst to
-// its terminator, then copy src THROUGH its NUL so the result stays terminated.
-asm {
-	StrCat::
-	mv	t2,a0
-	sct_find:
-	lb	t0,0(a0)
-	beq	t0,zero,sct_copy
-	addi	a0,a0,1
-	j	sct_find
-	sct_copy:
-	lb	t0,0(a1)
-	sb	t0,0(a0)
-	beq	t0,zero,sct_done
-	addi	a0,a0,1
-	addi	a1,a1,1
-	j	sct_copy
-	sct_done:
-	mv	a0,t2
-	ret
-}
+// StrCat moved to Kernel/KUtilsPortable.HC as HolyC (docs/MULTIARCH.md 3ap). The asm block is
+// DELETED rather than left beside the body: a surviving block still emits IC_RAW_RV, so the four
+// non-RISC-V arms keep refusing while rv64 silently uses the HolyC -- measured as unit G.
 // I64 StrLen(U8 *s=a0); returns the length (bytes before the NUL).
 asm {
 	StrLen::
