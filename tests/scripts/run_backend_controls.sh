@@ -957,6 +957,56 @@ run fire "k-sys-sti-noop" m68k sysops "x_sysops\.hc"
 mut "$X" '    case IC_POPFD:  Popfq(b, p, r);  break;' '    case IC_POPFD:  break;   /* control: the park is never unwound */'
 run fire "x86-sys-popfd-no-pop" x86-64 sysops "x_sysops\.hc"
 
+# ── THE `lock` STATEMENT, EIGHT CONTROLS: one per half of the pair, per arm ──────────────────
+#
+# This group is the one place in the system block where the fixture reads the STATE the
+# instruction changes rather than a side effect of it: tgt->stmt_lock_addr is an address, so
+# tests/x86/exec/x_lock.hc can load the lock word before, inside and after a locked region
+# (host/backend/target.h records at length why it is an address and not a planted global --
+# planted globals are laid out per UNIT, so `__stmt_lock` would be one lock per unit and the
+# oracle, being one unit, could never see it).
+#
+# Each half therefore has a control, and the two predictions are different values rather than
+# "it fails", which is the shape that would have caught the dead CLI four commits ago:
+#
+#   ENTER lowered to nothing -- the word is never taken. Rows 0x002, 0x010, 0x040 and 0x100
+#     (the four that read the word from INSIDE a locked region) lose; 0x001, 0x004, 0x008,
+#     0x020 and 0x080 survive, because a word that is never taken is trivially "clear after".
+#     Predicted: 0x0AD.
+#   LEAVE lowered to nothing -- the word is taken and stays taken. 0x002 and 0x008 survive,
+#     0x004 fails, and every later row is SKIPPED BY THE FIXTURE'"'"'S OWN GUARD: each later
+#     acquire is wrapped in `if (LockWord() == 0)` precisely so that a dead LEAVE fails as a
+#     VALUE instead of spinning forever and arriving as a harness timeout, which would say
+#     "something hung" and not which row. Predicted: 0x00B.
+#
+# A single pair of "it goes red" controls would have been satisfied by a lowering that takes
+# the lock and never releases it -- and that is the half with no row at all on the other four
+# system ops, so it is the half worth pinning here.
+mut "$X" '      X86LockEnter(b, p, r, (I64)cc->tgt->stmt_lock_addr);' '      ;   /* control: lock acquire does nothing */'
+run fire "x86-lock-enter-noop" x86-64 lock "x_lock\.hc"
+mut "$X" '      X86LockLeave(b, p, r, (I64)cc->tgt->stmt_lock_addr);' '      ;   /* control: lock release does nothing */'
+run fire "x86-lock-leave-noop" x86-64 lock "x_lock\.hc"
+mut "$B" '      if (A64LockEnter(b, p, r, (I64)cc->tgt->stmt_lock_addr)) return A64Refuse("lock acquire: spin branch out of range", ic->ic_code);' '      ;   /* control: lock acquire does nothing */'
+run fire "a64-lock-enter-noop" arm64 lock "x_lock\.hc"
+mut "$B" '      A64LockLeave(b, p, r, (I64)cc->tgt->stmt_lock_addr);' '      ;   /* control: lock release does nothing */'
+run fire "a64-lock-leave-noop" arm64 lock "x_lock\.hc"
+mut "$A" '      if (A32LockEnter(b, p, r, (I64)cc->tgt->stmt_lock_addr)) return A32Refuse("lock acquire (spin branch or cmp immediate)", ic->ic_code);' '      ;   /* control: lock acquire does nothing */'
+run fire "a32-lock-enter-noop" arm32 lock "x_lock\.hc"
+mut "$A" '      if (A32LockLeave(b, p, r, (I64)cc->tgt->stmt_lock_addr)) return A32Refuse("lock release (store offset)", ic->ic_code);' '      ;   /* control: lock release does nothing */'
+run fire "a32-lock-leave-noop" arm32 lock "x_lock\.hc"
+mut "$K" '      if (M68LockEnter(b, p, r, (I64)cc->tgt->stmt_lock_addr)) return KRefuse("lock acquire: TAS spin branch out of range", ic->ic_code);' '      ;   /* control: lock acquire does nothing */'
+run fire "k-lock-enter-noop" m68k lock "x_lock\.hc"
+mut "$K" '      M68LockLeave(b, p, r, (I64)cc->tgt->stmt_lock_addr);' '      ;   /* control: lock release does nothing */'
+run fire "k-lock-leave-noop" m68k lock "x_lock\.hc"
+
+# AND THE REFERENCE'"'"'S OWN HALF, which is the control the other eight cannot replace: rv64 is
+# what every arm is compared AGAINST, so a lowering that is wrong there is invisible to a
+# differential by construction. Mutating host/compiler.c'"'"'s acquire moves the REFERENCE hex
+# to 0x0AD while x86-64 keeps its own working lowering at 0x1FF, so the control fires as an
+# arm MISMATCH -- which is the one direction a reference bug can show up in at all.
+mut "$C" '        EmitLockEnter(buf, pptr, prip, (I64)cc->tgt->stmt_lock_addr);' '        ;   /* control: the reference acquire does nothing */'
+run fire "c-lock-enter-noop" x86-64 lock "x_lock\.hc"
+
 echo "backend-controls: $ran control(s) ran"
 if [ -n "$SEL" ]; then
   echo "backend-controls: FILTERED by '$SEL' -- $skipped control(s) NOT run; this is not a full run"

@@ -101,7 +101,7 @@
  * and x86 and m68k report it broken. A single reference cannot state a per-arm answer, which
  * is the limit docs/MULTIARCH.md 3u already names.
  *
- * Expected: 0x3FFFF */
+ * Expected: 0x7FFFF */
 
 I64 SpProbe()
 {

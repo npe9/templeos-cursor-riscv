@@ -428,6 +428,47 @@ static void M68AndiSr(U8 *b, U8 **p, I64 *r, U32 imm16) {
   M68W(b, p, r, 0x027Cu); M68W(b, p, r, imm16 & 0xFFFFu);
 }
 static void M68Nop(U8 *b, U8 **p, I64 *r) { M68W(b, p, r, 0x4E71u); }
+
+/* ── THE `lock` STATEMENT: TAS ───────────────────────────────────────────────────────────────
+ *
+ * The shortest of the five lowerings and the one that least resembles the others. TAS is a
+ * single indivisible read-modify-write on ONE BYTE: it sets the condition codes from the
+ * byte's old value and then sets bit 7 of it. So the whole acquire is
+ *
+ *     loop:  tas (%a1)
+ *            bne.w loop
+ *
+ * with no register for the value, no retry on a lost monitor and no barrier -- the 68000 has
+ * a bus lock, not a weak memory model. It is also why the fixture asks whether the lock word
+ * is NON-ZERO rather than whether it equals 1: a taken lock reads 0x80 in the byte TAS
+ * touched, and since this is the only BIG-ENDIAN arm here that byte is the most significant
+ * one of the eight-byte cell. An `== 1` row would fail on this arm alone, for a reason that
+ * has nothing to do with the lock working.
+ *
+ * TAS's own trap: 0x4AFC, one encoding away in the same 0x4Axx space, is ILLEGAL -- which
+ * this backend already emits as its no-handler trap. The catalog row exists for that. */
+static void M68Tas(U8 *b, U8 **p, I64 *r, int an) {
+  M68W(b, p, r, 0x4AC0u | (U32)EA_AIND(an));
+}
+static void M68ClrB(U8 *b, U8 **p, I64 *r, int an) {
+  M68W(b, p, r, 0x4200u | (U32)EA_AIND(an));
+}
+
+/* Acquire: TAS until the byte read back as zero. Uses the ADDRESS scratch (a1), which is a
+ * different register FILE from the data scratch -- this is the arm where that distinction is
+ * in the instruction set rather than in a convention. */
+static int M68LockEnter(U8 *b, U8 **p, I64 *r, I64 addr) {
+  M68MoveImmToA(b, p, r, K_SCR2, (U32)addr);
+  I64 loop = *r;
+  M68Tas(b, p, r, K_SCR2);
+  return M68Branch(b, p, r, KC_NE, loop);
+}
+
+/* Release: clear the same byte TAS set. */
+static void M68LockLeave(U8 *b, U8 **p, I64 *r, I64 addr) {
+  M68MoveImmToA(b, p, r, K_SCR2, (U32)addr);
+  M68ClrB(b, p, r, K_SCR2);
+}
 /* stop #imm16 -- and it is NOT `wfi`. `stop` LOADS the status register from its immediate
  * and then halts, so it decides the interrupt level on the way in; wfi, cpsid-less `wfi` and
  * x86's `hlt` all leave the mask exactly as they found it. `CLI; HLT` therefore comes back
@@ -604,6 +645,13 @@ static int M68Catalog(void) {
   CatBegin(); M68AddSubQL(CB, K_D7, 1, 1);                    rc |= CatEnd("subq.l #1,%d7", 0);
   CatBegin(); M68TstL(CB, K_ACCHI);                           rc |= CatEnd("tst.l %d0", 0);
   CatBegin(); M68Branch(CB, KC_PL, 8);                        rc |= CatEnd("bpl.w . + 8", 0);
+  /* the `lock` statement's TAS. 0x4AC0 is one encoding from 0x4AFC, which is ILLEGAL and is
+   * this backend's no-handler trap -- neighbours in the same 0x4Axx space, which is exactly
+   * the pair a catalog exists to separate. CLR.B is checked too, because CLR.W or CLR.L would
+   * clear bytes TAS never touched and would pass every row the corpus can write. */
+  CatBegin(); M68Tas(CB, K_SCR2);                             rc |= CatEnd("tas (%a1)", 0);
+  CatBegin(); M68ClrB(CB, K_SCR2);                            rc |= CatEnd("clr.b (%a1)", 0);
+  CatBegin(); M68Illegal(CB);                                 rc |= CatEnd("illegal", 0);
   /* the two amount constants the pair shift computes with */
   CatBegin(); M68SubiL(CB, K_SCR0HI, 32);  rc |= CatEnd("subi.l #32,%d2", 0);
   CatBegin(); M68AndiL(CB, K_SCR0LO, 63);  rc |= CatEnd("andi.l #63,%d3", 0);
@@ -1502,6 +1550,12 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
      * than a debugger entry. ILLEGAL is the honest choice until a port owns the vectors --
      * and like arm32, that makes INT and the no-handler trap the same instruction here. */
     case IC_INT:   M68Illegal(b, p, r); break;
+    case IC_LOCK_ENTER:
+      if (M68LockEnter(b, p, r, (I64)cc->tgt->stmt_lock_addr)) return KRefuse("lock acquire: TAS spin branch out of range", ic->ic_code);
+      break;
+    case IC_LOCK_LEAVE:
+      M68LockLeave(b, p, r, (I64)cc->tgt->stmt_lock_addr);
+      break;
 
     /* ── UNWINDING ──────────────────────────────────────────────────────────────────
      * Four 8-byte fields {prev, sp, fp, catch_pc} in a frame local whose address IC_LEA left

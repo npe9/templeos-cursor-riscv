@@ -295,9 +295,7 @@ static HRT_I64 HolyLXchgI64(HRT_I64 *d, HRT_I64 v) {
   return __atomic_exchange_n(d, v, __ATOMIC_SEQ_CST);
 }
 /* HolyC `lock` stmt spinlock (amoswap). Fixed RAM slot near SYS_FIXED_AREA. */
-#ifndef HOLYC_STMT_LOCK_ADDR
-#define HOLYC_STMT_LOCK_ADDR 0x87001F00UL
-#endif
+#include "holy_lock_addr.h"
 static HRT_I64 HolyLock(void) {
   volatile HRT_I64 *lk = (volatile HRT_I64 *)HOLYC_STMT_LOCK_ADDR;
   while (__atomic_exchange_n(lk, (HRT_I64)1, __ATOMIC_ACQUIRE))

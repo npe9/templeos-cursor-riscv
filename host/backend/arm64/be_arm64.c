@@ -283,6 +283,29 @@ static void A64MsrDaifClr(U8 *b, U8 **p, I64 *r, int imm4) {
 static void A64Yield(U8 *b, U8 **p, I64 *r) { A64W(b, p, r, 0xD503203Fu); }
 static void A64Wfi(U8 *b, U8 **p, I64 *r)   { A64W(b, p, r, 0xD503207Fu); }
 
+/* ── THE `lock` STATEMENT: load-exclusive / store-exclusive ─────────────────────────────────
+ *
+ * The reference does this in ONE instruction, `amoswap.d.aq`, and this arm cannot: AArch64
+ * has no atomic swap before ARMv8.1's LSE (`swpal`), and the exec harness runs
+ * `-cpu cortex-a57`, which is v8.0. So the acquire is the classic exclusive-monitor loop,
+ * and it is the clearest demonstration in this tree of what the RISC-V A extension's single
+ * AMO is standing in for. The three encoders below carry the acquire/release semantics in
+ * the instruction (the `a` in LDAXR, the `l` in STLXR and STLR); the plain LDXR/STXR pair is
+ * one bit away and would compile, run and pass every row this corpus has, which is why all
+ * three have catalog rows.
+ *
+ * Load/store-exclusive layout: size[31:30] 001000[29:24] o2[23] L[22] o1[21] Rs[20:16]
+ * o0[15] Rt2[14:10] Rn[9:5] Rt[4:0]. o0 is the acquire/release bit. */
+static void A64Ldaxr(U8 *b, U8 **p, I64 *r, int rt, int rn) {
+  A64W(b, p, r, 0xC85FFC00u | ((U32)(rn & 31) << 5) | (U32)(rt & 31));
+}
+static void A64Stlxr(U8 *b, U8 **p, I64 *r, int rs, int rt, int rn) {
+  A64W(b, p, r, 0xC800FC00u | ((U32)(rs & 31) << 16) | ((U32)(rn & 31) << 5) | (U32)(rt & 31));
+}
+static void A64Stlr(U8 *b, U8 **p, I64 *r, int rt, int rn) {
+  A64W(b, p, r, 0xC89FFC00u | ((U32)(rn & 31) << 5) | (U32)(rt & 31));
+}
+
 /* The three-register logical ops, plus ORN, which is how `~x` is spelled (`mvn` is ORN with
  * xzr). Register 31 is XZR in all of these -- a data-processing form -- which is the aliasing
  * regs.h refuses to hide in the role map. */
@@ -476,6 +499,32 @@ static int A64FrameAdj(U8 *b, U8 **p, I64 *r, int rd, int rn, I64 imm, int sub) 
 }
 
 static I64 g_slot = 16;
+
+/* Acquire the one `lock` word: spin until the exclusive store of 1 succeeds against a word
+ * that read as 0.  Three scratch registers suffice because STLXR does not modify its source,
+ * so the 1 is materialised once outside the loop and x11 is reused for both the loaded value
+ * and the store's status.  Returns non-zero (and is refused by the caller) only if the
+ * backward branch does not reach, which at this size it cannot. */
+static int A64LockEnter(U8 *b, U8 **p, I64 *r, I64 addr) {
+  int bad = 0;
+  A64MovAddr(b, p, r, A_SCR0, addr);
+  A64MovImm(b, p, r, A_SCR2, 1);
+  I64 loop = *r;
+  A64Ldaxr(b, p, r, A_SCR1, A_SCR0);
+  bad |= A64CmpImm(b, p, r, A_SCR1, 0);
+  bad |= A64BCond(b, p, r, A64_NE, loop);        /* someone holds it -- read again          */
+  A64Stlxr(b, p, r, A_SCR1, A_SCR2, A_SCR0);
+  bad |= A64CmpImm(b, p, r, A_SCR1, 0);
+  bad |= A64BCond(b, p, r, A64_NE, loop);        /* monitor lost -- start over              */
+  return bad;
+}
+
+/* Release: STLR of xzr. The store-release is what the reference spells `.rl` on its amoswap;
+ * a plain STR would pass every row in the corpus and be wrong on real hardware. */
+static void A64LockLeave(U8 *b, U8 **p, I64 *r, I64 addr) {
+  A64MovAddr(b, p, r, A_SCR0, addr);
+  A64Stlr(b, p, r, A_XZR_SP, A_SCR0);            /* register 31 is xzr in this form         */
+}
 
 static void A64BeginCompile(Compiler *cc) { g_slot = cc->tgt->slot_size; }
 static void A64BeginPass(Compiler *cc)    { (void)cc; }   /* no per-pass state yet    */
@@ -1187,6 +1236,12 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
      * A64Brk emits for a throw with no handler, and unreachable from the oracle for the same
      * reason: the reference traps as well, so there is no agreed answer to compare. */
     case IC_INT:   A64Brk(b, p, r); break;
+    case IC_LOCK_ENTER:
+      if (A64LockEnter(b, p, r, (I64)cc->tgt->stmt_lock_addr)) return A64Refuse("lock acquire: spin branch out of range", ic->ic_code);
+      break;
+    case IC_LOCK_LEAVE:
+      A64LockLeave(b, p, r, (I64)cc->tgt->stmt_lock_addr);
+      break;
 
     /* ── UNWINDING ───────────────────────────────────────────────────────────────────────
      * The handler context is four 8-byte fields {prev, sp, fp, catch_pc} in a frame local,
@@ -1519,6 +1574,13 @@ static int A64Catalog(void) {
   CatBegin(); A64MsrDaifClr(CB, 2);      rc |= CatEnd("msr daifclr, #0x2", 0);
   CatBegin(); A64Yield(CB);              rc |= CatEnd("yield", 0);
   CatBegin(); A64Wfi(CB);                rc |= CatEnd("wfi", 0);
+  /* the `lock` statement's exclusive-monitor loop. LDXR/STXR (no acquire, no release) are
+   * ONE BIT from these and would run identically on a single hart, so `as` is the only thing
+   * that can tell the ordered forms from the unordered ones. STLR names xzr as Rt, which in
+   * a memory form is register 31 -- the same five bits that mean `sp` elsewhere. */
+  CatBegin(); A64Ldaxr(CB, A_SCR1, A_SCR0);          rc |= CatEnd("ldaxr x11, [x10]", 0);
+  CatBegin(); A64Stlxr(CB, A_SCR1, A_SCR2, A_SCR0);  rc |= CatEnd("stlxr w11, x12, [x10]", 0);
+  CatBegin(); A64Stlr(CB, A_XZR_SP, A_SCR0);         rc |= CatEnd("stlr xzr, [x10]", 0);
   /* logic, including the ORN that spells `~x`, and the SUB that spells `-x` */
   CatBegin(); A64Logic(CB, A64_AND, A_ACC, A_SCR0, A_SCR1); rc |= CatEnd("and x9, x10, x11", 0);
   CatBegin(); A64Logic(CB, A64_ORR, A_ACC, A_SCR0, A_SCR1); rc |= CatEnd("orr x9, x10, x11", 0);

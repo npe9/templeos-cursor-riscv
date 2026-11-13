@@ -528,6 +528,49 @@ static int X86GlblAddr(U8 *b, U8 **p, I64 *r, Compiler *cc, int rd, CHashGlblVar
 #define XCC_LE 0xE
 #define XCC_G  0xF
 
+/* ── THE `lock` STATEMENT ────────────────────────────────────────────────────────────────────
+ *
+ * `lock xchg` is the one place in this backend where the x86 instruction and the HolyC
+ * keyword share a NAME but not a MEANING. TempleOS's own compiler implements `lock {…}` by
+ * applying the LOCK PREFIX to the read-modify-write instructions inside the block -- the
+ * guest compiler in this tree still does, Compiler/PrsLib.HC setting ICF_LOCK and
+ * Compiler/BackA.HC consuming it -- so there, `lock` makes each access atomic and excludes
+ * nothing. The host compiler instead spins on ONE word (tgt->stmt_lock_addr), which is
+ * strictly more exclusion and also the only shape available to an arm with no such prefix.
+ * Keeping x86 on the same word as the other four is the point: five arms, one semantics.
+ *
+ * XCHG with a memory operand is atomic on x86 whether or not the prefix is present. The F0
+ * is emitted anyway, because an encoder whose bytes say what they mean is worth one byte. */
+static void LockXchgMem(U8 *b, U8 **p, I64 *r, int src, int base) {
+  U8 o[8]; int n = 0;
+  o[n++] = 0xF0;                       /* LOCK                                             */
+  o[n++] = Rex(1, src, base);
+  o[n++] = 0x87;                       /* XCHG r/m64, r64                                  */
+  n += MemRM(o + n, src, base, 0);
+  Eb(b, p, r, o, n);
+}
+
+/* Acquire: exchange 1 into the word until the value that comes BACK is 0. R10/R11 are the
+ * declared scratch pair, so ACC survives -- not that anything needs it to here, since the
+ * frontend emits IC_LOCK_ENTER between statements. */
+static void X86LockEnter(U8 *b, U8 **p, I64 *r, I64 addr) {
+  MovRegImm(b, p, r, X_SCR0, addr);
+  I64 loop = *r;
+  MovRegImm(b, p, r, X_SCR1, 1);       /* re-made every spin: xchg overwrites it           */
+  LockXchgMem(b, p, r, X_SCR1, X_SCR0);
+  TestRegReg(b, p, r, X_SCR1, X_SCR1);
+  Jcc32(b, p, r, XCC_NE, loop);
+}
+
+/* Release: a plain store. x86 stores have release semantics already (TSO), so no fence --
+ * the reference needs amoswap.d.rl because RISC-V does not. */
+static void X86LockLeave(U8 *b, U8 **p, I64 *r, I64 addr) {
+  MovRegImm(b, p, r, X_SCR0, addr);
+  MovRegImm(b, p, r, X_SCR1, 0);
+  StoreMem(b, p, r, X_SCR0, 0, X_SCR1, RT_I64);
+}
+
+
 /* COUNTS, not flags. "IC_RAW_RV appears" and "IC_RAW_RV appears 141 times" are different
  * facts about how much work a target is, and the second is the one that orders it. */
 /* No per-compile or per-pass state yet — there is no lowering to reset. These are not
@@ -1397,6 +1440,12 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
      * question: there the point is to fault unconditionally, here it is to enter a debugger.
      * Unreachable from the oracle either way. */
     case IC_INT:    Int3(b, p, r);   break;
+    case IC_LOCK_ENTER:
+      X86LockEnter(b, p, r, (I64)cc->tgt->stmt_lock_addr);
+      break;
+    case IC_LOCK_LEAVE:
+      X86LockLeave(b, p, r, (I64)cc->tgt->stmt_lock_addr);
+      break;
 
     /* ── UNWINDING ──────────────────────────────────────────────────────────────────
      * A four-field record {prev, sp, fp, catch_pc} in a frame local, whose address IC_LEA has

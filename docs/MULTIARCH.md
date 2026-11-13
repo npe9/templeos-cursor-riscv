@@ -1041,7 +1041,7 @@ The survey now counts OCCURRENCES, not just distinct codes, because "IC_RAW_RV a
 |---|---|---|---|
 | `asm{}` blocks — `IC_RAW_RV` | 1 | **984** | the structural wall: these carry NATIVE RISC-V instruction words. There is no x86 lowering of a RISC-V opcode; the kernel's `asm{}` bodies need per-ISA variants, and the mapping lives in `host/parser.c` (M5), which another session holds dirty |
 | F64 — `IC_IMM_F64`, `IC_TO_F64`/`IC_TO_I64`, the 14 `IC_F*` ops, 4 `IC_F*_EQU` | 19 | 1,523 | SSE2 (`movq`/`addsd`/`cvtsi2sd`/`cmpsd`) plus a second register file in the register-role table. Mechanical, but it is a new encoder family |
-| system/privileged — `IC_CLI`, `IC_PUSHFD`, `IC_POPFD`, `IC_PAUSE`, `IC_HLT`, `IC_INT`, `IC_LOCK_ENTER`/`LEAVE`, `IC_REGS_SNAP` | 9 | 230 | mostly one-for-one (`cli`, `pushfq`, `popfq`, `pause`, `hlt`, `int3`, `lock xchg`), but `IC_REGS_SNAP` needs a trap frame this backend does not have |
+| system/privileged — `IC_CLI`, `IC_PUSHFD`, `IC_POPFD`, `IC_PAUSE`, `IC_HLT`, `IC_INT`, `IC_LOCK_ENTER`/`LEAVE`, `IC_REGS_SNAP` | 9 | 230 | eight are DONE on all five arms (§3al, §3am); `IC_REGS_SNAP` still needs a trap frame this backend does not have |
 | indirect and import calls — `IC_CALL_INDIRECT`, `IC_CALL_INDIRECT2` | 2 | 306 | the REPL's own call shape. `CALL_INDIRECT` is `call r/m64` (`FF /2`) and is testable today; `CALL_INDIRECT2` resolves through an import slot, and the x86 exec harness has **no import resolver at all** — the rv64 side calls `holy_resolve_imports` from `oracle_out.c` before entering the blob, and the x86 harness is pure assembly that just calls it. So imports are a HARNESS project, not a backend one |
 | `IC_FN_ADDR`, `IC_CHAIN_CMP`, `IC_PC` | 3 | 682 | cheap and needs no new design: a label address via `lea rip`, HolyC's chained comparison, and `$$` |
 
@@ -4233,6 +4233,144 @@ first non-backend file there, taking the preflight from 83 anchors to 89. `parse
 excluded.
 
 
+### 3am. One lock, three emitters, and a global that would have been per-UNIT (2026-11-12)
+
+`lock stmt;` / `lock {…}` was the last pair in the system group and the only one
+left in the REPL arch gap that was a *lowering* rather than a source migration or
+a host pointer. It is also the one where the question "where does the lock live?"
+had been written up as answered twice and was not.
+
+**THE OBVIOUS FIX WAS WRONG, AND IT TOOK A MEASUREMENT TO SAY SO.** The plan said
+to plant `__stmt_lock` beside `__try_top`/`__task`/`Fs`/`Gs` in `compiler.c`'s
+`names[]`, whose entries are `HashAdd`ed so HolyC source can name them — which
+would have made the fixture trivial. host/compiler.c's own big-endian refusal
+hints otherwise (`data_total` is **2352 bytes for a unit with no file-scope
+declarations at all**, "because the compiler lays out its own runtime globals
+(Fs, `__try_top`, the exception channel) in EVERY UNIT"), but a comment is not a
+measurement, and the `names[]` comment says the opposite-sounding thing —
+`__task` "backs Fs for the whole image". So: two units were compiled separately
+and their maps compared.
+
+**Each unit carries its own copy.** `__try_top` is at `0x730` in one unit's data
+section and `0x798` in the other's, `__task` at `0x98` and `0x100`, and **neither
+unit emits an import for either name** — `EmitGlobalAddrOff` resolves a global as
+`auipc`/`addi` relative to THIS unit's `data_base + g->data_addr_rip`, and
+`host/aot_link.c` patches only HOFYIMP1 imports against map exports. Globals do
+appear in the map, so the exporting half of a merge exists; nothing imports them,
+so the merge never happens. Planted globals are therefore **per compilation
+unit**: `__stmt_lock` would be one lock word per unit in a win-AOT image and one
+per eval in the REPL's JIT, and `lock` would stop excluding anything across those
+boundaries.
+
+**And no test here could have seen it.** The exec oracle compiles ONE unit. The
+new case below would have passed at full marks on a design that gives every unit
+its own lock. That is the same shape as §3al's row disarmed by its own
+precondition, and as the four-arm silence of §3aj: the harness cannot reach the
+distinction, so the distinction has to be reasoned about before it is built.
+
+So the address stays an address, and becomes a per-target field,
+`stmt_lock_addr` (host/backend/target.h). rv64 and rv32 keep `0x87001F00`; the
+other four take their exec harness's blob address plus 4 MiB, which is a HARNESS
+fact and is labelled as one — when those arms get boards it becomes a board
+property, exactly as `0x87001F00` is the transitional REPL's slot in
+`templeos-riscv/PLATFORM.md`.
+
+**THERE ARE THREE EMITTERS OF `lock` IN THIS TREE AND THEY DO NOT AGREE.** Two of
+them were found only by grepping for the macro-pasted names:
+
+1. the host compiler's `IC_LOCK_ENTER`/`IC_LOCK_LEAVE` — a global spinlock;
+2. `bootstrap/holy_rt.h`'s `HolyLock()`/`HolyUnlock()`, `__atomic_exchange_n` on
+   the same word. **Not dead code**: `bootstrap/holy_rt_names.h` lists
+   `X(Lock, 0) X(Unlock, 0)`, so they are published to compiled code as the
+   runtime imports `Lock` and `Unlock` and are reachable from the REPL. Nothing
+   in the tree calls them — and a grep for `Lock(` would have missed it anyway,
+   because HolyC calls a zero-argument function as `Lock;`;
+3. the GUEST compiler: `Compiler/PrsLib.HC` sets `ICF_LOCK` from `cc->lock_cnt`,
+   and only `BackA.HC`/`BackB.HC`/`BackC.HC` consume it — as an x86 **LOCK
+   PREFIX**. That is TempleOS's own semantics, stated in `tos/Doc/HolyC.DD`:
+   "`lock{}` can be used to apply asm `LOCK` prefixes… It's a little shoddy."
+   `Compiler_RV_Body.PRJ` includes `BackA_RV`/`BackB_RV`/`BackC_RV`, not those
+   three, and **no `*_RV` file reads `ICF_LOCK`** — the only `amoswap` in
+   `Compiler/` is in `Asm_RV.HC`'s mnemonic table, which is the guest ASSEMBLER
+   accepting the instruction when source writes it in `asm{}`, not the compiler
+   emitting it for `lock`. So **guest-compiled `lock` on RISC-V is silently
+   dropped**: it parses, sets the flag, and no backend acts on it. Open, not
+   fixed here, and named because a reader who sees `lock` working under the host
+   compiler has no reason to suspect it.
+
+A prefix and a spinlock are different promises. The prefix makes each
+read-modify-write atomic and excludes nothing; the spinlock excludes everything
+and **self-deadlocks** on a nested `lock`, or on a `lock` in a handler that
+interrupted a locked region — which `Demo/Lectures/PCIInterrupts.HC` does. The
+host compiler has had the spinlock semantics since the pair was written; this
+increment makes four more arms agree with it, and does not change it.
+
+**ONE DEFINITION OF THE ADDRESS, WHERE THERE WERE TWO.** `HOLYC_STMT_LOCK_ADDR`
+was defined in `host/holyc_compiler.h` *and* in `bootstrap/holy_rt.h`, in
+different translation units, each `#ifndef`-guarded so neither could see the
+other. They agreed because `0x87001F00` was typed twice. Two literals for one
+lock is the worst shape a lock has: edit one and the halves stop excluding each
+other with no gate able to see it. The literal now lives once, in
+`bootstrap/holy_lock_addr.h`, which both halves include.
+
+**FIVE GENUINELY DIFFERENT ATOMICS, which is why the pair was worth doing.**
+
+| arm | acquire | release | width it touches |
+|---|---|---|---|
+| rv64/rv32 | `amoswap.d.aq` / `.w` | `amoswap.d.rl` of zero | 8 (4 on rv32) |
+| x86-64 | `lock xchgq` + `test` + `jne` | plain store (TSO) | 8 |
+| arm64 | `ldaxr` / `stlxr` loop | `stlr xzr` | 8 |
+| arm32 | `ldrex` / `strex` loop + `dmb ish` | `dmb` + `str` | **4 — the only width it has** |
+| m68k | `tas` + `bne` | `clr.b` | **1 BYTE, and big-endian** |
+
+arm64 has no atomic swap before ARMv8.1's LSE and the harness is `cortex-a57`, so
+the exclusive-monitor loop is not a stylistic choice. ARMv7 has no ordered
+exclusive form, so on arm32 the `dmb` IS the acquire and the release. m68k's
+`tas` is a single indivisible bus-locked read-modify-write that sets **bit 7 of
+one byte** — so on the one big-endian arm a taken lock reads
+`0x8000000000000000`.
+
+**WHICH IS WHY THE FIXTURE ORs EIGHT BYTES ONE AT A TIME.** `tests/x86/exec/x_lock.hc`
+asks whether the lock word is non-zero, never whether it equals 1, and reads it
+as eight `U8` loads. An `== 1` row would be right on rv64, x86-64 and arm64 and
+wrong on arm32 (which writes only the low four bytes) and m68k (which sets one
+bit of the most significant byte) — a row that fails for a reason that has
+nothing to do with the lock. A byte load has neither an endianness nor a width
+question.
+
+**AND EVERY ACQUIRE AFTER THE FIRST IS GUARDED.** Each later `lock` in the
+fixture sits inside `if (LockWord() == 0)`. With `IC_LOCK_LEAVE` lowered to
+nothing the word stays taken and an unguarded second acquire would spin forever:
+the control would arrive as a harness **timeout**, which says "something hung"
+and not which row. Guarded, a dead release fails as a value.
+
+**NINE CONTROLS, EVERY VALUE PREDICTED BEFORE ITS RUN, EVERY ONE EXACT.** Each
+half of the pair has its own control on each arm, and the two predictions are
+different VALUES rather than "it fails" — which is the shape that would have
+caught §3al's dead `CLI` an increment earlier.
+
+| control | predicted | measured | what dies |
+|---|---|---|---|
+| `x86-/a64-/a32-/k-lock-enter-noop` | `0x0AD` | **`0x0AD`** | the four rows that read the word from INSIDE a locked region (0x002, 0x010, 0x040, 0x100) |
+| `x86-/a64-/a32-/k-lock-leave-noop` | `0x00B` | **`0x00B`** | 0x004, plus every later row, which the fixture's own guard SKIPS rather than hanging on |
+| `c-lock-enter-noop` (the reference) | arm mismatch, rv64 `0x0AD` | **x86-64 `0x1FF` != rv64 `0x0AD`** | the one direction a bug in the thing everything is compared against can show up in |
+
+A single pair of "it goes red" controls would have been satisfied by a lowering
+that takes the lock and never releases it — and "never releases it" is precisely
+the half that has no row at all on the other system ops.
+
+**MEASURED.** `tests/x86/exec/x_lock.hc` returns **`0x1FF`** on rv64 and on all
+five arms, no refusal anywhere, first run. The encoder catalog went from 291 to
+**300 rows**, the nine new ones (three per arm on arm64/arm32/m68k) byte-identical
+to GNU `as`; the x86 `lock xchgq` was checked the same way by hand, since x86 has
+no catalog. `make codegen-bytediff` is **981 rv64 outputs byte-identical** — the
+address moving from a macro into `tgt->stmt_lock_addr` changed no RISC-V bytes,
+as intended. The REPL arch gap is **4 → 2** on each of the four arms
+(`IC_RAW_RV` 984 and `IC_REGS_SNAP` 5 are what is left).
+
+
+---
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in
@@ -4449,34 +4587,22 @@ selection:
 |---|---:|---|
 | `IC_RAW_RV` | 984 | RISC-V instruction words in the PRODUCT's own HolyC |
 | `IC_REGS_SNAP` | 5 | embeds a host function pointer; meaningless cross-target |
-| `IC_LOCK_ENTER` / `IC_LOCK_LEAVE` | 1 + 1 | spin on a FIXED RISC-V physical address |
+| ~~`IC_LOCK_ENTER` / `IC_LOCK_LEAVE`~~ | ~~1 + 1~~ | **DONE** — see §3am |
 
-6. **The lock pair — a design question to settle BEFORE writing any lowering.**
-   `HOLYC_STMT_LOCK_ADDR` is `0x87001F00`, a hardcoded RISC-V kernel RAM address
-   unmapped on every other arm, and the obvious fix — plant `__stmt_lock` beside
-   `__try_top`/`__task`/`Fs`/`Gs` — **is not obviously right**. The constant is
-   defined TWICE, and there are **two independent implementations of the same
-   lock** that agree only because both hardcode the literal: the compiler's
-   `IC_LOCK_ENTER`/`IC_LOCK_LEAVE` emit an `amoswap` spin on it, while
-   `bootstrap/holy_rt.h:300` has `HolyLock()`/`HolyUnlock()` doing
-   `__atomic_exchange_n` on the very same address for the C-runtime path.
-   `tests/compiler/cases/c_lock_stmt.hc` hardcodes the literal a third time.
-   Plant a per-image global and those two become DIFFERENT LOCKS, silently —
-   the worst possible failure for a lock, and the same class as a missing
-   import filled by the C runtime (3ab).
-
-   So the choice is: make the address a per-target/board property that BOTH
-   halves derive from one place (keeps the "one physical word" semantics SMP
-   needs), or plant a global AND re-point `HolyLock()` at the same symbol,
-   accepting the guest-BIN import-alias path. The first looks right, because
-   the portability defect is that the constant is RISC-V's MEMORY MAP, not that
-   it is an address at all. Either wire it as an import (see the
-   planted-global import alias trap in the archive notes) or make the address a
-   per-target/board property. Decide that first; then the pair is worth doing,
-   because unlike the system-op group it is **genuinely testable** — source can
-   read the lock word while it is held — and it exercises five real atomics:
-   `amoswap.d.aq`, `ldaxr`/`stlxr`, `ldrex`/`strex`, m68k's `tas` (a BYTE where
-   the others are word/dword) and `lock xchg`. Gap 4 → 2.
+6. ~~**The lock pair — a design question to settle BEFORE writing any
+   lowering.**~~ — **SETTLED AND DONE (§3am).** The question was whether to
+   plant `__stmt_lock` beside `__try_top`/`__task`/`Fs`/`Gs` or keep an
+   address. The answer is an address, and the reason is in the tree rather than
+   in taste: **host/compiler.c lays its planted globals out IN EVERY UNIT** —
+   `data_total` is 2352 bytes for a unit with no file-scope declarations at all,
+   which is why the big-endian refusal had to be narrowed to globals with
+   non-zero content. A planted `__stmt_lock` would therefore be **one lock word
+   per compilation unit**: one per unit in a win-AOT image, one per eval in the
+   REPL's JIT, and `lock` would stop excluding anything across those boundaries
+   while every single-unit test — including the new oracle case, which compiles
+   one unit — still passed. A fixed address is one word per MACHINE by
+   construction, which is the one property a lock cannot do without.
+   So the address became a per-target field, `stmt_lock_addr`. Gap 4 → 2.
 7. **The 984 is not a backend's debt.** It is the mirror image of the x86-isms
    this plan started from, concentrated in `KUtilsRV.HC` (65 `asm{}` blocks),
    `RVExplore.HC` (13), `StrA_RV.HC` (10) and `RVDisasm.HC` (10) — most already

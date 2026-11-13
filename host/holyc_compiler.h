@@ -161,12 +161,12 @@ typedef bool      Bool;
 #define IC_BLOCK_COPY    0xBB   // struct copy: eval stack [dst,src] (src top), ic_data = byte count; copies then leaves dst
 #define IC_RAW_RV        0xBC   // emit ic_data as one raw 32-bit RISC-V instruction word (x86-asm translation)
 #define IC_REGS_SNAP     0xBD   // inline asm{} → MEM_REGS_SNAP freeze before Reg/Regs
-#define IC_LOCK_ENTER    0xBE   // `lock` stmt: amoswap.d.aq spin on HOLYC_STMT_LOCK_ADDR
-#define IC_LOCK_LEAVE    0xBF   // `lock` stmt: amoswap.d.rl store 0 (HolyUnlock)
-/* Fixed AMO word for HolyC `lock` — match bootstrap/holy_rt.h HolyLock/HolyUnlock. */
-#ifndef HOLYC_STMT_LOCK_ADDR
-#define HOLYC_STMT_LOCK_ADDR 0x87001F00ULL
-#endif
+#define IC_LOCK_ENTER    0xBE   // `lock` stmt: atomic-exchange spin on tgt->stmt_lock_addr
+#define IC_LOCK_LEAVE    0xBF   // `lock` stmt: release-store 0 to it (cf. HolyUnlock)
+/* The HolyC `lock` word's address. ONE definition, shared with bootstrap/holy_rt.h's
+ * HolyLock/HolyUnlock -- it used to be a second literal here. Only the rv64/rv32 target
+ * descriptors read it; every other arm carries its own (host/backend/target.h). */
+#include "bootstrap/holy_lock_addr.h"
 #define IC_UDIV          0x9E
 #define IC_UMOD          0x9F
 #define IC_ULESS         0xA0

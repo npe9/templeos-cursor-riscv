@@ -130,11 +130,13 @@ const holyc_target holyc_target_rv64 = {
   HOLYC_ARCH_RV64, "rv64", /*xlen*/64, /*ptr_width*/8, /*slot_size*/8,
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/3, /*sd_funct3*/3,
   /*lowers_reg_local*/1,   /* the s1-s8 promotion map IS this arm's registers */
+  /*stmt_lock_addr*/HOLYC_STMT_LOCK_ADDR,   /* == bootstrap/holy_rt.h's HolyLock word */
 };
 const holyc_target holyc_target_rv32 = {
   HOLYC_ARCH_RV32, "rv32", /*xlen*/32, /*ptr_width*/4, /*slot_size*/8,
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/2, /*sd_funct3*/2,
   /*lowers_reg_local*/0,   /* s1-s8 hold 32 bits; a promoted I64 local needs two */
+  /*stmt_lock_addr*/HOLYC_STMT_LOCK_ADDR,   /* same RAM map, same word as rv64 */
 };
 /* x86-64. Widths equal rv64's on purpose (see backend/target.h): the frontend's two
  * `xlen == 32` guards then take their existing rv64 side, so adding this target changes
@@ -144,6 +146,7 @@ const holyc_target holyc_target_x86_64 = {
   HOLYC_ARCH_X86_64, "x86-64", /*xlen*/64, /*ptr_width*/8, /*slot_size*/8,
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,   /* only rbx and r12-r15 survive a call once rbp is the FP */
+  /*stmt_lock_addr*/0x00C00000ULL,   /* blob 0x00800000 + 4 MiB; -m 256, identity-mapped */
 };
 /* arm64 (AArch64, AAPCS64). slot_size is 16, not 8: SCTLR_EL1.SA faults a load or store
  * based on an `sp` that is not 16-byte aligned, so the 8-byte eval-stack push the other arms
@@ -153,6 +156,7 @@ const holyc_target holyc_target_arm64 = {
   HOLYC_ARCH_ARM64, "arm64", /*xlen*/64, /*ptr_width*/8, /*slot_size*/16,
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,
+  /*stmt_lock_addr*/0x40C00000ULL,   /* blob 0x40800000 + 4 MiB; GiB 1-3 are the harness's NORMAL memory */
 };
 /* arm32 (ARM A32, AAPCS). ILP32 like rv32; stack_align is 8, not 16 — AAPCS requires 8-byte
  * alignment at a public interface, and claiming 16 would be inventing a constraint. The arm
@@ -161,6 +165,7 @@ const holyc_target holyc_target_arm32 = {
   HOLYC_ARCH_ARM32, "arm32", /*xlen*/32, /*ptr_width*/4, /*slot_size*/8,
   /*stack_align*/8, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,
+  /*stmt_lock_addr*/0x40C00000ULL,   /* blob 0x40800000 + 4 MiB; same virt RAM base as arm64 */
 };
 
 /* m68k (Motorola 68000) — a PROBE, not a scheduled arm. The only registered target with
@@ -173,6 +178,7 @@ const holyc_target holyc_target_m68k = {
   HOLYC_ARCH_M68K, "m68k", /*xlen*/32, /*ptr_width*/4, /*slot_size*/8,
   /*stack_align*/2, /*little_endian*/0, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,
+  /*stmt_lock_addr*/0x00480000ULL,   /* blob 0x00080000 + 4 MiB; RAM is 0..0x07FFFFFF */
 };
 
 /* ── The target TABLE: the one place a target name, a descriptor and a backend meet ───────
@@ -324,6 +330,19 @@ Compiler *CompilerNewBuf(const char *source, size_t size, const char *filename) 
       ev->str = strdup(consts[ci].n);
       ev->type = HTT_ENUM;
       ev->value = consts[ci].v;
+      HashAdd((CHashEntry *)ev, cc->hash_table);
+    }
+    /* STMT_LOCK_ADDR -- the address of the word `lock` spins on, ON THIS TARGET.
+     * Planted as a constant because the address is per-target (host/backend/target.h) and a
+     * portable HolyC source otherwise has no way to name it: the cross-ISA oracle compiles
+     * ONE file for five arms whose RAM maps have nothing in common, so a literal in the
+     * source could only ever be right for one of them. tests/x86/exec/x_lock.hc reads the
+     * word through this to check that `lock` actually takes and releases it. */
+    {
+      CHashEnumValue *ev = calloc(1, sizeof(CHashEnumValue));
+      ev->str = strdup("STMT_LOCK_ADDR");
+      ev->type = HTT_ENUM;
+      ev->value = (I64)cc->tgt->stmt_lock_addr;
       HashAdd((CHashEntry *)ev, cc->hash_table);
     }
     // `Gs` (per-CPU block) is a pointer to a forward-declared CCPU the kernel fills in.
@@ -1393,9 +1412,12 @@ static void EmitRegsSnapStub(U8 *pass_buf, U8 **pass_ptr, I64 *rip) {
 
 /* RvAmo (A-ext AMO encoder) moved to be_riscv.c (M4c). */
 
-/* HolyC `lock`: spin acquire matching HolyLock (amoswap.d.aq 1 until old==0). */
-static void EmitLockEnter(U8 *pass_buf, U8 **pass_ptr, I64 *rip) {
-  EmitLoadImm64(pass_buf, pass_ptr, rip, RV_T0, (I64)HOLYC_STMT_LOCK_ADDR);
+/* HolyC `lock`: spin acquire matching HolyLock (amoswap.d.aq 1 until old==0).
+ * The word's address comes from the TARGET (cc->tgt->stmt_lock_addr), not from the macro:
+ * 0x87001F00 is RISC-V kernel RAM and unmapped on the other four arms. For rv64 and rv32
+ * the descriptor's value IS that macro, so this emits the same bytes it always did. */
+static void EmitLockEnter(U8 *pass_buf, U8 **pass_ptr, I64 *rip, I64 lock_addr) {
+  EmitLoadImm64(pass_buf, pass_ptr, rip, RV_T0, lock_addr);
   RVU32(pass_buf, pass_ptr, rip, 0x13 | (RV_T1 << 7) | (1 << 20));  // addi t1, zero, 1
   I64 loop = *rip;
   RVU32(pass_buf, pass_ptr, rip, RvAmo(0x01, 2, (U32)g_wd3, RV_T2, RV_T0, RV_T1));  // amoswap.d.aq t2,t1,(t0)
@@ -1406,8 +1428,8 @@ static void EmitLockEnter(U8 *pass_buf, U8 **pass_ptr, I64 *rip) {
 }
 
 /* HolyC `lock` leave: release store 0 matching HolyUnlock (amoswap.d.rl zero). */
-static void EmitLockLeave(U8 *pass_buf, U8 **pass_ptr, I64 *rip) {
-  EmitLoadImm64(pass_buf, pass_ptr, rip, RV_T0, (I64)HOLYC_STMT_LOCK_ADDR);
+static void EmitLockLeave(U8 *pass_buf, U8 **pass_ptr, I64 *rip, I64 lock_addr) {
+  EmitLoadImm64(pass_buf, pass_ptr, rip, RV_T0, lock_addr);
   RVU32(pass_buf, pass_ptr, rip, RvAmo(0x01, 1, (U32)g_wd3, RV_ZERO, RV_T0, RV_ZERO));  // amoswap.d.rl zero,zero,(t0)
 }
 // Shared: argument shuffle for IC_CALL / IC_CALL_INDIRECT2, then PC-rel or host-indirect tail.
@@ -2686,10 +2708,10 @@ static void EmitOneIC(Compiler *cc, CIntermediateCode *ic,
         EmitRegsSnapStub(buf, pptr, prip);
         break;
       case IC_LOCK_ENTER:
-        EmitLockEnter(buf, pptr, prip);
+        EmitLockEnter(buf, pptr, prip, (I64)cc->tgt->stmt_lock_addr);
         break;
       case IC_LOCK_LEAVE:
-        EmitLockLeave(buf, pptr, prip);
+        EmitLockLeave(buf, pptr, prip, (I64)cc->tgt->stmt_lock_addr);
         break;
       case IC_RETURN_VAL:
       case IC_RETURN_VAL2:

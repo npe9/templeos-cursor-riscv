@@ -41,7 +41,8 @@ COMPILER_HEADERS = \
 	$(HOST_DIR)/rv32_lift.h \
 	$(HOST_DIR)/rv32_stubs.inc \
 	$(HOST_DIR)/ic_names.inc \
-	$(HOST_DIR)/hash_table.h
+	$(HOST_DIR)/hash_table.h \
+	bootstrap/holy_lock_addr.h
 COMPILER_BIN = holyc-riscv
 
 # Test programs
@@ -1085,7 +1086,8 @@ WIN_AOT_HARNESS := \
 	tests/exec/harness/crt0.S \
 	tests/exec/harness/oracle_out.c \
 	tests/exec/harness/link_exepubs.ld \
-	bootstrap/holy_rt.h
+	bootstrap/holy_rt.h \
+	bootstrap/holy_lock_addr.h
 
 # First build writes .d; subsequent builds use precise include graphs.
 -include $(WIN_AOT_DIR)/compiler.d
@@ -1097,7 +1099,7 @@ WIN_AOT_HARNESS := \
 # invalidate every unit — a full ~25s remake for no semantic change.
 # The stamp's mtime moves only when the hash of compiler inputs changes.
 AOT_STAMP := build/aot/.compiler-stamp
-AOT_STAMP_INPUTS := $(COMPILER_SOURCES) $(COMPILER_HEADERS) bootstrap/holy_rt_names.h
+AOT_STAMP_INPUTS := $(COMPILER_SOURCES) $(COMPILER_HEADERS) bootstrap/holy_rt_names.h bootstrap/holy_rt.h
 
 $(AOT_STAMP): $(COMPILER_BIN) $(AOT_STAMP_INPUTS)
 	@mkdir -p $(@D)

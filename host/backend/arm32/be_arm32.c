@@ -361,6 +361,26 @@ static void A32Cpsid(U8 *b, U8 **p, I64 *r, U32 iflags) { A32W(b, p, r, 0xF10C00
 static void A32Cpsie(U8 *b, U8 **p, I64 *r, U32 iflags) { A32W(b, p, r, 0xF1080000u | iflags); }
 static void A32Yield(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xE320F001u); }
 static void A32Wfi(U8 *b, U8 **p, I64 *r)   { A32W(b, p, r, 0xE320F003u); }
+
+/* ── THE `lock` STATEMENT: LDREX / STREX ────────────────────────────────────────────────────
+ *
+ * The narrowest of the five lowerings, and the one that shows why the fixture reads the lock
+ * word a BYTE AT A TIME. ARMv7's exclusive pair has no 64-bit single-register form -- LDREXD
+ * exists but needs an even/odd register PAIR -- so this arm takes the lock by writing 1 into
+ * the LOW FOUR BYTES of the eight-byte cell and clears it by writing 0 back there. Every
+ * other arm writes all eight (or, on m68k, sets one bit of one byte). "Taken" therefore means
+ * "some byte is non-zero", not "the word equals 1", on pain of a row that is right on three
+ * arms and wrong on two.
+ *
+ * DMB is explicit here, unlike arm64's STLR and x86's plain store: ARMv7 has no ordered
+ * load/store-exclusive form, so the barrier IS the acquire and the release. */
+static void A32Ldrex(U8 *b, U8 **p, I64 *r, int rt, int rn) {
+  A32W(b, p, r, 0xE1900F9Fu | ((U32)rn << 16) | ((U32)rt << 12));
+}
+static void A32Strex(U8 *b, U8 **p, I64 *r, int rd, int rt, int rn) {
+  A32W(b, p, r, 0xE1800F90u | ((U32)rn << 16) | ((U32)rd << 12) | (U32)rt);
+}
+static void A32DmbIsh(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xF57FF05Bu); }
 /* bkpt #imm16 -- the resumable DEBUG breakpoint, and it DOES exist in ARM state: `bkpt #0`
  * assembles to 0xE1200070. An earlier version of this file claimed it did not and used `udf`
  * for IC_INT, which would have made a debugger entry and a throw-with-no-handler the same
@@ -407,6 +427,32 @@ static int A32Branch(U8 *b, U8 **p, I64 *r, int cond, I64 target, int link) {
 /* Address of a planted global (__try_top, __task, Fs) into rd. Refuses rather than falling
  * back on the reference's absolute HOST pointer, which is meaningless on a cross target --
  * see the arm64 twin. 0 ok, 2 no addressable global. */
+/* Acquire: spin until a STREX of 1 succeeds over a word that read 0, then a DMB. */
+static int A32LockEnter(U8 *b, U8 **p, I64 *r, I64 addr) {
+  int bad = 0;
+  A32MovAddr(b, p, r, M_SCR0, (U32)addr);
+  A32MovImm(b, p, r, M_SCR2, 1);
+  I64 loop = *r;
+  A32Ldrex(b, p, r, M_SCR1, M_SCR0);
+  bad |= A32DpImm(b, p, r, A32_AL, A32_CMP, 1, 0, M_SCR1, 0);
+  bad |= A32Branch(b, p, r, A32_NE, loop, 0);          /* held -- read it again             */
+  A32Strex(b, p, r, M_SCR1, M_SCR2, M_SCR0);
+  bad |= A32DpImm(b, p, r, A32_AL, A32_CMP, 1, 0, M_SCR1, 0);
+  bad |= A32Branch(b, p, r, A32_NE, loop, 0);          /* STREX failed -- start over        */
+  A32DmbIsh(b, p, r);
+  return bad;
+}
+
+/* Release: DMB, then a plain store of 0 to the same four bytes STREX wrote. */
+static int A32LockLeave(U8 *b, U8 **p, I64 *r, I64 addr) {
+  int bad = 0;
+  A32MovAddr(b, p, r, M_SCR0, (U32)addr);
+  A32MovImm(b, p, r, M_SCR1, 0);
+  A32DmbIsh(b, p, r);
+  bad |= A32MemImm(b, p, r, M_SCR1, M_SCR0, 0, 0);
+  return bad;
+}
+
 static void A32AdrFar(U8 *b, U8 **p, I64 *r, int rd, I64 target);
 static int A32GlblAddr(U8 *b, U8 **p, I64 *r, Compiler *cc, int rd, CHashGlblVar *g, I64 data_base) {
   I64 goff = 0;
@@ -546,6 +592,13 @@ static int A32Catalog(void) {
   CatBegin(); A32DpReg(CB, A32_AL, A32_EOR, 0, M_SCR2, M_ACC, M_SCR0);  rc |= CatEnd("eor r12, r4, r6", 0);
   CatBegin(); A32DpReg(CB, A32_AL, A32_ORR, 1, M_SCR2, M_ACC, M_ACCHI); rc |= CatEnd("orrs r12, r4, r5", 0);
   CatBegin(); A32DpReg(CB, A32_AL, A32_CMP, 1, 0, M_ACC, M_SCR0);       rc |= CatEnd("cmp r4, r6", 0);
+  /* the `lock` statement's exclusive pair and its barrier. STREX's three register fields are
+   * in an order nothing else in this encoder uses (Rn in 19:16, Rd in 15:12, Rt in 3:0), and
+   * swapping Rd with Rt gives a working instruction that reports the wrong status. DMB's
+   * domain nibble is likewise a value `as` can check and a single hart cannot. */
+  CatBegin(); A32Ldrex(CB, M_SCR1, M_SCR0);        rc |= CatEnd("ldrex r7, [r6]", 0);
+  CatBegin(); A32Strex(CB, M_SCR1, M_SCR2, M_SCR0); rc |= CatEnd("strex r7, r12, [r6]", 0);
+  CatBegin(); A32DmbIsh(CB);                       rc |= CatEnd("dmb ish", 0);
   /* the conditional moves a boolean is built from -- one row per CONDITION FAMILY, because the
    * condition field is what the comparison lowering computes and a wrong one is a wrong answer
    * rather than a wrong encoding */
@@ -1267,6 +1320,12 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
      * instruction and used `udf`; that was simply wrong -- `bkpt #0` is 0xE1200070, and the
      * catalog now pins it. Unreachable from the oracle: the reference traps too. */
     case IC_INT:   A32Bkpt(b, p, r, 0); break;
+    case IC_LOCK_ENTER:
+      if (A32LockEnter(b, p, r, (I64)cc->tgt->stmt_lock_addr)) return A32Refuse("lock acquire (spin branch or cmp immediate)", ic->ic_code);
+      break;
+    case IC_LOCK_LEAVE:
+      if (A32LockLeave(b, p, r, (I64)cc->tgt->stmt_lock_addr)) return A32Refuse("lock release (store offset)", ic->ic_code);
+      break;
 
     /* ── UNWINDING ──────────────────────────────────────────────────────────────────
      * The handler context is four 8-byte fields {prev, sp, fp, catch_pc} in a frame local

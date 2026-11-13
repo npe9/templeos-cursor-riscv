@@ -88,6 +88,39 @@ typedef struct holyc_target {
    * forgets to answer gets 0, which is the safe answer. */
   uint8_t     lowers_reg_local;
 
+  /* Address of the one word the HolyC `lock` statement spins on (IC_LOCK_ENTER /
+   * IC_LOCK_LEAVE).  An ADDRESS and not a planted global, which is the opposite of how
+   * `__try_top`/`__task`/`Fs`/`Gs` are done, and the reason is measured rather than
+   * aesthetic: host/compiler.c lays its planted globals out IN EVERY UNIT (see the note
+   * before the big-endian refusal, which exists because `data_total` is 2352 bytes for a
+   * unit with no declarations at all).  A planted `__stmt_lock` would therefore be one word
+   * PER COMPILATION UNIT -- so a win-AOT image would hold one per unit and the REPL's JIT
+   * one per eval -- and `lock` would stop excluding anything across those boundaries while
+   * every single-unit test still passed.  A fixed address is one word per MACHINE by
+   * construction, which is the property a lock needs.
+   *
+   * It is also why this is a per-target field rather than one constant: the constant WAS
+   * one, `HOLYC_STMT_LOCK_ADDR` in host/holyc_compiler.h, and its value 0x87001F00 is a
+   * RISC-V kernel RAM address that is unmapped on all four of the other arms.  rv64 and
+   * rv32 keep that value because a SECOND live implementation of the same lock derives from
+   * it: bootstrap/holy_rt.h's HolyLock()/HolyUnlock(), published to compiled code as the
+   * runtime imports `Lock` and `Unlock` (bootstrap/holy_rt_names.h).  Nothing in the tree
+   * calls them -- but they are reachable from the REPL, so the two must not drift.  They
+   * used to agree only because the literal was typed in two headers; it now has exactly one
+   * definition, bootstrap/holy_lock_addr.h, which both halves include.
+   *
+   * The four non-RISC-V values are each that arm's exec-harness blob address plus 4 MiB
+   * (tests/<arm>/harness/link_exec_*.ld).  That is a HARNESS fact, not a board fact: when
+   * one of those arms gets a board this becomes a board property, exactly as 0x87001F00 is
+   * the transitional REPL's slot and is documented as such in templeos-riscv/PLATFORM.md.
+   * The compiler also plants `STMT_LOCK_ADDR` as a #define holding this value, so one
+   * portable HolyC source can read the lock word on every arm (tests/x86/exec/x_lock.hc).
+   *
+   * What a single-hart test CANNOT see: whether the acquire is ATOMIC.  A plain store of 1
+   * with no exchange and no retry passes every row x_lock.hc can write.  The encoder
+   * catalogs pin the chosen instruction's bytes on arm32/arm64/m68k; x86 has no catalog. */
+  uint64_t    stmt_lock_addr;
+
   /* Op hooks for forms that are irreducibly different per target (register-pair
    * wide-I64 on ILP32, etc.) land at RV32 P1 — NULL on rv64. Declared later so
    * the scaffolding PRs need not commit to a signature. */
