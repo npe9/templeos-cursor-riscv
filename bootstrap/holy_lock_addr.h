@@ -25,10 +25,16 @@
 #ifndef HOLY_LOCK_ADDR_H
 #define HOLY_LOCK_ADDR_H
 
-/* `UL` and not `ULL`: this header is compiled for ILP32 targets too (bootstrap/holy_rt.h goes
- * into rv32 images), where `ULL` would make a 64-bit constant that then has to be cast down to
- * a 32-bit pointer. The value fits in 32 bits, so `UL` is right in both widths. The compiler
- * side widens it into a `uint64_t` field, which costs nothing. */
+/* `UL` and not `ULL`, so that the constant is pointer-width wherever this header lands: under
+ * ILP32 `ULL` would make a 64-bit constant that then has to be cast down to a 32-bit pointer.
+ * The value fits in 32 bits, so `UL` is right in both widths, and the compiler side widens it
+ * into a `uint64_t` field at no cost.
+ *
+ * MEASURED, so that the reason above is not mistaken for a description of the build: NOTHING
+ * compiles this header for ILP32 today. rv32's exec-oracle harness is crt0_rv32.S, which does
+ * not include bootstrap/holy_rt.h, and the tree's only `-mabi=ilp32` compile is opentitan's
+ * bare .S (tests/scripts/build_kernel_plat.sh). `UL` is therefore a choice made for the rv32
+ * image that ARCH_RISCV32 will build, not one any current gate exercises. */
 #ifndef HOLYC_STMT_LOCK_ADDR
 #define HOLYC_STMT_LOCK_ADDR 0x87001F00UL
 #endif
