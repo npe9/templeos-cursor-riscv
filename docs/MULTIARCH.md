@@ -2328,6 +2328,11 @@ value**, so each operation needs a driver that only moves when it really happene
 
 #### X2a — most of the escape hatch is not an assembly problem
 
+> **Superseded in part by §3ao (2026-11-13).** The portable HolyC for most of the candidate
+> list already exists in `bootstrap/seed/str.hc`, so X2a is a RECONCILIATION, not a rewrite —
+> and the asm and the HolyC disagree, with the HolyC matching stock TempleOS. The candidate
+> count below also predates putting atomics in the privileged predicate.
+
 `asm{}` assembles native RISC-V and plants `IC_RAW_RV` in the neutral stream: 984 words in the
 unit `make hc-repl` builds. **Classified by opcode field rather than counted**, what those words
 do changes the plan:
@@ -4412,6 +4417,60 @@ debugger notes), because a snapshot without a frame to put it in has nowhere to 
 **The shape worth remembering:** a gap table counts `case` labels, so an IC that lowers to
 nothing still reads as missing capability on every arm that lacks the label. Before implementing
 the Nth arm of anything, compile the reference arm with the thing removed and `cmp` the bytes.
+
+### 3ao. X2a is not a rewrite: the HolyC already exists, and it disagrees with the asm (2026-11-13)
+
+§3v's X2a says "move the candidate 590 lines into HolyC, `KUtilsRV.HC` first". Before moving
+anything, two measurements changed what that sentence means.
+
+**First, the candidate set is smaller and differently shaped than the per-block test suggested.**
+Re-running the classification with atomics in the privileged predicate (`amo*`, `lr`/`sc`, which
+the first pass omitted) and flagging blocks that read `sp`/`ra`/`gp`/`tp`/`s0`/`fp`:
+
+| | blocks | lines | note |
+|---|---:|---:|---|
+| `KUtilsRV.HC` candidates after the stricter predicate | 51 | 524 | |
+| …of which declared `_extern` in `KernelB.HH` | 17 | 242 | bound to an **asm label** (`_MEMCMP`, `_MEMCPY`, …). Converting one is a wiring change, not a rewrite |
+| …of which declared `_intern` | 27 | 171 | a compiler **intrinsic** (`StrLen` is `IC_STRLEN`, `Bsf`/`Bsr`, `InU8`/`OutU8`, `Sqrt`). The asm block is the callable fallback, so "convert to HolyC" is the wrong frame |
+| …with no declaration at all | 7 | 111 | `StrCmp`, `StrCpy`, `StrCat`, `StrNCmp`, `StrMatch`, `StrICmp`, `StrIMatch` — resolved purely by name |
+
+`LBEqu`/`LBts`/`LBtr`/`LBtc` left the candidate set entirely: they are **atomic** bit ops, and a
+HolyC version would need `lock`, which the guest RISC-V compiler silently drops (§3am).
+
+**Second, and this is the one that changes the plan: the portable HolyC already exists.**
+`bootstrap/seed/str.hc` defines `StrLen`, `StrCpy`, `StrCmp`, `StrCat`, `StrNCmp`, `StrICmp`,
+`StrMatch`, `StrIMatch`, `MemCpy`, `MemSet`, `MemCmp`, `MemSetI64`, `ToUpper`, `MaxI64`,
+`MinI64`, `ClampI64` — nearly the whole candidate list — in ordinary HolyC. So X2a is
+**reconciling two implementations of one name**, not authoring one.
+
+And they do not agree. `tests/scratch/x_strdiff_probe.hc` runs both `StrMatch`es over nine
+inputs and returns a bit per input set when they AGREE. Predicted `0x17F` before the run;
+**measured `0x17F` on rv64** — one zero bit, at the empty needle with an empty haystack:
+
+| input | `KUtilsRV.HC` asm | `seed/str.hc` HolyC | stock `_STRMATCH` (x86, `Kernel/StrA.HC:222`) |
+|---|---|---|---|
+| ordinary hit / miss / prefix / tail (7 cases) | agree | agree | — |
+| `StrMatch("", "")` | **0** — the outer `lbu`/`beq` NUL check fires first | **`hay`** | **`hay`** — `JZ @@20` reaches `MOV RAX,RSI` without touching the loop |
+| `StrMatch(NULL, …)` or `(…, NULL)` | **faults** — no NULL test before `lbu` | `0` | `0` — `TEST RSI,RSI / JZ @@25` guards both args |
+
+(The NULL row is read from both sources, not executed: the fault would abort the harness rather
+than return a row. The probe's `rv32` column is not part of the measurement — it is an rv64
+fixture, since the asm half is RISC-V.)
+
+**So the RV port's assembly diverges from TempleOS twice, and the HolyC that would replace it is
+the one that matches stock.** Converting is not merely deleting assembly; it is a behaviour fix.
+That reverses the risk direction the plan assumed — the question is no longer "will HolyC be as
+correct as the asm" but "which callers depend on the asm's divergence".
+
+**What this does NOT yet establish**, and the next increment owes: which of the 17 `StrMatch`/
+`StrIMatch` call sites can reach an empty needle or a NULL; whether the `_intern` 27 should be
+touched at all; and, per the advisor's standing rule, proof from the map and the import trailer
+that a converted definition is what LINKS — on rv64 a missing name is silently filled by the C
+runtime, which is how `MemCmp` once became an unresolved import (`KUtilsRV.HC:70`).
+
+**The shape worth remembering:** before converting the Nth implementation of a primitive, check
+whether the tree already holds the (N+1)th, and diff them against the original rather than
+against each other.
 
 ---
 
