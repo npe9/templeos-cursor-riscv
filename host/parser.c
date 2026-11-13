@@ -5334,8 +5334,9 @@ static bool TryAssembleRiscV(Compiler *cc) {
     // same 4,562,680 bytes with and without it.
     //
     // The freeze itself is the GUEST's: Kernel/RVWinSerial.HC's RVWinRegsSnapOnly stores
-    // x1..x31 to MEM_REGS_SNAP in its own asm{} block, which is what dbg-regs-smoke and
-    // asm-repl-smoke assert. A per-arm register snapshot for the debugger is real work and
+    // x1..x31 to MEM_REGS_SNAP in its own asm{} block. (dbg-regs-smoke and asm-repl-smoke
+    // PASS UNCHANGED across this removal; their OK lines describe the fault freeze and AsmStep,
+    // so the byte-identical compile below is the evidence, not those two lines.) A per-arm register snapshot for the debugger is real work and
     // is still open -- it belongs with that arm's trap frame, not with a vestigial IC.
     cc->asm_funcs_translated++;
     cc->last_expr_type = RT_I0;

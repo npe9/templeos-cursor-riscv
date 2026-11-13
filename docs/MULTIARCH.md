@@ -4398,7 +4398,7 @@ MEASURED, because an `#ifdef` read is an argument and this needed to be a fact:
 |---|---|---|
 | does the IC emit any byte on rv64? | compiled `tests/exec/cases/kernel_repl_exepubs_demo.hc` — the gap unit, holding all five occurrences — with and without the emission, and `cmp`'d | **no**: 4,562,680 bytes, byte-identical |
 | would removing it let another arm compile more? | all five sites are statement-level `asm{}` blocks that open with real RISC-V words, and no empty `asm{}` exists in the tree, so each `IC_REGS_SNAP` sits behind `IC_RAW_RV`s the four arms already refuse | **no** |
-| then what freezes the registers? | `Kernel/RVWinSerial.HC`'s `RVWinRegsSnapOnly` stores `x1..x31` to `MEM_REGS_SNAP` in **its own** `asm{}` — the guest does it, and `dbg-regs-smoke` + `asm-repl-smoke` assert it inside `qemu-integration` | **the guest** |
+| then what freezes the registers? | `Kernel/RVWinSerial.HC`'s `RVWinRegsSnapOnly` stores `x1..x31` to `MEM_REGS_SNAP` in **its own** `asm{}` | **the guest** |
 
 So the increment is a **deletion**: `host/parser.c` stops appending the IC, and
 `EmitRegsSnapStub` / `ICEmitRegsSnap` go with it. Opcode `0xBD` stays reserved so `0xBE`/`0xBF`
@@ -4458,11 +4458,21 @@ exists twice over, and so does a C one:
 | 4 | `Kernel/KUtilsRV.HC:596` `StrMatch::` — **the RV port's asm** | **`0`** — the outer NUL check fires first | **faults** — no NULL test before `lbu` |
 | 5 | `bootstrap/holy_rt.h:338` `HolyStrMatch` — the **C runtime**, published as the import `StrMatch` via `holy_rt_names.h`'s `Holy##n` paste | **`0`** — `for (h = hay; *h; h++)` never runs | `0` |
 
+Rows 2 and 3 are the **same body byte for byte** — `str.hc` and `boot_runtime.hc` hold identical
+copies, read in full, not inferred from a signature line.
+
 `tests/scratch/x_strdiff_probe.hc` runs definers 2 and 4 over nine inputs, one bit set per input
 where they AGREE. Predicted `0x17F` before the run; **measured `0x17F` on rv64** — a single zero
 bit, at the empty needle with an empty haystack. Rows 1, 3 and 5 are read from source, not
 executed; the NULL column is read for the same reason in every row, since the fault in row 4
 would abort the harness rather than return a row.
+
+The probe declares `U8 *h; U8 *a; U8 *b;` where definer 2 writes `U8 *h, *a, *b;` — a comma
+declarator, which is open limit #32 in this compiler, so the probe could have measured the
+function as *written* rather than as *compiled*. Re-run with the line restored verbatim (and the
+mutation verified applied by `diff`, since an unapplied one re-runs the original and comes back
+green): **still `0x17F`**. Definer 2 as compiled agrees with definer 2 as read, at least over
+these nine inputs.
 
 **So the RV port's assembly is one of two outliers against stock, and the C runtime is the
 other** — which matters because a name the kernel fails to define is silently filled by that
@@ -4471,11 +4481,13 @@ behaviour change in both directions depending on which definer answered before.
 
 **Two things that block "just point the kernel at the existing HolyC":**
 
-* `bootstrap/seed/str.hc` is **not in this unit's dependency closure** — checked against the
-  compiler's own `--deps` output for `kernel_repl_exepubs_demo.hc`, which names exactly one
-  `bootstrap/` file and it is not that one. These are two images, not one name with two bodies,
-  and §3v already notes the `bootstrap/` tree belongs to another session. Reusing it is a
-  cross-tree ownership question before it is a technical one.
+* `bootstrap/seed/str.hc` is **not in this unit's dependency closure**. The compiler's own
+  `--deps` output for `kernel_repl_exepubs_demo.hc` names exactly one `bootstrap/` file and it is
+  **`bootstrap/seed/csr_decode.hc`** — not `str.hc`, not `boot_runtime.hc`, and not
+  `seed_embed.hc` (whose embedded copy of `str.hc` would have put the HolyC in this image and
+  made this bullet wrong). These are two images, not one name with two bodies, and §3v already
+  notes the `bootstrap/` tree belongs to another session. Reusing it is a cross-tree ownership
+  question before it is a technical one.
 * The `_extern`/`_intern` split is read from **header text**, and what this compiler does with
   those keywords is unmeasured — `MemCmp` is declared `_extern _MEMCMP` yet links to a
   `MemCmp::` label. The next increment starts with a tiny unit per kind (declaration, HolyC
