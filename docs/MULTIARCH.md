@@ -4443,9 +4443,12 @@ declared in a `.HC`:
 
 | declaration | blocks | lines | what conversion means |
 |---|---:|---:|---|
-| `_extern` (`Kernel/KernelB.HH` **and `Kernel/StrA.HC:308-320`**) | **22** | **338** | binds to an **asm label** (`_MEMCMP`, `_STRMATCH`, …). A wiring change, not a rewrite |
-| `_intern` | 27 | 171 | a compiler **intrinsic** (`StrLen` is `IC_STRLEN`; `Bsf`/`Bsr`, `InU8`/`OutU8`, `Sqrt`). The asm block is only the callable fallback, so "convert to HolyC" is the wrong frame |
+| `_extern` (`Kernel/KernelB.HH` **and `Kernel/StrA.HC:308-320`**) | **22** | **338** | ~~binds to an asm label, so a wiring change~~ — **measured in §3ap: nothing. Write the body, leave the declaration alone.** |
+| `_intern` | 27 | 171 | ~~a compiler intrinsic, so "convert to HolyC" is the wrong frame~~ — **measured in §3ap: `_intern` is IGNORED by this compiler, and a body shadows it.** |
 | none at all | **1** | 13 | `StrCat`, and only `StrCat` |
+
+**Both struck-through readings were inferred from header text and are wrong; §3ap measured them.
+The declaration kind does not change what converting a block means.**
 
 **`StrMatch` has FIVE definers and THREE answers.** The portable HolyC was not missing; it
 exists twice over, and so does a C one:
@@ -4488,10 +4491,9 @@ behaviour change in both directions depending on which definer answered before.
   made this bullet wrong). These are two images, not one name with two bodies, and §3v already
   notes the `bootstrap/` tree belongs to another session. Reusing it is a cross-tree ownership
   question before it is a technical one.
-* The `_extern`/`_intern` split is read from **header text**, and what this compiler does with
-  those keywords is unmeasured — `MemCmp` is declared `_extern _MEMCMP` yet links to a
-  `MemCmp::` label. The next increment starts with a tiny unit per kind (declaration, HolyC
-  definition, call) read from the map and the import trailer, not with a conversion.
+* ~~The `_extern`/`_intern` split is read from header text and unmeasured.~~ **Measured — §3ap.**
+  It turns out not to be a blocker at all: a HolyC body claims the name in every declaration
+  kind, and the declaration needs no edit.
 
 **Call sites**, excluding prototypes and comments: `StrMatch` **21**, `StrIMatch` **8**. (The
 first pass quoted 33 and 17, which were raw grep-hit counts.)
@@ -4499,6 +4501,46 @@ first pass quoted 33 and 17, which were raw grep-hit counts.)
 **The shape worth remembering:** before converting the Nth implementation of a primitive, count
 the implementations. Five is not a special number here — a kernel asm, a stock asm, two HolyC
 copies in a sibling tree, and a C runtime behind a token paste is what "one name" looked like.
+
+### 3ap. What `_extern` and `_intern` actually do, measured with seven units (2026-11-13)
+
+§3ao split the 50 X2a candidates by declaration kind and drew a conclusion from each — `_extern`
+means "bound to an asm label, so converting is a wiring change", `_intern` means "a compiler
+intrinsic, so converting is the wrong frame". Both were read off header text. Seven tiny units
+(`tests/scratch/decl_probes/`), each a declaration, an optional definition and one call, say
+otherwise. Every one returns a value that names its own winner:
+
+| unit | shape | rv64 | the other four arms | what it establishes |
+|---|---|---:|---|---|
+| A | no declaration + HolyC body | `42` | all ok | baseline |
+| B | `_extern _LBL` + `_LBL::` asm | `42` | REFUSED | the stock x86 shape; `MakeImportSlot` binds straight to the label |
+| C | `_extern _LBL`, `_LBL` never defined, + **HolyC body** | `42` | **all ok** | **converting an `_extern` candidate needs no change to its declaration** |
+| D | `_extern _LBL` + `Name::` asm | `42` | REFUSED | today's `KUtilsRV.HC` shape |
+| E | `_intern IC_STRLEN`, **no definition at all** | `42` | **SILENT** | `_intern` is IGNORED — see below |
+| F | `_intern IC_STRLEN` + **HolyC body returning 7** | **`38`** | **all ok** | a body SHADOWS the declaration |
+| G | `_extern` + `Name::` asm + HolyC body | **`8`** | REFUSED | a half-done conversion silently prefers the HolyC body while the dead asm keeps refusing |
+
+**`_intern IC_X` is not an intrinsic mechanism in this compiler.** `IC_STRLEN` appears in no
+backend and nowhere in `host/compiler.c`; the symbol after `_intern` is skipped like `_extern`'s,
+and the name becomes an ordinary undefined import. Unit E's map holds **only** `__imp_StrLen`,
+its blob carries a **`HOFYIMP1` trailer**, and the `42` came from the C runtime's `HolyStrLen`
+(`bootstrap/holy_rt_names.h:8`) — resolved by `tests/exec/harness/oracle_out.c:59`, which only
+the rv64 harness has. The four SILENT columns are the documented missing-resolver harness fact
+(`crt0_rv32.S` says "No resolve_imports" in as many words), not a codegen gap. In the kernel the
+`_intern` names are not undefined — `KUtilsRV.HC`'s asm blocks define them — which is why this
+only shows up in a unit small enough to have nothing else in it.
+
+**So the three-way split does not change the work.** All 50 candidates convert identically: write
+the HolyC body for the name, delete the asm block, leave the declaration untouched. And unit C is
+the one that matters for portability — the same source that REFUSES on four arms as assembly
+(units B and D) compiles and runs on **all five** as a HolyC body, which is the entire point of
+X2a stated as a measurement rather than a plan.
+
+**Unit G is the failure mode to watch for.** Leaving the asm block behind does not conflict, warn,
+or fail: rv64 quietly takes the HolyC body while the orphaned block still emits `IC_RAW_RV`, so
+the four arms keep refusing. The symptom of a half-finished conversion is therefore "rv64
+behaviour changed, gap unmoved" — which is why the `IC_RAW_RV` occurrence count, not the IC
+count, has to be the ratchet.
 
 ---
 
