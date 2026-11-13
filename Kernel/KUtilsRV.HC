@@ -103,56 +103,9 @@ asm {
 	sub	a0,a0,t0
 	ret
 }
-// U8 *StrCpy(U8 *dst=a0, U8 *src=a1); copies through the NUL, returns dst.
-asm {
-	StrCpy::
-	mv	t0,a0
-	scy_loop:
-	lb	t1,0(a1)
-	sb	t1,0(a0)
-	beq	t1,zero,scy_done
-	addi	a0,a0,1
-	addi	a1,a1,1
-	j	scy_loop
-	scy_done:
-	mv	a0,t0
-	ret
-}
-// I64 StrCmp(U8 *a=a0, U8 *b=a1); 0 if equal, else (U8)*a-(U8)*b at the first difference.
-asm {
-	StrCmp::
-	scmp_loop:
-	lbu	t0,0(a0)
-	lbu	t1,0(a1)
-	bne	t0,t1,scmp_done
-	beq	t0,zero,scmp_done
-	addi	a0,a0,1
-	addi	a1,a1,1
-	j	scmp_loop
-	scmp_done:
-	sub	a0,t0,t1
-	ret
-}
-// I64 StrNCmp(U8 *a=a0, U8 *b=a1, I64 n=a2); compares up to n bytes.
-asm {
-	StrNCmp::
-	sncmp_loop:
-	beq	a2,zero,sncmp_eq
-	lbu	t0,0(a0)
-	lbu	t1,0(a1)
-	bne	t0,t1,sncmp_diff
-	beq	t0,zero,sncmp_eq
-	addi	a0,a0,1
-	addi	a1,a1,1
-	addi	a2,a2,-1
-	j	sncmp_loop
-	sncmp_diff:
-	sub	a0,t0,t1
-	ret
-	sncmp_eq:
-	li	a0,0
-	ret
-}
+// StrCpy / StrCmp / StrNCmp moved to Kernel/KUtilsPortable.HC as portable HolyC (docs/MULTIARCH.md 3ar).
+// Deleted rather than left beside the body: a surviving asm block still emits IC_RAW_RV, so the
+// four non-RISC-V arms keep refusing while rv64 silently uses the HolyC (3ap unit G).
 // I64 *MemSetI64(I64 *dst=a0, I64 v=a1, I64 cnt=a2); writes cnt words, returns dst.
 asm {
 	MemSetI64::
@@ -433,35 +386,9 @@ asm {
 	mv	a0,t5
 	ret
 }
-// I64 StrICmp(U8 *a, U8 *b): case-insensitive compare (lower both), 0 if equal.
-asm {
-	StrICmp::
-	sic_loop:
-	lbu	t0,0(a0)
-	lbu	t1,0(a1)
-	mv	t2,t0
-	li	t4,65
-	blt	t2,t4,sic_b
-	li	t4,90
-	blt	t4,t2,sic_b
-	addi	t2,t2,32
-	sic_b:
-	mv	t3,t1
-	li	t4,65
-	blt	t3,t4,sic_cmp
-	li	t4,90
-	blt	t4,t3,sic_cmp
-	addi	t3,t3,32
-	sic_cmp:
-	bne	t2,t3,sic_done
-	beq	t0,zero,sic_done
-	addi	a0,a0,1
-	addi	a1,a1,1
-	j	sic_loop
-	sic_done:
-	sub	a0,t2,t3
-	ret
-}
+// StrICmp moved to Kernel/KUtilsPortable.HC as portable HolyC (docs/MULTIARCH.md 3ar).
+// Deleted rather than left beside the body: a surviving asm block still emits IC_RAW_RV, so the
+// four non-RISC-V arms keep refusing while rv64 silently uses the HolyC (3ap unit G).
 // Doubly-linked circular queue ops on CQue {next@0, last@8}. QueIns(e,pred) inserts e after pred;
 // QueInsRev(e,succ) before succ; QueRem(e) unlinks e; QueInit(h) makes an empty ring.
 asm {
@@ -572,73 +499,9 @@ asm {
 	amoswap.d	a0,a1,(a0)
 	ret
 }
-// StrMatch(needle,hay,flags): return a pointer to the first occurrence of needle in hay, or 0.
-// (flags is accepted for signature compatibility but unused, matching the runtime.)
-asm {
-	StrMatch::
-	mv	t0,a1
-	sm_outer:
-	lbu	t1,0(t0)
-	beq	t1,zero,sm_fail
-	mv	t2,a0
-	mv	t3,t0
-	sm_inner:
-	lbu	t4,0(t2)
-	beq	t4,zero,sm_hit
-	lbu	t5,0(t3)
-	bne	t4,t5,sm_next
-	addi	t2,t2,1
-	addi	t3,t3,1
-	j	sm_inner
-	sm_next:
-	addi	t0,t0,1
-	j	sm_outer
-	sm_hit:
-	mv	a0,t0
-	ret
-	sm_fail:
-	li	a0,0
-	ret
-}
-// StrIMatch(needle,hay,flags): case-insensitive StrMatch (ASCII A-Z folded to lower before compare).
-asm {
-	StrIMatch::
-	mv	t0,a1
-	si_outer:
-	lbu	t1,0(t0)
-	beq	t1,zero,si_fail
-	mv	t2,a0
-	mv	t3,t0
-	si_inner:
-	lbu	t4,0(t2)
-	beq	t4,zero,si_hit
-	lbu	t5,0(t3)
-	li	t6,65
-	blt	t4,t6,si_a_ok
-	li	t6,90
-	blt	t6,t4,si_a_ok
-	addi	t4,t4,32
-	si_a_ok:
-	li	t6,65
-	blt	t5,t6,si_b_ok
-	li	t6,90
-	blt	t6,t5,si_b_ok
-	addi	t5,t5,32
-	si_b_ok:
-	bne	t4,t5,si_next
-	addi	t2,t2,1
-	addi	t3,t3,1
-	j	si_inner
-	si_next:
-	addi	t0,t0,1
-	j	si_outer
-	si_hit:
-	mv	a0,t0
-	ret
-	si_fail:
-	li	a0,0
-	ret
-}
+// StrMatch / StrIMatch moved to Kernel/KUtilsPortable.HC as portable HolyC (docs/MULTIARCH.md 3ar).
+// Deleted rather than left beside the body: a surviving asm block still emits IC_RAW_RV, so the
+// four non-RISC-V arms keep refusing while rv64 silently uses the HolyC (3ap unit G).
 // RV64D float math (native RISC-V, replacing the x87 FPU asm of original TempleOS). F64 args/returns
 // travel as raw bits in a0, so each moves bits->fa0, computes, moves fa0->a0.
 asm {

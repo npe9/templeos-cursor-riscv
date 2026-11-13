@@ -93,6 +93,15 @@ def main():
     except FileNotFoundError:
         pass
 
+    # OCCURRENCE CAPS ("occ:IC_NAME n"). The IC count cannot move until the LAST asm{} block of a
+    # kind is gone, so a migration that removes 98 instruction words looks identical to one that
+    # removes none -- 49 of the 50 X2a conversions would read as zero progress. This ratchets what
+    # actually moves. Same direction rule as the per-arm gap: may fall, must never rise.
+    occ_caps = {k.split(":", 1)[1]: v for k, v in base.items() if k.startswith("occ:")}
+    for k in list(base):
+        if k.startswith("occ:"):
+            del base[k]
+
     fail = 0
     counts = {}
     for arm, src in BACKENDS:
@@ -124,6 +133,21 @@ def main():
         elif counts[arm] < want:
             print("repl-arch-gap: %s MISSING %d, baseline %d -- lower it in %s"
                   % (arm, counts[arm], want, basefile))
+    if occ_caps:
+        have = dict(rows)
+        print()
+        for name, cap in sorted(occ_caps.items()):
+            got = have.get(name, 0)
+            if got > cap:
+                print("repl-arch-gap: %s occurs %d time(s), cap %d -- the occurrence count GREW"
+                      % (name, got, cap))
+                fail = 1
+            elif got < cap:
+                print("repl-arch-gap: %s occurs %d time(s), cap %d -- lower it in %s"
+                      % (name, got, cap, basefile))
+            else:
+                print("repl-arch-gap: %s occurs %d time(s), at its cap" % (name, got))
+
     if not fail:
         print("repl-arch-gap: OK -- no arm's gap grew. A zero here would be P1, not a REPL:")
         print("  boot entry, linker script, UART/timer, the trap frame and the GUEST compiler")

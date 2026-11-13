@@ -76,7 +76,7 @@ tests/exec/cases/e_native_misc.hc	00000000000003ff
 tests/exec/cases/e_native_que.hc	000000000000003f
 tests/exec/cases/e_native_bfield.hc	000000000000007f
 tests/exec/cases/e_native_reg.hc	000000000000001f
-tests/exec/cases/e_native_match.hc	000000000000003f
+tests/exec/cases/e_native_match.hc	00000000000000ff
 tests/exec/cases/e_native_float.hc	00000000000003ff
 tests/exec/cases/e_native_tsc.hc	000000000000000f
 tests/exec/cases/e_native_csr.hc	000000000000000f
@@ -161,3 +161,5 @@ tests/exec/cases/e_comma_declarator_ptr.hc	0000000000000007
 # belongs in BOTH gates: exec_oracle_floor.tsv for the fact that four more arms can compile it
 # at all, this one for what it computes. Neither claim implies the other.
 tests/x86/exec/x_strcat.hc	00000000000001ff
+# The second one, same reason (3ar): StrCpy/StrCmp/StrNCmp/StrICmp/StrMatch/StrIMatch out of asm.
+tests/x86/exec/x_strgroup.hc	000000000003ffff

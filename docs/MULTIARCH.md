@@ -2384,7 +2384,7 @@ which is the opcode share, not the block share. **66%, by a stated per-block tes
 that means what the sentence says.**
 
 * **Deliverable** move the candidate lines into HolyC and let five backends compile it, one
-  block at a time, `KUtilsRV.HC` first. **Started — §3aq: `StrCat`, 984 → 971.** No new assembler, measurable commit by commit (blocks
+  block at a time, `KUtilsRV.HC` first. **Started — §3aq (`StrCat`, 984 → 971) and §3ar (the `_extern` string group, 971 → 873).** No new assembler, measurable commit by commit (blocks
   moved, `IC_RAW_RV` count down), and each move checkable against the bytes it replaces. A block
   that passes the test and still cannot be HolyC — because it reads `sp`, or depends on a
   register ABI HolyC does not expose — is a finding to record, not a failure of the step.
@@ -4641,6 +4641,123 @@ RISC-V assembly remain in the same unit, so all four arms still refuse on it. **
 moved is the occurrence count, which is why that — not the IC count — is the thing to ratchet**;
 the IC count cannot change until the very last block is gone, which would make 49 of the 50
 conversions look like no progress at all.
+
+### 3ar. The `_extern` string group, and a declaration that disagrees with its body (2026-11-13)
+
+Six blocks out of `Kernel/KUtilsRV.HC` in one increment: `StrCpy`, `StrCmp`, `StrNCmp`,
+`StrICmp`, `StrMatch`, `StrIMatch`. **`IC_RAW_RV` 971 → 873**, 98 words. All six are
+`_extern _NAME` in `Kernel/StrA.HC:308-320`, which §3ap had already measured to be irrelevant
+to the conversion — but two of those declarations disagree with the bodies in a way §3ap did
+not cover:
+
+```
+_extern _STRCPY   U0 StrCpy(U8 *dst, U8 *src);        // U0 — but the asm returns dst in a0
+_extern _STRMATCH U8 *StrMatch(U8 *needle, U8 *hay);  // 2 params — every call site passes 3
+```
+
+**Unit H** (`tests/scratch/decl_probes/x_h_decl_mismatch.hc` → `0x7`) settles it: a HolyC body
+overrides its declaration's **return type** and its **arity**, and both the 2- and 3-argument
+call forms work. So `StrA.HC` is not edited, and the conversion stays inside two files. The
+alternative — "fix" the declarations first — would have been a change to stock TempleOS source
+made on an assumption.
+
+**The bodies are `bootstrap/seed/str.hc`'s**, which already carry NULL guards the assembly does
+not have; the asm faults on NULL, so a guard is a superset for every input it survives. Case
+folding is written **inline** (`65..90` → `+32`), exactly as the asm does it and deliberately not
+as a call to `ToUpper`: `KUtilsPortable.HC` must stay import-free, because the cross-ISA gate
+`#include`s the whole file and four of the five harnesses resolve no imports (§3ap).
+
+Copying those bodies needed one more thing checked. They declare `U8 *h, *a, *b;`, which is the
+shape of open limit **#32** — the second declarator in a multi-declarator pointer statement comes
+out `I64*`, silently. Re-measuring found the limit is **file-scope only**: every local form is
+correct, and the recorded description claimed more than had ever been measured. Narrowed in
+`docs/HOLYC_STRUCT_LIMITS.md` §32, with the file-scope arm kept as a control that must still
+fire — without it, "locals are clean" would have been a statement about the probe.
+
+#### One deliberate behaviour change, and it is a bug fix
+
+`StrMatch`/`StrIMatch` with an **empty needle**. The RISC-V assembly tested the haystack first
+and returned `0`; stock x86 `_STRMATCH` (`Kernel/StrA.HC:222`, `JZ @@20` → `MOV RAX,RSI`) returns
+the haystack, even an empty one. §3ao established the assembly was the outlier among the port's
+definers, and §3aq corrected the C runtime to stock; this retires the last divergent one.
+
+The callers say the same thing. Of 27 `StrMatch`/`StrIMatch` sites in `Kernel/`, `Adam/` and
+`Compiler/`, **four** pass a needle that is not a literal:
+
+| site | whose code | what it is |
+|---|---|---|
+| `Kernel/StrA.HC:629-631` (`StrFind`) | upstream | the generic find, needle straight from its caller |
+| `Adam/DolDoc/DocFind.HC:42` | upstream | document search; guards `needle` for NULL, not for empty |
+| `Adam/Opt/Utils/DocUtils.HC:68` | upstream | `StrMatch(st, *_dst)`, `st` a built filename |
+| `Kernel/KCmpStubsRV.HC:207` (`RVStrIMatch`) | **the port's** | a thunk, published to the guest compiler as `"StrIMatch"` (`RVCmpImports.HC:135`) |
+
+Three are upstream TempleOS code written against upstream semantics. The fourth is the port's own
+thunk whose entire purpose is to publish `StrIMatch` to the guest **under its stock name** — so
+stock semantics is exactly what it should forward. None of the four guards an empty needle, which
+is what code written against stock looks like, since there an empty needle matching at the start
+is the defined behaviour. The generated bootstrap runtime has returned the haystack all along,
+being built from `seed/str.hc`. So this aligns the port with its own REPL, its guest and the
+distro; it does not invent a behaviour.
+
+(An earlier draft of this paragraph said "every site but two, both upstream". That grep had
+dropped every line containing `// `, which hid `DocUtils.HC` and the port's own thunk.)
+
+#### Gated twice, as §3aq's rule requires
+
+| gate | what it claims | where |
+|---|---|---|
+| `tests/exec_oracle_floor.tsv` 35 → 36 | four more arms can compile these at all | `cross-exec-oracle` |
+| `tests/exec/oracle_manifest.tsv` → `0x3ffff` | what they compute | `exec-oracle`, in `qemu-integration` |
+
+`tests/x86/exec/x_strgroup.hc` has 18 rows and includes the kernel's own file, not a copy. Its
+buffers are poisoned with a non-NUL sentinel and given a zeroed tail, for the reason §3aq's
+four-run table records.
+
+**A third ratchet exists now**, because the other two cannot see this kind of progress at all.
+`tests/repl_arch_gap_baseline.tsv` counts distinct ICs with no `case`, and that number cannot
+move until the LAST `asm{}` block of a kind is gone — 49 of X2a's 50 steps would read as zero.
+It now also carries an occurrence cap, `occ:IC_RAW_RV 873`, checked by `repl_arch_gap.py` under
+the same direction rule: it may fall and must never rise. Verified by lowering it to 872, which
+fails the target.
+
+**And rv32's unexplained `0`** on the §3ao `StrMatch` differential — a probe against the RISC-V
+*assembly* — does not reproduce against these HolyC bodies: `x_strgroup.hc` reads `rv32 ok`,
+including the empty-needle row. The anomaly was the assembly's, and it leaves the tree with it.
+
+**And four cases that already existed are the regression check**, because they pinned these
+primitives when they were assembly and now exercise the HolyC unchanged: `e_native_str.hc`
+(`0x5f`), `e_native_misc.hc` (`0x3ff`), `e_kernel_strmem.hc` (`0x1fff`) — and
+`e_native_match.hc`, whose six original rows still answer `0x3f` before the two new ones below
+take it to `0xff`.
+
+`blob-imports-check` is the other half of that — but **it did not cover these six until this
+increment added them**, and the first draft of this section credited it with a check it had never
+made. Its `MUST_BE_IN_BLOB` is a fixed list of 15 names, none of them in this group; it printed
+the same `15 ... OK` before and after the conversion. It now lists 21, and a control confirms it
+can see the failure — renaming one body makes it report:
+
+```
+FAIL ... 'StrICmp' is an unresolved host-import; the blob does not provide it and the C runtime
+is standing in
+```
+
+That gate matters more here than anywhere else in this increment, because **no behavioural row
+can replace it**. Each of the six has a C-runtime definition in `bootstrap/holy_rt.h` published
+through `holy_rt_names.h`, so a body that stops being compiled in is answered silently by the
+runtime — and since §3aq corrected that runtime to stock semantics, not even the empty-needle row
+tells the two apart any more. Only the trailer does.
+
+**The empty-needle change needed a gate the cross-ISA case cannot give it.** `x_strgroup.hc`
+includes `KUtilsPortable.HC` **alone**, so it never sees that `Kernel/StrA.HC` — also in
+`Kernel_RV.PRJ` — carries stock's x86 `_STRMATCH::`, which is the label `_extern _STRMATCH`
+names. Two definers of one label, and only a whole-project compile can say which one the kernel
+binds. It binds the HolyC: `HOLYC_MAP` on `e_native_match.hc` lists `StrMatch` and `StrIMatch`
+and no `_STRMATCH` at all, because an x86 `asm{}` block never becomes a symbol in a RISC-V
+build. That absence is only evidence because the map DOES list labels that are **still**
+RISC-V `asm{}` — `StrLen` at `0x000c70f0`, `MemSet` at `0x000c7058` — so a missing name
+means missing, not unmapped.
+So the two empty-needle rows went into **`e_native_match.hc`**, which includes the whole project
+— `0x3f` → `0xff`. That is the case that would notice if the x86 block ever started winning.
 
 ---
 

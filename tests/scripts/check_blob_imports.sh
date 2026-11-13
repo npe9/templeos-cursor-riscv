@@ -21,7 +21,15 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # this list can tell whose code is in the image.
 # Call/SysHlt: tier 1 of the platform seam. Call is load-bearing — KLoad.HC:183 enters a freshly
 # loaded module through it — and its fence.i is what makes just-written bytes fetchable.
-MUST_BE_IN_BLOB=(Abs Sqr Floor Trunc Round Sin Cos Tan ATan Ceil MemCmp StrCat MinI64 Call SysHlt)
+# StrCpy/StrCmp/StrNCmp/StrICmp/StrMatch/StrIMatch: the `_extern` string group, moved OUT of
+# KUtilsRV.HC's assembly into portable HolyC on 2026-11-13 (MULTIARCH 3ar). They are here because
+# that move is exactly the situation this list exists for: each name has a C-runtime definition in
+# bootstrap/holy_rt.h published through holy_rt_names.h, so if a HolyC body ever stops being
+# compiled into the image the runtime answers and every behavioural case still passes. Since the
+# runtime was corrected to stock semantics in the same increment (3ao), not even the empty-needle
+# row can tell the two apart any more -- only this list can.
+MUST_BE_IN_BLOB=(Abs Sqr Floor Trunc Round Sin Cos Tan ATan Ceil MemCmp StrCat MinI64 Call SysHlt
+                 StrCpy StrCmp StrNCmp StrICmp StrMatch StrIMatch)
 
 SRC="$ROOT/tests/exec/cases/e_kernel_fabs.hc"
 OUT="$ROOT/build/exec/blob_imports_check.bin"

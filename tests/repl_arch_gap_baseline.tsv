@@ -11,3 +11,9 @@ x86-64     1
 arm64      1
 arm32      1
 m68k       1
+
+# OCCURRENCE CAPS. The per-arm numbers above count distinct ICs with no `case`, and that number
+# cannot move until the LAST asm{} block is gone: the X2a migration (docs/MULTIARCH.md 3aq/3ar)
+# would read as zero progress for 49 of its 50 steps. This caps what actually moves. Same rule:
+# it may fall and must never rise.
+occ:IC_RAW_RV  873
