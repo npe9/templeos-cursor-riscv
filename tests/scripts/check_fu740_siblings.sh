@@ -54,7 +54,16 @@ CONFIG_PCIE_ECAM_BASE=0xDF0000000
 CONFIG_TIMEBASE_FREQ=1000000
 CONFIG_DRAM_BASE=0x80000000
 CONFIG_ENTRY_POINT=0x80200000
+CONFIG_CFS_PSP_RESERVE_BASE=0x90000000
 "
+# CFS_PSP_RESERVE_BASE is the one line above that is NOT from the manual: it is our own
+# memory-map choice (Kconfig `default 0x90000000 if SOC_FU740`), 256 MiB into DRAM with 16 GiB
+# behind it. It belongs here for the same reason as the rest -- it is keyed on SOC_FU740, so a
+# third sibling that matches no PLATFORM_* default silently gets 0, and a PSP base of 0 is the
+# documented "this platform carries no cFS PSP" value. That reads as a configuration choice,
+# not as a bug. Check 3 below is what demanded it: the symbol arrived in 6f3fb946, which
+# added a SOC_FU740-keyed default without touching this list, and this gate -- and so
+# kernel-plat-matrix, which runs it first -- has been RED from that commit until this one.
 
 # Lines allowed to differ: the platform identity itself. Anything else is a finding.
 ALLOWED_PREFIXES="
