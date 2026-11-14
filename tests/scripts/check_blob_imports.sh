@@ -30,7 +30,8 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # row can tell the two apart any more -- only this list can.
 MUST_BE_IN_BLOB=(Abs Sqr Floor Trunc Round Sin Cos Tan ATan Ceil MemCmp StrCat MinI64 Call SysHlt
                  StrCpy StrCmp StrNCmp StrICmp StrMatch StrIMatch
-                 MemSet MemCpy StrLen MemSetI64)
+                 MemSet MemCpy StrLen MemSetI64
+                 ToUpper AbsI64 MaxI64 ClampI64 SqrI64 SwapI64 ModU64)
 
 SRC="$ROOT/tests/exec/cases/e_kernel_fabs.hc"
 OUT="$ROOT/build/exec/blob_imports_check.bin"

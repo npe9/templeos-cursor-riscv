@@ -62,6 +62,11 @@ U8 *StrCat(U8 *dst, U8 *src)
 // Case folding is INLINE, exactly as the asm does it (65..90 -> +32), and deliberately not a call
 // to ToUpper/ToLower: this file must stay import-free, because tests/x86/exec/x_strcat.hc includes
 // the whole of it and four of the five exec harnesses resolve no imports at all (3ap).
+// UPDATE (3au): ToUpper now lives in THIS file, so that import argument no longer applies -- but
+// do NOT rewrite the folds as ToUpper calls. They fold in OPPOSITE directions. The comparison
+// family folds A-Z DOWN to lowercase (+32); ToUpper folds a-z UP (-32). Substituting one for the
+// other changes the SIGN that StrICmp returns for a letter against punctuation. The inline fold
+// stays inline because it is a different operation, not because of the include closure.
 //
 // ONE DELIBERATE BEHAVIOUR CHANGE, and it is a bug fix: StrMatch/StrIMatch with an EMPTY NEEDLE.
 // The RV assembly tests the haystack first and returns 0; stock x86 `_STRMATCH` (Kernel/StrA.HC:222,
@@ -298,4 +303,101 @@ I64 *MemSetI64(I64 *dst, I64 val, I64 cnt)
   for (i = 0; i < cnt; i++)
     dst[i] = val;
   return dst;
+}
+// ── THE SCALAR GROUP (MULTIARCH 3au) ──────────────────────────────────────────────────────
+// ModU64 first and alone, because it is the one with a portability question the others do not
+// have: it needs UNSIGNED 64-bit divide AND remainder, and two of the five arms are 32-bit.
+// Measured before writing this: on rv64 `U64 a / b` and `a % b` lower to divu/remu (probe
+// 0x8000000000000000 / 3 gave 0x2AAAAAAAAAAAAAAA rem 2, the unsigned answers, not the signed
+// ones). The cross-ISA case is what says whether the other four arms can do it at all.
+//
+// I64 ToUpper(I64 c). KernelB.HH:58 declares the parameter `U8 ch`, but that does NOT narrow the
+// argument: measured through the kernel closure with the asm still in place, ToUpper(-1) returned
+// -1 and ToUpper(0x161) returned 0x161 -- both unchanged, neither truncated to a byte. A `U8 ch`
+// body WOULD truncate (0x161 -> 'a' -> 'A'), so the signature here is I64 and the comparisons are
+// signed, exactly as the asm's `blt` pair was.
+I64 ToUpper(I64 c)
+{
+  if (c < 'a')
+    return c;
+  if (c > 'z')
+    return c;
+  return c - 32;
+}
+// I64 AbsI64(I64 v). AbsI64(I64_MIN) returns I64_MIN: `neg` of the most negative I64 overflows
+// back to itself, and this body does the same for the same reason. Pinned, because it is the one
+// input where "absolute value" is not what the name promises.
+I64 AbsI64(I64 v)
+{
+  if (v >= 0)
+    return v;
+  return -v;
+}
+// I64 MaxI64(I64 a, I64 b) / I64 MinI64(I64 a, I64 b). Signed, and a tie returns the FIRST
+// argument in both -- the asm fell through to `ret` with a0 untouched when the branch missed.
+I64 MaxI64(I64 a, I64 b)
+{
+  if (a < b)
+    return b;
+  return a;
+}
+
+I64 MinI64(I64 a, I64 b)
+{
+  if (b < a)
+    return b;
+  return a;
+}
+// I64 ClampI64(I64 num, I64 lo, I64 hi) -- and here the asm and STOCK disagree, so read this
+// before "fixing" it. Stock's _CLAMP_I64 (Kernel/KUtils.HC:120) clamps SEQUENTIALLY: CMOVL to lo,
+// then CMOVG to hi, so when lo > hi the hi test runs on the already-clamped value and hi wins. The
+// RV asm returns at the FIRST hit, so lo wins. Measured through the kernel closure before
+// converting: ClampI64(0,10,5) is 10 here, and would be 5 under stock. This is a pure conversion,
+// so 10 is what this body returns and what tests/x86/exec/x_scalargroup.hc pins.
+I64 ClampI64(I64 num, I64 lo, I64 hi)
+{
+  if (num < lo)
+    return lo;
+  if (num > hi)
+    return hi;
+  return num;
+}
+// I64 SqrI64(I64 i). The parentheses in the body are for the FORMATTER, not for precedence:
+// `holyc-riscv --fmt` renders `i * i` as `i *i` and `i * j` as `i *j`, reading identifier-star-
+// identifier as a pointer declaration, so the natural spelling cannot be formatter-clean here.
+// Wraps on overflow; the low 64 bits of i*i are the same signed or unsigned,
+// which is why the guest RV lowering (ICSqrIntRV) uses one `mul` for both SqrI64 and SqrU64.
+I64 SqrI64(I64 i)
+{
+  return (i) * (i);
+}
+// U0 SwapI64(I64 *n1, I64 *n2). The asm also left 0 in a0, but KernelB.HH:110 declares it U0, so
+// no caller can see that and this conversion does not promise it. Not atomic, as the header says.
+U0 SwapI64(I64 *n1, I64 *n2)
+{
+  I64 t;
+  if (!n1 || !n2)
+    return;
+  t = *n1;
+  *n1 = *n2;
+  *n2 = t;
+}
+// U64 ModU64(U64 *q, U64 d): *q = *q / d, RETURN *q % d. Four sources, three answers for d==0:
+//   RV asm (replaced here)   `beq a1,zero` -> return 0, *q UNCHANGED
+//   stock x86 ICModU64       emits DIV, which FAULTS (#DE) on a zero divisor
+//   guest RV ICModU64RV      checks nothing; RISC-V divu by zero gives *q = all-ones, ret dividend
+//   holy_rt.h / seed         see the census in docs/MULTIARCH.md 3au
+// This is a PURE CONVERSION, so the asm's answer is the one kept: 0, and *q left alone. The
+// guest IC lowering is NOT affected by this file -- it inlines, it never calls -- so the two can
+// and do disagree, which is why the d==0 row is pinned rather than assumed.
+U64 ModU64(U64 *q, U64 d)
+{
+  U64 n;
+  if (!q)
+    return 0;
+  if (!d)
+    return 0;
+  n = *q;
+  *q = n / d;
+  return n % d;
 }

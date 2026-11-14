@@ -167,3 +167,8 @@ tests/x86/exec/x_strgroup.hc	000000000003ffff
 # answers the tree's four definers of these names DISAGREE about -- MemSet/MemCpy's dst+cnt,
 # MemSetI64's dst, and MemCmp's byte difference -- so a later change of mind cannot be silent.
 tests/x86/exec/x_memgroup.hc	000000003fffffff
+# The fourth (3au): the scalar integer group out of asm. Pins the two answers that DIVERGE --
+# ClampI64 when lo > hi (10 here, 5 under stock's sequential CMOVL/CMOVG) and ModU64 with d==0
+# (0 with *q untouched; stock x86 FAULTS and the guest RV lowering gives all-ones) -- plus the
+# signedness, overflow and aliasing rows the group's edges need.
+tests/x86/exec/x_scalargroup.hc	0000000fffffffff

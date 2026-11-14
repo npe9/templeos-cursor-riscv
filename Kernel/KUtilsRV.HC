@@ -204,75 +204,15 @@ asm {
 	bsr_done:
 	ret
 }
-// I64 ToUpper(I64 c): 'a'..'z' -> 'A'..'Z', else unchanged.
-asm {
-	ToUpper::
-	li	t0,97
-	blt	a0,t0,tu_done
-	li	t1,122
-	blt	t1,a0,tu_done
-	addi	a0,a0,-32
-	tu_done:
-	ret
-}
-// I64 AbsI64(I64 v); MaxI64(a,b); ClampI64(x,lo,hi); SqrI64(x); SwapI64(*a,*b).
-asm {
-	AbsI64::
-	bge	a0,zero,abs_done
-	neg	a0,a0
-	abs_done:
-	ret
-}
+// ToUpper, AbsI64, MaxI64, MinI64, ClampI64, SqrI64, SwapI64 and ModU64 moved to PORTABLE HolyC
+// in Kernel/KUtilsPortable.HC (MULTIARCH 3au). The blocks are DELETED, not left beside the bodies:
+// rv64 silently prefers the body while an orphan keeps emitting IC_RAW_RV, so behaviour would
+// change while the gap stayed put (unit G). ClampI64's answer when lo > hi differs from stock's
+// and is pinned in tests/x86/exec/x_scalargroup.hc.
+// MaxI64 had been here since the port began; MinI64 never was, and MinI64 is the one of the four
+// that something actually calls — MaxU64 and MinU64 are declared in KernelB.HH but have no call
+// site anywhere, which is why they never appear in the import trailer.
 
-asm {
-	MaxI64::
-	blt	a0,a1,max_b
-	ret
-	max_b:
-	mv	a0,a1
-	ret
-}
-
-// I64 MinI64(I64 a=a0, I64 b=a1). MaxI64 above has been here since the port began; MinI64 never was,
-// and it is the one of the four that something actually calls — MaxU64 and MinU64 are declared in
-// KernelB.HH but have no call site anywhere, which is why they never appear in the import trailer.
-asm {
-	MinI64::
-	blt	a1,a0,min_b
-	ret
-	min_b:
-	mv	a0,a1
-	ret
-}
-
-asm {
-	ClampI64::
-	blt	a0,a1,clamp_lo
-	blt	a2,a0,clamp_hi
-	ret
-	clamp_lo:
-	mv	a0,a1
-	ret
-	clamp_hi:
-	mv	a0,a2
-	ret
-}
-
-asm {
-	SqrI64::
-	mul	a0,a0,a0
-	ret
-}
-
-asm {
-	SwapI64::
-	ld	t0,0(a0)
-	ld	t1,0(a1)
-	sd	t1,0(a0)
-	sd	t0,0(a1)
-	li	a0,0
-	ret
-}
 // BEqu(bf,n,val): set bit n to val (Bts if val, Btr if not); return OLD bit
 // (TempleOS ABI — Silent/Raw/ProgressBars etc. restore via old=BEqu(...,new)).
 asm {
@@ -371,19 +311,9 @@ asm {
 	li	a0,0
 	ret
 }
-// ModU64(q,d): unsigned divmod in place — *q = *q/d, return *q%d (0 if d==0).
-asm {
-	ModU64::
-	beq	a1,zero,mu_z
-	ld	t0,0(a0)
-	divu	t1,t0,a1
-	sd	t1,0(a0)
-	remu	a0,t0,a1
-	ret
-	mu_z:
-	li	a0,0
-	ret
-}
+// ModU64 moved to PORTABLE HolyC in Kernel/KUtilsPortable.HC (MULTIARCH 3au). The block is
+// DELETED, not left beside the body: rv64 would silently prefer the body while the orphan kept
+// emitting IC_RAW_RV, so behaviour would change and the gap would not move (unit G).
 // U32 BFieldExtU32(U8 *bit_field=a0, I64 bit=a1, I64 size=a2) — KernelB.HH: third arg is a bit
 // COUNT, not a high bit index. Mirrors x86 _BIT_FIELD_EXT_U32 (KUtils.HC) exactly:
 //   (*(U64 *)(bf + bit/8) >> (bit & 7)) & ((1 << size) - 1)

@@ -4979,6 +4979,115 @@ states a 68000 or ColdFire floor.
 
 m68k encoder rows **97 → 99**.
 
+### 3au. The scalar group, and the census I got wrong (2026-11-14)
+
+`ToUpper`, `AbsI64`, `MaxI64`, `MinI64`, `ClampI64`, `SqrI64`, `SwapI64` and `ModU64` out of
+`Kernel/KUtilsRV.HC`'s assembly and into `Kernel/KUtilsPortable.HC`. **`occ:IC_RAW_RV` 833 → 793**
+— 6+3+4+4+7+2+6+8 = 40, written down before the measurement, so a block that survived the delete
+would have shown up as a mismatch rather than as a smaller win. `KUtilsRV.HC` is down to **44 asm
+labels**. Floor **37 → 38**; `x_scalargroup.hc` pinned at `0xfffffffff` (36 rows).
+
+The eight bodies also made **`x_memgroup.hc` refuse on m68k** — not the new case, and not for any
+reason in the new code: the file they went into is `#include`d whole by that case, and the bigger
+blob put its data section out of the backend's PC-relative reach. That is 3at above, and it had to
+land first, because an increment is not finished while one arm cannot compile what it used to.
+
+**The census was wrong the first time, and the advisor caught it.** I grepped `ClampI64`, saw no
+`_CLAMP_I64::` in the files I had open, and wrote that stock defines none of this group. Stock
+defines **all eight**, in two different ways, and this port adds a third and a fourth:
+
+| fn | `Kernel/KernelB.HH` | stock x86 guest lowering | this port's guest RV lowering | RV asm (replaced) |
+|---|---|---|---|---|
+| `ToUpper` | `_intern IC_TOUPPER I64 ToUpper(U8 ch)` | `OptPass789A.HC:826` → `ICToUpper` | `OptPass_RV.HC:1515` → `ICToUpperRV` | yes |
+| `AbsI64` | `_intern IC_ABS_I64` | `OptPass789A.HC:859` | `OptPass_RV.HC:1127` → `ICAbs` | yes |
+| `MinI64` `MaxI64` | `_intern IC_MIN_I64` / `IC_MAX_I64` | `OptPass789A.HC:866` / `:869` | `OptPass_RV.HC:1115` / `:1121` → `ICMinMaxRV` | yes |
+| `SqrI64` | `_intern IC_SQR_I64` | `OptPass789A.HC:881` | `OptPass_RV.HC:1536` → `ICSqrIntRV` | yes |
+| `SwapI64` | `_intern IC_SWAP_I64` | `OptPass789A.HC:890` | `OptPass_RV.HC:1161` → `ICSwapRV` | yes |
+| `ModU64` | `_intern IC_MOD_U64` | `OptPass789A.HC:878` → `ICModU64` (`BackC.HC:463`) | `OptPass_RV.HC:1530` → `ICModU64RV` (`BackB_RV.HC:280`) | yes |
+| `ClampI64` | `_extern _CLAMP_I64` | **not an IC at all** — real assembly, `Kernel/KUtils.HC:120` | none | yes |
+
+Every cell above comes from the two `switch` statements that dispatch the ICs, which is the
+correction: the first version of this table had dashes where I had grepped for invented function
+names (`ICAbsI64`, `ICMaxI64`) and found nothing. Both guest compilers lower all seven.
+
+An `_intern IC_*` name is not "undefined" — it is defined **inside the compiler**, as a lowering
+that inlines and never calls. That is why grepping the `Kernel/` tree for a label finds nothing and
+means nothing. 3ap measured that the **host** compiler ignores the `_intern`/`_extern` token
+entirely and emits an ordinary call to the label, so the host-compiled path — the one every board
+boots — called the asm block, and now calls the HolyC body. The guest compiler's lowerings are
+untouched by this increment and keep their own answers, which is how a single name ends up with
+more than one.
+
+**`ClampI64(0, 10, 5)` is 10 here and 5 in stock, and that is now pinned.** Stock's `_CLAMP_I64`
+clamps **sequentially** — `CMP RAX,RCX / CMOVL RAX,RCX` then `CMP RAX,RDX / CMOVG RAX,RDX` — so
+with `lo > hi` the second move wins and the answer is `hi`. This port's assembly tested `lo` last,
+so the answer is `lo`. Measured against the asm **before** deleting it, not inferred: `10`. The
+body preserves it, and the row at `0x40000000` carries a comment saying that making it 5 is a
+behaviour change that belongs in its own commit, not a cleanup.
+
+**`ModU64(q, 0)` has three answers in this tree.** The RV asm returned 0 and left `*q` alone. Stock
+x86 zeroes `RDX` and issues `DIV` (`Compiler/BackC.HC:463` → `ICSlashOp(... SLASH_OP_DIV ...)`),
+which **faults** with `#DE`. The guest RV lowering emits `divu`/`remu` with no check
+(`BackB_RV.HC:280`), so `*q` is written with all-ones and the dividend comes back. Those two are
+read from the source, not run — neither guest compiler is on the path this increment changes, and
+exercising them needs a guest-compiled case, which this increment does not add. The conversion keeps the assembly's answer, and the row
+asserts **both halves** — the return value *and* that `*q` is unchanged — because a body that
+divided before checking would have written `*q` on its way to returning 0.
+
+**`ToUpper`'s declared `U8 ch` does not narrow anything.** Probed against the asm before replacing
+it: `ToUpper(-1)` → `-1`, `ToUpper(0x161)` → `0x161`. The parameter type in the declaration is
+ignored on this path, so writing the body with a `U8` parameter — the obvious reading of
+`KernelB.HH:58` — would have silently changed both. The body takes an `I64` and both values are
+rows.
+
+**`ModU64` was the one block that could have failed to port, so it ran alone first.** The arms
+include two 32-bit targets, and a 64-bit unsigned divide is where a 32-bit backend reaches for a
+libgcc helper this freestanding link does not have. Measured: `build/execoracle/arm32.link` has no
+`-lgcc`, the binaries contain no `__udivdi3` / `__umoddi3` / `__aeabi_uldiv` string, and `nm -u` on
+the arm32, m68k and rv32 ELFs reports **no undefined symbols**. Five arms agreed on a ModU64-only
+slice before the other seven bodies were written.
+
+**A comment this increment had to repair before it became an invitation to a bug.**
+`KUtilsPortable.HC` explained its open-coded case folds as "deliberately not a call to
+`ToUpper`/`ToLower`: this file must stay import-free". `ToUpper` now lives in that same file, so
+the stated reason is gone — but the substitution is still wrong, for a different reason: the
+comparison family folds `A-Z` **down** (`+32`) and `ToUpper` folds `a-z` **up** (`-32`). As 3as
+recorded, fold direction changes the **sign** `StrICmp` returns for a letter against punctuation.
+The comment now says that, instead of a reason that no longer holds.
+
+**A formatter quirk worth naming, because the workaround looks like noise.** `holyc-riscv --fmt`
+renders `i * i` as `i *i` — it reads identifier-star-identifier as a pointer declaration. It is the
+same quirk that makes `fmt-check` demand `x2 = x *x` of `KUtilsRV.HC`'s `Sin`, one of that file's
+long-standing complaints. `SqrI64`'s body is therefore written
+`return (i) * (i);` — the parentheses are for the formatter, not for precedence — with the
+explanation on its own line above the body, because a trailing `//` comment on the statement line
+provokes a second reflow.
+
+**Whose code ran.** `MUST_BE_IN_BLOB` grows **25 → 32** (`MinI64` was already in the list; it
+arrived with `03d1518e`, long before X2a). A body that silently stopped being the definer
+is a `blob-imports-check` failure rather than a quiet fallback to the C runtime.
+
+**The three controls.** Each mutation was verified present in the file before its gate ran and
+verified gone after, because a mutation that fails to apply runs the suite on clean code and comes
+back green:
+
+```
+A  ClampI64 rewritten as stock's SEQUENTIAL clamp (CMOVL then CMOVG, in HolyC)
+   FAIL tests/x86/exec/x_scalargroup.hc — expected 0000000fffffffff got 0000000fbfffffff
+   Execution oracles: 151 pass, 1 fail
+B  SqrI64 renamed in the body only
+   Each name above is CALLED by the kernel and PROVIDED by no unit in the blob.
+   make: *** [blob-imports-check] Error 1
+C  cap one below the measurement
+   repl-arch-gap: IC_RAW_RV occurs 793 time(s), cap 792 -- the occurrence count GREW  (exit 2)
+```
+
+Control A is worth reading digit by digit: the two answers differ by exactly `0x40000000`, which
+is the `ClampI64(0, 10, 5)` row and nothing else. The other 35 rows are untouched, so the mutation
+is as narrow as the claim it tests.
+With eight more names in the import trailer, a body that silently stopped being the definer is a
+`blob-imports-check` failure rather than a quiet fallback to the C runtime.
+
 ---
 
 ## 4. Per-ISA phases (P0–P4)
