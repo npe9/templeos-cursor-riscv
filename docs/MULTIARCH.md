@@ -5435,13 +5435,13 @@ The 2026-09 version of this section suggested a `choice ARCH` Kconfig stub and
    `be_x86.c` as well as here.
 
 **What is actually next, as of 2026-11-12.** All five arms agree on the whole
-33-case cross-ISA corpus (`tests/exec_oracle_floor.tsv`), and the REPL arch gap
-is **4 ICs on each of the four arms**, none of which is a missing instruction
-selection:
+38-case cross-ISA corpus (`tests/exec_oracle_floor.tsv`), and the REPL arch gap
+is **1 IC on each of the four arms**, which is not a missing instruction
+selection (counts refreshed 2026-11-14):
 
 | left | occurrences | what it is |
 |---|---:|---|
-| `IC_RAW_RV` | 984 | RISC-V instruction words in the PRODUCT's own HolyC |
+| `IC_RAW_RV` | 793 | RISC-V instruction words in the PRODUCT's own HolyC |
 | ~~`IC_REGS_SNAP`~~ | ~~5~~ | **REMOVED** — it embedded a host function pointer to a label deleted with the C guest, and emitted zero bytes on rv64 (§3an) |
 | ~~`IC_LOCK_ENTER` / `IC_LOCK_LEAVE`~~ | ~~1 + 1~~ | **DONE** — see §3am |
 
@@ -5459,15 +5459,184 @@ selection:
    one unit — still passed. A fixed address is one word per MACHINE by
    construction, which is the one property a lock cannot do without.
    So the address became a per-target field, `stmt_lock_addr`. Gap 4 → 2.
-7. **The 984 is not a backend's debt.** It is the mirror image of the x86-isms
-   this plan started from, concentrated in `KUtilsRV.HC` (65 `asm{}` blocks),
-   `RVExplore.HC` (13), `StrA_RV.HC` (10) and `RVDisasm.HC` (10) — most already
-   `*_RV` by name, so the shape of the fix is per-arch siblings.
+7. **The 793 is not a backend's debt.** It is the mirror image of the x86-isms
+   this plan started from, concentrated in `KUtilsRV.HC` — **44** `asm{}`
+   blocks today, down from **64** when this item was written (`d94f5b6a`,
+   2026-11-12), which is X2a's twenty. The other three files this item used to
+   name have NOT moved: `RVExplore.HC`, `StrA_RV.HC` and `RVDisasm.HC` hold
+   **1, 6 and 1** blocks and held exactly those at `d94f5b6a` too. The 13/10/10
+   printed here before came from a grep that counted every line MENTIONING
+   `asm{}` — prose and `Print` strings included — so the drop is a correction
+   of method, not conversion progress. The count that means something is lines
+   matching `^[[:space:]]*asm[[:space:]]*\{`; nothing in the tree uses the
+   embedded form. Most of these files are already `*_RV` by name, so the shape
+   of the fix is per-arch siblings.
 8. **The dominant remaining cost is not ICs at all.** A second arch's
    self-hosted REPL needs ~4,500 lines of per-ISA guest assembler and
    disassembler (`Asm_RV.HC` 2,666, `RVDisasm.HC` 1,801, `RVAsmRepl.HC` 371),
    and the guest side has no `TargetBackend` equivalent to share them the way
    the host does. Boot/console per board (P0/P2) is the other half.
+
+9. **Per-ISA host assemblers for `asm{}` — the third outcome, and the one
+   the plan keeps assuming it has.** Today an `asm{}` block has exactly two
+   futures: X2a converts it to portable HolyC, or it stays RISC-V forever.
+   There is no way to WRITE a block for another arm, because the host
+   compiler has one assembler — `TryAssembleRiscV` (`host/parser.c`, ~960
+   lines, entry at the `asm {` / `_LABEL` paths) — and it assembles RISC-V
+   mnemonics into `IC_RAW_RV`, one 32-bit word per IC. Two items above
+   already presuppose the missing third outcome: item 2 offers to move the
+   20 `platform` rows "into the kernel as HolyC + per-ISA `asm{}` once", and
+   item 7 says "the shape of the fix is per-arch siblings". Neither has an
+   implementation behind it. This is that implementation, and it is a
+   `TargetBackend` hook.
+
+   **Where it stands (measured 2026-11-14).** `occ:IC_RAW_RV` is **793**.
+There are **108** `asm{}` blocks in
+   `Kernel/`, `Compiler/`, `Adam/` and `Demo/` (lines matching
+   `^[[:space:]]*asm[[:space:]]*\{`; the embedded form is unused) — 44 in
+   `Kernel/KUtilsRV.HC`, 6 in `StrA_RV.HC`, 4 in `RVWinSerial.HC`, 3 each in
+   `Drv/RVSmp.HC` and `Drv/RVPlicAplic.HC`, and a long tail of ones and twos
+   that includes roughly thirty STOCK x86 blocks — `Adam/Opt/Boot/*`,
+   `Adam/Gr/GrAsm.HC`, `Kernel/KStart16/32/64.HC`, `Kernel/PCIBIOS.HC`,
+   `Demo/Asm/*` — which the lexer drops today.
+
+   The privileged and atomic instructions across those blocks count **76**:
+   53 `csrr`, 5 `csrw`, 2 `csrs`, 1 `csrrw` (61 CSR accesses), 4 `lr.w`, 4
+   `sc.w`, 1 `amoswap.d`, 1 `amoadd.d`, 3 `fence.i`, 1 `wfi`, and one bare
+   `csr` that is a macro parameter. The CSRs are not only the machine-mode
+   set: **18 of the 53 `csrr`s are the PMP range** (`0x3a0`, `0x3a2`,
+   `0x3b0`–`0x3bf`), alongside `0x300`–`0x306`, `0x340`–`0x344`, `0x35c`,
+   the read-only IDs `0xf11`–`0xf14`, the counters `0xb00`/`0xb02` and
+   `0xc00`–`0xc02`, the supervisor set `0x100`–`0x105`/`0x140`–`0x144`/
+   `0x180`, and `fcsr`. (An earlier count here said "the machine-mode set
+   plus `0x350`/`0x351`" — it came from a lowercase-only pattern that
+   truncated every CSR number containing A–F, which is why the PMP block
+   was invisible.)
+
+   **An `asm{}` block is not checked against the target it is compiled
+   for.** This was measured, not inferred. `host/compiler.c` sets
+   `g_rv32_raw` around `IC_RAW_RV` — "already target code, emit untouched" —
+   which turns off the rv32 lifter that otherwise expands a virtual rv64
+   word:
+
+   ```
+   $ cat probe.hc
+   U0 Probe()
+   {
+     asm {
+       ld      a0, 0(a1)
+       sd      a0, 8(a1)
+       addiw   a0, a0, 1
+     }
+   }
+   $ ./holyc-riscv --target rv32 probe.hc -o out.bin
+   $ echo $?                                   # 0, and stderr is empty: 0 bytes
+   ```
+
+   `0005b503`, `00a5b423` and `0015051b` — all three RV64-only — appear
+   verbatim at offsets 24, 28 and 32 of the rv32 blob. On an RV32 machine
+   they are illegal instructions. There are 25 such mnemonics
+   (`ld`/`sd`/`addiw`/…) in `KUtilsRV.HC` and 12 in `StrA_RV.HC`. Whether
+   any rv32 build includes those files is **not yet established** and is the
+   first thing to check — but the compiler will not be the thing that tells
+   you. Any per-ISA scheme has to make "which target is this block for"
+   explicit and CHECKED, because the one ISA family that already has two
+   targets does not check it.
+
+   **The decisions, and which are already settled:**
+
+   - **Where it lives — SETTLED, by a gate rather than by taste.** It is a
+     vtable hook, not a second assembler in `parser.c`.
+     `check_arch_neutral.sh` scans every host C/H file outside
+     `host/backend/<isa>/` — 20 files, `host/parser.c` among them — and its
+     negative controls reject all three spellings of a target test:
+     `tgt->arch ==` (A), `strcmp(tgt->name,…)` (B) and `be ==
+     &x86_64_backend` (D). A second assembler in `parser.c` cannot be
+     selected without one of them. **Step zero is a pure move**:
+     `TryAssembleRiscV` behind a `try_assemble` hook with rv64/rv32 as its
+     first implementation, gated by `make codegen-bytediff` staying
+     byte-identical, no behaviour change in the same commit.
+   - **The raw payload — OPEN, and it does not generalise as it stands.**
+     `IC_RAW_RV` carries ONE FIXED 32-BIT WORD in `ic_data`. AArch64 and
+     ARM32 (A32, not Thumb) are fixed 32-bit and fit unchanged. m68k is 2–22
+     bytes in 16-bit units and x86 is 1–15 bytes, so neither does.
+     Length-tagged in the existing `I64` does NOT rescue it: `movabs rax,
+     imm64` is ten bytes on its own, and a length field has to come out of
+     the same eight. So it is one IC per 16-bit unit with the backend
+     reassembling, or a pointer to a byte string. Decide this before the
+     rename below, because it decides what is being counted.
+   - **The ratchet — OPEN, and it must be defined BEFORE any rename.**
+     `occ:IC_RAW_RV 793` in `tests/repl_arch_gap_baseline.tsv` is the X2a
+     ladder's only progress gate. Renaming the IC to something
+     target-neutral sets the count to zero and the ladder silently loses its
+     measurement. Once siblings exist the number that means anything is per
+     arm: how many `asm{}` labels have no sibling for that arm. Land that
+     metric in the same commit as the rename or the gate goes away without
+     failing.
+   - **Sibling selection — OPEN, and `tgt->arch ==` is not available for it
+     either.** Nothing today picks one source file over another per target.
+     Whatever chooses a `_M68K` sibling over `KUtilsRV.HC` is a build or
+     include decision, or a vtable field; it is not a branch in neutral
+     code, and `arch-neutral-check` will say so.
+   - **Syntax and corpus — OPEN, and it decides how much of stock TempleOS
+     compiles.** The lexer already DROPS stock x86 `asm` blocks and counts
+     them (`asm_blocks_skipped`, reported by `HOLYC_ASM_SKIPS`). An x86 host
+     assembler could read that syntax — which would make a large body of
+     stock TempleOS assemble for the first time — or only new siblings in
+     GNU syntax. The differential below depends on the answer: stock
+     TempleOS syntax has no `as` to compare against, so choosing it means
+     choosing a weaker oracle.
+   - **Reject policy — OPEN, and today's default is the wrong one for a
+     sibling.** Read at the call site (`host/parser.c`, the `asm {` arm): when
+     `TryAssembleRiscV` returns false the ICs it already appended are rolled
+     back, the block's text is consumed by brace counting, `HolyAsmSkipNote`
+     records it with the label the block WOULD have exported, and compilation
+     continues. The comment above it says why — "Labeled x86-only blocks still
+     skip (runtime override by name)" — so the symbol is then supplied by the C
+     runtime. Only `BARE_METAL` + an unlabeled inline block hard-errors. That
+     is a sane policy for stock x86 blocks nobody intends to assemble; it is
+     the wrong one for a per-arch sibling, where a block that fails to
+     assemble would VANISH and be silently replaced. A sibling must be a hard
+     error, or the scheme inherits the quiet-fallback failure mode that
+     `blob-imports-check` and the `HOFYIMP1` trailer exist to catch.
+   - **Label sizing — OPEN, and `relax.c` may be its first consumer.** The
+     note under this section says to wire `relax.c` into `COMPILER_SOURCES`
+     only with its first consumer. An assembler with local labels on a
+     variable-length ISA is a candidate. Otherwise every assembler
+     re-decides the rule this backend has now had to repair twice on m68k
+     (§3at, §3av): an instruction's SIZE must never be chosen from a
+     distance a sizing pass has not fixed. Write the rule down once; do not
+     let five assemblers each discover it.
+
+   **Gates, in this order.** (a) **x86's encoder catalog first** — item 5
+   already calls its absence the largest standing hole in this tree's
+   checking, and an x86 assembler built on ungated encoders would be gated
+   by execution alone. (b) A GNU-`as` differential per ISA using the
+   four-verdict taxonomy `tests/asm/` already runs for RISC-V — `match`,
+   `both_reject`, `holyc_reject`, `host_only` — because the valuable part is
+   that "the host refuses what gas accepts" is a RECORDED DECISION rather
+   than a failure. (c) All arms together, for the reason §3af/§3ah/§3ai each
+   paid for separately.
+
+   **One claim this item deliberately does NOT make.** "The backends already
+   own the encoders, so an assembler is just a parser in front of them" is
+   attractive and only partly true. The encoder catalog proves the encoders
+   the LOWERING emits — 103 of them on m68k. No lowering emits a CSR access,
+   so no catalog row covers one, and 61 of the 75 privileged instructions
+   above are CSR accesses. The harder half is not which bytes encode `csrr
+   a0,mcause` but **what `mcause` IS on an arm with no CSR file at all**:
+   there the sibling is a different mechanism, not a transliteration. That
+   is item 2's seam question arriving from the other side, which is the
+   argument for settling item 2 first.
+
+   **What this does not buy.** Item 8 stands unchanged. A host assembler
+   lets the PRODUCT be written with per-ISA blocks; it does not let the
+   product assemble them on itself, which is what a self-hosted REPL needs
+   and what the ~4,500 lines of `Asm_RV.HC` + `RVDisasm.HC` + `RVAsmRepl.HC`
+   are. Nor does it reduce X2a's value: a block that CAN be portable HolyC
+   should be, because a sibling is per-arch code that has to be written and
+   maintained once per arm, and this is the plan that chose to do all the
+   ISAs at once precisely so that nothing hides in a per-arch corner.
 
 Implementation still starts **on request** (§4 gate 5) — this file is the plan.
 
