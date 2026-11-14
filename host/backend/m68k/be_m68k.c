@@ -369,14 +369,68 @@ static void M68FpSetRound(U8 *b, U8 **p, I64 *r, U32 fpcr) {
 
 static void M68Rts(U8 *b, U8 **p, I64 *r) { M68W(b, p, r, 0x4E75u); }
 
-/* bra.w / bsr.w: a 16-bit displacement from the instruction's address + 2. ALWAYS the .w form,
- * never the one-word .b form, so the size does not depend on a distance pass 1 has not fixed. */
+/* The displacement the last PC-relative emitter computed, so that a refusal can name the
+ * DISTANCE and not just the wall. It is written by M68Branch, M68BranchL and M68LeaPC, and
+ * read only by KRefuseDisp -- which every caller invokes in the same statement as the emitter
+ * whose non-zero return triggered it, with no other emitter in between. A limit without a
+ * number says which reach was crossed but not by how much, and when the thing that grows is a
+ * BLOB the margin is the entire question: the measurement that produced M68BranchL below had
+ * to be taken by instrumenting this function, because no refusal had ever printed one. */
+static I64 g_last_disp = 0;
+
+/* bra.w / bsr.w / bcc.w: a 16-bit displacement from the instruction's address + 2. ALWAYS the
+ * .w form, never the one-word .b form, so the size does not depend on a distance pass 1 has
+ * not fixed -- and, for the same reason, it EMITS FIRST AND REPORTS AFTER. The early `return
+ * 1` this used to open with was itself a size chosen from a distance: in a sizing pass it
+ * emitted nothing where the final pass emits four bytes, which is the exact failure the .b
+ * form was dropped to avoid.
+ *
+ * Every remaining caller passes a SELF-RELATIVE target this backend just sized (`*r + 4 + sz`
+ * for a skip, `loop = *r` for a loop), so the distance is a small constant that is identical
+ * in every pass, and three of them assert the emitted size afterwards (`if (*r != skip)`).
+ * A branch to a LABEL goes through M68BranchL instead: a label's address is a sentinel until
+ * the final pass places it, so its sizing distance is not a distance at all. */
 static int M68Branch(U8 *b, U8 **p, I64 *r, int cond, I64 target) {
   I64 d = target - (*r + 2);
-  if (d < -32768 || d > 32767) return 1;
+  g_last_disp = d;
   M68W(b, p, r, 0x6000u | ((U32)cond << 8));
   M68W(b, p, r, (U32)(d & 0xFFFF));
-  return 0;
+  return d < -32768 || d > 32767;
+}
+/* bra.l / bsr.l / bcc.l -- the 68020 long form. The 8-bit displacement FIELD is 0xFF, which
+ * means "a 32-bit displacement follows"; it is measured from the instruction + 2 exactly as
+ * the word form's is. Checked against m68k-elf-as (`bral`, `bsrl`, `beql`, `bnel`), not
+ * assumed, and the catalog rows below hold it. Six bytes where four would usually do.
+ *
+ * WHY A BRANCH TO A LABEL CANNOT USE THE WORD FORM. An unplaced label's address is a small
+ * sentinel, so during the two sizing passes the computed distance is approximately MINUS the
+ * branch's own offset in the blob: a forward branch at offset N "reaches" to about -N. The
+ * word form therefore stops being usable once a blob passes 32KB -- not because any branch is
+ * really that long (the longest real one measured was a -20,438-byte `bsr` in x_strcat.hc)
+ * but because the number the sizing pass works from is not yet true.
+ *
+ * MEASURED at bb42b6b3, by instrumenting M68Branch and compiling all 38 oracle cases: the
+ * largest sizing-pass distance was -31,283 bytes, a `bra` at offset 31,282 in x_memgroup.hc,
+ * leaving 1,485 bytes before -32,768. The failure that waits there is loud, not silent -- the
+ * AOT driver compares the sized and emitted totals and stops with "emit size N != sized M
+ * (pass 3) -- label/call mismatch", confirmed by forcing the sizing pass out of range at
+ * +-16,384 -- but it names neither this arm's branch reach nor the distance, and 1,485 bytes
+ * is less than one conversion increment. The long form removes the cliff rather than moving it.
+ *
+ * THE INVARIANT, STATED EXACTLY, because the loose version is false: no emitter here chooses
+ * its size from a distance A SIZING PASS HAS NOT FIXED. Eight `(d16,An)` emitters do choose a
+ * size from a displacement -- M68LeaDisp, M68StoreDToDisp, M68LoadDFromDisp, M68LoadSzFromDisp,
+ * M68StoreSzToDisp, M68FpMemD, M68StoreAToDisp, M68LoadAFromDisp, five of which drop to the
+ * shorter `(An)` form when it is zero -- but every displacement they are handed is a frame
+ * slot, a struct member offset or a small constant, fixed by the frontend before codegen and
+ * identical in every pass. The three emitters whose input CAN move between passes are the two
+ * PC-relative ones and the self-relative M68Branch, and none of the three varies its size. */
+static int M68BranchL(U8 *b, U8 **p, I64 *r, int cond, I64 target) {
+  I64 d = target - (*r + 2);
+  g_last_disp = d;
+  M68W(b, p, r, 0x60FFu | ((U32)cond << 8));
+  M68L(b, p, r, (U32)d);
+  return d < -2147483647LL - 1 || d > 2147483647LL;
 }
 static void M68JsrInd(U8 *b, U8 **p, I64 *r, int an) {
   M68W(b, p, r, 0x4E80u | (U32)EA_AIND(an));
@@ -502,6 +556,7 @@ static void M68Stop(U8 *b, U8 **p, I64 *r, U32 imm16) {
  * full extension word is in the ISA both of them agree on. */
 static int M68LeaPC(U8 *b, U8 **p, I64 *r, int an, I64 target) {
   I64 d = target - (*r + 2);
+  g_last_disp = d;
   M68W(b, p, r, 0x41C0u | ((U32)KREG(an) << 9) | (U32)EA_PCIDX);
   /* full format: base register = PC (BS=0), index SUPPRESSED (IS=1), BD SIZE = long (0b11),
    * no memory indirection (I/IS=000). */
@@ -614,6 +669,12 @@ static int M68Catalog(void) {
   CatBegin(); rc |= CatEnd("bne.w . - 8",  M68Branch(CB, KC_NE, -8));
   CatBegin(); rc |= CatEnd("bra.w . + 16", M68Branch(CB, KC_T, 16));
   CatBegin(); rc |= CatEnd("bsr.w . - 8",  M68Branch(CB, KC_F, -8));
+  /* and the LONG form, which every branch to a label uses: the 0xFF displacement field plus a
+   * 32-bit displacement, in all four shapes the lowering emits (bra/bsr/beq/bne). */
+  CatBegin(); rc |= CatEnd("bra.l . + 16",    M68BranchL(CB, KC_T,  16));
+  CatBegin(); rc |= CatEnd("bsr.l . - 8",     M68BranchL(CB, KC_F,  -8));
+  CatBegin(); rc |= CatEnd("beq.l . + 40000", M68BranchL(CB, KC_EQ, 40000));
+  CatBegin(); rc |= CatEnd("bne.l . - 40000", M68BranchL(CB, KC_NE, -40000));
   CatBegin(); M68JsrInd(CB, K_A0);         rc |= CatEnd("jsr (%a0)", 0);
   /* The unwind's two: JMP is one bit from the JSR above, and ILLEGAL is the word the family
    * reserves permanently for a trap. */
@@ -721,6 +782,13 @@ static void KBeginPass(Compiler *cc)    { (void)cc; }
 static int KRefuse(const char *why, U8 code) {
   fprintf(stderr, "holyc: --target m68k: %s -- %s (%#04x)\n", why, IcName(code), (unsigned)code);
   return 1;
+}
+
+/* The same refusal, plus the distance that did not fit -- see g_last_disp above. */
+static int KRefuseDisp(const char *why, U8 code) {
+  char msg[192];
+  snprintf(msg, sizeof msg, "%s (displacement %lld bytes)", why, (long long)g_last_disp);
+  return KRefuse(msg, code);
 }
 
 static int KEmitExprPrologue(Compiler *cc, U8 *buf, U8 **pptr, I64 *prip) {
@@ -1344,8 +1412,8 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
          * `lea (d16,%pc),%a0` then move it into the pair's LOW half, with the high half
          * zeroed -- an address is 32 bits here, so it is not sign-extended. */
         if (M68LeaPC(b, p, r, K_A0, goff) && b)
-          return KRefuse("the data section is further than a 32-bit PC displacement from the "
-                         "reference", ic->ic_code);
+          return KRefuseDisp("the data section is further than a 32-bit PC displacement from the "
+                             "reference", ic->ic_code);
         M68MoveAToD(b, p, r, K_ACCLO, K_A0);
         M68MoveImmToD(b, p, r, K_ACCHI, 0);
         KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
@@ -1391,8 +1459,8 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       CLabel *lb = (CLabel *)ic->ic_data;
       if (!lb) return KRefuse("jump with no label", ic->ic_code);
       lb->sd = *psd; lb->sd_set = true;
-      { int rcb = M68Branch(b, p, r, KC_T, lb->addr);
-        if (b && rcb) return KRefuse("branch beyond a 16-bit displacement", ic->ic_code); }
+      { int rcb = M68BranchL(b, p, r, KC_T, lb->addr);
+        if (b && rcb) return KRefuseDisp("jump beyond a 32-bit displacement", ic->ic_code); }
       break;
     }
 
@@ -1400,8 +1468,8 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       CLabel *lb = (CLabel *)ic->ic_data;
       I64 argc = ic->ic_flags;
       if (!lb) return KRefuse("call target is an import or indirect; not wired yet", ic->ic_code);
-      { int rcb = M68Branch(b, p, r, KC_F, lb->addr);
-        if (b && rcb) return KRefuse("call beyond a 16-bit displacement", ic->ic_code); }
+      { int rcb = M68BranchL(b, p, r, KC_F, lb->addr);
+        if (b && rcb) return KRefuseDisp("call beyond a 32-bit displacement", ic->ic_code); }
       /* M8: the pushed arguments WERE the callee's incoming block and it framed below them,
        * so the block is ours to drop. Popping in the CALLER and not the callee is what lets
        * one convention serve a callee whose argument count only the caller knows. `lea` does
@@ -1521,7 +1589,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       if (!HolyAotGlobalBlobOff(cc, (I64)g->data_addr, data_base, &goff))
         return KRefuse("import slot is not an addressable global", ic->ic_code);
       if (M68LeaPC(b, p, r, K_SCR2, goff) && b)
-        return KRefuse("import slot is beyond a 32-bit PC displacement", ic->ic_code);
+        return KRefuseDisp("import slot is beyond a 32-bit PC displacement", ic->ic_code);
       if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_SCR2, 4))   /* LOW half at +4: BIG-endian */
         return KRefuse("import slot load", ic->ic_code);
       M68MoveDToA(b, p, r, K_SCR2, K_SCR0LO);
@@ -1611,7 +1679,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
         if (!HolyAotGlobalBlobOff(cc, (I64)cc->try_top_var->data_addr, data_base, &goff))
           return KRefuse("__try_top is not an addressable global", ic->ic_code);
         if (M68LeaPC(b, p, r, K_SCR2, goff) && b)
-          return KRefuse("__try_top is beyond a 32-bit PC displacement", ic->ic_code); }
+          return KRefuseDisp("__try_top is beyond a 32-bit PC displacement", ic->ic_code); }
       M68MoveDToA(b, p, r, K_A0, K_ACCLO);                   /* a0 = ctx                      */
       M68MoveImmToD(b, p, r, K_SCR1, 0);                     /* d4 = the zero high halves     */
       if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_SCR2, 4))    /* prev, at +4: BIG-ENDIAN       */
@@ -1625,7 +1693,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       if (M68StoreDToDisp(b, p, r, K_SCR1,   K_A0, 16) ||
           M68StoreDToDisp(b, p, r, K_SCR0LO, K_A0, 20)) return KRefuse("ctx->fp store", ic->ic_code);
       if (M68LeaPC(b, p, r, K_SCR4, lb->addr) && b)
-        return KRefuse("catch target beyond a 32-bit PC displacement", ic->ic_code);
+        return KRefuseDisp("catch target beyond a 32-bit PC displacement", ic->ic_code);
       M68MoveAToD(b, p, r, K_SCR0LO, K_SCR4);
       if (M68StoreDToDisp(b, p, r, K_SCR1,   K_A0, 24) ||
           M68StoreDToDisp(b, p, r, K_SCR0LO, K_A0, 28)) return KRefuse("ctx->pc store", ic->ic_code);
@@ -1641,7 +1709,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
         if (!HolyAotGlobalBlobOff(cc, (I64)cc->try_top_var->data_addr, data_base, &goff))
           return KRefuse("__try_top is not an addressable global", ic->ic_code);
         if (M68LeaPC(b, p, r, K_SCR2, goff) && b)
-          return KRefuse("__try_top is beyond a 32-bit PC displacement", ic->ic_code); }
+          return KRefuseDisp("__try_top is beyond a 32-bit PC displacement", ic->ic_code); }
       M68MoveImmToD(b, p, r, K_SCR1, 0);
       if (M68LoadDFromDisp(b, p, r, K_SCR0LO, K_SCR2, 4)) return KRefuse("__try_top load (leave)", ic->ic_code);
       M68MoveDToA(b, p, r, K_A0, K_SCR0LO);                  /* a0 = ctx                      */
@@ -1659,7 +1727,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
         if (!HolyAotGlobalBlobOff(cc, (I64)cc->except_ch_var->data_addr, data_base, &goff))
           return KRefuse("__task is not an addressable global", ic->ic_code);
         if (M68LeaPC(b, p, r, K_SCR2, goff) && b)
-          return KRefuse("__task is beyond a 32-bit PC displacement", ic->ic_code); }
+          return KRefuseDisp("__task is beyond a 32-bit PC displacement", ic->ic_code); }
       if (M68StoreDToDisp(b, p, r, K_ACCHI, K_SCR2, 0) ||     /* high half FIRST: big-endian  */
           M68StoreDToDisp(b, p, r, K_ACCLO, K_SCR2, 4)) return KRefuse("except_ch store", ic->ic_code);
       /* And Fs->except_ch, the cell HolyC catchers read. Kernel-free it is the SAME cell as
@@ -1675,7 +1743,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
         if (m && cc->fs_var && m->offset >= 0 && m->offset < 2048 &&
             HolyAotGlobalBlobOff(cc, (I64)cc->fs_var->data_addr, data_base, &goff)) {
           if (M68LeaPC(b, p, r, K_SCR2, goff) && b)
-            return KRefuse("Fs is beyond a 32-bit PC displacement", ic->ic_code);
+            return KRefuseDisp("Fs is beyond a 32-bit PC displacement", ic->ic_code);
           if (M68LoadDFromDisp(b, p, r, K_SCR1, K_SCR2, 4)) return KRefuse("Fs load", ic->ic_code);
           M68TstL(b, p, r, K_SCR1);
           /* Over both halves when Fs is null. The two stores are 4 bytes each here (a
@@ -1696,7 +1764,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
         if (!HolyAotGlobalBlobOff(cc, (I64)cc->try_top_var->data_addr, data_base, &goff))
           return KRefuse("__try_top is not an addressable global", ic->ic_code);
         if (M68LeaPC(b, p, r, K_SCR2, goff) && b)
-          return KRefuse("__try_top is beyond a 32-bit PC displacement", ic->ic_code); }
+          return KRefuseDisp("__try_top is beyond a 32-bit PC displacement", ic->ic_code); }
       if (M68LoadDFromDisp(b, p, r, K_SCR1, K_SCR2, 4)) return KRefuse("__try_top load (throw)", ic->ic_code);
       M68TstL(b, p, r, K_SCR1);
       if (M68Branch(b, p, r, KC_NE, *r + 4 + 2) && b)        /* over the 2-byte ILLEGAL       */
@@ -1986,7 +2054,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       StringLiteral *sl = (StringLiteral *)ic->ic_data;
       if (!sl) return KRefuse("string constant with no literal", ic->ic_code);
       if (M68LeaPC(b, p, r, K_A0, sl->offset) && b)
-        return KRefuse("string literal beyond a 32-bit PC displacement", ic->ic_code);
+        return KRefuseDisp("string literal beyond a 32-bit PC displacement", ic->ic_code);
       M68MoveAToD(b, p, r, K_ACCLO, K_A0);
       M68MoveImmToD(b, p, r, K_ACCHI, 0);
       KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
@@ -1999,7 +2067,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       CLabel *lb = (CLabel *)ic->ic_data;
       if (!lb) return KRefuse("function address with no label", ic->ic_code);
       if (M68LeaPC(b, p, r, K_A0, lb->addr) && b)
-        return KRefuse("function beyond a 32-bit PC displacement", ic->ic_code);
+        return KRefuseDisp("function beyond a 32-bit PC displacement", ic->ic_code);
       M68MoveAToD(b, p, r, K_ACCLO, K_A0);
       M68MoveImmToD(b, p, r, K_ACCHI, 0);
       KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
@@ -2193,7 +2261,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
        * the result then has to cross from the ADDRESS file to the data file, which is the
        * split-class detour again. */
       if (M68LeaPC(b, p, r, K_A0, *r) && b)
-        return KRefuse("`$$` beyond a 32-bit PC displacement", ic->ic_code);
+        return KRefuseDisp("`$$` beyond a 32-bit PC displacement", ic->ic_code);
       M68MoveAToD(b, p, r, K_ACCLO, K_A0);
       M68MoveImmToD(b, p, r, K_ACCHI, 0);
       KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
@@ -2235,8 +2303,8 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       lb->sd = *psd; lb->sd_set = true;
       M68MoveDD(b, p, r, K_SCR1, K_ACCHI);
       M68LogicDD(b, p, r, K_LOG_OR, K_SCR1, K_ACCLO);
-      { int rcb = M68Branch(b, p, r, ic->ic_code == IC_BR_ZERO ? KC_EQ : KC_NE, lb->addr);
-        if (b && rcb) return KRefuse("branch beyond +-32 KiB (no .l form emitted)", ic->ic_code); }
+      { int rcb = M68BranchL(b, p, r, ic->ic_code == IC_BR_ZERO ? KC_EQ : KC_NE, lb->addr);
+        if (b && rcb) return KRefuseDisp("branch beyond a 32-bit displacement", ic->ic_code); }
       break;
     }
 
@@ -2268,8 +2336,8 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
                                                   : IC_GREATER_EQU;
       int cond = KPairCmp(b, p, r, psd, as_cmp);
       lb->sd = *psd; lb->sd_set = true;
-      { int rcb = M68Branch(b, p, r, cond, lb->addr);
-        if (b && rcb) return KRefuse("branch beyond +-32 KiB (no .l form emitted)", ic->ic_code); }
+      { int rcb = M68BranchL(b, p, r, cond, lb->addr);
+        if (b && rcb) return KRefuseDisp("branch beyond a 32-bit displacement", ic->ic_code); }
       break;
     }
 

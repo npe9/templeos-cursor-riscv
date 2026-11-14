@@ -5088,6 +5088,143 @@ is as narrow as the claim it tests.
 With eight more names in the import trailer, a body that silently stopped being the definer is a
 `blob-imports-check` failure rather than a quiet fallback to the C runtime.
 
+### 3av. The branch reach, and the margin that was not where I looked (2026-11-14)
+
+3at widened `lea (d16,PC)` to the 68020 long form after a blob outgrew ±32KB. It left a note:
+**branches on this arm always use the `.w` form, with its own ±32KB limit, and nobody had ever
+measured one.** The long `lea` had just added four bytes to every data reference, and the bit
+group adds eight more bodies to the same whole-included file. This is that measurement.
+
+**How it was taken.** `M68Branch` was instrumented in a throwaway worktree at `bb42b6b3` to print
+`pass / kind / offset / displacement` on every call, and all 38 oracle cases were compiled for
+m68k. 1,862 branch instructions emitted in all, each of them reached three times — twice while
+sizing, once while emitting; no case refused, and not one of those 5,586 calls was out of range
+in either direction. The blobs the instrumented compiler produced are the blobs the shipped one
+produces — the print is the only difference, and it is stderr.
+
+**The real spans are comfortable.** The longest branch any case actually emits is a `bsr`, which
+is this arm's CALL: a call reaches across the whole included blob, where a conditional branch only
+reaches across one function. The five longest, out of 38 cases:
+
+| case | longest emitted branch | blob | left before ±32,768 |
+|------|------------------------|------|---------------------|
+| `x_strcat.hc`      | `bsr` −20,438 | 25,488 | 12,329 |
+| `x_memgroup.hc`    | `bsr` −18,128 | 33,696 | 14,639 |
+| `x_strgroup.hc`    | `bsr` −17,274 | 26,312 | 15,493 |
+| `x_sysops.hc`      | `bsr` −16,380 | 21,960 | 16,387 |
+| `x_scalargroup.hc` | `bsr` +15,314 | 32,472 | 17,453 |
+
+Note `x_memgroup`: the blob is **33,696 bytes, already past 32KB**, and every branch in it still
+fits. A blob larger than the reach is not by itself a problem. That is the answer to the question
+the note actually asked, and if it were the whole answer this section would say "comfortable" and
+stop.
+
+**The number that governs is not a span.** The limit is tested during the two SIZING passes, and
+in a sizing pass a branch to a not-yet-placed label is not measuring a distance at all. The label
+addresses the backend reads there are small sentinels — the largest distances in `x_memgroup`
+resolve to targets 1, 2 and 3 — so the computed displacement is approximately **minus the
+branch's own offset in the blob**. A forward branch at offset N "reaches" to about −N, and the
+reach is crossed by the blob's SIZE, exactly as the `lea` was:
+
+| case | worst SIZING-pass displacement | at offset | left before −32,768 |
+|------|-------------------------------|-----------|---------------------|
+| `x_memgroup.hc`    | `bra` −31,283 | 31,282 | **1,485** |
+| `x_scalargroup.hc` | `bra` −30,093 | 30,092 | 2,675 |
+| `x_strgroup.hc`    | `bra` −23,807 | 23,806 | 8,961 |
+| `x_strcat.hc`      | `bra` −23,087 | 23,086 | 9,681 |
+
+**1,485 bytes.** The scalar group — eight bodies, 40 asm lines — moved these blobs by thousands.
+The bit group is eight more bodies and 87 lines. There was no version of "measure it and move on".
+
+**What I expected to find there, and what is actually there.** I expected silent corruption: a
+sizing pass that emits nothing where the final pass emits four bytes shifts everything after it,
+and the call sites only raise a refusal when `b` is non-NULL, which is the final pass alone. It is
+not silent. Forcing the sizing pass out of range at ±16,384 and compiling `x_memgroup.hc`:
+
+```
+$ HOLYC_M68K_SIZELIM=16384 HOLYC_INCLUDE_ROOT="$WT" ./holyc-riscv --target m68k \
+      tests/x86/exec/x_memgroup.hc -o mg_ctl.bin
+HOLYC AOT: emit size 31300 != sized 31276 (pass 3) — label/call mismatch
+AOT emit failed                         (exit 1; mg_ctl.bin was not written)
+```
+
+The AOT driver compares the sized total against the emitted total and stops. So the failure that
+was 1,485 bytes away is a hard stop with a message that names neither this arm nor a displacement
+— 24 bytes of discrepancy, six dropped branches, and nothing to connect it to a branch reach. Bad
+diagnostic, not bad code. Worth the correction: the control is what said so, not the reading.
+
+**The fix is the one 3at made, one instruction class over.** `bra.l` / `bsr.l` / `bcc.l`, the
+68020 long form: the 8-bit displacement FIELD is `0xFF`, meaning "a 32-bit displacement follows",
+measured from the instruction + 2 exactly as the word form's is. Checked against `m68k-elf-as`,
+not assumed —
+
+```
+0:  60ff 0000 000e   bral 0x10          6:  61ff ffff fff6   bsrl 0xfffffffe
+c:  67ff 0000 9c3e   beql 0x9c4c       12:  66ff ffff 63be   bnel 0xffff63d2
+```
+
+— and four catalog rows now hold it, 99 → 103. Only branches to a LABEL use it. The other
+callers are self-relative skips over instructions this backend has just sized (`*r + 4 + sz`,
+`loop = *r`), where the distance is a small constant identical in every pass, and three of them
+already assert the emitted size afterwards.
+
+**The early return was itself the bug it warned about.** `M68Branch`'s comment said it always
+uses the `.w` form, never the one-word `.b` form, "so the size does not depend on a distance pass
+1 has not fixed" — and then opened with `if (d < -32768 || d > 32767) return 1;`, which emits
+nothing and is a size chosen from a distance. The `.b` form had been removed and the same defect
+left behind in the range check. It now emits first and reports after, like `M68LeaPC`.
+
+**The invariant, stated exactly, because the loose version is false.** "No emitter picks a size
+from a distance" is what I first wrote, and enumerating the emitters says otherwise: eight
+`(d16,An)` emitters do — `M68LeaDisp`, `M68StoreDToDisp`, `M68LoadDFromDisp`,
+`M68LoadSzFromDisp`, `M68StoreSzToDisp`, `M68FpMemD`, `M68StoreAToDisp`, `M68LoadAFromDisp` —
+five of them dropping to the shorter `(An)` form when the displacement is zero, and all eight
+refusing past ±32KB. What makes them safe is not that they do not choose but WHAT THEY CHOOSE
+FROM: every displacement they are handed is a frame slot, a struct member offset or a small
+constant (`g_slot`, `argc * g_slot`, `m->offset`, `off`, `4`, `8`), fixed by the frontend before
+codegen and identical in every pass. The three emitters whose input can MOVE between passes are
+the two PC-relative ones and the self-relative `M68Branch`, and after this commit none of the
+three varies its size. That is the claim worth keeping: **no emitter here chooses its size from
+a distance a sizing pass has not fixed.**
+
+**And the refusals say how far.** Fifteen sites — the eleven PC-relative `lea`s from 3at and the
+four branches — now print the displacement that did not fit. The measurement above had to be
+taken by instrumenting the compiler precisely because no refusal had ever printed one; the next
+person to cross one of these walls should not have to build a worktree to learn by how much.
+Exercised by shrinking each reach to ±1024 in a scratch build, since neither can be crossed for
+real; both classes print:
+
+```
+holyc: --target m68k: the data section is further than a 32-bit PC displacement from the
+       reference (displacement 34058 bytes) -- IC_IMM_I64 (0x0a)
+holyc: --target m68k: call beyond a 32-bit displacement (displacement 50786 bytes)
+       -- IC_CALL (0x5c)
+```
+
+**And it is exercised, not just argued.** A scratch case built through `EXEC_CASES` — 45
+chained functions, each calling the one defined immediately before it, so no real call or
+branch is more than a few hundred bytes — compiles to a **53,856-byte** m68k blob. Instrumented,
+it contains **80 sizing-pass displacements past the word form's reach** (33 `bra`, 47 `bcc`, the
+first at offset 32,794) and one genuinely long forward call, `bsr +50,062` at offset 114, which
+is the entry stub reaching `main` at the far end. The compiler as it stood at `bb42b6b3` refuses
+it outright:
+
+```
+holyc: --target m68k: call beyond a 16-bit displacement -- IC_CALL (0x5c)
+AOT emit failed
+```
+
+With the long form it compiles, and it RUNS: `x_cliff3.hc  rv64 0000000000000098 | m68k ok`,
+1/1 agreeing under `qemu-system-m68k`. Note which refusal the old compiler printed — the real
+call, because that one is checked with `b &&` and reaches the final pass. The eighty sizing-pass
+crossings are silent at the point they happen and would have surfaced as the `label/call
+mismatch` above had the call not refused first. Two different failures, one cause, one fix.
+
+**Cost.** Two bytes per label branch: +0.8% across all 38 m68k blobs, +1.9% on the worst
+(`x_scalargroup` 32,472 → 33,096; `x_memgroup` 33,696 → 34,168). The reach that remains on this
+arm is `lea (d16,An)` for frame locals, which is bounded by FRAME size, not blob size — a
+different axis, and one no amount of converting assembly to HolyC moves.
+
 ---
 
 ## 4. Per-ISA phases (P0–P4)
