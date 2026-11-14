@@ -1,34 +1,14 @@
 // Native RISC-V ports of the low-level primitives TempleOS writes in x86 assembly (Kernel/KUtils.HC).
 // On RISC-V the x86 asm blocks in KUtils.HC are not RISC-V, so they are skipped; these native RISC-V
-// asm definitions self-resolve the SAME functions by name (MemSet, MemCpy), so the kernel runs its
+// asm definitions self-resolve the SAME functions by name (Call, Bt, CPUId), so the kernel runs its
 // OWN native RISC-V code rather than the C runtime overrides. Ordinary RISC-V calling convention:
 // args in a0.., return in a0. Each is its own asm{} block (one function per block).
-// U8 *MemSet(U8 *dst=a0, I64 dat=a1, I64 size=a2); returns dst+size (a0 walks to the end).
-asm {
-	MemSet::
-	ms_loop:
-	beq	a2,zero,ms_done
-	sb	a1,0(a0)
-	addi	a0,a0,1
-	addi	a2,a2,-1
-	j	ms_loop
-	ms_done:
-	ret
-}
-// U8 *MemCpy(U8 *dst=a0, U8 *src=a1, I64 size=a2); returns dst+size.
-asm {
-	MemCpy::
-	mc_loop:
-	beq	a2,zero,mc_done
-	lb	t0,0(a1)
-	sb	t0,0(a0)
-	addi	a0,a0,1
-	addi	a1,a1,1
-	addi	a2,a2,-1
-	j	mc_loop
-	mc_done:
-	ret
-}
+// MemSet / MemCpy moved to Kernel/KUtilsPortable.HC as portable HolyC (docs/MULTIARCH.md 3as),
+// together with MemCmp, StrLen and MemSetI64 below. A PURE CONVERSION: each body returns what the
+// asm returned, which for these two is dst+cnt -- stock x86 agrees and bootstrap/holy_rt.h did not,
+// so the runtime was corrected rather than the body. Deleted rather than left beside the body: a
+// surviving asm block still emits IC_RAW_RV, so the four non-RISC-V arms keep refusing while rv64
+// silently uses the HolyC (3ap unit G).
 // I64 Call(U8 *machine_code=a0); jump to freshly written code and return what it returns.
 // Tier 1 of the platform seam (docs/ASM_PORTABILITY.md): this was HolyCall in bootstrap/holy_rt.h,
 // so every image took it from the C runtime. It is load-bearing — Kernel/KLoad.HC:183 calls it to
@@ -65,60 +45,18 @@ asm {
 	wfi
 	ret
 }
-// I64 MemCmp(U8 *p1=a0, U8 *p2=a1, I64 cnt=a2); 0 if the runs are equal, else the UNSIGNED byte
-// difference at the first mismatch. Matches HolyMemCmp in bootstrap/holy_rt.h, which is what every
-// caller in this image was getting until this block existed — Kernel/KUtils.HC's _MEMCMP is x86 and
-// is dropped whole, so MemCmp was an unresolved import and the C runtime answered.
-asm {
-	MemCmp::
-	mcmp_loop:
-	beq	a2,zero,mcmp_eq
-	lbu	t0,0(a0)
-	lbu	t1,0(a1)
-	bne	t0,t1,mcmp_diff
-	addi	a0,a0,1
-	addi	a1,a1,1
-	addi	a2,a2,-1
-	j	mcmp_loop
-	mcmp_diff:
-	sub	a0,t0,t1
-	ret
-	mcmp_eq:
-	li	a0,0
-	ret
-}
+// MemCmp moved to Kernel/KUtilsPortable.HC as portable HolyC (3as). It keeps the asm's UNSIGNED
+// BYTE DIFFERENCE; stock `_MEMCMP` returns only -1/0/+1 and that divergence is recorded, not
+// adopted. Deleted, not orphaned, for the reason above (3ap unit G).
 // StrCat moved to Kernel/KUtilsPortable.HC as HolyC (docs/MULTIARCH.md 3ap). The asm block is
 // DELETED rather than left beside the body: a surviving block still emits IC_RAW_RV, so the four
 // non-RISC-V arms keep refusing while rv64 silently uses the HolyC -- measured as unit G.
-// I64 StrLen(U8 *s=a0); returns the length (bytes before the NUL).
-asm {
-	StrLen::
-	mv	t0,a0
-	sl_loop:
-	lb	t1,0(a0)
-	beq	t1,zero,sl_done
-	addi	a0,a0,1
-	j	sl_loop
-	sl_done:
-	sub	a0,a0,t0
-	ret
-}
+// StrLen moved to Kernel/KUtilsPortable.HC as portable HolyC (3as). Deleted, not orphaned (unit G).
 // StrCpy / StrCmp / StrNCmp moved to Kernel/KUtilsPortable.HC as portable HolyC (docs/MULTIARCH.md 3ar).
 // Deleted rather than left beside the body: a surviving asm block still emits IC_RAW_RV, so the
 // four non-RISC-V arms keep refusing while rv64 silently uses the HolyC (3ap unit G).
-// I64 *MemSetI64(I64 *dst=a0, I64 v=a1, I64 cnt=a2); writes cnt words, returns dst.
-asm {
-	MemSetI64::
-	mv	t0,a0
-	msi_loop:
-	beq	a2,zero,msi_done
-	sd	a1,0(t0)
-	addi	t0,t0,8
-	addi	a2,a2,-1
-	j	msi_loop
-	msi_done:
-	ret
-}
+// MemSetI64 moved to Kernel/KUtilsPortable.HC as portable HolyC (3as). It keeps the asm's return of
+// dst; stock's `_MEMSET_I64` returns dst+8*cnt. Deleted, not orphaned (unit G).
 // Bit-field ops on a byte array: bit n is bit (n&7) of byte n>>3. Bt tests, Bts sets, Btr resets;
 // each returns the OLD bit. LBts/LBtr/LBtc use LR.W/SC.W on the containing aligned word (A-ext).
 asm {

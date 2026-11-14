@@ -198,3 +198,104 @@ U8 *StrIMatch(U8 *needle, U8 *hay, I64 flags = 0)
   }
   return 0;
 }
+// ── THE MEMORY GROUP ──────────────────────────────────────────────────────────────────────────
+// Five more blocks out of KUtilsRV.HC's assembly: MemSet, MemCpy, MemCmp, StrLen, MemSetI64.
+// These are the hottest primitives in the image -- every heap init, every DolDoc redraw, every
+// token the REPL lexes goes through them -- so this increment is a PURE CONVERSION: each body
+// returns exactly what the asm block it replaces returned, pinned as a number before anything
+// else is argued about.
+//
+// That rule is not a formality. These five have FOUR definers in the tree and they do not agree:
+//
+//   fn          stock x86 (Kernel/KUtils.HC)  RV asm (replaced here)  bootstrap/holy_rt.h  seed/str.hc
+//   MemSet      dst+cnt (RAX=RDI post REP)    dst+cnt                 dst                  dst
+//   MemCpy      dst+cnt                       dst+cnt                 dst                  dst
+//   MemSetI64   dst+8*cnt                     dst                     dst                  dst
+//   MemCmp      -1 / 0 / +1 (JZ/JA)           unsigned byte diff      byte diff            byte diff
+//   StrLen      -- (x86 has no _STRLEN)       length                  length               length
+//
+// So MemSet/MemCpy are a 2-2 SPLIT, and for them the asm and stock agree -- the C runtime and the
+// seed are the two that return the start. The bodies below return dst+cnt, and bootstrap/holy_rt.h
+// was corrected in the same commit, as 3ao corrected the matchers. MemSetI64 and MemCmp keep the
+// asm's answer (3 definers to 1), and stock's two disagreements are recorded in docs/MULTIARCH.md
+// 3as as open questions -- NOT silently adopted, because no caller in the tree reads either and a
+// behaviour change nobody can observe does not belong in a conversion.
+//
+// Already-diverging comparisons: StrCmp/StrNCmp/StrICmp above return a DIFFERENCE too, and
+// StrICmp folds A-Z down to a-z, where stock `_STRICMP` returns +-1 and folds a-z UP to A-Z
+// (Kernel/StrA.HC:116, `ADD AL,'A'-'a'`). Both were the RV asm's behaviour and both survived the
+// 3ar conversion unchanged, so the port's whole comparison family reports magnitude the stock
+// kernel does not promise. Measured 2026-11-13; see 3as.
+//
+// NEGATIVE COUNTS. `beq a2,zero,ms_done` tests cnt == 0, so the asm walks PAST a negative count
+// forever; `while (cnt > 0)` below stops. That is the NULL-guard argument again: a superset for
+// every input the assembly survives.
+// U8 *MemSet(U8 *dst, I64 val, I64 cnt) per KernelB.HH:170. Returns dst+cnt, as the asm and stock do.
+// `*dst = val` stores the LOW BYTE of val -- MemSet(buf,0x1AB,n) fills 0xAB, which the asm's `sb`
+// also does and which the cross-ISA case pins, because a wider store here would corrupt the tail.
+U8 *MemSet(U8 *dst, I64 val, I64 cnt)
+{
+  if (!dst)
+    return 0;
+  while (cnt > 0) {
+    *dst = val;
+    dst++;
+    cnt--;
+  }
+  return dst;
+}
+// U8 *MemCpy(U8 *dst, U8 *src, I64 cnt). "Only goes fwd" (KernelB.HH:168): ascending, exactly as
+// the asm's `lb`/`sb` pair, so a FORWARD overlap (dst < src) is well defined and pinned.
+U8 *MemCpy(U8 *dst, U8 *src, I64 cnt)
+{
+  if (!dst || !src)
+    return dst;
+  while (cnt > 0) {
+    *dst = *src;
+    dst++;
+    src++;
+    cnt--;
+  }
+  return dst;
+}
+// I64 MemCmp(U8 *ptr1, U8 *ptr2, I64 cnt). The asm loads with `lbu`, so 0x80 compares ABOVE 0x01;
+// U8 deref is unsigned here too. cnt == 0 reads nothing and returns 0 (`beq a2,zero,mcmp_eq`).
+I64 MemCmp(U8 *ptr1, U8 *ptr2, I64 cnt)
+{
+  if (!ptr1 || !ptr2)
+    return 0;
+  while (cnt > 0) {
+    if (*ptr1 != *ptr2)
+      return *ptr1 - *ptr2;
+    ptr1++;
+    ptr2++;
+    cnt--;
+  }
+  return 0;
+}
+// I64 StrLen(U8 *st). Declared `_intern IC_STRLEN` in KernelB.HH:61 -- an INTRINSIC in stock
+// TempleOS, which is why Kernel/KUtils.HC has no `_STRLEN::` to compare against. This port does
+// not implement IC_STRLEN (no such token anywhere in host/), so the name has always been an
+// ordinary call to whatever defined it: the asm block until now, this body from here.
+I64 StrLen(U8 *st)
+{
+  I64 n;
+  if (!st)
+    return 0;
+  n = 0;
+  while (st[n])
+    n++;
+  return n;
+}
+// I64 *MemSetI64(I64 *dst, I64 val, I64 cnt). Returns dst -- NOT dst+8*cnt, which is what stock's
+// `_MEMSET_I64` returns (`MOV RAX,RDI` after REP_STOSQ). The asm left a0 alone and the runtime and
+// the seed agree with it, so the conversion keeps dst and 3as records the odd one out.
+I64 *MemSetI64(I64 *dst, I64 val, I64 cnt)
+{
+  I64 i;
+  if (!dst)
+    return 0;
+  for (i = 0; i < cnt; i++)
+    dst[i] = val;
+  return dst;
+}

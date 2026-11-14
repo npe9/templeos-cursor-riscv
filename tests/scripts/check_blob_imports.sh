@@ -29,7 +29,8 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # runtime was corrected to stock semantics in the same increment (3ao), not even the empty-needle
 # row can tell the two apart any more -- only this list can.
 MUST_BE_IN_BLOB=(Abs Sqr Floor Trunc Round Sin Cos Tan ATan Ceil MemCmp StrCat MinI64 Call SysHlt
-                 StrCpy StrCmp StrNCmp StrICmp StrMatch StrIMatch)
+                 StrCpy StrCmp StrNCmp StrICmp StrMatch StrIMatch
+                 MemSet MemCpy StrLen MemSetI64)
 
 SRC="$ROOT/tests/exec/cases/e_kernel_fabs.hc"
 OUT="$ROOT/build/exec/blob_imports_check.bin"

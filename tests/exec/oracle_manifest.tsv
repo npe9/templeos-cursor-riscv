@@ -54,7 +54,7 @@ tests/exec/cases/e_kernel_doldoc_edcur.hc	000000000000000f
 tests/exec/cases/e_kernel_doldoc_replace.hc	000000000000000f
 tests/exec/cases/e_kernel_doldoc_collapse.hc	000000000000000f
 tests/exec/cases/e_kernel_libm.hc	00000000000003ff
-tests/exec/cases/e_kernel_strmem.hc	0000000000001fff
+tests/exec/cases/e_kernel_strmem.hc	000000000001ffff
 tests/exec/cases/e_f64_array_decay.hc	000000000000003f
 tests/exec/cases/e_indirect_sibling_args.hc	000000000000001f
 tests/exec/cases/e_postfix_cast_store.hc	000000000000007f
@@ -163,3 +163,7 @@ tests/exec/cases/e_comma_declarator_ptr.hc	0000000000000007
 tests/x86/exec/x_strcat.hc	00000000000001ff
 # The second one, same reason (3ar): StrCpy/StrCmp/StrNCmp/StrICmp/StrMatch/StrIMatch out of asm.
 tests/x86/exec/x_strgroup.hc	000000000003ffff
+# The third (3as): MemSet/MemCpy/MemCmp/StrLen/MemSetI64 out of asm. This one also pins the three
+# answers the tree's four definers of these names DISAGREE about -- MemSet/MemCpy's dst+cnt,
+# MemSetI64's dst, and MemCmp's byte difference -- so a later change of mind cannot be silent.
+tests/x86/exec/x_memgroup.hc	000000003fffffff

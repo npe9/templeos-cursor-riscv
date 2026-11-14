@@ -4754,10 +4754,119 @@ names. Two definers of one label, and only a whole-project compile can say which
 binds. It binds the HolyC: `HOLYC_MAP` on `e_native_match.hc` lists `StrMatch` and `StrIMatch`
 and no `_STRMATCH` at all, because an x86 `asm{}` block never becomes a symbol in a RISC-V
 build. That absence is only evidence because the map DOES list labels that are **still**
-RISC-V `asm{}` — `StrLen` at `0x000c70f0`, `MemSet` at `0x000c7058` — so a missing name
-means missing, not unmapped.
+RISC-V `asm{}` — `Call` at `0x000c7058`, `Bt` at `0x000c7088` — so a missing name
+means missing, not unmapped. (This control first cited `StrLen` and `MemSet`; 3as moved both out
+of assembly, and `0x000c7058` is now `Call`'s address, which is exactly how a control rots.)
 So the two empty-needle rows went into **`e_native_match.hc`**, which includes the whole project
 — `0x3f` → `0xff`. That is the case that would notice if the x86 block ever started winning.
+
+### 3as. The memory group, and four definers that disagree about three answers (2026-11-13)
+
+`MemSet`, `MemCpy`, `MemCmp`, `StrLen`, `MemSetI64` out of `Kernel/KUtilsRV.HC`'s assembly and
+into `Kernel/KUtilsPortable.HC`. **`occ:IC_RAW_RV` 873 → 833**, which is 6+8+12+7+7 — predicted
+before measuring, so a survivor would have shown as a mismatch rather than as a smaller win.
+Floor **36 → 37**; `x_memgroup.hc` pinned at `0x3fffffff` (30 rows).
+
+These five are the hottest primitives in the image — every heap init, every DolDoc redraw, every
+token the REPL lexes — so the increment was run as a **pure conversion**: each body returns
+exactly what the asm it replaces returned. That is not a formality, because these names have
+**four definers in the tree and they do not agree**:
+
+| fn | stock x86 `Kernel/KUtils.HC` | RV asm (replaced) | `bootstrap/holy_rt.h` | `bootstrap/seed/str.hc` |
+|---|---|---|---|---|
+| `MemSet` | `dst+cnt` (`MOV RAX,RDI` after `REP_STOSB`) | `dst+cnt` | `dst` | `dst` |
+| `MemCpy` | `dst+cnt` | `dst+cnt` | `dst` | `dst` |
+| `MemSetI64` | `dst+8*cnt` | **`dst`** | `dst` | `dst` |
+| `MemCmp` | **`-1`/`0`/`+1`** (`JZ`/`JA`) | unsigned byte difference | byte difference | byte difference |
+| `StrLen` | — (`_intern IC_STRLEN`, an intrinsic) | length | length | length |
+
+So `MemSet`/`MemCpy` are a **2-2 split**, and the two that return the start are the C runtime and
+the seed. The bodies return `dst+cnt`, with the asm and stock, and **`bootstrap/holy_rt.h` was
+corrected** — as 3ao corrected the matchers. `MemSetI64` and `MemCmp` keep the asm's answer (three
+definers to one) and stock's two disagreements are **recorded here, not adopted**: no caller in the
+tree reads either, and a behaviour change nobody can observe does not belong in a conversion. Both
+are now pinned by `x_memgroup.hc`, so changing one's mind later has to be deliberate.
+
+`StrLen`'s row is worth a sentence. It is declared `_intern IC_STRLEN` in `Kernel/KernelB.HH:61`,
+which in stock TempleOS makes it an **intrinsic** — which is why `Kernel/KUtils.HC` has no
+`_STRLEN::` to compare against. This port implements no such IC (`IC_STRLEN` appears nowhere in
+`host/`), so the name has always been an ordinary call to whatever defined it: the asm block until
+now, the HolyC body from here. 3ap's "the declaration kind does not matter" again, from the other
+side.
+
+**The retro-finding: the port's whole comparison family already diverged from stock, and two
+comments in the tree said otherwise.** Reading `_STRCMP` to settle `MemCmp` showed that stock's
+string comparisons also return only `±1` (`Kernel/StrA.HC:85`), and that stock `_STRICMP` folds
+`a-z` **UP** to `A-Z` (`ADD AL,'A'-'a'`) where the RV asm folded `A-Z` **down** to `a-z` (`addi
+t2,t2,32`). Fold direction changes the **sign** for a letter against punctuation — `'a'` vs `'_'`
+is negative folded up and positive folded down — so this is not cosmetic. Both behaviours were the
+asm's, both survived 3ar unchanged, and `Kernel/Cfs/CfsStr.HC`'s header asserted the opposite of
+each: that `RVMemSet` "returns dst as C's does" (it returns `dst+size`, and did so under the asm
+too) and that `StrCmp`'s magnitude "is only ever `+-1`, never a byte difference" (in this port it
+is only ever the difference). Neither claim had a reader — no cFS call site uses either — which is
+why nothing broke and nothing caught it. Corrected in place.
+
+**The import trailer is again the only witness, and that is a choice.** Correcting
+`HolyMemSet`/`HolyMemCpy` means the C runtime now agrees with the body about all five names, so no
+behavioural row can tell whose code ran — the same position 3ao left the matchers in. The
+alternative was to leave a function returning the wrong pointer so that a test could detect it,
+which is backwards. `MUST_BE_IN_BLOB` therefore grows **21 → 25** (`MemSet MemCpy StrLen
+MemSetI64`; `MemCmp` was already there), and the control is a renamed body:
+
+```
+$ # MemCpy -> MemCpyXX in Kernel/KUtilsPortable.HC
+$ make blob-imports-check
+Each name above is CALLED by the kernel and PROVIDED by no unit in the blob. Usually the
+asm{} block that defines it was dropped  ...
+make: *** [blob-imports-check] Error 1
+$ # restored
+blob-imports: 25 name(s) resolved inside the blob  OK
+```
+
+**The differential blind spot, measured a third time.** The negative control for this increment is
+the C runtime's own pre-3as answer — `MemSet` returning `dst`:
+
+```
+--- gate A: the behavioural oracle, which compares to a NUMBER ---
+FAIL tests/exec/cases/e_kernel_strmem.hc — expected ORACLE 000000000001ffff got 000000000001dfff
+FAIL tests/x86/exec/x_memgroup.hc       — expected ORACLE 000000003fffffff got 000000003ffffffe
+--- gate B: the cross-ISA differential ---
+  x_memgroup.hc  rv64 000000003ffffffe | x86-64 ok | rv32 ok | arm64 ok | arm32 ok | m68k ok
+exec-oracle: OK — 1 case(s), every non-refused arm agrees hex for hex with rv64
+```
+
+Five arms, one wrong answer, `OK`. Both gates are needed and neither implies the other (3aq §9).
+
+**What the rows had to cover that the string group's did not.** Every fill and copy is followed by
+a row asserting the bytes **past** the count are still the sentinel, because a narrow store that
+came out eight bytes wide is otherwise invisible — this compiler has shipped two such bugs.
+`MemSet(p,0x1AB,n)` pins that only the **low byte** is stored. `MemSetI64` is read back **as
+I64s**, so no arm's byte order is being asserted. `MemCpy(&buf[32],&buf[33],4)` pins the forward
+overlap `KernelB.HH` promises ("Only goes fwd"), and every function gets a zero-count row.
+
+**Four rows for branches the assembly did not have.** Each asm block dereferenced its pointer
+argument unconditionally; the HolyC bodies guard, so `MemSet(0,..)`/`MemCmp(0,..)`/`MemSetI64(0,..)`
+return 0 and `MemCpy(dst,0,n)` returns `dst` without writing. That is a superset of the assembly's
+behaviour for every input the assembly survives, which is the same argument `x_strcat.hc`'s
+`0x080`/`0x100` rows make for `StrCat` -- but without rows of its own it would be four branches
+this commit wrote and nothing ran. They are the last four rows of the case (`0x4000000` ..
+`0x20000000`), and the `MemCpy(&buf[60],0,2)` row also asserts `buf[60]` is still the sentinel, so
+"returned dst" cannot pass by a body that wrote first and returned early.
+
+**And writing that case walked into limit #4's second surface.** The natural spelling of the
+return-value row, `MemCpy(&buf[24],"abcd",4) == &buf[24] + 4`, FAILED — and failed for the
+compiler's reason, not `MemCpy`'s: adding an integer to `&array[i]` **scales by eight**, not by the
+element size, because the `&` site throws away `PtrElemInfo`. Measured at `+32` bytes for a `U8`
+array and `+32` for a `U16` one, both where the answer is `+4` and `+8`. It is already pinned, in
+`tests/exec/cases/e_amp_index_plus_int.hc` (`0x0708080808013801`), and the probe that rediscovered
+it was deleted rather than committed. The row now reads `== &buf[28]`, with a comment saying why it
+must not be simplified back.
+
+**Kernel-level gate.** `x_memgroup.hc` includes `KUtilsPortable.HC` alone; `e_kernel_strmem.hc`
+compiles the whole project, with stock's `Kernel/KUtils.HC` in the include closure and the C
+runtime behind the seam, so it is where "what does the KERNEL's `MemSet` return" is pinned:
+`0x1fff` → **`0x1ffff`**. Its header also claimed these primitives "are the port's own native
+RISC-V asm" — true when written, false of all twelve of them now.
 
 ---
 

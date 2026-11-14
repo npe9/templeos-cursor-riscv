@@ -10,15 +10,25 @@
 // so the translation now CALLS those directly. The mapping is exact, not approximate:
 //
 //   memset(d,c,n)  -> MemSet(d,c,n)   RVMemSet(U8 *dst, I64 dat, I64 size), same argument
-//                                     order as C's, and it returns dst as C's does.
-//   memcpy(d,s,n)  -> MemCpy(d,s,n)   RVMemCpy(U8 *dst, U8 *src, I64 size), likewise.
+//                                     order as C's. It does NOT return dst as C's memset does:
+//                                     it returns dst+size. This header claimed otherwise until
+//                                     2026-11-13, and it was wrong the whole time -- the RV asm
+//                                     walked a0 to the end and so does the HolyC that replaced it
+//                                     (Kernel/KUtilsPortable.HC, MULTIARCH 3as), as does stock
+//                                     x86 `_MEMSET`. Only bootstrap/holy_rt.h ever returned dst,
+//                                     and it was corrected to dst+size in 3as. No cFS call site
+//                                     here reads the return, which is why nothing broke.
+//   memcpy(d,s,n)  -> MemCpy(d,s,n)   RVMemCpy(U8 *dst, U8 *src, I64 size), likewise: dst+size,
+//                                     not dst.
 //   strlen(s)      -> StrLen(s)
 //   strcmp(a,b)    -> StrCmp(a,b)     SIGN-compatible with C: _STRCMP (Kernel/StrA.HC:85) puts
 //                                     st2 in RSI and st1 in RDI, and `JA` -> -1, so st1 < st2
-//                                     gives a negative result. The MAGNITUDE is only ever +-1,
-//                                     never a byte difference -- every cFS call site compares
-//                                     against zero, so that is equivalent here, and a future
-//                                     call site that wants the difference must not use it.
+//                                     gives a negative result, and Kernel/KUtilsPortable.HC's
+//                                     `return *a - *b` has the same sign. The MAGNITUDE differs
+//                                     between them: stock x86 returns only +-1, THIS PORT returns
+//                                     the byte difference. Every cFS call site compares against
+//                                     zero, so the two are equivalent here, but a call site that
+//                                     wants either specific magnitude must not rely on this one.
 //
 // Three have no TempleOS equivalent anywhere in the distro, so they are written here. They are
 // ADDITIONS in TempleOS style, not renames of something that already existed:

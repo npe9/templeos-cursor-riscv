@@ -163,8 +163,8 @@ static HRT_I64 HolyStrCpy(char *d, char *s) { rt_strcpy(d, s); return (HRT_I64)d
 static HRT_I64 HolyStrCmp(char *a, char *b) { while (*a && *a == *b) { a++; b++; } return (HRT_I64)(HRT_U8)*a - (HRT_I64)(HRT_U8)*b; }
 static HRT_I64 HolyStrCat(char *d, char *s) { rt_strcpy(d + rt_strlen(d), s); return (HRT_I64)d; }
 static HRT_I64 HolyStrNew(char *s) { char *d = (char *)HolyMAlloc(rt_strlen(s) + 1); rt_strcpy(d, s); return (HRT_I64)d; }
-static HRT_I64 HolyMemCpy(HRT_U8 *d, HRT_U8 *s, HRT_I64 n) { for (HRT_I64 i = 0; i < n; i++) d[i] = s[i]; return (HRT_I64)d; }
-static HRT_I64 HolyMemSet(HRT_U8 *d, HRT_I64 c, HRT_I64 n) { for (HRT_I64 i = 0; i < n; i++) d[i] = (HRT_U8)c; return (HRT_I64)d; }
+static HRT_I64 HolyMemCpy(HRT_U8 *d, HRT_U8 *s, HRT_I64 n) { for (HRT_I64 i = 0; i < n; i++) d[i] = s[i]; return (HRT_I64)(d + (n > 0 ? n : 0)); } /* dst+cnt, as stock _MEMCPY and Kernel/KUtilsPortable.HC (MULTIARCH 3as) */
+static HRT_I64 HolyMemSet(HRT_U8 *d, HRT_I64 c, HRT_I64 n) { for (HRT_I64 i = 0; i < n; i++) d[i] = (HRT_U8)c; return (HRT_I64)(d + (n > 0 ? n : 0)); } /* dst+cnt, as stock _MEMSET and Kernel/KUtilsPortable.HC (MULTIARCH 3as) */
 static HRT_I64 HolyMemCmp(HRT_U8 *a, HRT_U8 *b, HRT_I64 n) { for (HRT_I64 i = 0; i < n; i++) if (a[i] != b[i]) return (HRT_I64)a[i] - (HRT_I64)b[i]; return 0; }
 static HRT_I64 HolyMemSetI64(HRT_I64 *d, HRT_I64 v, HRT_I64 n) { for (HRT_I64 i = 0; i < n; i++) d[i] = v; return (HRT_I64)d; }
 static HRT_I64 HolyAbsI64(HRT_I64 v) { return v < 0 ? -v : v; }
