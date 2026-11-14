@@ -4868,6 +4868,117 @@ runtime behind the seam, so it is where "what does the KERNEL's `MemSet` return"
 `0x1fff` → **`0x1ffff`**. Its header also claimed these primitives "are the port's own native
 RISC-V asm" — true when written, false of all twelve of them now.
 
+### 3at. The m68k blob that outgrew a 16-bit displacement (2026-11-14)
+
+`x_memgroup.hc` had been green on all five arms since 3as. Converting eight more blocks to HolyC
+(3au, the increment that lands next) made it **REFUSE on m68k alone**, with a message that names the real limit:
+
+```
+holyc: --target m68k: the data section is further than a 16-bit PC displacement
+       from the reference -- IC_IMM_I64 (0x0a)
+AOT emit failed
+```
+
+Nothing about that case, its rows or its lowering changed. `x_memgroup.hc` `#include`s
+`Kernel/KUtilsPortable.HC` **whole**, so eight more function bodies went into its blob, the data
+section moved further from the code that references it, and the backend ran out of reach.
+
+**Why this one is worth a commit of its own rather than a floor that stays at 37.** The reach is
+not a property of the program — it is the distance from an instruction to its unit's data section,
+so it is crossed by the unit's SIZE, and when it is crossed **every data reference in that unit
+refuses at once**. A port whose stated goal is a self-hosted REPL on each ISA cannot have a
+backend that stops at a 32 KB blob; the kernel passed that size long ago. Lowering the floor back
+to 37 would have recorded the arm as having lost a lowering it never lost.
+
+`M68LeaPC` now always emits the **68020 full-extension-word form**, `lea (bd32,PC),An` — eight
+bytes instead of four, with a 32-bit base displacement:
+
+```
+41fb 0170 0000 000e     lea (. + 16.l,%pc),%a0
+43fb 0170 0000 9c3e     lea (. + 40000.l,%pc),%a1
+45fb 0170 ffff 63be     lea (. - 40000.l,%pc),%a2
+```
+
+Three things about that shape are deliberate:
+
+**It always emits the long form, even when the short one would reach.** The size of an instruction
+must not depend on a distance, because during the sizing passes the target may still be a label
+sentinel (§3q) — a form chosen then would be chosen from a number that is not yet true, and an
+instruction that changed size between passes would move everything after it. The same argument is
+already written on `A32AdrAdd`. Eight bytes where four would sometimes do is what that invariant
+costs.
+
+**The bytes come from `m68k-elf-as`, not from the manual.** The extension word `0x0170` — base
+register PC, index suppressed, base-displacement size long — is derived in the comment but
+**checked** by three new `encoder-catalog` rows, one near and two far in both directions, because
+the sign extension of a negative base displacement is its own way to be wrong. The catalog
+assembles with `.cpu 68040` and the exec harness runs `-cpu m68040`, so the form is in the ISA both
+of them agree on. `as` picks the short form for a near target unless the displacement is written
+`.l`, which is why the near row says `(. + 16.l,%pc)` — without that suffix the row would have gone
+on checking a form the backend no longer produces, and passed.
+
+**All eleven call sites were fixed, not the one that failed.** `IC_IMM_I64`'s global address is
+what refused, but the import slot, `__try_top`, `__task`, `Fs`, a catch target, a string literal, a
+function address and `$$` all reach their data the same way through the same encoder. They were one
+unit's growth away from the identical failure. Their refusal texts now say **32-bit**, which is
+honest about the new limit rather than silently unreachable.
+
+**How much margin there was, measured with the short form at the sources on either side of the
+line.** The left column is this commit's parent — the tree where everything still passed:
+
+| case (m68k blob, short form) | at HEAD | with 3au's eight bodies |
+|---|---|---|
+| `x_memgroup.hc` | **30,160** — 2,608 under the reach | **refused** |
+| `x_strgroup.hc` | 22,704 — 10,064 under | 26,008 |
+| `x_scalargroup.hc` | does not exist yet | 32,280 — 488 under |
+
+So the case that broke was carrying **2,608 bytes of margin**, and the scalar group added more
+than that. How much more is not directly measurable — the short-form build of the grown case
+refuses, so it has no size. Measured with the long form, `x_memgroup.hc` alone goes **30,328 →
+33,696**, up **3,368 bytes**. Comparing that against the 2,608 would be subtracting a short-form
+margin from a long-form delta, so take it only as the right order of magnitude: the increment
+added something close to half again the slack that was left.
+
+Those are **blob sizes, not displacements**. A blob smaller than the reach cannot contain a
+reference that exceeds it, so each figure bounds the slack rather than measuring the worst `d`;
+the refusal names the limit but never prints the distance, which is worth fixing the next time
+this arm is touched. What the table does establish is the thing a mechanism alone could not: the
+margin was ordinary-sized, one increment consumed it, and `x_scalargroup.hc` is sitting 488 bytes
+from the same wall.
+
+**The control**, verbatim, after reverting `M68LeaPC` to the short form and rebuilding:
+
+```
+$ HOLYC_INCLUDE_ROOT="$PWD" ./holyc-riscv --target m68k tests/x86/exec/x_memgroup.hc -o ctl.bin
+holyc: --target m68k: the data section is further than a 32-bit PC displacement from the reference -- IC_IMM_I64 (0x0a)
+$ # encoder restored, rebuilt
+x_memgroup compiles again: 33696 bytes
+```
+
+It says **32-bit** because the control reverted the encoder only, not the eleven refusal texts —
+the message is the one this commit installs, printed by the encoding it replaces. With the fix in
+place the arm goes **37/38, 1 refused → 38/38, 0 refused**, the other four unchanged at 38/38.
+
+**What is NOT established.** `m68k.err` was read again after the fix and named nothing new, but
+that only says nothing refused at today's sizes. Calls and branches reach their targets through a
+`.w` form (`be_m68k.c:372`) with its own ±32KB limit, and the longest caller-to-callee span in
+these blobs has not been measured. The long `lea` just added four bytes per data reference, and
+the bit group will add eight more bodies to the same whole-included file.
+
+**The 68020 requirement costs nothing here**, and the first version of this paragraph got its
+evidence wrong. It cited `divs.l`/`divu.l` — but the section it cited says those are *why* this
+backend does NOT use them: 64/64 division is a restoring shift-and-subtract loop here precisely
+because the 68020's divide reaches only 64/32. The instruction that actually settles it is the
+**wide `mulu.l Dy,Dh:Dl`**, which the 68020 added and which `IC_MUL` emits (`M68MulL`, called
+three times in the 64-bit multiply) — it is the only instruction in this backend that produces
+more bits than a register holds, so the arm has been 68020-only since multiplication worked. Two
+catalog rows hold both its forms. Beyond that: the exec harness passes `-cpu m68040` explicitly
+and does an FPU check at boot, the trap lowering reads 68020+ exception frame formats, and the
+unaligned-access section records that the 68040 performs the access. No doc or target in the tree
+states a 68000 or ColdFire floor.
+
+m68k encoder rows **97 → 99**.
+
 ---
 
 ## 4. Per-ISA phases (P0–P4)
