@@ -588,3 +588,98 @@ U0 BFieldOrU32(U8 *bit_field, I64 bit, U64 pattern)
   for (k = 0; k < 8; k++)
     bit_field[base + k] = (w >> (k * 8)) & 0xFF;
 }
+// ── THE QUE GROUP (MULTIARCH 3ax) ──────────────────────────────────────────────────────────
+//
+// QueInit/QueIns/QueInsRev/QueRem on a doubly-linked CIRCULAR queue. Four asm{} blocks in
+// Kernel/KUtilsRV.HC until 3ax; pure pointer work, so unlike 3aw's bit-field pair there is no
+// endian question here -- nothing about these encodes a word order.
+//
+// WHY `I64 *` AND SLOTS [0]/[1] RATHER THAN A CLASS. The layout is CQue {next@0, last@8}
+// (Kernel/KernelA.HH), but this file must stay IMPORT-FREE and compile STANDALONE: the
+// cross-ISA gate #includes it alone, so it cannot name `CQue`, and defining a second class of
+// that name here would collide with KernelA.HH inside the kernel. An I64 slot pair IS that
+// layout, and the premise is measured rather than assumed. x_quegroup.hc's first six rows are
+// that measurement, in the COMMITTED corpus rather than a scratch probe: sizeof(U8 *) == 8,
+// sizeof(CQ *) == 8, offset(CQ.next) == 0, offset(CQ.last) == 8, offset(CQ.v) == 16 and
+// sizeof(CQ) == 24, all six true on all five arms. So HolyC keeps 8-byte pointers even on the
+// 32-bit targets and rv32 and arm32 do not differ here -- and if that ever stops holding on one
+// arm those rows say so, instead of the premise rotting silently.
+//
+// THE QueRem GUARD IS CARRIED DELIBERATELY, AND THE ASSEMBLY WAS THE OUTLIER. Its block tested
+// BOTH pointers against zero and did nothing if either was null:
+//     ld t0,8(a0); beq t0,zero,qr_done; ld t1,0(a0); beq t1,zero,qr_done
+// The C runtime's HolyQueRem (bootstrap/holy_rt.h) and BOTH guest lowerings -- ICQueRemRV
+// (Compiler/OptPass_RV.HC) and ICQueRem (Compiler/OptPass789A.HC) -- omit it, so one definer
+// of four has the guard. This is a PURE CONVERSION: the body does what the kernel does TODAY,
+// pinned as a number (e_native_que.hc = 0xFFFF, measured against the assembly before it was
+// deleted). Adopting the other three answers would be a semantic change and belongs in its own
+// commit, the way StrMatch's empty-needle answer did in 3ar. Its provenance is only that it
+// arrived in 080f7292, a large WIP landing; whether any caller depends on it is NOT measured.
+// Note the consequence for self-hosting: GUEST-compiled code inlines the UNGUARDED form, so
+// host and guest disagree here. That disagreement predates this file and is unchanged by it.
+//
+// THE PARAMETER NULL CHECKS ARE NEW, the interior ones are not. The assembly faulted on a null
+// `entry`/`pred`; these return instead, the same choice 3aw's bit bodies made and for the same
+// reason -- an input the assembly faulted on is not one any row can pin. They are therefore the
+// one place this group is NOT a pure conversion, and the deviation is deliberate and additive:
+// for every input the assembly handled, these bodies answer what it answered. QueRem's checks
+// on entry[0]/entry[1] are a different thing: those ARE in the assembly and are pinned above.
+//
+// WHO ELSE DEFINES THESE: KernelB.HH declares all four `_intern IC_QUE_*`, but the HOST
+// compiler has NO IC_QUE_* at all -- it ignores `_intern` and emits an ordinary call to the
+// label, which is why deleting the blocks creates an import. Both GUEST compilers do lower
+// them. All four are published in bootstrap/holy_rt_names.h, so a dropped body falls through
+// to the C runtime silently; hence MUST_BE_IN_BLOB.
+//
+// U0 QueInit(I64 *head): make `head` an empty ring pointing at itself.
+U0 QueInit(I64 *head)
+{
+  if (!head)
+    return;
+  head[0] = head;
+  head[1] = head;
+}
+// U0 QueIns(I64 *entry, I64 *pred): insert `entry` AFTER `pred` (KernelB.HH's order, and the
+// one e_kernel_queue.hc pins by WALK ORDER -- the two were once swapped in the runtime and it
+// was masked whenever only one item was queued).
+U0 QueIns(I64 *entry, I64 *pred)
+{
+  I64 *nx;
+  if (!entry || !pred)
+    return;
+  nx = pred[0];
+  entry[0] = nx;
+  entry[1] = pred;
+  nx[1] = entry;
+  pred[0] = entry;
+}
+// U0 QueInsRev(I64 *entry, I64 *succ): insert `entry` BEFORE `succ`. Called with the ring head
+// as `succ` this appends at the TAIL.
+U0 QueInsRev(I64 *entry, I64 *succ)
+{
+  I64 *pv;
+  if (!entry || !succ)
+    return;
+  pv = succ[1];
+  entry[1] = pv;
+  entry[0] = succ;
+  pv[0] = entry;
+  succ[1] = entry;
+}
+// U0 QueRem(I64 *entry): unlink `entry`. Tests `last` FIRST and then `next`, in the assembly's
+// order, and does NOTHING if either is null -- see the guard note above.
+U0 QueRem(I64 *entry)
+{
+  I64 *pv;
+  I64 *nx;
+  if (!entry)
+    return;
+  pv = entry[1];
+  if (!pv)
+    return;
+  nx = entry[0];
+  if (!nx)
+    return;
+  pv[0] = nx;
+  nx[1] = pv;
+}

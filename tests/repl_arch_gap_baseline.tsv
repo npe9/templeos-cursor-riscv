@@ -16,4 +16,4 @@ m68k       1
 # cannot move until the LAST asm{} block is gone: the X2a migration (docs/MULTIARCH.md 3aq/3ar)
 # would read as zero progress for 49 of its 50 steps. This caps what actually moves. Same rule:
 # it may fall and must never rise.
-occ:IC_RAW_RV  706
+occ:IC_RAW_RV  680

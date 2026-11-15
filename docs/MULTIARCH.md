@@ -5390,6 +5390,170 @@ number the assembly gave before any of it was deleted.
 
 ---
 
+### 3ax. The Que group, and a premise worth a row (2026-11-15)
+
+Four more blocks out of `Kernel/KUtilsRV.HC` into portable HolyC: `QueInit`, `QueIns`,
+`QueInsRev`, `QueRem`. 46 lines of assembly deleted, **32** asm blocks left in that file, and
+`IC_RAW_RV` **706 → 680** — 26 words, which is what the four blocks held (4 + 7 + 7 + 8), stated
+before it was measured.
+
+**These are pure pointer work, so 3aw's question does not arise.** The layout is
+`CQue {next@0, last@8}` and the four operations only move pointers between those two slots;
+nothing about them encodes a word order, so there is no little-endian meaning to preserve and no
+arm that could legitimately differ. The interesting constraint is a different one.
+
+**`KUtilsPortable.HC` CANNOT NAME `CQue`, so the bodies are spelled `I64 *` with slots [0] and
+[1].** The file must stay import-free and compile standalone — the cross-ISA gate `#include`s it
+alone (3ar point 2) — and defining a second class of that name here would collide with
+`KernelA.HH` inside the kernel. An I64 slot pair *is* that layout, but only while a pointer is 8
+bytes and the members sit at 0 and 8, **and two of the five arms are 32-bit targets**. That is a
+premise, not a detail, so it was measured rather than assumed. The differential is not vacuous
+here, because rv64's own answer is all-bits-true: an arm can only "agree" by also finding every
+claim true.
+
+**And the premise lives in the committed case, not in a scratchpad probe.** `x_quegroup.hc`'s
+first six rows — `0x01` through `0x20` of its `0x0fffffff` — are exactly those claims:
+`sizeof(U8 *) == 8`, `sizeof(CQ *) == 8`, `offset(CQ.next) == 0`, `offset(CQ.last) == 8`,
+`offset(CQ.v) == 16`, `sizeof(CQ) == 24`. All five arms find all six true, so HolyC keeps 8-byte
+pointers on rv32 and arm32 as well. If that ever stops holding on one arm those rows say so,
+instead of the queue quietly describing a different structure than the one the kernel allocates.
+The case declares its class the way `KernelA.HH` declares `CQue` — `CQ *next, *last;`, comma
+declarator included.
+
+**The `I64 *` spelling is forced by the include rule, and nothing more — the call sites did not
+ask for it.** `KernelB.HH:65-72` declares all six parameters across the four functions as
+`CQue *`, and that one type already covers both shapes the kernel passes: a real `CQue *`
+(`QueInit(res)` in `QueCopy`) and the ADDRESS of a `next`/`last` pair embedded in a larger class —
+`QueInit(&ctrl->next_waiting)` from `JobCtrlInit(CJobCtrl *ctrl)`, where `CJobCtrl` declares
+`CJob *next_waiting,*last_waiting`, a pair whose element type is not even the containing class.
+HolyC casts relabel, so neither spelling
+constrains the other, and the test case passing `CQ *` into an `I64 *` parameter is the same
+relabelling in the other direction. I claimed in a first draft that `I64 *` was the only spelling
+that covered the call sites, with a count attached; the header contradicts it, and the count was
+a grep artefact. The honest statement is the narrow one: this file cannot name `CQue`, so it
+names the layout instead, and `x_quegroup.hc`'s six premise rows are what keep the two
+descriptions in step.
+
+**THE SEMANTIC DECISION: `QueRem`'s zero guard, where the assembly is the OUTLIER 1-OF-4.** Its
+block tested both pointers and did nothing if either was null:
+
+```
+	QueRem::
+	ld	t0,8(a0)
+	beq	t0,zero,qr_done   <-- last == 0: do nothing
+	ld	t1,0(a0)
+	beq	t1,zero,qr_done   <-- next == 0: do nothing
+```
+
+The C runtime's `HolyQueRem` (`bootstrap/holy_rt.h`) is `e->last->next = e->next; e->next->last =
+e->last;` with no test, and **both** guest lowerings — `ICQueRemRV` in `Compiler/OptPass_RV.HC`
+and `ICQueRem` in `Compiler/OptPass789A.HC` — omit it too. So one definer of four has the guard,
+and it is the one the kernel runs today. This increment is a PURE CONVERSION: the guard comes
+across and is pinned as a number (`e_native_que.hc` **0x3F → 0xFFFF**, measured against the
+assembly before a line of it was deleted). Adopting the other three answers is a semantic change
+and belongs in its own commit, the way `StrMatch`'s empty-needle answer did in 3ar.
+
+Two things about that guard I did **not** establish and will not imply. Its provenance is only
+that it arrived in `080f7292`, a large WIP landing with no note about it —
+`git log -S qr_done -- Kernel/KUtilsRV.HC` returns exactly two commits, that one adding the
+label and this one removing it, so the guard has no history before it and none after. Why it
+was added is unrecorded, and whether any caller depends on it is unmeasured. And the
+consequence for self-hosting is a standing disagreement: **guest-compiled code inlines the
+unguarded form**, so host and guest differ here exactly as they differ about the bit group's
+footprint (3aw). Unchanged by this commit, recorded rather than fixed.
+
+**THE GUARD CARRIED ACROSS IS `QueRem`'s; THE PARAMETER CHECKS ARE MINE.** The assembly faulted
+on a null `entry`, `pred` or `succ` — it stored straight through the register — and all four
+bodies return instead. That is the one place this group is not a pure conversion, and it is the
+same additive choice 3aw's bit bodies made: for every input the assembly handled these bodies
+answer what it answered, and an input the assembly faulted on is not one any row can pin.
+`QueRem`'s tests on `entry[0]`/`entry[1]` are a different thing — those are the assembly's own,
+and those are pinned.
+
+**Each guard is observed on a NEIGHBOUR, never on not having trapped.** A store to address 0 need
+not fault on m68k or arm32, so "it did not crash" asserts nothing. Unguarded, `last == 0` with a
+valid `next` writes `n.last = 0` through the entry, and `next == 0` with a valid `last` writes
+`n.next = 0`; both fixtures keep a live neighbour `n` and check its field, plus that `QueRem`
+leaves the entry's own two pointers alone.
+
+**ON rv64 THE REMOVAL CONTROLS TRAP BEFORE THAT OBSERVATION — AND ON FOUR OF THE FIVE ARMS THEY
+DO NOT.** The two rv64 addresses say exactly where it dies. Control A (drop the `last` test)
+faults at `mcause=0x7 store-fault, mtval=0x0`: `pv[0] = nx` with `pv == NULL` writes address
+**0**, the body's FIRST store, before `n` is touched at all. Control B (drop the `next` test)
+faults at `mtval=0x8`: there `pv` is valid, so `pv[0] = nx` SUCCEEDS and sets `n.next = 0` — the
+corruption a row should catch — and then `nx[1] = pv` writes address **8**. Neither emits an
+`ORACLE` line, so on rv64 these controls show only that the guards are load-bearing.
+
+**But `x86-64`, `arm64`, `arm32` and `m68k` ABSORB the null store and report a wrong ANSWER, one
+row each.** Measured, not predicted from the mechanism: under A all four print `0x0effffff` and
+under B all four print `0x0bffffff`, against the case's `0x0fffffff`. The missing bits are
+`0x01000000` and `0x04000000` — `n.last` after guard 1 and `n.next` after guard 2, which is
+exactly the neighbour row written for the guard each control removes, and nothing else. So the
+"observed on a neighbour, never on not having trapped" design is not insurance against a
+hypothetical arm; **four of the five arms are that arm**, and each control's signature is a
+single, named row rather than a dead case. rv32 prints no `ORACLE` line either, as rv64 does
+not; why the two RISC-V arms stay silent where the other four answer was not investigated, and
+the rv64 fault addresses (`0x0` for A, `0x8` for B) are the only mechanism measured here.
+
+**That took a patched driver, and the limitation is worth recording.** `run_exec_oracle.sh`
+`continue`s with "the REFERENCE is broken, not an arm" the moment rv64 prints no `ORACLE` line,
+so a control whose mutation kills the REFERENCE arm cannot be measured by a single-reference
+differential at all — the four arms that have the answer are never run. The `0x0effffff` and
+`0x0bffffff` above come from temporarily letting a silent reference fall through. This is the
+converse of 3aw's E/F/G lesson: there a shared-frontend defect was invisible to the differential
+and only the manifest caught it; here the manifest can only crash, and only the differential
+holds the wrong answer. Neither gate dominates, which is why both are wired
+([[differential-one-reference-limit]]).
+
+**A third thing the controls show, by staying green: `e_kernel_queue.hc` does not cover the
+guard at all.** It answers `0x7` under both removals, unchanged, because nothing in it ever
+calls `QueRem` with a null slot. Only the two fixtures written for this increment reach the
+guard, so the older case's green is not evidence about it in either direction.
+
+**THE CONTROL THAT MATTERS HERE IS THE SWAP, AND THIS PORT HAS ALREADY SHIPPED THAT BUG.**
+`e_kernel_queue.hc`'s header records it: `QueIns` and `QueInsRev` were once swapped in the
+runtime, "masked whenever only one item is queued, e.g. a lone keydev sink". In a ring of head
+plus one node `next == last` everywhere, so insert-after and insert-before are
+indistinguishable — the same shape as `0xFFFFFFFF` fitting in 32 bits in 3aw. Exchanging the two
+bodies kills **12 of `x_quegroup.hc`'s 28 rows, 7 of 16 in `e_native_que.hc`, and all 3 in
+`e_kernel_queue.hc`** — and the rows it does NOT kill are the demonstration: `QueInit` and the
+whole FIRST insert (`0x40` through `0x800`) stay green, because with one node the two operations
+agree. Every fixture here therefore uses two or three non-head nodes and checks WALK ORDER.
+
+**Five controls, each with its observed signature.** A and B remove one guard each and trap at
+`mtval=0x0` / `mtval=0x8` (above); C swaps the two inserts and turns `0x0fffffff` into
+`0x0f000fff`, `0xffff` into `0x0ff4` and `0x7` into `0x0`; D renames `QueRem` in the body only
+(`'QueRem' is an unresolved host-import`); E caps the count one low
+(`occurs 680, cap 679`). C changes every arm identically, so it is pointed at the MANIFEST —
+3aq's rule, and the instance 3aw's E/F/G proved. A and B are the opposite case: the manifest's
+single arm can only crash on them, and the four arms that answer are reachable only past the
+driver's broken-reference guard.
+
+**A and B were REFUSED on the first attempt, and that was the guard working.** They *remove* a
+line, so the marker the runner checks for is absent after a successful mutation; my check demanded
+it be present, read 0, and declined to run the gate. That is the inverted polarity of an insertion
+control, and the refusal is exactly what 3aw's fix was for: the runner printed
+`marker count 0 != 1 -- gate NOT run` instead of running the oracle on restored code and calling
+it a pass. A removal control checks the marker is present BEFORE, absent AFTER, and present again
+once restored.
+
+**Measured, not assumed, for `MUST_BE_IN_BLOB` (40 → 44).** `--absent` passes for a name nothing
+calls, so all four bodies were renamed at once and the trailer read: `QueInit`, `QueIns`,
+`QueInsRev` and `QueRem` all appear in `e_kernel_fabs.hc`'s `HOFYIMP1` import list, 44 names in
+all. `QueInsRev` was the one worth checking — it is the least-called of the four — and it is
+there, so no entry is vacuous.
+
+**TWO DEAD CITATIONS, ONE OF THEM ALREADY LANDED.** A first draft of this section and of
+`KUtilsPortable.HC`'s header attributed the pointer-width premise to a probe called
+`x_ptrwidth`, which exists nowhere — not in the tree, not in a scratchpad. It was replaced by
+`x_quegroup.hc`'s six rows, which are the committed measurement and also drop a claim the probe
+was supposed to carry and the case does not make (`sizeof` of a bare two-pointer class).
+Checking for the same shape elsewhere found it in **`353842a3`**, which cites
+`tests/scratch/x_narrowparam.hc` five times — in that file's header, in 3aw, and in its own
+commit message — while leaving the file untracked; this commit stages it. The rule that keeps
+catching this: a citation is a claim about the tree, so it is checked with `git ls-files`, not
+by remembering having written the file.
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in
@@ -5598,13 +5762,13 @@ The 2026-09 version of this section suggested a `choice ARCH` Kconfig stub and
    `be_x86.c` as well as here.
 
 **What is actually next, as of 2026-11-12.** All five arms agree on the whole
-38-case cross-ISA corpus (`tests/exec_oracle_floor.tsv`), and the REPL arch gap
+40-case cross-ISA corpus (`tests/exec_oracle_floor.tsv`), and the REPL arch gap
 is **1 IC on each of the four arms**, which is not a missing instruction
-selection (counts refreshed 2026-11-14):
+selection (counts refreshed 2026-11-15):
 
 | left | occurrences | what it is |
 |---|---:|---|
-| `IC_RAW_RV` | 706 | RISC-V instruction words in the PRODUCT's own HolyC |
+| `IC_RAW_RV` | 680 | RISC-V instruction words in the PRODUCT's own HolyC |
 | ~~`IC_REGS_SNAP`~~ | ~~5~~ | **REMOVED** — it embedded a host function pointer to a label deleted with the C guest, and emitted zero bytes on rv64 (§3an) |
 | ~~`IC_LOCK_ENTER` / `IC_LOCK_LEAVE`~~ | ~~1 + 1~~ | **DONE** — see §3am |
 
@@ -5622,10 +5786,10 @@ selection (counts refreshed 2026-11-14):
    one unit — still passed. A fixed address is one word per MACHINE by
    construction, which is the one property a lock cannot do without.
    So the address became a per-target field, `stmt_lock_addr`. Gap 4 → 2.
-7. **The 706 is not a backend's debt.** It is the mirror image of the x86-isms
-   this plan started from, concentrated in `KUtilsRV.HC` — **36** `asm{}`
+7. **The 680 is not a backend's debt.** It is the mirror image of the x86-isms
+   this plan started from, concentrated in `KUtilsRV.HC` — **32** `asm{}`
    blocks today, down from **64** when this item was written (`d94f5b6a`,
-   2026-11-12), which is X2a's twenty-eight. The other three files this item used to
+   2026-11-12), which is X2a's thirty-two. The other three files this item used to
    name have NOT moved: `RVExplore.HC`, `StrA_RV.HC` and `RVDisasm.HC` hold
    **1, 6 and 1** blocks and held exactly those at `d94f5b6a` too. The 13/10/10
    printed here before came from a grep that counted every line MENTIONING
@@ -5653,10 +5817,10 @@ selection (counts refreshed 2026-11-14):
    implementation behind it. This is that implementation, and it is a
    `TargetBackend` hook.
 
-   **Where it stands (measured 2026-11-14).** `occ:IC_RAW_RV` is **706**.
-   There are **100** `asm{}` blocks in
+   **Where it stands (measured 2026-11-15).** `occ:IC_RAW_RV` is **680**.
+   There are **96** `asm{}` blocks in
    `Kernel/`, `Compiler/`, `Adam/` and `Demo/` (lines matching
-   `^[[:space:]]*asm[[:space:]]*\{`; the embedded form is unused) — 36 in
+   `^[[:space:]]*asm[[:space:]]*\{`; the embedded form is unused) — 32 in
    `Kernel/KUtilsRV.HC`, 6 in `StrA_RV.HC`, 4 in `RVWinSerial.HC`, 3 each in
    `Drv/RVSmp.HC` and `Drv/RVPlicAplic.HC`, and a long tail of ones and twos
    that includes roughly thirty STOCK x86 blocks — `Adam/Opt/Boot/*`,
@@ -5729,7 +5893,7 @@ selection (counts refreshed 2026-11-14):
      reassembling, or a pointer to a byte string. Decide this before the
      rename below, because it decides what is being counted.
    - **The ratchet — OPEN, and it must be defined BEFORE any rename.**
-     `occ:IC_RAW_RV 706` in `tests/repl_arch_gap_baseline.tsv` is the X2a
+     `occ:IC_RAW_RV 680` in `tests/repl_arch_gap_baseline.tsv` is the X2a
      ladder's only progress gate. Renaming the IC to something
      target-neutral sets the count to zero and the ladder silently loses its
      measurement. Once siblings exist the number that means anything is per

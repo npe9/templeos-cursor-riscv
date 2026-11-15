@@ -167,52 +167,16 @@ asm {
 	ret
 }
 // StrICmp moved to Kernel/KUtilsPortable.HC as portable HolyC (docs/MULTIARCH.md 3ar).
-// Deleted rather than left beside the body: a surviving asm block still emits IC_RAW_RV, so the
-// four non-RISC-V arms keep refusing while rv64 silently uses the HolyC (3ap unit G).
-// Doubly-linked circular queue ops on CQue {next@0, last@8}. QueIns(e,pred) inserts e after pred;
-// QueInsRev(e,succ) before succ; QueRem(e) unlinks e; QueInit(h) makes an empty ring.
-asm {
-	QueInit::
-	sd	a0,0(a0)
-	sd	a0,8(a0)
-	li	a0,0
-	ret
-}
-
-asm {
-	QueIns::
-	ld	t0,0(a1)
-	sd	t0,0(a0)
-	sd	a1,8(a0)
-	sd	a0,8(t0)
-	sd	a0,0(a1)
-	li	a0,0
-	ret
-}
-
-asm {
-	QueInsRev::
-	ld	t0,8(a1)
-	sd	t0,8(a0)
-	sd	a1,0(a0)
-	sd	a0,0(t0)
-	sd	a0,8(a1)
-	li	a0,0
-	ret
-}
-
-asm {
-	QueRem::
-	ld	t0,8(a0)
-	beq	t0,zero,qr_done
-	ld	t1,0(a0)
-	beq	t1,zero,qr_done
-	sd	t1,0(t0)
-	sd	t0,8(t1)
-	qr_done:
-	li	a0,0
-	ret
-}
+// QueInit/QueIns/QueInsRev/QueRem moved to PORTABLE HolyC in Kernel/KUtilsPortable.HC
+// (MULTIARCH 3ax). Pure pointer work on CQue {next@0, last@8}, so there was no endian question
+// to settle the way 3aw's bit-field pair had one. Deleted, not orphaned: a surviving asm block
+// still emits IC_RAW_RV, so the four non-RISC-V arms would keep refusing while rv64 silently
+// used the HolyC -- behaviour changes, the gap does not move (3ap unit G).
+//
+// QueRem's guard came with it. This block tested BOTH pointers against zero and did nothing if
+// either was null; the C runtime's HolyQueRem and BOTH guest lowerings (ICQueRemRV, ICQueRem)
+// omit that test, so this was the OUTLIER one-of-four and the guard is carried as a pure
+// conversion -- pinned at e_native_que.hc = 0xFFFF, measured here before deletion.
 // ModU64 moved to PORTABLE HolyC in Kernel/KUtilsPortable.HC (MULTIARCH 3au). The block is
 // DELETED, not left beside the body: rv64 would silently prefer the body while the orphan kept
 // emitting IC_RAW_RV, so behaviour would change and the gap would not move (unit G).

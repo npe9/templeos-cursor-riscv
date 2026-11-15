@@ -32,7 +32,8 @@ MUST_BE_IN_BLOB=(Abs Sqr Floor Trunc Round Sin Cos Tan ATan Ceil MemCmp StrCat M
                  StrCpy StrCmp StrNCmp StrICmp StrMatch StrIMatch
                  MemSet MemCpy StrLen MemSetI64
                  ToUpper AbsI64 MaxI64 ClampI64 SqrI64 SwapI64 ModU64
-                 Bt Bts Btr BEqu Bsf Bsr BFieldExtU32 BFieldOrU32)
+                 Bt Bts Btr BEqu Bsf Bsr BFieldExtU32 BFieldOrU32
+                 QueInit QueIns QueInsRev QueRem)
 
 SRC="$ROOT/tests/exec/cases/e_kernel_fabs.hc"
 OUT="$ROOT/build/exec/blob_imports_check.bin"
