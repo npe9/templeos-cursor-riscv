@@ -1015,12 +1015,17 @@ run fire "c-lock-enter-noop" x86-64 lock "x_lock\.hc"
 # x86-64's three: each kills a DIFFERENT row set, which is what makes them three and not one.
 #   no zero-extend on the BYTE read -- `in al,dx` leaves the rest of RAX alone, and on this
 #     path what is in it is the PORT NUMBER, popped into dx from a copy IC_IMM_I64 also left
-#     in ACC. Rows 0x40 (no bits above 8) and the exact-value rows 0x400/0x1000 all lose.
+#     in ACC. Measured 0x511BF: it loses 0x40 (no bits above 8), 0x400 and 0x4000 -- the three
+#     rows that read a byte through an I64 -- and 0x1000 SURVIVES, because that row stores into
+#     a U8 LOCAL, whose truncation throws the stale upper bits away before the compare. Which
+#     is the measured argument for the fixture declaring these I64: the narrow spelling MASKS
+#     this bug, so a fixture written only that way would have passed a missing zero-extend.
 #   operands swapped on a WRITE -- the value is on TOP of the eval stack and the port is under
-#     it, so swapping writes the port number to the port named by the value. Every round-trip
-#     row loses; the shared rows that only ask about depth survive.
+#     it, so swapping writes the port number to the port named by the value. Measured 0xABFF:
+#     every x86 round-trip row flips to its paired "no port space" bit.
 #   a read that does not PUSH -- IC_CALL pushes unconditionally, so this one is about the
-#     contract rather than the instruction, and it takes the balance rows with it.
+#     contract rather than the instruction. It does not lose rows: measured, x86-64 compiles
+#     and prints NO ORACLE LINE at all, the depth being wrong for everything downstream.
 mut "$X" '      if (ic->ic_code == IC_PORT_IN_U8)  { U8 z[3] = {0x0F, 0xB6, 0xC0}; Eb(b, p, r, z, 3); }' '      ;   /* control: the byte read is not zero-extended */'
 run fire "x86-port-in-no-zeroext" x86-64 portio "x_portio\.hc"
 mut "$X" '      PopVal(b, p, r, psd, X_ACC);                      /* val is on TOP: arg1             */' '      PopVal(b, p, r, psd, X_DX);   /* control: write operands swapped */'

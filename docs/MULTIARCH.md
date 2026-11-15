@@ -5806,9 +5806,14 @@ one `0f b7 c0` per word read. Those are the assembler's bytes, instruction for i
 the compiler's output -- not a backend grep, which answers what a `case` contains and never what
 an argument reached (3as).
 
-**THE NARROW PATH IS NOT SKIPPED.** The fixture's declarations return `I64` where
-`Kernel/KernelB.HH` returns `U8`/`U16`/`U32`/`U0` — deliberately, so the upper-bit rows measure
-the *instruction* rather than a frontend conversion layered on top. Rows `0x800`, `0x8000` and
+**THE NARROW PATH IS NOT SKIPPED, AND THE WIDE DECLARATION EARNED ITSELF.** The fixture's
+declarations return `I64` where `Kernel/KernelB.HH` returns `U8`/`U16`/`U32`/`U0` — deliberately,
+so the upper-bit rows measure the *instruction* rather than a frontend conversion layered on top.
+The `x86-port-in-no-zeroext` control shows that was not fussiness: it answers `0x511BF`, losing
+`0x40`, `0x400` and `0x4000` — the three rows that read a byte through an `I64` — while **`0x1000`
+survives**, because that row stores into a `U8` local whose truncation throws the stale upper bits
+away before the compare. A fixture written only in the narrow spelling would have passed a missing
+zero-extend. Rows `0x800`, `0x8000` and
 `0x20000` then funnel the result through a `U8`, `U16` and `U32` **local**, which is exactly what
 the accessors in `KUtilsPortable.HC` will do with it.
 
