@@ -78,6 +78,21 @@ public _intern IC_IN_U8 U8 InU8(I64 port); //Read U8 from I/O port.
 public _intern IC_OUT_U16 U0 OutU16(I64 port, I64 val); //Write U16 to I/O port.
 public _intern IC_OUT_U32 U0 OutU32(I64 port, I64 val); //Write U32 to I/O port.
 public _intern IC_OUT_U8  U0 OutU8(I64 port, I64 val); //Write U8 to I/O port.
+/* THE LOW BRANCH OF THE 1<<16 DISPATCH, as an instruction (docs/MULTIARCH.md 3ay).
+ *
+ * InU8..OutU32 above are the MMIO accessor as well as the port accessor -- 326 call sites pass
+ * an MMIO address through them -- and `in`/`out` take a 16-bit port, so those names CANNOT be
+ * instructions here the way they are upstream. They stay functions holding the `1<<16`
+ * dispatch, and call these only when the address is below the x86 port space.
+ *
+ * These six are the only names whose `_intern` tag this host compiler honours (the opt-in list
+ * in host/parser.c): a call to one becomes the IC itself instead of a call. */
+public _intern IC_PORT_IN_U8   U8 PortInU8(I64 port); //Raw port read, port < 0x10000.
+public _intern IC_PORT_IN_U16  U16 PortInU16(I64 port);
+public _intern IC_PORT_IN_U32  U32 PortInU32(I64 port);
+public _intern IC_PORT_OUT_U8  U0 PortOutU8(I64 port, I64 val); //Raw port write.
+public _intern IC_PORT_OUT_U16 U0 PortOutU16(I64 port, I64 val);
+public _intern IC_PORT_OUT_U32 U0 PortOutU32(I64 port, I64 val);
 public _extern _REP_IN_U16 U0 RepInU16(
 	U8 *buf,I64 cnt,I64 port); //Repeated read U16 from I/O port.
 public _extern _REP_IN_U32 U0 RepInU32(

@@ -164,6 +164,21 @@ typedef bool      Bool;
                                 // Kept so the 0xBE/0xBF opcodes and ic_names.inc do not shift.
 #define IC_LOCK_ENTER    0xBE   // `lock` stmt: atomic-exchange spin on tgt->stmt_lock_addr
 #define IC_LOCK_LEAVE    0xBF   // `lock` stmt: release-store 0 to it (cf. HolyUnlock)
+
+/* PORT I/O, the low branch of the 1<<16 dispatch (docs/MULTIARCH.md 3ay). NOT in upstream's
+ * numbering and NOT the same thing as upstream's IC_IN_U8: upstream maps the ACCESSOR InU8 to
+ * an instruction, which cannot work here because 326 call sites pass an MMIO address through
+ * that name and `in`/`out` take a 16-bit port. These are the lower-level primitive the
+ * accessors call only when the address is below the port space, so the name says `PORT`.
+ * x86-64 lowers them to a real in/out; the other four arms have no port space and answer the
+ * way they do today. Deliberately x86-flavoured names for an x86-only concept -- X-L0 renames
+ * the ICs that pretend to be neutral and are not, which is the opposite problem. */
+#define IC_PORT_IN_U8    0xC0
+#define IC_PORT_IN_U16   0xC1
+#define IC_PORT_IN_U32   0xC2
+#define IC_PORT_OUT_U8   0xC3
+#define IC_PORT_OUT_U16  0xC4
+#define IC_PORT_OUT_U32  0xC5
 /* The HolyC `lock` word's address. ONE definition, shared with bootstrap/holy_rt.h's
  * HolyLock/HolyUnlock -- it used to be a second literal here. Only the rv64/rv32 target
  * descriptors read it; every other arm carries its own (host/backend/target.h). */
@@ -648,6 +663,12 @@ typedef struct Compiler {
   // link symbol is captured here while the declaration is parsed, so MakeImportSlot can bind
   // Name to that already-defined asm label instead of creating an unresolved import for it.
   char *pending_link_symbol;
+  /* `_intern IC_<NAME>`: the IC number the leading symbol resolved to, carried from the symbol
+   * (which precedes the type and the name) to just after ParseFunction, where the name is known
+   * and the opt-in list can be consulted. Cleared there unconditionally -- unlike
+   * pending_link_symbol, which is cleared only on its alias-success path and otherwise stays
+   * set until the next `_extern`/`_intern` declaration overwrites it. */
+  I64 pending_ic_intrinsic;
   U8 class_base_type;                  // `I64 class X {…}`: the class is that scalar; members overlay it
   int in_class_body;                   // `$$` lexes as TK_DOLLAR (current offset) while > 0
   U8 current_fn_ret_type;

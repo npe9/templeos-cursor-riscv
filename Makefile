@@ -998,6 +998,13 @@ blob-imports-check:
 	@chmod +x tests/scripts/check_blob_imports.sh
 	@tests/scripts/check_blob_imports.sh
 
+# `_intern IC_*` intrinsic plumbing: a call to an opt-in name becomes its IC, and a name tagged
+# the same way but NOT opted in stays an ordinary call (docs/MULTIARCH.md 3ay).
+.PHONY: port-intrinsic-check
+port-intrinsic-check: holyc-riscv
+	@chmod +x tests/scripts/check_port_intrinsic.sh
+	@tests/scripts/check_port_intrinsic.sh
+
 # The same trailer read on the REAL multi-module image: its unresolved set is the port's seam, and
 # it is pinned so neither a new hole nor a filled one passes silently. SKIPs if the blob is absent.
 # The prerequisite is the point: without it the script's missing-blob SKIP makes the gate inert on

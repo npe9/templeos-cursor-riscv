@@ -626,10 +626,58 @@ static void SetCallArgCnt(Compiler *cc, I64 argc) {
     ic->ic_flags = argc;
 }
 
+/* `_intern IC_<NAME>`: the IC names a declaration may map to, and the FUNCTION names allowed to
+ * use them. Both lists are deliberately short.
+ *
+ * WHY OPT-IN BY NAME (docs/MULTIARCH.md 3ay). KernelB.HH tags many names `_intern IC_*` --
+ * IC_QUE_INIT, IC_BTS, IC_IN_U8 and more -- but most of them are reached by an ordinary CALL to
+ * a HolyC body in Kernel/KUtilsPortable.HC, which is how the X2a ladder converts them out of
+ * assembly. Honouring the tag for every name would silently re-route those calls to an IC that
+ * no backend lowers. So a tag is honoured only for a name on IC_INTRINSIC_FUNS.
+ *
+ * WHY THE ACCESSORS ARE NOT ON IT. `in`/`out` take a 16-bit port, and in this tree InU8..OutU32
+ * are the MMIO accessor too: 326 call sites pass an MMIO address through them, which an
+ * instruction would truncate. The accessors therefore stay functions, keeping the assembly's
+ * `1<<16` dispatch visible in HolyC source, and only this lower-level primitive -- called solely
+ * below that threshold -- becomes an instruction. */
+typedef struct { const char *name; I64 ic; } CIcIntrinsicName;
+static const CIcIntrinsicName IC_INTRINSIC_NAMES[] = {
+  { "IC_PORT_IN_U8",   IC_PORT_IN_U8   },
+  { "IC_PORT_IN_U16",  IC_PORT_IN_U16  },
+  { "IC_PORT_IN_U32",  IC_PORT_IN_U32  },
+  { "IC_PORT_OUT_U8",  IC_PORT_OUT_U8  },
+  { "IC_PORT_OUT_U16", IC_PORT_OUT_U16 },
+  { "IC_PORT_OUT_U32", IC_PORT_OUT_U32 },
+};
+static const char *const IC_INTRINSIC_FUNS[] = {
+  "PortInU8", "PortInU16", "PortInU32", "PortOutU8", "PortOutU16", "PortOutU32",
+};
+/* The IC a `_intern IC_<NAME>` symbol names, or 0 when the symbol is not one of them. */
+I64 IcIntrinsicByName(const char *sym) {
+  if (!sym) return 0;
+  for (size_t i = 0; i < sizeof(IC_INTRINSIC_NAMES) / sizeof(IC_INTRINSIC_NAMES[0]); i++)
+    if (!strcmp(sym, IC_INTRINSIC_NAMES[i].name)) return IC_INTRINSIC_NAMES[i].ic;
+  return 0;
+}
+/* Whether a FUNCTION of this name may be mapped to an IC at all. */
+bool IcIntrinsicFunAllowed(const char *fn_name) {
+  if (!fn_name) return false;
+  for (size_t i = 0; i < sizeof(IC_INTRINSIC_FUNS) / sizeof(IC_INTRINSIC_FUNS[0]); i++)
+    if (!strcmp(fn_name, IC_INTRINSIC_FUNS[i])) return true;
+  return false;
+}
+
 // Emit the call itself for `fn` (arguments already on the eval stack): PC-relative jal within
 // the unit, else through the function's exe_addr slot; runtime externs go through their import
 // slot (a global: absolute in the REPL, data-section relative in AOT).
 static bool EmitCallDispatch(Compiler *cc, CHashFun *fn) {
+  /* An `_intern IC_*` intrinsic on the opt-in list: the arguments are already on the eval stack,
+   * so the IC replaces the call outright. No backend lowers these yet, which is why no shipped
+   * call site exists; see docs/MULTIARCH.md 3ay for the order of work. */
+  if (fn->ic_intrinsic) {
+    ICAdd(cc, fn->ic_intrinsic, 0, fn->raw_type ? fn->raw_type : RT_I64);
+    return true;
+  }
   if (fn->is_extern && fn->import_var) {
     ICAdd(cc, IC_CALL_INDIRECT2, (I64)fn->import_var->data_addr, RT_I64);
     cc->ic_tail->ic_class = fn->import_var;
@@ -7550,6 +7598,9 @@ static bool ParseTopLevelInner(Compiler *cc) {
       free(cc->pending_link_symbol);
       cc->pending_link_symbol = (cc->lex.token == TK_IDENT && cc->lex.token_str)
                                   ? strdup(cc->lex.token_str) : NULL;
+      /* `_intern IC_<NAME>`: remember which IC the symbol names, for the opt-in check after
+       * ParseFunction, where the function's own name is finally known (3ay). */
+      cc->pending_ic_intrinsic = IcIntrinsicByName(cc->pending_link_symbol);
       LexNext(cc);
     }
   }
@@ -7611,8 +7662,15 @@ static bool ParseTopLevelInner(Compiler *cc) {
       return ParseGlobalFunctionPointerDeclList(cc, t);
     }
     if (is_fn) {
+      I64 pending_ic = cc->pending_ic_intrinsic;
+      cc->pending_ic_intrinsic = 0;   /* consumed here either way: never left stale */
       if (!ParseFunction(cc)) return false;
       CHashFun *f = cc->last_compiled_func;
+      /* The `_intern IC_*` tag is honoured only for a name on the opt-in list, and only while
+       * the function has no body of its own -- a body always wins, so converting one of these
+       * out of assembly later needs no change here (3ay). */
+      if (pending_ic && f && IcIntrinsicFunAllowed(f->str) && !f->entry_label_defined)
+        f->ic_intrinsic = pending_ic;
       if (is_extern && f && !f->exe_addr && !f->import_var && !f->entry_label_defined) {
         MakeImportSlot(cc, f);
       }

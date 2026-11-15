@@ -5594,8 +5594,17 @@ portable structure, with the per-ISA part isolated to one branch.
    portable HolyC in `KUtilsPortable.HC`, keeping the `1<<16` dispatch **visible in source** —
    which is the point of this exercise: a student reads what the machine actually does.
 2. Six new lower-level names — `PortInU8/U16/U32`, `PortOutU8/U16/U32` — carry the per-ISA half,
-   declared `_intern IC_IN_U8` … reusing the IC numbers that already exist
-   (`host/holyc_compiler.h`). They are only ever called below the threshold.
+   declared `_intern IC_PORT_IN_U8` …, and they are only ever called below the threshold.
+   **CORRECTION to this section as first written:** it said these reuse "the IC numbers that
+   already exist (`host/holyc_compiler.h`)". They do not exist there. `IC_IN_U8` and its
+   siblings are in the GUEST compiler (`Compiler/OptPass012.HC`, `Compiler/OptPass_RV.HC`) and
+   in upstream's numbering; the host's `#define IC_*` list stopped at `0xBF`, and a grep of
+   `host/` for them had already returned nothing earlier in the same session. Six new codes were
+   added at **`0xC0`–`0xC5`**, and they are deliberately named `IC_PORT_*` rather than
+   upstream's `IC_IN_*`: upstream's name maps the ACCESSOR, which is the thing this section
+   rules out, so reusing the spelling would claim a correspondence that is not there. X-L0
+   renames ICs that pretend to be neutral and are not — an x86-only name for an x86-only
+   concept is the opposite problem.
 3. Each backend lowers those six. **x86-64** emits a real `in`/`out`; the other four emit the
    "this ISA has no port space" answer, which is bit-for-bit what they do today.
 4. Only then do the nine blocks leave `KUtilsRV.HC`.
@@ -5621,6 +5630,63 @@ definition anywhere** — no asm label, no body, absent from `bootstrap/holy_rt_
 zero callers today; the first caller would `jalr` through an import slot left at 0. Recorded, not
 fixed. And whether any x86 board target exists to execute a real `in`/`out` on is unmeasured:
 the byte-level check does not need one, the round-trip row does.
+
+### 3az. The `_intern IC_*` plumbing, and two gates that measured the wrong thing (2026-11-15)
+
+§3ay settled that only the LOW branch of the `1<<16` dispatch becomes an instruction. This is
+that mechanism, landed with **no backend lowering at all** — which is the point: the control for
+a route is that nothing moves before any backend opts in.
+
+**FIVE PIECES, AND ONE SEAM.** `CHashFun.ic_intrinsic` (`host/hash_table.h`) holds the IC a call
+to that function becomes, 0 for every ordinary name. `Compiler.pending_ic_intrinsic` carries it
+from the leading symbol — which precedes the type AND the name — to just after `ParseFunction`,
+where the name is finally known. A name→IC table and a FUNCTION-name opt-in list sit next to
+`EmitCallDispatch` (`host/parser.c`), and the seam is three lines at the top of that function:
+an `ic_intrinsic` emits the IC and returns, ahead of the extern/import and PC-relative paths.
+Six new codes, **`0xC0`–`0xC5`**, named `IC_PORT_*`.
+
+**WHY THE OPT-IN LIST IS BY FUNCTION NAME AND NOT BY TAG.** `KernelB.HH` tags the Que group, the
+bit group and more as `_intern IC_*`, and the X2a ladder reaches every one of them by an ordinary
+call to a HolyC body in `KUtilsPortable.HC`. Honouring the tag wherever it appears would
+silently re-route those calls to an IC no backend lowers — the conversions of §3ar through §3ax
+would stop running their own code. So a tag is honoured only for a name on the list, and a name
+with a BODY is never intrinsified regardless, so converting one out of assembly later needs no
+change here.
+
+**`host/ic_names.inc` IS GENERATED AND TRACKED, AND THE REPO ALREADY GATED IT.** Adding six
+`#define IC_*` without regenerating made `make ic-names-check` fail — exactly as its own header
+promises ("a new IC without a name is a build failure, not a wrong diagnostic"). 131 → **137**
+codes, max `0xBF` → `0xC5`. Until the regenerated table was BUILT IN, the IC survey printed
+`IC_<unknown>` for all six and the new gate failed against a stale binary, which is the
+[[generated-but-tracked-files]] shape and also the stale-binary one.
+
+**THE FIRST GATE ASSERTED A PROPERTY THAT CANNOT DISTINGUISH THE TWO CASES.** It checked that no
+`__imp_PortInU8` slot appears in the map. But an `__imp_` slot is created by the DECLARATION,
+not by a call, so it is present whether or not the call was intrinsified — the gate was red on
+correct code, and would have been green on a compiler that emitted nothing at all. The right
+instrument is the IC stream itself: `HOLYC_IC_SURVEY=1` prints a per-IC histogram by name, which
+is the same thing `tests/scripts/repl_arch_gap.py` reads for a unit's demand.
+
+**THE SECOND GATE WAS VACUOUS IN THE DIRECTION THAT MATTERED.** Its other half claimed to catch
+"honour every tag instead of the list", using `QueInit` as the name that must stay a call. It
+passed — and would have passed with the opt-in check deleted, because `IC_QUE_INIT` is not in the
+NAMES table either, so `pending_ic` was already 0 and the list was never consulted. The gate was
+aimed at a filter that the case could not reach: [[gate-blindspot-unpaired-types]]'s "passes on
+what it cannot see". The fix is a fixture name tagged with an IC that IS on the names table under
+a name that is NOT on the function list — `NotOptedInPortRead` — which makes the per-IC `== 1`
+count the thing that catches it.
+
+**Both controls then fire, distinctly.** Taking the U8 pair off the opt-in list sends
+`IC_PORT_IN_U8` and `IC_PORT_OUT_U8` to **0** and leaves U16/U32 at 1. Deleting the opt-in check
+sends `IC_PORT_IN_U8` to **2**. Different signatures, which is the property §3aw's controls
+established as the one worth having.
+
+**The route's own control, and it is the reason to believe the route.** `codegen-bytediff`
+**981/981 byte-identical** and `blob-imports` **44** with the mechanism in and six names declared:
+no shipped byte moves, no import appears in the `HOFYIMP1` trailer, and `occ:IC_RAW_RV` stays at
+680 because nothing calls the new names from a shipped unit. The gap counts a unit's demand minus
+each backend's handled set, so the commit that first CALLS these from kernel source must lower
+all six on all five arms at once, or four arms' gaps grow. That ordering is forced, not chosen.
 
 ## 4. Per-ISA phases (P0–P4)
 

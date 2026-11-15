@@ -137,6 +137,17 @@ typedef struct CHashFun {
    * is kept as an independent cross-check; see KParamWidth. */
   U8 param_raw_type[16];
   char *param_default_src[16];  // expression defaults (source text) evaluated at each call site
+  /* `_intern IC_<NAME>` INTRINSIC: the IC a CALL to this function becomes, instead of a call.
+   * 0 = an ordinary function (every name but the opt-in list in parser.c).
+   *
+   * Upstream TempleOS puts the name->IC mapping in the HolyC declaration and this compiler
+   * never implemented it (docs/MULTIARCH.md 3v), so `_intern IC_OUT_U8 U0 OutU8(...)` bound to
+   * the asm{} label instead. 3ay settles that it stays that way for the ACCESSORS -- 326 call
+   * sites pass an MMIO address through them and `in`/`out` take a 16-bit port -- and that only
+   * a lower-level primitive, called below the 1<<16 threshold, becomes an instruction. This
+   * field carries that, and it is OPT-IN BY NAME: KernelB.HH tags the Que and bit groups
+   * `_intern` as well, and those are reached by an ordinary call to a HolyC body. */
+  I64 ic_intrinsic;
 } CHashFun;
 
 // Hash entry for keywords
