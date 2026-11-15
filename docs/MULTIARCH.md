@@ -5817,6 +5817,30 @@ zero-extend. Rows `0x800`, `0x8000` and
 `0x20000` then funnel the result through a `U8`, `U16` and `U32` **local**, which is exactly what
 the accessors in `KUtilsPortable.HC` will do with it.
 
+**A LATENT BLOCKER FOR THE SELF-HOST PATH, MEASURED AND NOT FIXED.** `Kernel/KernelB.HH` now
+carries six `_intern IC_PORT_*` declarations, and **the guest compiler has no such constant** —
+`Compiler/CompilerA.HH` defines `IC_IN_U8` as `0x66` and its siblings, but nothing named
+`IC_PORT_*`. That would be an undefined identifier the day anything guest-side parses this header.
+
+Today nothing does, and that was checked rather than assumed:
+
+- the only guest-side file that `#include`s `KernelB.HH` is **`tos/StartOS.HC`**, and no target
+  compiles it — it is not in `build/exec/tos_disk.img` (which seeds `tos/Doc/*.DD` and three
+  `Demo/*.HC`), not in any `.PRJ` the build reaches, and `tos/` is a reference tree;
+- **none** of the ~200 guest-compiled sources in `tests/exec/seeds/` includes it either, which is
+  why `make kernel-phase3-smoke` passes with the declarations in place and why that pass is
+  **not** evidence about this question — the guest there compiles seed sources and loads
+  pre-built `Compiler.BIN`/`Kernel.BIN`, and never reads the header as text;
+- the guest's `_intern` functions are **planted**, not parsed: `RVExePubInternNew` in
+  `Compiler/RVExePubs.HC` adds them by name from a curated list whose comment already says the
+  "x86-only ones (In/Out, Carry, RFlags, InvlPg) stay out".
+
+So the declarations are invisible to the guest rather than accepted by it. The fix, when a
+self-host step first compiles the kernel from source in-image, is six guest constants plus the
+decision about what the guest's own backend does with them — which is the same question §3ay
+leaves open about `Compiler/OptPass_RV.HC`'s existing `IC_IN_*` cases emitting only a
+`PrintWarn`. Recorded here so that step does not discover it as a mystery.
+
 **WHAT THIS COMMIT DELIBERATELY DOES NOT DO.** No kernel caller: `IC_RAW_RV` stays at **680**,
 `codegen-bytediff` stays byte-identical, and the nine accessor blocks are still in
 `KUtilsRV.HC`. Moving them is the next commit, and it is the one that has to keep the `1 << 16`
