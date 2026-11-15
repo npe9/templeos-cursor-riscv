@@ -5227,6 +5227,169 @@ different axis, and one no amount of converting assembly to HolyC moves.
 
 ---
 
+### 3aw. The bit group, and three declared widths that lie (2026-11-14, corrected 2026-11-15)
+
+Eight more blocks out of `Kernel/KUtilsRV.HC` into portable HolyC: `Bt`, `Bts`, `Btr`, `BEqu`,
+`Bsf`, `Bsr`, `BFieldExtU32`, `BFieldOrU32`. 138 lines of assembly deleted, **36** asm blocks
+left in that file (one label each, counted both ways), and `IC_RAW_RV` **793 → 706**. That is 87
+occurrences, against 40 for each of the two previous increments (873 → 833 → 793), because a
+bit-field primitive is ten or twelve instructions where a scalar one is three.
+
+**Six of the eight port without an endian question, and the assembly is what says so.** Bit n of
+a bit field is bit `n & 7` of byte `n >> 3`: `srai t0,a1,3` then `lbu`. A BYTE index means the
+layout is the same on a big-endian machine as on a little-endian one, so the HolyC body is the
+same body everywhere. Two details of that shift are load-bearing and both are now pinned: it is
+ARITHMETIC, so a negative bit index reaches BACKWARDS from the pointer — a real call shape, a
+pointer into the middle of a field — and it is a byte index rather than a word index, so bit 100
+is byte 12 bit 4.
+
+**The two bit-field bodies are the exception, and transliterating them would have split m68k.**
+Their assembly loaded a 64-bit word with `ld` at `bf + bit/8` and shifted by `bit & 7`:
+
+```
+	BFieldExtU32::
+	srai	t0,a1,3
+	add	t0,a0,t0
+	ld	t1,0(t0)        <-- eight bytes, LITTLE-ENDIAN bit numbering
+	andi	t2,a1,7
+	srl	t1,t1,t2
+```
+
+That is little-endian bit numbering, and it is not an accident of the host:
+`tests/exec/cases/e_native_bfield.hc` has pinned the BYTES it produces since before this work —
+`BFieldOrU32(buf,4,0xFF)` gives `buf[0]==0xF0`, `buf[1]==0x0F`. So the stock meaning is defined
+in terms of the little-endian word, and a HolyC `*(U64 *)(bf + bit/8)` would give big-endian m68k
+a DIFFERENT ANSWER for the same defined semantics. A single-reference differential would report
+that as a disagreement rather than as a layout, and `tests/exec_oracle_differs.tsv` would be the
+wrong place to put it (§3t): that file is for an answer that is CORRECTLY per-arm, and a bit
+field whose byte layout the project has pinned does not have one. The bodies compose the eight
+bytes explicitly instead, so every arm computes the word the meaning is stated in.
+
+**And HolyC limit #28 would have put the unaligned load back even without a cast.** The obvious
+spelling of "take byte k as 64 bits" is `(U64)bf[base + k]`, and a HolyC cast is a RELABEL: a
+widening cast of a narrow lvalue widens the LOAD. `(U64)bf[base]` is `*(U64 *)(bf + base)` — the
+very thing being avoided, reintroduced by the expression written to avoid it. The bodies assign
+through a `U64` local instead, with no cast on the subscript.
+
+**Three declared widths are too narrow for what the assembly did, and one of them I got wrong
+first.** The assembly worked in whole registers: `BEqu` tested its third argument with
+`beq a2,zero`, and both bit-field blocks shifted and masked a full 64-bit word. The declarations
+do not say that — `Bool val`, `U32 pattern`, `U32` return — and **HolyC narrows a scalar
+parameter AND a scalar return**, measured directly rather than assumed (`x_narrowparam`, four
+one-line functions behind an opaque identity: `Bool` turns `0x100` into 0, `U8` turns `0x1AB`
+into `0xAB`, `U32` turns `0x1FFFFFFFF` into `0xFFFFFFFF`, and the `U64` control keeps all 33
+bits — `0x55`). So the declared widths are not decoration; each would change an answer.
+
+`BEqu` was caught by the pre-deletion pin: `BEqu(bf,3,0x100)` **SETS** the bit on rv64, where a
+faithful-to-the-declaration `Bool val` truncates to zero and CLEARS it. The two bit-field
+widths were not, because **`0xFFFFFFFF` fits in 32 bits**: the five byte-by-byte rows prove
+the byte order and say nothing at all about the width. Probing the assembly itself with a
+**33-bit** pattern, in a worktree at `5a0c06ec` where the blocks were still the definition, is
+what separated them — the asm answers `0x37`: `BFieldOrU32(b,0,0x1FFFFFFFF)` keeps bit 32
+(`b[4] == 0x01`), and `BFieldExtU32(b,0,33)` returns the whole `0x1FFFFFFFF`.
+
+**The first version of this increment failed that second half.** Its body was `U32
+BFieldExtU32`, faithful to `KernelB.HH`, and it answered `0xFFFFFFFF` where the assembly
+answered `0x1FFFFFFFF` — `0x57` against the asm's `0x37`. The return type is `U64` here now, so
+the conversion is exact at every size rather than exact only inside the declared domain. Nothing
+real moves: every caller is `Compress.HC`'s LZW code width, far under 32. It also extends §3ar's
+unit H from the declaration's return TYPE and arity to its WIDTH — a body overrides all three.
+All three are widened here — two parameters and the return — the same way `ToUpper`'s `U8 ch`
+became `I64 c` in 3au.
+
+**Who else defines these, measured rather than grepped.**
+
+| name | KernelB.HH | host compiler | guest x86 | guest RV | C runtime |
+|------|-----------|---------------|-----------|----------|-----------|
+| `Bt` `Bts` `Btr` | `_intern IC_BT`/`IC_BTS`/`IC_BTR` | ignores the token, CALLS the label | lowers (`OptPass789A.HC`) | lowers (`ICBitOpsCore`) | `HolyBt`/`Bts`/`Btr`, byte-addressed, agree |
+| `Bsf` `Bsr` | `_intern IC_BSF`/`IC_BSR` | CALLS the label | lowers | lowers (`ICBitScan*`) | agree |
+| `BEqu` | `_extern _BEQU` | CALLS | — | — | **returns `val`, not the OLD bit** |
+| `BFieldExtU32` `BFieldOrU32` | `_extern _BIT_FIELD_*` | CALLS | — | — | **third arg read as a HIGH BIT INDEX** |
+
+Two things in that table matter more than the rest. **The C runtime disagrees twice** — and the
+TempleOS ABI for `BEqu` is the old bit (`old = BEqu(..., new)` is how `Silent`, `Raw` and the
+progress bars restore), while the `(lo..hi)` reading of the bit-field pair is the exact mistake
+`KUtilsRV.HC`'s own comment records breaking `e_native_bfield.hc` once already. So a block
+deleted with no body is a SILENT WRONG ANSWER, not a link error.
+
+**That is why all eight went into `MUST_BE_IN_BLOB`, and why it is not a vacuous entry.**
+`--absent` passes for a name nothing calls, so the list was measured rather than assumed: all
+eight blocks were deleted in a worktree with no bodies, and every one of them then appears in
+`e_kernel_fabs.hc`'s `HOFYIMP1` trailer — spelled **`BEqu`**, not `_BEQU`. The `_extern _BEQU`
+alias does not reach the import slot, and `BEqu` is exactly the name `bootstrap/holy_rt_names.h`
+provides, so the fallback is reachable and the gate can see it. 32 → 40 names.
+
+**The guest RV lowering uses 64-BIT-WORD bit-string addressing**, not bytes: `ICBitOpsCore`
+(`Compiler/BackB_RV.HC`) does `srai t2,t1,6` then `slli t2,t2,3` and an `ld`, with its own comment
+saying "like x86 `bt [mem],reg`". On a little-endian machine that agrees with byte addressing bit
+for bit, so nothing has ever had to notice; it is a different ANSWER only where the two orders
+differ, and a different FOOTPRINT always — 8 bytes touched where the assembly touched 1, and for
+`Bts`/`Btr` an `ld`/`sd` pair, so those 8 bytes are WRITTEN BACK. At the end of a 1-byte field
+that is 7 bytes of someone else's memory, re-stored. This increment does not change
+that path, and the host and guest have therefore disagreed about the footprint all along.
+
+**The pin, taken before the assembly was deleted.** A 24-row probe through the kernel closure
+answers `0x00ffffff` on rv64 with the blocks in place, and `0x00ffffff` again with the blocks
+deleted and the HolyC bodies in — same number, which is what "pure conversion" means here.
+`tests/x86/exec/x_bitgroup.hc` then runs the same claims on all five arms:
+**0x3FFFFFFF** across 30 rows, pinned in `tests/exec/oracle_manifest.tsv`. Rows `0x0200000`
+upward spell out all five bytes of the `0xFFFFFFFF`-at-bit-7 span one at a time; `0x10000000` and
+`0x20000000` are the two width rows above. Shift counts of 64 and above are deliberately outside
+the pinned domain; `size == 0` is inside it, and gives zero.
+
+**Seven controls, each verified APPLIED before its gate and GONE after, with the file restored
+from a pre-mutation copy and diffed.** The two transliterations go through the differential; the
+three width mutations cannot, and that is the part worth keeping.
+
+| control | mutation | gate | result | rows killed |
+|---|---|---|---|---|
+| A | `BFieldExtU32` reads `*(U64 *)` | cross-exec-oracle | `m68k 17f3ffff != rv64 3fffffff` | **4** |
+| D | `BFieldOrU32` writes `*(U64 *)` | cross-exec-oracle | `m68k 0010ffff != rv64 3fffffff` | **13** |
+| E | `BFieldExtU32` returns `U32` | **manifest** | `expected 3fffffff got 1fffffff` | **1** |
+| F | `BFieldOrU32` takes `U32 pattern` | **manifest** | `expected 3fffffff got 0fffffff` | **2** |
+| G | `BEqu` takes `Bool val` | **manifest** | `expected 3fffffff got 3fffbfff` | **1** |
+| B | `BEqu` renamed in the BODY only | blob-imports | `'BEqu' is an unresolved host-import` | — |
+| C | `occ:IC_RAW_RV` capped at 705 | repl-arch-gap | `occurs 706, cap 705 -- GREW` | — |
+
+**E, F and G PASSED the differential.** Narrowing a width changes the answer on every arm at
+once, so `cross-exec-oracle` printed `OK` while rv64 returned `1fffffff`, `0fffffff` and
+`3fffbfff` against a pin of `3fffffff`. This is §3aq's rule arriving with a concrete instance
+rather than as a caution: a differential cannot fail on a wrong answer, and a width is exactly
+the kind of defect that is wrong identically everywhere. The behavioural manifest caught all
+three. Each is precisely targeted — E kills only the 33-bit extract row, F kills that one and the
+bit-32-survival row it depends on, G kills only `BEqu(bf,3,0x100)`.
+
+**A and D do not localise to one row, which is what I had claimed.** I wrote that a reverted
+body would turn m68k red on the byte-order rows "and nowhere else", about a row set I had never
+enumerated — a mechanism written up as a measurement ([[reasoning-stated-as-measurement]]). A
+kills **4** rows: the three `BFieldExtU32` reads of a non-empty field plus the 33-bit extract;
+the `size == 0` read stays green because it reads nothing. D kills **13**, because a poisoned
+buffer fails every later read of it as well. The useful property is not that one row moves but
+that the SIGNATURES DIFFER — `0x280c0000` against `0x3fef0000` — so the row set names which body
+reverted.
+
+**And E, F and G failed to apply at all on the first attempt, silently.** Matching
+`U64 BFieldExtU32(...)` hits TWO occurrences: the definition and the comment line above it that
+names the signature. The patch asserted, the script ran the gate anyway, and it printed `OK` on
+CLEAN code. That is the trap §3w already records ([[mutation-must-be-verified-applied]]),
+re-entered from a new direction — the anchor was unique when the comment was written and stopped
+being unique when the comment grew. The runner now anchors at line start and REFUSES to invoke
+any gate unless the marker count is exactly 1: a control that cannot apply must fail, not pass.
+
+B's message is worth quoting in full, because it is the claim this group most needs a gate for:
+`'BEqu' is an unresolved host-import; the blob does not provide it and the C runtime is standing
+in` — and `BEqu` is the only name it lists.
+
+Without A and D the byte-order claim would be argument; without E, F and G the three widths would
+be; without B the forty-name list would be decoration; without C the progress number would be a
+comment.
+
+**The pure-conversion pin re-measured on the final body**, since the first measurement was taken
+with the `U32` return: `tests/scratch/bitpin_probe.hc` still answers **`0x00ffffff`**, the same
+number the assembly gave before any of it was deleted.
+
+---
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in
@@ -5441,7 +5604,7 @@ selection (counts refreshed 2026-11-14):
 
 | left | occurrences | what it is |
 |---|---:|---|
-| `IC_RAW_RV` | 793 | RISC-V instruction words in the PRODUCT's own HolyC |
+| `IC_RAW_RV` | 706 | RISC-V instruction words in the PRODUCT's own HolyC |
 | ~~`IC_REGS_SNAP`~~ | ~~5~~ | **REMOVED** — it embedded a host function pointer to a label deleted with the C guest, and emitted zero bytes on rv64 (§3an) |
 | ~~`IC_LOCK_ENTER` / `IC_LOCK_LEAVE`~~ | ~~1 + 1~~ | **DONE** — see §3am |
 
@@ -5459,10 +5622,10 @@ selection (counts refreshed 2026-11-14):
    one unit — still passed. A fixed address is one word per MACHINE by
    construction, which is the one property a lock cannot do without.
    So the address became a per-target field, `stmt_lock_addr`. Gap 4 → 2.
-7. **The 793 is not a backend's debt.** It is the mirror image of the x86-isms
-   this plan started from, concentrated in `KUtilsRV.HC` — **44** `asm{}`
+7. **The 706 is not a backend's debt.** It is the mirror image of the x86-isms
+   this plan started from, concentrated in `KUtilsRV.HC` — **36** `asm{}`
    blocks today, down from **64** when this item was written (`d94f5b6a`,
-   2026-11-12), which is X2a's twenty. The other three files this item used to
+   2026-11-12), which is X2a's twenty-eight. The other three files this item used to
    name have NOT moved: `RVExplore.HC`, `StrA_RV.HC` and `RVDisasm.HC` hold
    **1, 6 and 1** blocks and held exactly those at `d94f5b6a` too. The 13/10/10
    printed here before came from a grep that counted every line MENTIONING
@@ -5490,10 +5653,10 @@ selection (counts refreshed 2026-11-14):
    implementation behind it. This is that implementation, and it is a
    `TargetBackend` hook.
 
-   **Where it stands (measured 2026-11-14).** `occ:IC_RAW_RV` is **793**.
-There are **108** `asm{}` blocks in
+   **Where it stands (measured 2026-11-14).** `occ:IC_RAW_RV` is **706**.
+   There are **100** `asm{}` blocks in
    `Kernel/`, `Compiler/`, `Adam/` and `Demo/` (lines matching
-   `^[[:space:]]*asm[[:space:]]*\{`; the embedded form is unused) — 44 in
+   `^[[:space:]]*asm[[:space:]]*\{`; the embedded form is unused) — 36 in
    `Kernel/KUtilsRV.HC`, 6 in `StrA_RV.HC`, 4 in `RVWinSerial.HC`, 3 each in
    `Drv/RVSmp.HC` and `Drv/RVPlicAplic.HC`, and a long tail of ones and twos
    that includes roughly thirty STOCK x86 blocks — `Adam/Opt/Boot/*`,
@@ -5566,7 +5729,7 @@ There are **108** `asm{}` blocks in
      reassembling, or a pointer to a byte string. Decide this before the
      rename below, because it decides what is being counted.
    - **The ratchet — OPEN, and it must be defined BEFORE any rename.**
-     `occ:IC_RAW_RV 793` in `tests/repl_arch_gap_baseline.tsv` is the X2a
+     `occ:IC_RAW_RV 706` in `tests/repl_arch_gap_baseline.tsv` is the X2a
      ladder's only progress gate. Renaming the IC to something
      target-neutral sets the count to zero and the ladder silently loses its
      measurement. Once siblings exist the number that means anything is per

@@ -401,3 +401,190 @@ U64 ModU64(U64 *q, U64 d)
   *q = n / d;
   return n % d;
 }
+// ── THE BIT GROUP (MULTIARCH 3aw) ──────────────────────────────────────────────────────────
+//
+// BYTE ADDRESSING IS THE WHOLE PORTABILITY ARGUMENT. Bit n of a bit field is bit (n & 7) of
+// byte (n >> 3) -- a BYTE index, so the layout is the same on a big-endian machine as on a
+// little-endian one, and the assembly these replace said exactly that: `srai t0,a1,3` then
+// `lbu`. The shift is ARITHMETIC, so a negative bit index reaches BACKWARDS from the pointer,
+// which is a real call shape (a pointer into the middle of a field) and is pinned.
+//
+// The two BFieldU32 bodies are the exception that proves it. Their assembly loaded a 64-bit
+// word with `ld` at bf + bit/8 and shifted by bit & 7, which is LITTLE-ENDIAN bit numbering --
+// and tests/exec/cases/e_native_bfield.hc pins the BYTES that produces (buf[0]==0xF0,
+// buf[1]==0x0F), so it is the intended meaning and not an accident of the host. Transliterating
+// `*(U64 *)(bf + bit/8)` into HolyC would therefore give m68k a DIFFERENT ANSWER, and a
+// single-reference differential would report that as a disagreement rather than as a layout.
+// These bodies compose the eight bytes explicitly instead, so every arm computes the
+// little-endian word the stock meaning is defined in terms of. They keep the assembly's 8-byte
+// read and 8-byte write-back; no row below can observe that footprint, so it is kept by
+// argument rather than by measurement.
+//
+// THREE WIDTHS WIDER THAN KernelB.HH DECLARES: two parameters and a RETURN. The assembly
+// worked in whole registers; the declarations say `Bool val`, `U32 pattern`, `U32` return. HolyC
+// narrows a scalar parameter AND a scalar return -- measured in tests/scratch/x_narrowparam.hc:
+// `Bool` turns 0x100 into 0, `U8` turns 0x1AB into 0xAB, `U32` turns 0x1FFFFFFFF into
+// 0xFFFFFFFF, and a `U64` control keeps all 33 bits (0x55). So each declared width would change
+// an answer.
+//   * `BEqu`: BEqu(bf,3,0x100) SETS the bit on rv64 -- measured before deletion, 0x00004000 in
+//     the probe -- which a `Bool val` parameter would reverse.
+//   * the two bit-field widths are NOT shown by any byte-order row, because 0xFFFFFFFF FITS IN
+//     32 BITS. It took probing the ASSEMBLY with a 33-bit pattern, in a worktree at 5a0c06ec
+//     where these blocks were still the definition: the asm answers 0x37 -- bit 32 survives
+//     BFieldOrU32 (b[4]==0x01) and BFieldExtU32(b,0,33) returns the whole 0x1FFFFFFFF. A `U32`
+//     return answered 0xFFFFFFFF (0x57), so the return here is U64 and the conversion is exact
+//     at every size rather than only inside the declared domain. Every real caller is
+//     Compress.HC's LZW code width, far under 32, so nothing moves.
+// Gated by x_bitgroup.hc rows 0x10000000 and 0x20000000; narrowing any of the three turns the
+// MANIFEST red and leaves the differential green (a width is wrong identically on every arm).
+// Same shape as ToUpper's `U8 ch` becoming `I64 c` in 3au.
+//
+// WHO ELSE DEFINES THESE, measured rather than assumed (docs/MULTIARCH.md 3aw):
+//   * the two GUEST compilers lower Bt/Bts/Btr/Bsf/Bsr as ICs that inline and never call, and
+//     the guest RV lowering uses 64-BIT-WORD bit-string addressing (BackB_RV.HC ICBitOpsCore,
+//     "like x86 `bt [mem],reg`"). On a little-endian machine that agrees with byte addressing
+//     bit for bit; it is a different ANSWER only where the two orders differ, and a different
+//     FOOTPRINT always (8 bytes touched, not 1). This file does not change that path.
+//   * the C runtime (bootstrap/holy_rt_names.h) names all eight, so a dropped definition falls
+//     through to it silently -- and it DISAGREES twice: HolyBEqu returns `val`, not the OLD
+//     bit, and HolyBFieldExtU32/HolyBFieldOrU32 read the third argument as a HIGH BIT INDEX
+//     rather than a size/pattern. That is why all eight are in check_blob_imports.sh's
+//     MUST_BE_IN_BLOB: deleting a block with no body is a silent wrong answer, not a link
+//     error. Measured by deleting all eight in a worktree -- every one then appears in
+//     e_kernel_fabs.hc's HOFYIMP1 trailer, spelled `BEqu`, not `_BEQU`.
+// Bool Bt(U8 *bit_field, I64 bit): the bit's current value. The assembly had no NULL guard;
+// this file's do, and an input the assembly faulted on is not one any row can pin.
+Bool Bt(U8 *bit_field, I64 bit)
+{
+  U64 b;
+  if (!bit_field)
+    return 0;
+  b = bit_field[bit >> 3];
+  return (b >> (bit & 7)) & 1;
+}
+// Bool Bts(U8 *bit_field, I64 bit): set the bit, return the OLD one.
+Bool Bts(U8 *bit_field, I64 bit)
+{
+  I64 i;
+  U64 b, m;
+  Bool old;
+  if (!bit_field)
+    return 0;
+  i = bit >> 3;
+  b = bit_field[i];
+  m = 1;
+  m = m << (bit & 7);
+  old = (b & m) != 0;
+  bit_field[i] = (b | m) & 0xFF;
+  return old;
+}
+// Bool Btr(U8 *bit_field, I64 bit): reset the bit, return the OLD one.
+Bool Btr(U8 *bit_field, I64 bit)
+{
+  I64 i;
+  U64 b, m;
+  Bool old;
+  if (!bit_field)
+    return 0;
+  i = bit >> 3;
+  b = bit_field[i];
+  m = 1;
+  m = m << (bit & 7);
+  old = (b & m) != 0;
+  bit_field[i] = (b & ~m) & 0xFF;
+  return old;
+}
+// Bool BEqu(U8 *bit_field, I64 bit, I64 val): set the bit TO val, return the OLD one. The
+// return is the TempleOS ABI -- Silent/Raw/ProgressBars restore with old = BEqu(..., new) --
+// and it is the thing the C runtime's version gets wrong, so it is pinned in both directions.
+Bool BEqu(U8 *bit_field, I64 bit, I64 val)
+{
+  I64 i;
+  U64 b, m;
+  Bool old;
+  if (!bit_field)
+    return 0;
+  i = bit >> 3;
+  b = bit_field[i];
+  m = 1;
+  m = m << (bit & 7);
+  old = (b & m) != 0;
+  if (val)
+    b = b | m;
+  else
+    b = b & ~m;
+  bit_field[i] = b & 0xFF;
+  return old;
+}
+// I64 Bsf(I64 v): index of the LOWEST set bit, -1 when v is zero. The scan is on the value as
+// 64 UNSIGNED bits -- the assembly shifted with `srli` -- so Bsf(-1) is 0 and Bsr(-1) is 63.
+I64 Bsf(I64 v)
+{
+  I64 i;
+  U64 u;
+  if (!v)
+    return -1;
+  u = v;
+  for (i = 0; i < 64; i++)
+    if ((u >> i) & 1)
+      return i;
+  return -1;
+}
+// I64 Bsr(I64 v): index of the HIGHEST set bit, -1 when v is zero.
+I64 Bsr(I64 v)
+{
+  I64 i;
+  U64 u;
+  if (!v)
+    return -1;
+  u = v;
+  for (i = 63; i >= 0; i--)
+    if ((u >> i) & 1)
+      return i;
+  return -1;
+}
+// U64 BFieldExtU32(U8 *bit_field, I64 bit, I64 size): `size` is a bit COUNT, not a high bit
+// index -- KernelB.HH's comment and Compress.HC both depend on that, and a (lo..hi) reading
+// broke e_native_bfield.hc once already. size == 0 gives a zero mask and therefore zero.
+// Shift counts of 64 and above are deliberately outside the pinned domain.
+//
+// THE RETURN TYPE IS WIDER THAN THE NAME, AND WIDER THAN KernelB.HH DECLARES, for the same
+// reason BFieldOrU32's pattern is: the assembly masked the raw register and returned it, so
+// `size` 33 gave 33 bits. A HolyC return type NARROWS -- `U32` here answered 0xFFFFFFFF where
+// the asm answered 0x1FFFFFFFF (probed at 5a0c06ec, before the block was deleted: 0x37 vs
+// 0x57). Every real caller is Compress.HC's LZW code width, far under 32, so this changes no
+// caller; it makes the conversion exact instead of exact-on-the-declared-domain-only.
+U64 BFieldExtU32(U8 *bit_field, I64 bit, I64 size)
+{
+  I64 base, k;
+  U64 w, b, mask;
+  if (!bit_field)
+    return 0;
+  base = bit >> 3;
+  w = 0;
+  for (k = 0; k < 8; k++) {
+    b = bit_field[base + k];
+    w = w | (b << (k * 8));
+  }
+  mask = 1;
+  mask = (mask << size) - 1;
+  return (w >> (bit & 7)) & mask;
+}
+// U0 BFieldOrU32(U8 *bit_field, I64 bit, U64 pattern): OR the pattern in AT `bit`. Not a high
+// bit index either: BFieldOrU32(buf,4,0xFF) sets bits 4..11, which is buf[0]=0xF0, buf[1]=0x0F.
+U0 BFieldOrU32(U8 *bit_field, I64 bit, U64 pattern)
+{
+  I64 base, k;
+  U64 w, b;
+  if (!bit_field)
+    return;
+  base = bit >> 3;
+  w = 0;
+  for (k = 0; k < 8; k++) {
+    b = bit_field[base + k];
+    w = w | (b << (k * 8));
+  }
+  w = w | (pattern << (bit & 7));
+  for (k = 0; k < 8; k++)
+    bit_field[base + k] = (w >> (k * 8)) & 0xFF;
+}

@@ -1,4 +1,11 @@
-// Verifies native RISC-V ModU64 / BFieldExtU32 / BFieldOrU32 (stock KernelB semantics).
+// Verifies ModU64 / BFieldExtU32 / BFieldOrU32 against the stock KernelB semantics: the third
+// argument is a bit COUNT and a PATTERN, never a high bit index.
+//
+// The header said "native RISC-V" until MULTIARCH 3aw. All three are now PORTABLE HolyC in
+// Kernel/KUtilsPortable.HC, and the byte-level rows below are the reason the two bit-field
+// bodies compose eight bytes by hand instead of transliterating the assembly's unaligned
+// `ld`: buf[0]==0xF0 is LITTLE-ENDIAN bit numbering, so a `*(U64 *)` body would answer
+// differently on m68k. tests/x86/exec/x_bitgroup.hc runs the same claims on all five arms.
 #include "/Kernel/Kernel_RV.PRJ"
 I64 main()
 {

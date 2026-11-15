@@ -57,52 +57,12 @@ asm {
 // four non-RISC-V arms keep refusing while rv64 silently uses the HolyC (3ap unit G).
 // MemSetI64 moved to Kernel/KUtilsPortable.HC as portable HolyC (3as). It keeps the asm's return of
 // dst; stock's `_MEMSET_I64` returns dst+8*cnt. Deleted, not orphaned (unit G).
-// Bit-field ops on a byte array: bit n is bit (n&7) of byte n>>3. Bt tests, Bts sets, Btr resets;
-// each returns the OLD bit. LBts/LBtr/LBtc use LR.W/SC.W on the containing aligned word (A-ext).
-asm {
-	Bt::
-	srai	t0,a1,3
-	add	t0,a0,t0
-	lbu	t1,0(t0)
-	andi	t2,a1,7
-	srl	t1,t1,t2
-	andi	a0,t1,1
-	ret
-}
-
-asm {
-	Bts::
-	srai	t0,a1,3
-	add	t0,a0,t0
-	lbu	t1,0(t0)
-	andi	t2,a1,7
-	srl	t3,t1,t2
-	andi	t3,t3,1
-	li	t4,1
-	sll	t4,t4,t2
-	or	t1,t1,t4
-	sb	t1,0(t0)
-	mv	a0,t3
-	ret
-}
-
-asm {
-	Btr::
-	srai	t0,a1,3
-	add	t0,a0,t0
-	lbu	t1,0(t0)
-	andi	t2,a1,7
-	srl	t3,t1,t2
-	andi	t3,t3,1
-	li	t4,1
-	sll	t4,t4,t2
-	not	t4,t4
-	and	t1,t1,t4
-	sb	t1,0(t0)
-	mv	a0,t3
-	ret
-}
-
+// Bt, Bts and Btr moved to PORTABLE HolyC in Kernel/KUtilsPortable.HC (MULTIARCH 3aw), with
+// BEqu, Bsf, Bsr and the two BFieldU32 bodies. Bit n of a byte array is bit (n&7) of byte
+// n>>3 -- BYTE addressing, which is why the group converts without an endian question; the
+// blocks are DELETED, not left beside the bodies (unit G).
+// LBts/LBtr/LBtc below stay: they use LR.W/SC.W on the containing aligned word (A-ext), and
+// an atomic read-modify-write has no portable HolyC spelling to move to.
 asm {
 	LBts::
 	// a0=bf, a1=bit → atomic set; return old bit
@@ -170,40 +130,6 @@ asm {
 	mv	a0,t5
 	ret
 }
-// I64 Bsf(I64 v): index of the lowest set bit, or -1 if v==0.  Bsr: the highest set bit.
-asm {
-	Bsf::
-	beq	a0,zero,bsf_zero
-	mv	t0,a0
-	li	a0,0
-	bsf_loop:
-	andi	t1,t0,1
-	bne	t1,zero,bsf_done
-	srli	t0,t0,1
-	addi	a0,a0,1
-	j	bsf_loop
-	bsf_zero:
-	li	a0,-1
-	bsf_done:
-	ret
-}
-
-asm {
-	Bsr::
-	beq	a0,zero,bsr_zero
-	mv	t0,a0
-	li	a0,63
-	bsr_loop:
-	srl	t1,t0,a0
-	andi	t1,t1,1
-	bne	t1,zero,bsr_done
-	addi	a0,a0,-1
-	j	bsr_loop
-	bsr_zero:
-	li	a0,-1
-	bsr_done:
-	ret
-}
 // ToUpper, AbsI64, MaxI64, MinI64, ClampI64, SqrI64, SwapI64 and ModU64 moved to PORTABLE HolyC
 // in Kernel/KUtilsPortable.HC (MULTIARCH 3au). The blocks are DELETED, not left beside the bodies:
 // rv64 silently prefers the body while an orphan keeps emitting IC_RAW_RV, so behaviour would
@@ -212,30 +138,6 @@ asm {
 // MaxI64 had been here since the port began; MinI64 never was, and MinI64 is the one of the four
 // that something actually calls — MaxU64 and MinU64 are declared in KernelB.HH but have no call
 // site anywhere, which is why they never appear in the import trailer.
-
-// BEqu(bf,n,val): set bit n to val (Bts if val, Btr if not); return OLD bit
-// (TempleOS ABI — Silent/Raw/ProgressBars etc. restore via old=BEqu(...,new)).
-asm {
-	BEqu::
-	srai	t0,a1,3
-	add	t0,a0,t0
-	lbu	t1,0(t0)
-	andi	t2,a1,7
-	li	t4,1
-	sll	t4,t4,t2
-	and	t5,t1,t4
-	sltu	t5,zero,t5
-	beq	a2,zero,beq_clr
-	or	t1,t1,t4
-	j	beq_st
-	beq_clr:
-	not	t6,t4
-	and	t1,t1,t6
-	beq_st:
-	sb	t1,0(t0)
-	mv	a0,t5
-	ret
-}
 
 asm {
 	LBEqu::
@@ -314,40 +216,12 @@ asm {
 // ModU64 moved to PORTABLE HolyC in Kernel/KUtilsPortable.HC (MULTIARCH 3au). The block is
 // DELETED, not left beside the body: rv64 would silently prefer the body while the orphan kept
 // emitting IC_RAW_RV, so behaviour would change and the gap would not move (unit G).
-// U32 BFieldExtU32(U8 *bit_field=a0, I64 bit=a1, I64 size=a2) — KernelB.HH: third arg is a bit
-// COUNT, not a high bit index. Mirrors x86 _BIT_FIELD_EXT_U32 (KUtils.HC) exactly:
-//   (*(U64 *)(bf + bit/8) >> (bit & 7)) & ((1 << size) - 1)
-// A (lo..hi) range reading made BFieldExtU32(buf,4,8) answer the wrong value and broke
-// tests/exec/cases/e_native_bfield.hc; Compress.HC depends on the stock meaning.
-asm {
-	BFieldExtU32::
-	srai	t0,a1,3
-	add	t0,a0,t0
-	ld	t1,0(t0)
-	andi	t2,a1,7
-	srl	t1,t1,t2
-	li	t3,1
-	sll	t3,t3,a2
-	addi	t3,t3,-1
-	and	a0,t1,t3
-	ret
-}
-// U0 BFieldOrU32(U8 *bit_field=a0, I64 bit=a1, U32 pattern=a2) — third arg is a PATTERN to OR
-// in at `bit`, not a high bit index. Mirrors x86 _BIT_FIELD_OR_U32:
-//   *(U64 *)(bf + bit/8) |= (U64)pattern << (bit & 7)
-// So BFieldOrU32(buf,4,0xFF) sets bits 4..11 (buf[0]=0xF0, buf[1]=0x0F).
-asm {
-	BFieldOrU32::
-	srai	t0,a1,3
-	add	t0,a0,t0
-	andi	t2,a1,7
-	sll	t3,a2,t2
-	ld	t1,0(t0)
-	or	t1,t1,t3
-	sd	t1,0(t0)
-	li	a0,0
-	ret
-}
+// BFieldExtU32 and BFieldOrU32 moved to PORTABLE HolyC in Kernel/KUtilsPortable.HC (3aw).
+// Their assembly used an unaligned `ld`/`sd` at bf + bit/8 and shifted by bit&7, which is
+// LITTLE-ENDIAN bit numbering; the bodies compose the eight bytes explicitly so m68k gets
+// the same answer. Third argument is a bit COUNT / a PATTERN, never a high bit index --
+// KernelB.HH says so, Compress.HC depends on it, and the C runtime gets it wrong.
+// Deleted, not orphaned (unit G).
 // GetRSP/GetRBP: return the current stack / frame pointer. On RISC-V these are sp / fp(s0)
 // directly (no x86 register file); used by KTask/KExcept to capture task context.
 asm {
