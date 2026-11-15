@@ -5688,6 +5688,135 @@ no shipped byte moves, no import appears in the `HOFYIMP1` trailer, and `occ:IC_
 each backend's handled set, so the commit that first CALLS these from kernel source must lower
 all six on all five arms at once, or four arms' gaps grow. That ordering is forced, not chosen.
 
+### 3ba. Port I/O lowered on all five arms, and one source with two right answers (2026-11-15)
+
+3ay settled the route and 3az landed the mechanism with no lowering. This is the lowering:
+`IC_PORT_IN_U8`/`U16`/`U32` and `IC_PORT_OUT_U8`/`U16`/`U32` on **x86-64, rv64, rv32, arm64,
+arm32 and m68k**, in one commit, because the gap counter forces it — `repl-arch-gap` is
+`demand(unit) − handled(backend)`, so an IC that enters a unit's demand while a backend lacks
+its `case` grows that backend's gap.
+
+**x86-64 EMITS A REAL `in`/`out`; THE OTHER FOUR ANSWER "NO PORT SPACE".** The bytes came from
+`x86_64-elf-as`, not from memory: `ec` / `66 ed` / `ed` for the three reads, `ee` / `66 ef` /
+`ef` for the writes, `0f b6 c0` and `0f b7 c0` for the two zero-extends. The four arms with no
+second address space give the answer the assembly in `Kernel/KUtilsRV.HC` already gives below
+its `1 << 16` threshold: a read of **zero**, a write **dropped**, and the arguments discarded
+without being read at all — there is nothing on those arms that could use a port number, and
+loading it would only make it look as though it were going somewhere.
+
+**THE CONTRACT IS `IC_CALL`'S, AND IT IS NOT IN `ic_flags`.** The seam in `EmitCallDispatch`
+puts the IC where a call stood, so the arguments are already on the eval stack with **arg0
+deepest** (x86's `X86CallArgs` reads arg *j* at `sp + (argc-1-j)*8`, so the top of the stack is
+the *value* of a write and the port is under it). `SetCallArgCnt` stamps only `IC_CALL*`, so the
+arity is the IC code itself: one for a read, two for a write. And **each of the six must PUSH**,
+`U0` or not, because `IC_CALL` pushes unconditionally; omitting it would make the depth differ
+from a call's in any expression context.
+
+**THE PUSHED VALUE IS ZEROED ON x86 TOO -- AND THAT IS NOT AN INVENTION, IT IS THE REFERENCE'S
+OWN ANSWER.** Every one of the nine blocks in `Kernel/KUtilsRV.HC` ends `li a0,0; ret`, the three
+writes and the two `RepIn*` and `RepOutU32` included, so zero is what this tree's port accessors
+have always returned. On x86 the written byte is sitting in `al` right there and pushing it would
+be a silent cross-arm difference in a slot nobody should read. Rows `0x1`/`0x2`/`0x4` of the new
+case assert the write's expression value is 0 on **all five** arms, so it is checked rather than
+merely stated.
+
+**THE NEUTRAL DEPTH MODEL NEEDED THE SAME ARITY, AND NO GATE COVERS IT.** `IcNetStack` in
+`host/compiler.c` — "conservative eval-stack net for FRAME_SLOT matching" — has an entry per IC
+and `default: return 0`. A write is net **−1** (pops two, pushes one), so the default read it as
+depth-neutral: one slot off for any `FRAME_SLOT` pattern spanning one. The entries are added.
+
+**AND THE EVIDENCE I FIRST WROTE FOR THEM WAS CONFOUNDED.** This section said the `[ic/size]`
+trace (`HOLYC_IC_TRACE=1`) shows `sd` dropping across `IC_PORT_OUT_U8` "after the entries" — but
+that trace prints the BACKEND's own `*psd`, and the rv64 lowering (which pops two and pushes one
+itself) landed in the same step. Withdrawing the `IcNetStack` hunk alone and rebuilding gives a
+**byte-identical trace**, and the case answers `0x2ABFF`/`0x555FF` either way. So the entries are
+right by inspection and **unexercised**: nothing in the corpus reaches the matcher with a write
+inside the window, not even the assignment-form row written to try. Stated rather than claimed —
+this is the gate-blind-spot shape, a correct change with no test that can fail without it.
+
+**THE REFERENCE ARM CANNOT REFUSE — AND NOT ONLY BY OVERSIGHT.** Compiling a caller of these six
+before this commit, the four backends each printed `no lowering yet for -- IC_PORT_OUT_U8 (0xc3)`
+and failed. **rv64 and rv32 compiled silently**, because the RISC-V emit switch ends
+`default: // Skip unimplemented ICs; break;` — and because `EmitOneIC` on that path is declared
+`static void`. It has no way to report a malformed IC stream at all, so the three no-port
+backends now refuse when the eval stack holds fewer operands than the arity while the reference
+can only guard and carry on, with a comment saying why. For the reference, silence is the worst
+place for it: every arm is compared against rv64's answer, and `a0` is simultaneously ACC, ARG0
+and RET0 there, so an IC that emits nothing does not return a neutral value — it returns
+whatever last touched `a0`, which on this path is the **port number**.
+
+**MEASURED: A DIFFERS ROW BLINDS ITS OWN ARM TO THE REFERENCE.** Withdrawing rv64's `li a0,0`
+makes the reference answer `0x1A0` instead of `0x2ABFF`. Run with `ARMS=x86-64` that mutation
+prints **`x86-64 ok*`** — x86-64 has a stated per-arm answer, so it keeps printing `0x555FF` and
+matches its own row whatever the reference does, and the driver's stale-row check cannot help
+because it fires only when the row equals rv64's answer. Run with `ARMS=arm64` the same mutation
+**FAILS**. So an arm compared *to* rv64 is the only one that reports it here, and
+`tests/exec/oracle_manifest.tsv` — which pins rv64's own `0x2ABFF` — is the only gate that
+catches it with no second arm at all. That is a third entry for §3u's list: a differs row buys a
+correct per-arm answer and pays for it with that arm's blindness to the reference. The control
+`c-port-in-nonzero` is therefore declared **on arm64**, not on x86-64.
+
+**ONE SOURCE, TWO CORRECT ANSWERS.** `tests/x86/exec/x_portio.hc` answers `0x2ABFF` on the four
+no-port arms and `0x555FF` on x86-64, stated in `tests/exec_oracle_differs.tsv` — the second row
+that file has ever held, after m68k's byte order. **Every per-arm row is a PAIR**, one bit for
+each expectation, never a single bit set on four arms and clear on the fifth: a bit that merely
+asked "did the read come back 0" would also be set by an x86 backend that emitted nothing, so
+x86 needs a positive claim of its own. Row `0x200` says the read is 0 and `0x400` says it is
+`0x5A`; an arm that returns garbage sets **neither**, and the differs row is compared exactly in
+both directions, so any other deviation on x86 still fails.
+
+**THE PORTS WERE MEASURED, NOT REMEMBERED**, through the QEMU monitor on the harness's own
+`-M q35` machine before a single one went into the fixture. `0x3FF` is COM1's **scratch**
+register, a real read/write byte no part of the console path reads, so writing it cannot disturb
+the `ORACLE` line the case has to print. `0x3FE` is the read-only modem status register directly
+below it, so a 16-bit access spans the two: the write's high byte lands in the scratch and the
+read's high byte comes back out of it, which pins the 16-bit **width and its little-endian
+operand placement** without depending on a modem-status value the MCR can change. `0xCF8` is the
+PCI configuration address register and round-trips a full 32 bits exactly. Deliberately
+untouched: `0x3F8` (transmit), `0x3FD` (line status) and `0x3FC` — whose bit 4 is **loopback**,
+which would have silenced the console mid-case.
+
+**AND THE ZERO-EXTENSION IS NOT DECORATION.** `in al,dx` and `in ax,dx` leave the rest of `RAX`
+**unchanged** while an eval slot is 8 bytes, so without the `movzx` the caller reads whatever
+ACC held above the byte — and on this very path that is the **port number**, because the eval
+stack's copy was popped into `dx` from a value `IC_IMM_I64` also left in ACC. The disassembly
+shows it plainly: `movabs $0x3ff,%rax; push; pop %rdx; in (%dx),%al`. Rows `0x40`/`0x80`/`0x100`
+fill each port with all ones first, so a sign-extending read gives `0xFFFF…FF` and an
+upper-bits-untouched read gives the port back; both are arm-independent claims, trivially true
+where the read is 0.
+
+**THE TWO ROWS THAT MEASURE THE ARITY, AND THE TWO THAT COULD NOT.** The arity has to be checked
+inside **one expression**, with an operand pushed *underneath* the port op: `w = g_keep +
+PortOutU8(P_SCR, 0x11)` is `0x33` only if the write leaves exactly one slot where its two
+arguments were — pop one instead and the add finds the **port** where `g_keep` should be. Rows
+`0x1`/`0x2`/`0x4` pass an under-popping write straight through, because they compare the pushed 0
+against an immediate 0 and both are on top; measured, `a64-port-write-arity` answers **`0x2ABE7`**
+— exactly `0x2ABFF` minus rows `0x8` and `0x10`, and nothing else.
+
+The first version of those two rows took an `SpProbe()` either side of a read and of a loop of 64
+writes, on the model of `x_sysops.hc`. **Neither could have failed.** `IC_END_EXP` restores `sp`
+from the FRAME POINTER (`lea sp,[bp-cf]`) rather than popping the counter, so a slot leaked inside
+a statement is healed before the next statement runs — which is also why `x_sysops.hc`'s probes
+work only for `PUSHFD`, whose park is on the MACHINE stack where no frame restore reaches it.
+Two rows that read as the strongest in the fixture asked nothing at all.
+
+**AND SOURCE REALLY REACHES ALL SIX.** Disassembling the case's own x86 blob: `ec` x7,
+`66 ed` x2, `ed` x2, `ee` x5, `66 ef` x2, `ef` x3, with exactly one `0f b6 c0` per byte read and
+one `0f b7 c0` per word read. Those are the assembler's bytes, instruction for instruction, in
+the compiler's output -- not a backend grep, which answers what a `case` contains and never what
+an argument reached (3as).
+
+**THE NARROW PATH IS NOT SKIPPED.** The fixture's declarations return `I64` where
+`Kernel/KernelB.HH` returns `U8`/`U16`/`U32`/`U0` — deliberately, so the upper-bit rows measure
+the *instruction* rather than a frontend conversion layered on top. Rows `0x800`, `0x8000` and
+`0x20000` then funnel the result through a `U8`, `U16` and `U32` **local**, which is exactly what
+the accessors in `KUtilsPortable.HC` will do with it.
+
+**WHAT THIS COMMIT DELIBERATELY DOES NOT DO.** No kernel caller: `IC_RAW_RV` stays at **680**,
+`codegen-bytediff` stays byte-identical, and the nine accessor blocks are still in
+`KUtilsRV.HC`. Moving them is the next commit, and it is the one that has to keep the `1 << 16`
+dispatch visible in HolyC source.
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in
@@ -5896,7 +6025,8 @@ The 2026-09 version of this section suggested a `choice ARCH` Kconfig stub and
    `be_x86.c` as well as here.
 
 **What is actually next, as of 2026-11-12.** All five arms agree on the whole
-40-case cross-ISA corpus (`tests/exec_oracle_floor.tsv`), and the REPL arch gap
+41-case cross-ISA corpus (`tests/exec_oracle_floor.tsv`) — x86-64 on `x_portio.hc`
+by the per-arm answer `tests/exec_oracle_differs.tsv` states for it — and the REPL arch gap
 is **1 IC on each of the four arms**, which is not a missing instruction
 selection (counts refreshed 2026-11-15):
 

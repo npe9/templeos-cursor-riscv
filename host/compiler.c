@@ -1649,6 +1649,13 @@ static int IcNetStack(CIntermediateCode *p) {
     return p->ic_data > 0 ? (int)(-(p->ic_data / 8)) : (int)((-p->ic_data) / 8);
   case IC_CALL: case IC_CALL_INDIRECT: case IC_CALL_INDIRECT2:
     return 1 - (int)p->ic_flags;
+  /* An `_intern IC_PORT_*` intrinsic stands where a CALL stood, so its net is a call's --
+   * but its ARITY is not in ic_flags, because SetCallArgCnt stamps only IC_CALL*. It is the
+   * IC code: a read pops its port and pushes its result (net 0), a write pops port and value
+   * and still pushes, U0 or not (net -1). Left at the `default: 0` this reads a write as
+   * depth-neutral, which is one slot off for every FRAME_SLOT match across one. */
+  case IC_PORT_IN_U8: case IC_PORT_IN_U16: case IC_PORT_IN_U32: return 0;
+  case IC_PORT_OUT_U8: case IC_PORT_OUT_U16: case IC_PORT_OUT_U32: return -1;
   default: return 0;
   }
 }
@@ -2684,6 +2691,46 @@ static void EmitOneIC(Compiler *cc, CIntermediateCode *ic,
       case IC_LOCK_LEAVE:
         EmitLockLeave(buf, pptr, prip, (I64)cc->tgt->stmt_lock_addr);
         break;
+
+      /* ── PORT I/O: THIS ISA HAS NO PORT SPACE ─────────────────────────────────────────
+       * `PortInU8`..`PortOutU32` are `_intern IC_PORT_*` names the HolyC accessors call only
+       * BELOW `1 << 16` (docs/MULTIARCH.md 3ay). x86-64 turns them into a real `in`/`out`;
+       * RISC-V, arm64, arm32 and m68k have no second address space to reach, so the answer
+       * here is the one the assembly in Kernel/KUtilsRV.HC already gives on that branch: a
+       * read of ZERO, a write DROPPED.
+       *
+       * THE CONTRACT IS IC_CALL'S, because the frontend emitted this in a call's place -- the
+       * arguments are on the eval stack and the IC must leave a0 set and PUSHED, U0 or not.
+       * `SetCallArgCnt` stamps only IC_CALL*, so the arity is the IC code itself.
+       *
+       * THE ARGUMENTS ARE DROPPED WITHOUT BEING READ, which is deliberate: nothing on this
+       * arm can use a port number, and loading it would only make it look as though it were
+       * going somewhere. The slots must still go, or every later pop is off by one.
+       *
+       * Emitted as the IC_IMM_I64 idiom verbatim, including the virtual-rv64 push: on rv32 the
+       * expander at the top of RVU32 turns that word into the pair that carries a1 too, so
+       * writing anything narrower by hand here would be the one difference between the arms. */
+      case IC_PORT_IN_U8: case IC_PORT_IN_U16: case IC_PORT_IN_U32:
+      case IC_PORT_OUT_U8: case IC_PORT_OUT_U16: case IC_PORT_OUT_U32: {
+        int argc = (ic->ic_code == IC_PORT_OUT_U8 || ic->ic_code == IC_PORT_OUT_U16 ||
+                    ic->ic_code == IC_PORT_OUT_U32) ? 2 : 1;
+        int i;
+        /* THE OTHER FOUR ARMS REFUSE HERE; THIS ONE CANNOT. EmitOneIC returns void, so the
+         * reference has no way to report a malformed IC stream at all -- which is the same
+         * structural fact as the `default: // Skip unimplemented ICs` that ends this switch,
+         * and the reason an unlowered IC compiles SILENTLY on rv64 while every other arm
+         * names it and stops. Guard and carry on is the most this seam can do. */
+        for (i = 0; i < argc; i++) {
+          if ((*psd) <= 0) break;
+          RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (8<<20));   // addi sp, sp, 8
+          (*psd)--;
+        }
+        EmitLoadImm64(buf, pptr, prip, RV_A0, 0);
+        RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (0xFF8<<20)); // addi sp, sp, -8
+        RVU32(buf, pptr, prip, 0x23 | (RV_SP<<15) | (RV_A0<<20) | (g_wd3<<12)); // sd a0, 0(sp)
+        (*psd)++;
+        break;
+      }
       case IC_RETURN_VAL:
       case IC_RETURN_VAL2:
         // Return value should be in a0

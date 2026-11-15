@@ -1652,6 +1652,31 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       M68LockLeave(b, p, r, (I64)cc->tgt->stmt_lock_addr);
       break;
 
+    /* ── PORT I/O: THIS ISA HAS NO PORT SPACE ────────────────────────────────────────────
+     * `PortInU8`..`PortOutU32` are `_intern IC_PORT_*` names the HolyC accessors call only
+     * BELOW `1 << 16` (docs/MULTIARCH.md 3ay). Only x86-64 has a second address space to
+     * reach, and it emits a real `in`/`out`; here the answer is the one the assembly in
+     * Kernel/KUtilsRV.HC already gives on that branch: a read of ZERO, a write DROPPED.
+     *
+     * THE CONTRACT IS IC_CALL'S, because the frontend emitted this in a call's place -- the
+     * arguments are on the eval stack, arg0 deepest, and the IC must leave the accumulator
+     * set and PUSHED even where the callee returns U0. `SetCallArgCnt` stamps only IC_CALL*,
+     * so the arity is the IC code itself, 1 for a read and 2 for a write.
+     *
+     * THE ARGUMENTS ARE DROPPED WITHOUT BEING USED, which is deliberate: nothing on this arm
+     * can use a port number. The slots must still go, or every later pop is off by one. */
+    case IC_PORT_IN_U8: case IC_PORT_IN_U16: case IC_PORT_IN_U32:
+    case IC_PORT_OUT_U8: case IC_PORT_OUT_U16: case IC_PORT_OUT_U32: {
+      int argc = (ic->ic_code == IC_PORT_OUT_U8 || ic->ic_code == IC_PORT_OUT_U16 ||
+                  ic->ic_code == IC_PORT_OUT_U32) ? 2 : 1;
+      int i;
+      if (*psd < argc) return KRefuse("port op with fewer eval-stack operands than its arity", ic->ic_code);
+      for (i = 0; i < argc; i++) KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);
+      KMovImm64(b, p, r, K_ACCHI, K_ACCLO, 0);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+    }
+
     /* ── UNWINDING ──────────────────────────────────────────────────────────────────
      * Four 8-byte fields {prev, sp, fp, catch_pc} in a frame local whose address IC_LEA left
      * in the accumulator's LOW half.

@@ -1447,6 +1447,54 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       X86LockLeave(b, p, r, (I64)cc->tgt->stmt_lock_addr);
       break;
 
+    /* ── PORT I/O: THE ONE ARM WITH A PORT SPACE ──────────────────────────────────────
+     * `PortInU8`..`PortOutU32` are `_intern IC_PORT_*` names called only BELOW `1 << 16` by
+     * the HolyC accessors (docs/MULTIARCH.md 3ay); here they become a real `in`/`out`. The
+     * other four arms lower the same six ICs to "no port space": a read of 0, a write dropped.
+     *
+     * THE CONTRACT IS IC_CALL'S, because the frontend emitted these in a call's place: the
+     * arguments are already on the eval stack, arg0 DEEPEST (X86CallArgs reads arg j at
+     * sp + (argc-1-j)*8), and the IC must leave its result in ACC and PUSH it -- a call is a
+     * value-producing IC even when the callee returns U0. `SetCallArgCnt` stamps only
+     * IC_CALL*, so the arity is not in ic_flags: it is the IC code itself, 1 in and 2 out.
+     *
+     * Only DX can hold the port number in the register form -- the immediate form reaches
+     * ports 0..0xFF only, and these are called with a computed argument. */
+    case IC_PORT_IN_U8: case IC_PORT_IN_U16: case IC_PORT_IN_U32: {
+      U8 o[2]; int n = 0;
+      if (*psd < 1) return X86Refuse(ic, "port read with no port on the eval stack");
+      PopVal(b, p, r, psd, X_DX);                       /* port -> dx                      */
+      if (ic->ic_code == IC_PORT_IN_U16) o[n++] = 0x66; /* operand-size override           */
+      o[n++] = (ic->ic_code == IC_PORT_IN_U8) ? 0xEC : 0xED;
+      Eb(b, p, r, o, n);
+      /* ZERO-EXTEND, AND IT IS NOT DECORATION. `in al,dx` and `in ax,dx` leave the rest of
+       * RAX UNCHANGED, while an eval slot is 8 bytes, so without this the caller reads
+       * whatever ACC happened to hold above the byte -- which on this very path is the PORT
+       * NUMBER, popped into dx from a copy that IC_IMM_I64 also left in ACC. The 32-bit form
+       * needs nothing: writing eax zeroes the top half of rax. */
+      if (ic->ic_code == IC_PORT_IN_U8)  { U8 z[3] = {0x0F, 0xB6, 0xC0}; Eb(b, p, r, z, 3); }
+      if (ic->ic_code == IC_PORT_IN_U16) { U8 z[3] = {0x0F, 0xB7, 0xC0}; Eb(b, p, r, z, 3); }
+      PushVal(b, p, r, psd, X_ACC);                     /* the value read                  */
+      break;
+    }
+    case IC_PORT_OUT_U8: case IC_PORT_OUT_U16: case IC_PORT_OUT_U32: {
+      U8 o[2]; int n = 0;
+      if (*psd < 2) return X86Refuse(ic, "port write with fewer than 2 eval-stack operands");
+      PopVal(b, p, r, psd, X_ACC);                      /* val is on TOP: arg1             */
+      PopVal(b, p, r, psd, X_DX);                       /* port is under it: arg0          */
+      if (ic->ic_code == IC_PORT_OUT_U16) o[n++] = 0x66;
+      o[n++] = (ic->ic_code == IC_PORT_OUT_U8) ? 0xEE : 0xEF;
+      Eb(b, p, r, o, n);
+      /* A U0 CALL STILL PUSHES, and the value it pushes is ZERO on every arm. IC_CALL pushes
+       * unconditionally whatever the callee left in ACC, so omitting the push here would make
+       * the depth differ from a call's in any expression context; pushing `al` instead would
+       * make the pushed value differ BETWEEN ARMS, where the other four have nothing to push.
+       * Zeroing lets a fixture row assert the same answer on all five arms. */
+      MovRegImm(b, p, r, X_ACC, 0);
+      PushVal(b, p, r, psd, X_ACC);                     /* zero, as all five arms push     */
+      break;
+    }
+
     /* ── UNWINDING ──────────────────────────────────────────────────────────────────
      * A four-field record {prev, sp, fp, catch_pc} in a frame local, whose address IC_LEA has
      * left in ACC without pushing.

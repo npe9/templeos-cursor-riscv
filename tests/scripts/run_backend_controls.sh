@@ -1007,6 +1007,63 @@ run fire "k-lock-leave-noop" m68k lock "x_lock\.hc"
 mut "$C" '        EmitLockEnter(buf, pptr, prip, (I64)cc->tgt->stmt_lock_addr);' '        ;   /* control: the reference acquire does nothing */'
 run fire "c-lock-enter-noop" x86-64 lock "x_lock\.hc"
 
+# ── PORT I/O (MULTIARCH 3ba) ────────────────────────────────────────────────────────────────
+# x_portio.hc is the one case in the corpus with TWO correct answers -- 0x2ABFF where there is
+# no port space and 0x555FF on x86-64, stated in tests/exec_oracle_differs.tsv -- so the arm a
+# control is OBSERVED ON is part of the control here, not a detail.
+#
+# x86-64's three: each kills a DIFFERENT row set, which is what makes them three and not one.
+#   no zero-extend on the BYTE read -- `in al,dx` leaves the rest of RAX alone, and on this
+#     path what is in it is the PORT NUMBER, popped into dx from a copy IC_IMM_I64 also left
+#     in ACC. Rows 0x40 (no bits above 8) and the exact-value rows 0x400/0x1000 all lose.
+#   operands swapped on a WRITE -- the value is on TOP of the eval stack and the port is under
+#     it, so swapping writes the port number to the port named by the value. Every round-trip
+#     row loses; the shared rows that only ask about depth survive.
+#   a read that does not PUSH -- IC_CALL pushes unconditionally, so this one is about the
+#     contract rather than the instruction, and it takes the balance rows with it.
+mut "$X" '      if (ic->ic_code == IC_PORT_IN_U8)  { U8 z[3] = {0x0F, 0xB6, 0xC0}; Eb(b, p, r, z, 3); }' '      ;   /* control: the byte read is not zero-extended */'
+run fire "x86-port-in-no-zeroext" x86-64 portio "x_portio\.hc"
+mut "$X" '      PopVal(b, p, r, psd, X_ACC);                      /* val is on TOP: arg1             */' '      PopVal(b, p, r, psd, X_DX);   /* control: write operands swapped */'
+mut "$X" '      PopVal(b, p, r, psd, X_DX);                       /* port is under it: arg0          */' '      PopVal(b, p, r, psd, X_ACC);  /* control: write operands swapped */'
+run fire "x86-port-out-swapped" x86-64 portio "x_portio\.hc"
+mut "$X" '      PushVal(b, p, r, psd, X_ACC);                     /* the value read                  */' '      ;   /* control: a port read does not push */'
+run fire "x86-port-in-no-push" x86-64 portio "x_portio\.hc"
+
+# The three no-port arms: DROP THE ARGUMENTS WITHOUT POPPING THEM AT ALL. The slots stay
+# under the pushed result, so the very next pop in the same expression takes the wrong word
+# and the value rows go with it -- an earlier version of this comment claimed no value row
+# could see it, which was wrong twice over: the leak is also HEALED at the end of each
+# statement, because IC_END_EXP restores sp from the frame pointer rather than popping the
+# counter, so an sp probe in a later statement cannot see it either (3ba).
+#
+# THE SHARP ONE IS THE ARITY, not the absence: a write that pops ONE of its two arguments
+# answers 0 exactly as it should and leaves a single slot behind, which rows 0x1/0x2/0x4 pass
+# straight through -- they compare the pushed 0 against an immediate 0, both on top. Only
+# rows 0x8 and 0x10, which put an operand UNDERNEATH the write inside ONE expression, can
+# see it: measured 0x2ABE7 on arm64, exactly 0x2ABFF minus those two bits and nothing else.
+mut "$B" '      for (i = 0; i < argc; i++) A64Pop(b, p, r, psd, A_SCR1);' '      ;   /* control: the arguments are not popped */'
+run fire "a64-port-no-pop" arm64 portio "x_portio\.hc"
+mut "$A" '      for (i = 0; i < argc; i++) A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);' '      ;   /* control: the arguments are not popped */'
+run fire "a32-port-no-pop" arm32 portio "x_portio\.hc"
+mut "$K" '      for (i = 0; i < argc; i++) KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);' '      ;   /* control: the arguments are not popped */'
+run fire "k-port-no-pop" m68k portio "x_portio\.hc"
+mut "$B" '      int argc = (ic->ic_code == IC_PORT_OUT_U8 || ic->ic_code == IC_PORT_OUT_U16 ||' '      int argc = 1; if (0) argc = (ic->ic_code == IC_PORT_OUT_U8 || ic->ic_code == IC_PORT_OUT_U16 ||'
+run fire "a64-port-write-arity" arm64 portio "x_portio\.hc"
+
+# AND THE REFERENCE'"'"'S OWN HALF, OBSERVED ON arm64 AND NOT ON x86-64 -- WHICH IS THE POINT,
+# AND WHICH WAS MEASURED BOTH WAYS BEFORE BEING WRITTEN DOWN. Withdrawing rv64'"'"'s `li a0,0`
+# leaves the port number in a0, because a0 is ACC, ARG0 and RET0 at once there, and rv64 then
+# answers 0x1A0 instead of 0x2ABFF. Run with ARMS=x86-64 that mutation prints `x86-64 ok*`:
+# x86-64 has a STATED per-arm answer, so it keeps printing 0x555FF and matches its own row no
+# matter what the reference does. The driver'"'"'s stale-row check does not help -- it fires only
+# when the row equals rv64'"'"'s answer, and a broken reference prints something else. Run with
+# ARMS=arm64 the same mutation FAILS. So an arm compared TO rv64 is the only one that reports
+# it here, and tests/exec/oracle_manifest.tsv (pinning rv64'"'"'s own 0x2ABFF) is the only gate
+# that catches it with no second arm at all. A differs row buys a per-arm answer and pays for
+# it with that arm'"'"'s blindness to the reference.
+mut "$C" '        EmitLoadImm64(buf, pptr, prip, RV_A0, 0);' '        ;   /* control: the reference leaves the port number in a0 */'
+run fire "c-port-in-nonzero" arm64 portio "x_portio\.hc"
+
 echo "backend-controls: $ran control(s) ran"
 if [ -n "$SEL" ]; then
   echo "backend-controls: FILTERED by '$SEL' -- $skipped control(s) NOT run; this is not a full run"
