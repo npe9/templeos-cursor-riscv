@@ -767,7 +767,10 @@ via `Rv32LiftEnv`), with no connection to a HolyC-source name. A declared-but-un
 Two parser-free candidates remain, to be decided when the first ICs are lowered:
 (a) intrinsify by callee name at `IC_CALL` inside x86's `emit_one_ic`, which sees the
 callee's hash entry; (b) the `_extern SYMBOL` alias path, if the backend can define
-the label. **Route open, not settled.**
+the label. **SETTLED 2026-11-15 in §3ay, and NEITHER candidate as written:** the call
+sites rule out making the name itself the instruction, because 326 of them pass an
+MMIO address through it and `in`/`out` take a 16-bit port. The threshold stays in
+HolyC source and only its low branch becomes an intrinsic.
 
 ### 3i. x86-64 executes: the IC core and a cross-ISA exec oracle (2026-11-09)
 
@@ -5553,6 +5556,71 @@ Checking for the same shape elsewhere found it in **`353842a3`**, which cites
 commit message — while leaving the file untracked; this commit stages it. The rule that keeps
 catching this: a citation is a claim about the tree, so it is checked with `git ls-files`, not
 by remembering having written the file.
+
+### 3ay. The port-I/O route, settled by the call sites (2026-11-15)
+
+§3v has carried "**Route open, not settled**" since 2026-11-12: x86's console is `out dx, al` on
+`0x3F8`, not a `MEM_UART` store, so unlike RISC-V it cannot be written `*(U8 *)ADDR = c`, and this
+host compiler does not implement the `_intern IC_OUT_U8` name→IC mapping that upstream TempleOS
+uses. Two routes were listed — intrinsify by callee name at `IC_CALL`, or the `_extern SYMBOL`
+alias path. **The call sites decide it, and they rule out the obvious one.**
+
+**THE OBVIOUS ROUTE IS WRONG HERE, AND IT IS WRONG ON 326 CALL SITES.** Upstream makes `InU8`
+*itself* the instruction. But `in` and `out` take a **16-bit port**, and in this tree these names
+are the MMIO accessor too. Classifying every argument in `Kernel/`, `Compiler/`, `Adam/` and
+`Demo/` outside `KUtilsRV.HC`:
+
+| first argument | occurrences | files | what they are |
+|---|---:|---:|---|
+| `base + VMR_*` / `VPCI_*` / `->base0` | **326** | 14 | every virtio driver — `VirtioPciBlk`, `VirtioPciNet`, `NinePVirtioPci`, `VirtioScsi`, `DskVirtioRV`, … |
+| a low literal or port constant | **126** | 15 | `KDate.HC`'s CMOS `0x70`/`0x71`, `KInts.HC`'s PIC, `Keyboard.HC`, `Mouse.HC`, `VGAP_IDX` |
+| computed or indirect | 97 | — | not classified from the argument text |
+
+An `in` instruction reached from `InU32(r + VMR_STATUS)` would truncate `0x10001000` to `0x1000`
+and read an unrelated port. So the name cannot be the instruction while it is also the MMIO
+accessor — not on 326 sites, and the four non-x86 arms have no port space to truncate *to*.
+
+**THE ASSEMBLY ALREADY HAS THE RIGHT SHAPE; IT JUST ANSWERS "NOTHING" ON ONE BRANCH.** Every one
+of the nine blocks opens `li t0,1; slli t0,t0,16; bltu a0,t0,<skip>` — a dispatch on whether the
+address is below **`1<<16`**, which is *exactly* the size of the x86 port space. Below it, the
+argument is a legacy port number and the block does nothing (`In*` return 0, `Out*` store
+nothing, `RepIn*` **zero-fill** the destination while `RepOutU32` merely returns — a 1-of-3
+asymmetry). Above it, an ordinary MMIO load or store. That is not a workaround; it is the
+portable structure, with the per-ISA part isolated to one branch.
+
+**SETTLED: the threshold stays in HolyC source, and only the low branch becomes an intrinsic.**
+
+1. `InU8`/`InU16`/`InU32`/`OutU8`/`OutU16`/`OutU32`/`RepInU16`/`RepInU32`/`RepOutU32` convert to
+   portable HolyC in `KUtilsPortable.HC`, keeping the `1<<16` dispatch **visible in source** —
+   which is the point of this exercise: a student reads what the machine actually does.
+2. Six new lower-level names — `PortInU8/U16/U32`, `PortOutU8/U16/U32` — carry the per-ISA half,
+   declared `_intern IC_IN_U8` … reusing the IC numbers that already exist
+   (`host/holyc_compiler.h`). They are only ever called below the threshold.
+3. Each backend lowers those six. **x86-64** emits a real `in`/`out`; the other four emit the
+   "this ISA has no port space" answer, which is bit-for-bit what they do today.
+4. Only then do the nine blocks leave `KUtilsRV.HC`.
+
+**Order of work, and the control that comes first.** The `_intern` mapping is a `parser.c` change
+(M5), and it must be **opt-in per name**: `KernelB.HH` tags the Que and bit groups `_intern` too,
+and those are reached by an ordinary call to a HolyC body — turning the mapping on for every
+tagged name would silently re-route them. So the plumbing lands with **no lowering at all**
+first, and the control is that nothing moves: `codegen-bytediff` 981/981 byte-identical and
+`blob-imports` 44. A route that changes an rv64 byte before any backend has opted in is the wrong
+route, whatever it enables later.
+
+**A DELIBERATE DIVERGENCE FROM STOCK, STATED.** Upstream TempleOS's `InU8` *is* the instruction.
+Here it is a function over an intrinsic, because this tree gave the name a second job. Recorded
+so the next reader does not "fix" it back.
+
+**What is NOT established here.** The guest RV lowering for `IC_IN_*`/`IC_OUT_*` appears to emit
+no code at all — just `PrintWarn("Port I/O not supported on RISC-V (use MMIO)")` in
+`Compiler/OptPass_RV.HC` — which would mean guest-compiled code cannot do port I/O *or* MMIO
+through these names. That is **read from one `case`, never run**, and it is its own commit either
+way. Separately, `RepInU8`, `RepOutU8` and `RepOutU16` are declared in `KernelB.HH` with **no
+definition anywhere** — no asm label, no body, absent from `bootstrap/holy_rt_names.h` — and
+zero callers today; the first caller would `jalr` through an import slot left at 0. Recorded, not
+fixed. And whether any x86 board target exists to execute a real `in`/`out` on is unmeasured:
+the byte-level check does not need one, the round-trip row does.
 
 ## 4. Per-ISA phases (P0–P4)
 
