@@ -34,6 +34,7 @@ see [CI](#build--ci--ops--verification) and [PLATFORM.md](../templeos-riscv/PLAT
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Host compiler, REPL, Kernel, guest Cmp, self-host map |
 | [LAYOUT.md](LAYOUT.md) | Directory roles; what stays TempleOS-shaped |
 | [SELF_HOST.md](SELF_HOST.md) | Guest self-host / remote recompile (zero guest C; Mac AOT stays bootstrap) |
+| [SELF_HOST_PER_ISA.md](SELF_HOST_PER_ISA.md) | **The explicit plan to a self-hosted REPL on each ISA** — five axes, what is measured done, per-ISA order |
 | [../templeos-riscv/COMPILER_RV.md](../templeos-riscv/COMPILER_RV.md) | Guest `Compiler_RV` / phase3 |
 | [../templeos-riscv/TOS_X86_PARITY.md](../templeos-riscv/TOS_X86_PARITY.md) | x86 ↔ RV subsystem map |
 | [../templeos-riscv/README.md](../templeos-riscv/README.md) | C loader image + Kconfig tree |

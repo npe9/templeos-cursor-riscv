@@ -1,0 +1,288 @@
+# A self-hosted REPL on every ISA — the explicit plan
+
+`docs/MULTIARCH.md` §4 defines the per-ISA phases (P0–P4) and says, in its own gate 5, that it
+"is the plan, not a license to open megadiffs". This file is the *explicit* version: what is
+done, measured by which gate, what each remaining step is, in what order, and what it costs.
+Phase names mean exactly what §4 says.
+
+**The target is already defined.** `docs/SELF_HOST.md`'s Definition of Done has two rows that
+matter per ISA:
+
+* **Guest / product images** — zero C source and zero C objects in REPL, bootloader, Kernel plat
+  and the phase3 boot path. HolyC (+ `asm{}`) only.
+* **Remote rebuild** — *on target*, guest `Compiler_RV` + `ExePutS`/`Cmp` + RedSea/`Load` rebuild
+  Kernel / Compiler / Adam BINs **without invoking Mac `holyc-riscv`**.
+
+Cross-compiling an image from the Mac is P1, not self-hosting. The Mac host compiler **stays** —
+it is the legitimate bootstrap AOT.
+
+---
+
+## 0. Self-hosting is five axes, and the IC ladder measured one
+
+`tests/repl_arch_gap_baseline.tsv` says every non-RISC-V arm is **1 IC** short. That number is
+worth exactly what its own gate says: `run_repl_arch_gap.sh` lists three things it cannot see,
+the third being "boot entry, linker script, UART and timer drivers, the trap frame, and — for
+SELF-hosting rather than cross-compiling — the guest compiler, whose assembler is RISC-V only.
+**A zero in this table is P1 complete, not a REPL.**"
+
+| | Axis | Finished when | Measured by |
+|---|---|---|---|
+| **A** | **Host codegen** emits the ISA | the last RISC-V `asm{}` block is gone; no refusals on a real image's IC stream | `cross-exec-oracle` (floor 42/arm), `encoder-catalog`, `repl-arch-gap` |
+| **B** | **Boot + console** | HolyC code itself puts a marker on that machine's console | per-ISA P0 smoke |
+| **C** | **Kernel** | trap frame, timer, UART driver, `MEM_*` map, linker script | per-ISA P2 smoke |
+| **D1** | **Guest compiles for its own machine** | the in-image compiler emits that ISA for the REPL loop | per-ISA P3 smoke |
+| **D2** | **Guest rebuilds the system** (the DoD row) | guest rebuilds Kernel / Compiler / Adam BINs on target | phase3-class smoke |
+| **E** | **Per-ISA kernel primitives** | CSR/atomic/TLB/cycle-counter equivalents exist | `kernel-plat-matrix`, board smokes |
+
+---
+
+## 1. Where each arm actually stands
+
+| Arm | A codegen | B boot/console | C kernel | D1 guest emit | D2 guest rebuild | E primitives |
+|-----|-----------|----------------|----------|---------------|------------------|--------------|
+| **rv64** | 40 asm blocks left (see §2) | done | done | **done** (`repl-cmp`, A3 flip) | **NOT done** — see below | done |
+| **rv32** | 42/42 oracle | P0 hello (`rv32-uart-smoke`) | none | would share `Asm_RV.HC` | — | would share most |
+| **x86-64** | 42/42 oracle, **no encoder catalog** | P0 green but **unwired** (see below) | none | none | — | native spellings exist |
+| **arm64** | 42/42, 102 catalog rows | boots `-M virt`, **MMU on**, PL011 — from asm | none | none | — | none |
+| **arm32** | 42/42, 101 catalog rows | boots `-M virt`, prints `(r0,r1)` — from asm | none | none | — | none |
+| **m68k** | 42/42, 103 catalog rows | boots `-M virt`, prints `(d0,d1)` — from asm | none | none | — | none |
+
+**Axis B is further along than "exec harness" suggests.** `tests/<arm>/harness/exec_*.S` are not
+C harnesses: each boots on `qemu-system-<arch> -M virt`, calls the HolyC blob as `I64 (*)(void)`
+and prints the ORACLE line over the machine's own UART in assembly. `exec_arm64.S` already
+**turns the MMU on with Normal memory before the blob runs** — not optional, because with the MMU
+off AArch64 treats all memory as Device-nGnRnE and a packed HolyC class faults on an unaligned
+access (§3q). So arm64's hardest P0 prerequisite is *already solved and in the tree*. What axis B
+still lacks on these three is **HolyC driving the UART itself** (§4's P0 wording) rather than the
+harness printing a return value for it, plus a linker script for a real image rather than a blob.
+
+**x86's P0 is green, but no CI run would notice if it went red.** Run by hand on 2026-11-15 it
+passes (`serial carried: HOLYC-X86-64-P0-OK`), but `x86-p0-smoke` is listed in
+`tests/scripts/unwired_gates_baseline.txt` as DEBT: no aggregate target invokes it, so it only
+asserts something when someone types its name. Its payload is also **21 bytes** from our encoder,
+so it proves the multiboot → long-mode → COM1 chain and very little codegen. `rv32-uart-smoke`,
+by contrast, is wired into `qemu-integration` and was green on the same day.
+
+**rv32 has no kernel, and the board list hides it.** `templeos-riscv/configs/` has two defconfigs
+for cores that are physically rv32 — `opentitan_defconfig`, `sifive_e_defconfig` — but both are
+compiled and run as **rv64**: `run_kernel_sifive_e_full_smoke.sh` boots `qemu-system-riscv64`, and
+`sifive_e_defconfig` says it outright, "RV32 HolyC emit: later (after RV64 drivers)". The plat
+matrix being green for those boards is not evidence about rv32.
+
+**rv64's D2 is not done, and that is the honest reading of the DoD.** The A3 flip criteria are
+met for the honesty path (`repl-holyc-smoke`, `repl-cmp-smoke`, phase3 G9), so the guest compiles
+and runs HolyC on target. But phase3's own header says its `Kernel.BIN` is "host-packed
+KernelProbe/Entry + heap+FileWrite InitLite (**not full Kernel_RV**)" — the guest has never
+compiled the whole kernel. Three known holes in the guest back end confirm it is not ready to:
+it has **no `IC_PORT_*` constant** (MULTIARCH §3ba/§3bb), its RISC-V lowering **drops `lock`
+silently**, and its `IC_IN_*` cases emit only a `PrintWarn`. **Every arm inherits D2, so fixing
+it on rv64 is shared work, not rv64 polish.**
+
+---
+
+## 2. Axis A's real finish line
+
+`IC_RAW_RV` is **598**, and that is an occurrence count in one image's IC stream — *not* a source
+word count, and **not attributed per file** by any gate today. In `Kernel/` alone the source side
+is **40 RISC-V `asm{}` blocks across 9 files**:
+
+| File | Blocks |
+|------|-------:|
+| `Kernel/KUtilsRV.HC` | 23 |
+| `Kernel/StrA_RV.HC` | 6 |
+| `Kernel/Drv/RVPlicAplic.HC`, `Kernel/Drv/RVSmp.HC` | 3 each |
+| `RVFwCfgYes.HC`, `VirtioPci.HC`, `KCmpStubsRV.HC`, `RVClkUi.HC`, `RVWinSerial.HC` | 1 each |
+
+**Outside `Kernel/` there are two more populations**, classified by mnemonic rather than by
+filename:
+
+* **~29 RISC-V blocks in `bootstrap/`** — `boot_runtime.hc` (12), `seed/math.hc` (5),
+  `seed/trap.hc` (3), `bootloader/boot.hc` (2), and one each in `seed/start.hc`, `seed/hwdbg.hc`,
+  `seed/debug.hc`, `seed/csr.hc`, `hc_repl/jit.hc`, `hc_repl/start.hc`. That is the bootloader,
+  seed and hc_repl boot path, which the DoD's first row names as a product image. **The REPL image's
+  `IC_RAW_RV` does not count them, and every arm still has to port them.**
+* **x86 originals in `Compiler/` and `Adam/`** — `Compiler/Templates.HC`, `CMisc.HC`,
+  `Adam/Gr/GrAsm.HC`, `GrTextBase.HC` and the `Adam/Opt/Boot/Boot*.HC` family are upstream
+  TempleOS x86 assembly. They are not `IC_RAW_RV`, and for the x86-64 port they may be
+  *reusable* rather than work to do.
+
+`KUtilsRV.HC`'s 23 remaining labels are: `Call SysHlt LBts LBtr LBtc LBEqu GetRSP GetRBP
+LXchgI64 Sqrt Sqr Abs Floor Trunc Round GetTSC GetRFlags SetRFlags InvlPg CPUId Exp Ln`.
+They fall into three groups, and only one is a conversion:
+
+1. **13 per-ISA blocks** (`LBts/LBtr/LBtc/LBEqu/LXchgI64`, `GetRFlags/SetRFlags/InvlPg/CPUId`,
+   `SysHlt`, `_GET_MCAUSE`, `Call`, `GetTSC`) — no portable HolyC exists; they need S0.
+2. **`GetRSP`/`GetRBP`** — reading the stack and frame pointer is per-ISA in the same way.
+3. **8 F64 blocks** (`Sqrt Sqr Abs Floor Trunc Round Exp Ln`) — only `Sqr` is a clean pure
+   conversion and `Trunc` is plausible; the other six cannot move without **adopting a different
+   answer than the assembly gives**, which is a user decision, not an increment.
+
+**Step A0, before anything claims `IC_RAW_RV` can reach 0:** make the gate attribute the 598 by
+file and label, so the remaining work is visible per file instead of as one number.
+
+---
+
+## 3. S0 — per-ISA source selection: the mechanism already exists
+
+The chokepoint for axes C, D and E is selecting one source file over another per target. **This
+is not new infrastructure.** `templeos-riscv/scripts/kconfig.py` already generates one-line
+selector headers from a defconfig:
+
+```
+// Kernel/Drv/RVUartSelected.HH — Generated by templeos-riscv/scripts/kconfig.py — do not edit.
+#include "RVUart16550.HC"
+```
+
+Five instances exist today — `RVUartSelected`, `RVTimerSelected`, `RVFbSelected`,
+`RVSifiveSelected`, `RVSifiveGemSelected` — plus `Kernel/RVAutoConf.HH`. Neutral code includes
+the selector; the generator picks the body. Note it does **not** use `#if`, which is just as well:
+`#if <expr>` is a no-op in this host compiler (only a literal `0` is false), so a Kconfig-via-`#if`
+design would silently include everything.
+
+So S0 is: **extend an existing, working, five-instance pattern from per-BOARD to per-ARCH.**
+
+1. **S0.1** Add `choice ARCH` to the Kconfig (MULTIARCH §5 already specifies this) and teach
+   `kconfig.py` to emit `*ArchSelected.HH` the same way it emits `*Selected.HH`.
+2. **S0.2** Prove it on the smallest pair: `GetTSC` (`rdcycle` vs one other arm's counter). Same
+   declaration, two sibling bodies, one gate asserting the *selected* body is the one that ran.
+3. **S0.3** Migrate the 13 blocks plus `GetRSP`/`GetRBP`, arm by arm, each with its own gate.
+4. **S0.4** Only then can axis A reach 0 — and only after A0 and the F64 decision.
+
+**Gate for S0:** an `arch-sibling-check` — every sibling set has one member per supported ARCH,
+no neutral file names a sibling directly, and unselected members are absent from the blob (the
+`MUST_BE_IN_BLOB` technique **with** the vacuity control from §3bb, since "not an import" is also
+true of a name nothing references).
+
+**Known hazard:** these selector headers are *generated **and** tracked* — the class that has
+already bitten this port three times (hand edits vanish; the committed copy drifts stale).
+`Kernel/RVCmpRtPatch.HH` is modified in the worktree right now for exactly that reason. Any new
+generated selector needs a check that the committed copy matches what the generator emits.
+
+---
+
+## 4. P-1 — fix interactive input on rv64 before porting it four times
+
+Six of the nine standing `qemu-integration` reds share one symptom: **the REPL prints its banner
+and prompt, then never answers the first command** — `bootloader-smoke` (`1+1;`),
+`gdb-uart-smoke`, `trap-frame-smoke`, `term-probe-pty`, `repl-uart-echo-pty` (no echo at any
+delay, Ctrl-C does not interrupt), `repl-uart-xon-pty`. Meanwhile `repl-holyc-smoke`,
+`repl-holyc-regression`, `asm-repl-smoke` and `asm-repl-ui-smoke` pass — and those drive the same
+compile loop **without needing interactive input**. That localises the fault to input delivery
+rather than eval.
+
+The thing this plan exists to deliver — *a prompt that answers you* — is therefore broken on the
+one arm where everything else works. Porting it to four more arms first reproduces the bug four
+times. There is also a board-only precedent: on the FU740 a UART IRQ made Ctrl-C untestable, a
+class QEMU cannot show.
+
+**P-1 is a prerequisite, not a side quest.** Fix the cluster on rv64 with a gate that types a
+command and asserts the answer, before any arm starts axis C.
+
+(The other three reds are separate: `kernel-demo-blot-smoke` and `kernel-gr-scenes-smoke` are
+moved framebuffer hashes that predate the X2a group — do not re-pin without bisecting the commit
+that moved them and looking at the PNG; `kernel-psalmody-smoke` is 10 compile errors in
+`tos/Apps/Psalmody`, a port gap.)
+
+---
+
+## 5. Per-ISA order
+
+Each arm assumes S0, A0 and P-1 are done. D2 (guest rebuilds the system) is shared work fixed on
+rv64 first.
+
+### 5.1 rv32 — nearest, because axis D is an edit not a sibling
+
+1. **R1** Compile the **kernel** for rv32 at all: take an rv32 defconfig, switch it to
+   `--target rv32`, and find what breaks.
+2. **R2** `I64` on a 32-bit machine, kernel-wide. The host backend has an rv32 virtual-word
+   expander; the kernel's HolyC has never been compiled where `sizeof(I64) != sizeof(U8 *)`.
+   Expect `MEM_*` maps, `CTask` offsets and every pointer-cast structure to surface. **This, not
+   codegen, is the content of rv32 axis C** — and `rv32-uart-smoke` passing says nothing about it.
+3. **R3** Boot that kernel to a prompt on `qemu-system-riscv32`. Gate: a typed command answered.
+4. **R4** Teach `Asm_RV.HC` the rv32 subset (XLEN, no `*W` forms) — an **edit**, not a sibling set.
+5. **R5** `rv32-phase3-smoke` mirroring `kernel-phase3-smoke`.
+
+### 5.2 x86-64 — the first genuinely different ISA
+
+0. **X0** Wire `x86-p0-smoke` into an aggregate target and take it off the DEBT baseline. Until
+   then x86's only boot gate asserts nothing in CI.
+1. **X1** Build the **x86 encoder catalog**. arm64/arm32/m68k each have ~100 rows checked
+   byte-for-byte against the ISA's own assembler, and that gate found 3 real bugs on its first
+   run; `ARMS="${ARMS:-arm64 arm32 m68k}"` shows x86 has none. Do this before trusting x86 bytes
+   in a kernel.
+2. **X2** P2 kernel: IDT (not a CSR trap frame), PIT/APIC timer, COM1 console — the console is
+   reachable now that the nine accessors emit real `in`/`out` on x86-64 (§3bb).
+3. **X3** Axis E is mostly **transcription** here: `GetRFlags/SetRFlags/InvlPg/CPUId` are native
+   x86 operations, so x86's siblings are the original spellings.
+4. **X4** Guest sibling set. x86's variable-length encoding makes the guest assembler the hardest
+   of the five.
+5. **X5** `x86-phase3-smoke`.
+
+### 5.3 arm64
+
+1. **A1** P0 in §4's sense: HolyC itself drives PL011, in a linked image rather than a blob. The
+   boot and MMU work is **already in `exec_arm64.S`** — carry it into a boot path, don't redo it.
+2. **A2** P2 kernel: EL1 vector table, generic timer, PL011 driver.
+3. **A3** Guest sibling set. Fixed-width encoding makes this the easiest guest assembler after
+   RISC-V — but register 31 is `XZR`, so the register form cannot name SP, a bug the host backend
+   already hit.
+4. **A4** `arm64-phase3-smoke`.
+
+### 5.4 arm32
+
+Same shape, two cost multipliers: no 64-bit integer→FP conversion in the ISA (soft helpers, as
+the host already does), and Thumb/ARM mode to freeze in P0.
+
+### 5.5 m68k — last, and the honest reason
+
+1. **M1** P0 from HolyC.
+2. **M2** **PC-displacement reach**: `lea` and branches are ±32 KB, already crossed in this port
+   **by blob size** — and it is the *sizing* pass with sentinel labels that governs, not any real
+   distance. A guest assembler emitting a kernel-sized image hits this immediately and must plan
+   far-form fixups from the start.
+3. **M3** No unsigned integer→FP convert; the guest needs the host's soft path.
+4. **M4** Big-endian: every byte-order assumption not caught by the oracle's identical-byte rows
+   surfaces here first.
+
+**Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
+image size. Its value is as a portability sanity check — which is why it is in the oracle — more
+than as a machine anyone will run a REPL on.
+
+---
+
+## 6. Costs, measured
+
+| Step | Size | Basis |
+|------|------|-------|
+| S0 (selection) | small | extends 5 existing `*Selected.HH` instances |
+| S0.3 | 15 siblings/arm | the blocks are 1–20 words each |
+| A0 (attribution) | small | a gate change |
+| P-1 | one fault, six smokes | they share a symptom |
+| Axis B per arm | a shim plus a HolyC UART driver | `boot_x86_64.S` is 126 lines plus a 21-byte payload; `exec_arm64.S` already does MMU setup |
+| Axis C per arm | kernel-sized | rv64 is the only template |
+| **Axis D per arm** | **~7,900 lines** | the `Compiler/*RV*` codegen set, below |
+| Axis D on rv32 | an edit | shares `Asm_RV.HC` |
+
+Axis D measured, not estimated — `Compiler/*RV*` totals **9,840** lines across 14 files:
+`Asm_RV.HC` 2,666 · `OptPass_RV.HC` 1,668 · `RVExePubs.HC` 1,533 · `BackA_RV.HC` 1,162 ·
+`BackLib_RV.HC` 602 · `BackC_RV.HC` 544 · `BackF_RV.HC` 453 · `BackB_RV.HC` 410 ·
+`RVAsmRepl.HC` 371 · `Test_RV.HC` 250 · PRJs 109 · `RVDbgCore.HC` 44 · `CExts_RV.HC` 28.
+The per-ISA codegen portion is ~7,900 (excluding `RVExePubs.HC`, which is plant/wiring, the test
+file and the PRJs). An earlier note in this port put it at "~4,500"; that was low.
+
+---
+
+## 7. How this plan could be wrong
+
+* **The ~7,900 is the RISC-V precedent, not a law.** A second back end may share the IC walk, the
+  label pass and the fixup table — or share less, on x86.
+* **Axis A's "1 IC" is a lower bound by its own gate.** A refusal inside a handled IC counts as
+  handled, and the demand side is one image's IC stream. Expect new refusals the first time a real
+  kernel image is compiled for an arm, not at the oracle.
+* **No arm but rv64 has ever run a HolyC kernel.** Every axis-C estimate is extrapolated from one
+  data point.
+* **P-1 might not be one cause.** Six smokes sharing a symptom is suggestive; five of the nine
+  reds were confirmed to predate the X2a group, three are cleared only against `ea710a72`.
+* **The `bootstrap/` count is by mnemonic grep**, not by an assembler: about 29 RISC-V blocks,
+  and a block could be misclassified. Nothing in CI tracks that population at all.

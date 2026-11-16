@@ -5935,6 +5935,12 @@ RISC-V MMIO addresses.
 5. Implementation starts only when **explicitly requested** — this file is the
    plan, not a license to open megadiffs.
 
+**The explicit, measured version of this plan is [SELF_HOST_PER_ISA.md](SELF_HOST_PER_ISA.md)**:
+which of the five axes each arm has finished and by which gate, the sibling mechanism that gates
+three of them, the rv64 input-path cluster that gates all of them, and the per-ISA order with
+costs taken from the RISC-V originals. The phases above keep their meaning; that file says where
+each arm actually is.
+
 ---
 
 ## 5. Shared work (cross-ISA)
