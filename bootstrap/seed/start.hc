@@ -29,7 +29,7 @@ asm {
 	lifp	a0, 0x10000000	// MEM_UART THR — print a boot marker you can edit:
 	li	t0, 82		// R
 	sb	t0, 0(a0)
-	lifp	t0, MEM_FIXED+0x0	// MEM_FIXED — re-entry slot (Reset() stores the address here)
+	lifp	t0, MEM_FIXED		// MEM_FIXED — re-entry slot (Reset() stores the address here)
 	ld	t1, 0(t0)
 	jalr	zero, 0(t1)	// jump into the re-entry -- no return
 }

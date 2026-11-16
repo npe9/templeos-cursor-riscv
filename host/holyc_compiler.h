@@ -539,6 +539,7 @@ typedef struct HolyAsmSkip {
 typedef struct HolyLinkBind {
   char *name;                           /* the C-callable name (`Yield`) */
   char *link;                           /* the asm label it aliases (`_YIELD`) */
+  int   is_data;                        /* `_extern L T var;` -- a global, never an import */
   struct HolyLinkBind *next;
 } HolyLinkBind;
 

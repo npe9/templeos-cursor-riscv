@@ -22,6 +22,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 HOLYC="$ROOT/holyc-riscv"
 EXPECTED=(FarCall32 SaveExceptRegs TaskEndNow Yield)
+# DATA aliases (`_extern L T var;`) of labels in dropped blocks. These never become imports: each
+# is an ordinary zeroed global, so code reads 0 where the asm's storage was. Ratcheted as DECLARED
+# (globals carry no reference count). Today: the x86 PCI-BIOS block's register mailbox only.
+EXPECTED_DATA=(c32_eax c32_ebx c32_ecx c32_edi c32_edx c32_eflags c32_esi sys_pci_services)
 SRC="$ROOT/tests/exec/cases/e_kernel_fabs.hc"
 [ -x "$HOLYC" ] || make -C "$ROOT" holyc-riscv >/dev/null
 T="$(mktemp -d -t dropped_labels.XXXXXX)"
@@ -89,6 +93,15 @@ if ! grep -q "label 'F' did not resolve" "$T/p4.err"; then
   exit 1
 fi
 
+# A DATA alias of a dropped label is reported as one.
+printf 'asm {\n  USE64\nPROBE_BOX::\n  DU32 0;\n}\n_extern PROBE_BOX U32 probe_box;\nI64 x = probe_box;\n' > "$T/p5.hc"
+HOLYC_ASM_SKIPS=1 "$HOLYC" "$T/p5.hc" -o "$T/p5.bin" >/dev/null 2>"$T/p5.err"
+if ! grep -q 'dropped-label data alias: probe_box -> PROBE_BOX' "$T/p5.err"; then
+  echo "FAIL dropped-labels self-check: a data alias of a dropped label was not reported:" >&2
+  cat "$T/p5.err" >&2
+  exit 1
+fi
+
 # ---- the gate
 got="$(called_dropped "$SRC" "$T/k.bin")" || { echo "FAIL dropped-labels: $SRC did not compile" >&2; tail -5 "$T/k.bin.err" >&2; exit 1; }
 want="$(printf '%s\n' "${EXPECTED[@]}" | sort -u)"
@@ -101,5 +114,15 @@ if [ "$got" != "$want" ]; then
   echo "  where each one comes from: HOLYC_ASM_SKIPS=1 holyc-riscv $SRC" >&2
   exit 1
 fi
+gotd="$(sed -n 's/^ *dropped-label data alias: \([A-Za-z0-9_]*\) -> .*/\1/p' "$T/k.bin.err" | sort -u)"
+wantd="$(printf '%s\n' "${EXPECTED_DATA[@]}" | sort -u)"
+if [ "$gotd" != "$wantd" ]; then
+  echo "FAIL dropped-labels: the DATA aliases of dropped asm{} labels changed" >&2
+  echo "  new (a global that reads 0 where asm storage was -- give it real storage):" >&2
+  comm -13 <(printf '%s\n' "$wantd") <(printf '%s\n' "$gotd") | sed 's/^/    /' >&2
+  echo "  gone (remove from EXPECTED_DATA in $0):" >&2
+  comm -23 <(printf '%s\n' "$wantd") <(printf '%s\n' "$gotd") | sed 's/^/    /' >&2
+  exit 1
+fi
 n="$(printf '%s\n' "$got" | grep -c .)"
-echo "dropped-labels: $n called name(s) bound to a dropped asm{} label, as ratcheted; self-checks OK"
+echo "dropped-labels: $n called name(s) and ${#EXPECTED_DATA[@]} data alias(es) bound to a dropped asm{} label, as ratcheted; self-checks OK"

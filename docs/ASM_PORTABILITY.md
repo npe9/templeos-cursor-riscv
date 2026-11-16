@@ -60,15 +60,15 @@ false positive on any x86 block, and two real RISC-V blocks the host had been dr
 | block | why it failed | what was done |
 |---|---|---|
 | `bootstrap/seed/csr.hc` `RegSnapAddrFix` | `la` to labels outside the block | **in the shipped REPL image** (repl.hc #includes csr.hc) as missing code; its only call was already commented out. Deleted. |
-| `bootstrap/seed/start.hc` `Boot::` | `lifp t0, MEM_FIXED+0x0`: host `lifp` takes one literal | the seed was made symbolic in 290c20a4. The **guest** assembler has no `lifp` at all, so the seed cannot assemble anywhere. **Left for the owner**, see below. |
+| `bootstrap/seed/start.hc` `Boot::` | `lifp t0, MEM_FIXED+0x0`: host `lifp` takes one literal | made symbolic in 290c20a4. Now `lifp t0, MEM_FIXED`, which the macro turns into one literal, still per board. (The **guest** assembler has no `lifp` at all, so `Run("start.hc")` on the guest still cannot assemble it; that is a separate gap.) |
 
 **What this changed:**
 
-* `make repl-blob` **now fails** on today's seeds. It is a manual target: it regenerates
-  `bootstrap/boot_runtime.hc` and `boot_blob_embed.h` from the seeds and AOT-validates them, and
-  both outputs are gitignored local artifacts. Failing is the correct result, because before it
-  "validated" a runtime with `Boot::` silently absent. Whether to fix `start.hc` is the owner's
-  call.
+* `make repl-blob` regenerates `bootstrap/boot_runtime.hc` and `boot_blob_embed.h` from the
+  seeds and AOT-validates them. Both outputs are gitignored local artifacts. It failed on
+  `start.hc` until that was fixed. Before S0.0 it "validated" a runtime with `Boot::` silently
+  absent; it now validates with **zero** dropped blocks. The tracked `bootstrap/boot_runtime.map`
+  it writes was last regenerated on Sep 19 and is regenerated with this change.
 * `tests/asm_skips.tsv`: 12 rows (7 blocks) change only their label column. The same 28
   constructs are dropped, but the label is now the block's **first** `Name::` (`_MALLOC`, not
   `_FREE`). Before, the assembler consumed a leading label before failing, so the report showed
@@ -77,7 +77,9 @@ false positive on any x86 block, and two real RISC-V blocks the host had been dr
   tracked `bootstrap/hc_repl/trap_vec_off.hc` moves from `0x5D020` to `0x5CFB4`.
 * Nothing else moved: 875 of 878 compiling sources are byte-identical to the pre-change compiler.
   The other three are `boot_runtime.hc`, which now errors on the block above, and two inputs
-  whose output is nondeterministic under the *old* compiler too (4 bytes of uninitialised heap:
+  whose output was nondeterministic under the *old* compiler too. That was fixed later the same
+  day: the emit buffer is now zeroed (4 bytes of uninitialised heap in the alignment pad after the
+  last instruction:
   `Kernel/Drv/RVSifiveNo.HC`, `Kernel/Cfs/osal/os_shared_task_affinity.HC`).
 
 **Hole:** a block that names *no* register (`sfence.vma; ret`, data only) still drops with rc=0.
@@ -98,13 +100,14 @@ that catches it.
 
 Two limits of the label report:
 
-* **Function declarations only.** `_extern _L type Name(...)` is recorded, and so is a
-  declaration whose name already had an import slot (that is how `Yield` gets one). A **data**
-  alias, `_extern C32_EAX U32 c32_eax;`, is not: it becomes an ordinary zero-initialised global
-  in the image, not an import. If its label sat in a dropped block, the code reads a fresh zero
-  where the asm's storage would have been, and no gate covers that.
-* A data alias also leaves the link symbol pending. The record only uses a symbol that the
-  declaration itself carried, so the alias cannot be attributed to the next function declared.
+* **Data aliases are reported separately.** `_extern C32_EAX U32 c32_eax;` never becomes an
+  import: it is an ordinary zero-initialised global, so when its label's block was dropped the
+  code reads a fresh zero where the asm's storage would have been. These print as
+  `dropped-label data alias:`. The gate ratchets the *declared* set, because globals carry no
+  reference count. Today that set is the eight in the x86 PCI-BIOS block (`c32_*`,
+  `sys_pci_services`).
+* Every declaration now consumes its link symbol. Before, a data alias left it pending, and the
+  next plain `extern Foo()` could be bound to that label.
 
 ## The goal is portability, not RISC-V
 

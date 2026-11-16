@@ -324,9 +324,11 @@ int main(int argc, char **argv) {
     // a label of a dropped block, and Name never got a body of its own. One line each, so a gate
     // can ratchet the set: a new name here is an asm routine the image silently does not contain.
     for (HolyLinkBind *b = cc->link_binds; b; b = b->next) {
-      CHashEntry *e = HashFind(b->name, cc->hash_table, HTT_FUN);
-      CHashFun *fn = (e && (e->type & HTT_FUN)) ? (CHashFun *)e : NULL;
-      if (!fn || fn->entry_label_defined || !fn->import_var) continue;   // a body arrived later
+      if (!b->is_data) {
+        CHashEntry *e = HashFind(b->name, cc->hash_table, HTT_FUN);
+        CHashFun *fn = (e && (e->type & HTT_FUN)) ? (CHashFun *)e : NULL;
+        if (!fn || fn->entry_label_defined || !fn->import_var) continue;   // a body arrived later
+      }
       for (HolyAsmSkip *s = cc->asm_skips; s; s = s->next) {
         if (!s->labels) continue;
         const char *p = s->labels; size_t ll = strlen(b->link); bool hit = false;
@@ -337,8 +339,9 @@ int main(int argc, char **argv) {
           p = q + 1;
         }
         if (hit) {
-          fprintf(stderr, "  dropped-label import: %s -> %s (%s:%lld)\n", b->name, b->link,
-                  s->file ? s->file : "?", (long long)s->line);
+          fprintf(stderr, "  %s: %s -> %s (%s:%lld)\n",
+                  b->is_data ? "dropped-label data alias" : "dropped-label import", b->name,
+                  b->link, s->file ? s->file : "?", (long long)s->line);
           break;
         }
       }

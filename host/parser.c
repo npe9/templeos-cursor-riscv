@@ -7779,15 +7779,46 @@ static bool ParseTopLevelInner(Compiler *cc) {
       }
 #endif
       free(link_sym);
-      // Consumed by every FUNCTION declaration. Left set, a LATER plain `extern Foo` inherited
-      // this declaration's link symbol: RVAotLibSync was recorded as an alias of
-      // _SAVE_EXCEPT_REGS. (A data alias still leaves it set for the next function declaration
-      // to clear; decl_has_link keeps that out of the record.)
+      // Consumed by every declaration. Left set, a LATER plain `extern Foo` inherited this
+      // declaration's link symbol: RVAotLibSync was recorded as an alias of _SAVE_EXCEPT_REGS.
       free(cc->pending_link_symbol);
       cc->pending_link_symbol = NULL;
       return true;
     }
-    return ParseGlobalDeclList(cc);
+#ifndef BARE_METAL
+    // `_extern C32_EAX U32 c32_eax;` -- a DATA alias of an asm label. It becomes an ordinary
+    // zero-initialised global, not an import, so when the label's block was dropped the code
+    // reads a fresh zero where the asm's storage would have been and nothing fails. Record the
+    // pair; the report names the ones whose label sat in a dropped block.
+    char *data_name = NULL;
+    if (decl_has_link && cc->pending_link_symbol) {
+      LexPush(cc);
+      LexNext(cc);                                   // the type
+      while (cc->lex.token == '*') LexNext(cc);
+      if (cc->lex.token == TK_IDENT && cc->lex.token_str) data_name = strdup(cc->lex.token_str);
+      LexPopRestore(cc);
+    }
+#endif
+    bool gd_ok = ParseGlobalDeclList(cc);
+#ifndef BARE_METAL
+    if (data_name && cc->pending_link_symbol) {
+      HolyLinkBind *b = calloc(1, sizeof(HolyLinkBind));
+      if (b) {
+        b->name = data_name; data_name = NULL;
+        b->link = strdup(cc->pending_link_symbol);
+        b->is_data = 1;
+        b->next = cc->link_binds; cc->link_binds = b;
+      }
+    }
+    free(data_name);
+#endif
+    // Consumed here too. Left set, the next plain `extern Foo()` could be BOUND (MakeImportSlot)
+    // to whatever function label this data alias named.
+    if (decl_has_link) {
+      free(cc->pending_link_symbol);
+      cc->pending_link_symbol = NULL;
+    }
+    return gd_ok;
   }
   return ParseStatement(cc);
 }
