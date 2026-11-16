@@ -196,7 +196,7 @@ true of a name nothing references).
 **Known hazard:** these selector headers are *generated **and** tracked* — the class that has
 already bitten this port three times (hand edits vanish; the committed copy drifts stale).
 `Kernel/RVCmpRtPatch.HH` was stale in HEAD for five commits for exactly that reason (fixed in
-9c5dee3b). Any new
+dc6d5b20). Any new
 generated selector needs a check that the committed copy matches what the generator emits.
 
 ---
