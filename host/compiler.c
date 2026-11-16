@@ -3043,6 +3043,11 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
   U8 *buffer = malloc((size_t)buf_sz);
 #endif
   if (!buffer) return NULL;
+  // Zeroed: not every byte is written. The pad between the last instruction and the 8-aligned
+  // string base (str_base above) was left as whatever malloc returned, so the SAME source gave
+  // different images run to run (os_shared_task_affinity.HC: `me l`, leftover heap text, after
+  // its final `ret`; MallocPreScribble made it 0xAAAAAAAA every time).
+  memset(buffer, 0, (size_t)buf_sz);
 
   // After convergence, do one final pass with emission enabled
   if (pass_buf == NULL) {
