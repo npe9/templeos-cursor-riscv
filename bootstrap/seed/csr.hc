@@ -1655,16 +1655,9 @@ I64 Reg(U8 *name)
   }
   return RegEntry(name);
 }
-
-U0 RegSnapAddrFix()
-{
-  asm {
-	la	t0, RegSnapAsm
-	la	t1, g_reg_snap_asm
-	sd	t0, 0(t1)
-  }
-  g_reg_entry = RegEntry;
-}
+// RegSnapAddrFix() was here: `la t0, RegSnapAsm` cannot assemble (la reaches only labels in its
+// own block), so the host DROPPED the whole block silently -- and its one call in hc_repl/repl.hc
+// was already commented out. Removed 2026-11-16 when a dropped RISC-V block became an error (S0.0).
 // RegHelp -- RegHelp()
 // NAME
 //   RegHelp - list GPR/CSR/MEM symbols and Get/Set APIs

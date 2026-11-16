@@ -600,7 +600,7 @@ I64 ReplMain()
   MemfsSeed();
   FsEpochSeal(FS_EPOCH_BOOT);
   JitInit();
-  // RegSnapAddrFix(); // inline la@boot wedges AOT; eval RegEntry snaps per call
+  // (RegSnapAddrFix is gone: its `la` block never assembled. Eval's RegEntry snaps per call.)
   TrapResolveHook = &HcTrapResolve;
   JitAdd("DumpB64", &DumpB64, 2, 1);
   JitAdd("DumpMem", &DumpMem, 3, 1);

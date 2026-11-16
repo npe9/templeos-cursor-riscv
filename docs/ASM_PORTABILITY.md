@@ -41,11 +41,43 @@ c.hc:5:2: error: RISC-V asm{} block did not assemble: stopped at 'rdcycle' (line
 names RISC-V register 'a0', so it is not an x86 construct to drop
 ```
 
-The test is "the block contains a0–a7, t0–t6, s0–s11, x0–x31, ra, gp, tp, fp, zero or an FP
-register name". x86 spells none of those (`sp` is excluded, because x86 has SP). Swept before
-flipping: **0 hits** across all 494 sources in the tree that compile (exec, x86 exec, compiler,
-asm, Demo, Adam, Compiler, Kernel, tos). **Hole:** a block naming *no* register (`sfence.vma;
-ret`, data only) still drops. The next paragraph covers that case.
+The test is whether the block contains a0–a7, t0–t6, s0–s11, x0–x31, ra, gp, tp, fp, zero or an
+FP register name. x86 spells none of those (`sp` is excluded, because x86 has SP). The evidence
+is taken in **two** places:
+
+* **The skip loop**, which scans the tokens after the point where the assembler stopped.
+* **The assembler itself**, as each operand parses. A block can fail *after its last token*:
+  `la t0, Sym` reaches only labels in its own block, so it parses completely and fails at
+  resolution, leaving the skip loop nothing to scan. Such an error names the label:
+  `label 'F' did not resolve`.
+
+Swept before each flip, over **all 1,769** `.hc`/`.HC`/`.HH`/`.PRJ` files under tests/, verify/,
+Demo, Adam, Compiler, Kernel, tos, bootstrap and templeos-riscv. The *first* sweep only reached
+the 494 that compile standalone, and it is not enough on its own: a compile that fails for
+another reason still prints this error, but never reaches the drop report. The sweep found **no
+false positive on any x86 block, and two real RISC-V blocks the host had been dropping silently**:
+
+| block | why it failed | what was done |
+|---|---|---|
+| `bootstrap/seed/csr.hc` `RegSnapAddrFix` | `la` to labels outside the block | **in the shipped REPL image** (repl.hc #includes csr.hc) as missing code; its only call was already commented out. Deleted. |
+| `bootstrap/seed/start.hc` `Boot::` | `lifp t0, MEM_FIXED+0x0`: host `lifp` takes one literal | the seed was made symbolic in 290c20a4. The **guest** assembler has no `lifp` at all, so the seed cannot assemble anywhere. **Left for the owner**, see below. |
+
+**What this changed:**
+
+* `make repl-blob` **now fails** on today's seeds. It is a manual target: it regenerates
+  `bootstrap/boot_runtime.hc` and `boot_blob_embed.h` from the seeds and AOT-validates them, and
+  both outputs are gitignored local artifacts. Failing is the correct result, because before it
+  "validated" a runtime with `Boot::` silently absent. Whether to fix `start.hc` is the owner's
+  call.
+* The shipped REPL image is 108 bytes smaller (`RegSnapAddrFix` removed), so the generated and
+  tracked `bootstrap/hc_repl/trap_vec_off.hc` moves from `0x5D020` to `0x5CFB4`.
+* Nothing else moved: 875 of 878 compiling sources are byte-identical to the pre-change compiler.
+  The other three are `boot_runtime.hc`, which now errors on the block above, and two inputs
+  whose output is nondeterministic under the *old* compiler too (4 bytes of uninitialised heap:
+  `Kernel/Drv/RVSifiveNo.HC`, `Kernel/Cfs/osal/os_shared_task_affinity.HC`).
+
+**Hole:** a block that names *no* register (`sfence.vma; ret`, data only) still drops with rc=0.
+The next paragraph covers its labels.
 
 **`HOLYC_ASM_SKIPS=1` also prints `dropped-label import: Name -> _LABEL`** for every
 `_extern _LABEL ... Name(...)` whose `_LABEL` sat in a dropped block, when `Name` never got a body
@@ -59,6 +91,16 @@ the four x86 routines the C runtime provides on purpose.
 Renaming the RISC-V `Free` body in `Kernel/KBootRV.HC` (in a copy of the tree) still compiles with
 exit 0: `Free` silently becomes an import, bound to the dropped `_FREE`. This gate is the one
 that catches it.
+
+Two limits of the label report:
+
+* **Function declarations only.** `_extern _L type Name(...)` is recorded, and so is a
+  declaration whose name already had an import slot (that is how `Yield` gets one). A **data**
+  alias, `_extern C32_EAX U32 c32_eax;`, is not: it becomes an ordinary zero-initialised global
+  in the image, not an import. If its label sat in a dropped block, the code reads a fresh zero
+  where the asm's storage would have been, and no gate covers that.
+* A data alias also leaves the link symbol pending. The record only uses a symbol that the
+  declaration itself carried, so the alias cannot be attributed to the next function declared.
 
 ## The goal is portability, not RISC-V
 

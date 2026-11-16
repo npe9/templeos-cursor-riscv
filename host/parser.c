@@ -4495,17 +4495,31 @@ static int RvParseOptRm(Compiler *cc) {
   return code;
 }
 
+// What TryAssembleRiscV was looking at when it gave up, for the drop report (S0.0). It consumes
+// the block's leading `Name::` and each mnemonic BEFORE it can fail, so the skip loop after it
+// sees neither: `MYCYC:: rdcycle a0` reported no label and "stopped at a0". And a block can fail
+// AFTER every token is read -- `la t0, Sym` to a label outside the block fails at resolution --
+// leaving the skip loop nothing to scan, so the register evidence is taken HERE, as operands parse.
+static char g_rv_try_label[128];
+static char g_rv_try_mn[48];
+static char g_rv_try_reg[16];     // first RISC-V-only register an operand parsed as (not sp)
+static char g_rv_try_unres[48];   // a branch/la label that did not resolve in this block
+static void RvTryNoteReg(const char *lw, int r) {
+  if (r < 0 || g_rv_try_reg[0] || !strcmp(lw, "sp")) return;
+  int i = 0; for (; lw[i] && i < 15; i++) g_rv_try_reg[i] = lw[i];
+  g_rv_try_reg[i] = 0;
+}
 // Parse one register token (IDENT); returns reg num or -1. Case-insensitive ABI names.
 static int RvRegTok(Compiler *cc) {
   if (cc->lex.token != TK_IDENT) return -1;
   char buf[16]; RvLowerCopy(buf, cc->lex.token_str, 16);
-  int r = RvRegNum(buf); LexNext(cc); return r;
+  int r = RvRegNum(buf); RvTryNoteReg(buf, r); LexNext(cc); return r;
 }
 // Parse one float register token; returns 0-31 or -1.
 static int RvFRegTok(Compiler *cc) {
   if (cc->lex.token != TK_IDENT) return -1;
   char buf[16]; RvLowerCopy(buf, cc->lex.token_str, 16);
-  int r = RvFRegNum(buf); LexNext(cc); return r;
+  int r = RvFRegNum(buf); RvTryNoteReg(buf, r); LexNext(cc); return r;
 }
 // Append one assembled instruction entry (used by the lifp / wide-li expansion). Returns false if full.
 static bool RvPushI(RvI2 *ins, int *nins, const char *mn, int rd, int rs1, int imm) {
@@ -4677,13 +4691,8 @@ static bool RvCheckZimm5(Compiler *cc, int z) {
   return false;
 }
 
-// What TryAssembleRiscV was looking at when it gave up, for the drop report (S0.0). It consumes
-// the block's leading `Name::` and each mnemonic BEFORE it can fail, so the skip loop after it
-// sees neither: `MYCYC:: rdcycle a0` reported no label and "stopped at a0".
-static char g_rv_try_label[128];
-static char g_rv_try_mn[48];
 static bool TryAssembleRiscV(Compiler *cc) {
-  g_rv_try_label[0] = 0; g_rv_try_mn[0] = 0;
+  g_rv_try_label[0] = 0; g_rv_try_mn[0] = 0; g_rv_try_reg[0] = 0; g_rv_try_unres[0] = 0;
   // Two forms:
   //   asm { Name::  insn... }  — define/export a callable function (existing)
   //   asm { insn... }          — inline: emit IC_RAW_RV into the current statement stream
@@ -5143,6 +5152,7 @@ static bool TryAssembleRiscV(Compiler *cc) {
     if (I->kind == 1 || I->kind == 2) {
       int t = RV_LBL(I->label);
       if (t < 0) {
+        { int _i=0; for(;I->label[_i]&&_i<47;_i++) g_rv_try_unres[_i]=I->label[_i]; g_rv_try_unres[_i]=0; }
         if (!inline_mode) { cc->ic_head=asm_prev_head; cc->ic_tail=asm_prev_tail; }
         return false;
       }
@@ -5155,6 +5165,7 @@ static bool TryAssembleRiscV(Compiler *cc) {
     if (I->kind == 4 || I->kind == 5) {
       int t = RV_LBL(I->label);
       if (t < 0) {
+        { int _i=0; for(;I->label[_i]&&_i<47;_i++) g_rv_try_unres[_i]=I->label[_i]; g_rv_try_unres[_i]=0; }
         if (!inline_mode) { cc->ic_head=asm_prev_head; cc->ic_tail=asm_prev_tail; }
         return false;
       }
@@ -5954,12 +5965,26 @@ bool ParseStatement(Compiler *cc) {
         // in every source the suite compiles. x86 has no register spelled a0/t0/x5/ra/zero/fa0;
         // `sp` is excluded because x86 has SP. HOLE: a block naming NO register (`sfence.vma;
         // ret`, data only) still drops -- the dropped-label report below is what covers that.
+        char why[120];
+        if (g_rv_try_unres[0])
+          snprintf(why, sizeof why, "label '%s' did not resolve -- branches and la reach only "
+                   "labels in this block", g_rv_try_unres);
+        else
+          snprintf(why, sizeof why, "stopped at '%s' (line %lld)", stop_tok[0] ? stop_tok : "?",
+                   (long long)stop_line);
+        // Either evidence: a register name the skip loop saw, or one the assembler parsed as an
+        // operand before failing after the last token (`la t0, Sym` to a label outside the block).
+        // Swept before flipping, over all 1,769 sources in the tree: the ONLY hit of the second
+        // kind was seed/csr.hc's RegSnapAddrFix, dead code silently missing from the REPL image.
+        if (!rv_reg[0] && g_rv_try_reg[0]) {
+          int _i = 0; for (; g_rv_try_reg[_i] && _i < 47; _i++) rv_reg[_i] = g_rv_try_reg[_i];
+          rv_reg[_i] = 0;
+        }
         if (rv_reg[0]) {
-          char msg[200];
+          char msg[260];
           snprintf(msg, sizeof msg,
-                   "RISC-V asm{} block did not assemble: stopped at '%s' (line %lld) -- the block "
-                   "names RISC-V register '%s', so it is not an x86 construct to drop",
-                   stop_tok[0] ? stop_tok : "?", (long long)stop_line, rv_reg);
+                   "RISC-V asm{} block did not assemble: %s -- the block names RISC-V register "
+                   "'%s', so it is not an x86 construct to drop", why, rv_reg);
           free(all_labels); free(first_label);
           Error(cc, msg);
           return false;
@@ -7643,6 +7668,10 @@ static bool ParseTopLevelInner(Compiler *cc) {
   }
   // `_extern SYMBOL type name(...)` / `_intern IC_BSF type name(`: an intrinsic/link symbol
   // precedes the declaration — skip it when a type follows.
+  // TRUE only when THIS declaration carried the symbol. A DATA alias (`_extern C32_EAX U32
+  // c32_eax;`) takes the global-variable path and leaves pending_link_symbol set, so the
+  // dropped-label record below must not attribute it to the next function declared.
+  bool decl_has_link = false;
   if (cc->lex.token == TK_IDENT || cc->lex.token == TK_I64) {   // the symbol may be a #define'd number
     LexPush(cc);
     LexNext(cc);
@@ -7659,6 +7688,7 @@ static bool ParseTopLevelInner(Compiler *cc) {
       free(cc->pending_link_symbol);
       cc->pending_link_symbol = (cc->lex.token == TK_IDENT && cc->lex.token_str)
                                   ? strdup(cc->lex.token_str) : NULL;
+      decl_has_link = (cc->pending_link_symbol != NULL);
       /* `_intern IC_<NAME>`: remember which IC the symbol names, for the opt-in check after
        * ParseFunction, where the function's own name is finally known (3ay). */
       cc->pending_ic_intrinsic = IcIntrinsicByName(cc->pending_link_symbol);
@@ -7732,7 +7762,7 @@ static bool ParseTopLevelInner(Compiler *cc) {
        * out of assembly later needs no change here (3ay). */
       if (pending_ic && f && IcIntrinsicFunAllowed(f->str) && !f->entry_label_defined)
         f->ic_intrinsic = pending_ic;
-      char *link_sym = cc->pending_link_symbol ? strdup(cc->pending_link_symbol) : NULL;
+      char *link_sym = (decl_has_link && cc->pending_link_symbol) ? strdup(cc->pending_link_symbol) : NULL;
       if (is_extern && f && !f->exe_addr && !f->import_var && !f->entry_label_defined) {
         MakeImportSlot(cc, f);
       }
@@ -7749,8 +7779,10 @@ static bool ParseTopLevelInner(Compiler *cc) {
       }
 #endif
       free(link_sym);
-      // Consumed either way. Left set, a LATER plain `extern Foo` inherited this declaration's
-      // link symbol: RVAotLibSync was recorded as an alias of _SAVE_EXCEPT_REGS.
+      // Consumed by every FUNCTION declaration. Left set, a LATER plain `extern Foo` inherited
+      // this declaration's link symbol: RVAotLibSync was recorded as an alias of
+      // _SAVE_EXCEPT_REGS. (A data alias still leaves it set for the next function declaration
+      // to clear; decl_has_link keeps that out of the record.)
       free(cc->pending_link_symbol);
       cc->pending_link_symbol = NULL;
       return true;

@@ -171,8 +171,10 @@ So each sibling body needs one of two things, and choosing is per primitive:
    make an unknown mnemonic an error instead of an "x86 construct". Without this, every later
    step can pass by silently shipping nothing.
    **DONE 2026-11-16, in two halves that differ in kind.** A block naming a RISC-V register is
-   now a compile **error** that names the mnemonic it stopped at. There were zero such blocks in
-   the tree, so this changed no build. "The image needs its label" could **not** be a compiler
+   now a compile **error** that names the mnemonic it stopped at, or the label that did not
+   resolve. A sweep of all 1,769 sources found two real RISC-V blocks the host had been dropping
+   silently. `RegSnapAddrFix` (dead code) was deleted. `seed/start.hc` makes `make repl-blob` red
+   and is left for the owner. "The image needs its label" could **not** be a compiler
    error: four called names (`FarCall32 SaveExceptRegs TaskEndNow Yield`) are bound to dropped x86
    labels and filled by the C runtime on purpose, and the compiler cannot know what a loader
    provides. So that half is a ratchet, `make dropped-labels-check`, fed by a new

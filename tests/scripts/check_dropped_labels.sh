@@ -75,6 +75,19 @@ if ! grep -q "stopped at 'rdcycle'" "$T/p3.err"; then
   cat "$T/p3.err" >&2
   exit 1
 fi
+# The same, for a block that fails AFTER its last token: `la` reaches only labels in its own
+# block, so this parses completely and fails at resolution, leaving the skip loop nothing to scan.
+# seed/csr.hc's RegSnapAddrFix was exactly this, silently missing from the REPL image.
+printf 'I64 g_x;\nU0 F()\n{\n  asm {\n\tla\tt0, F\n\tla\tt1, g_x\n\tsd\tt0, 0(t1)\n  }\n}\nF;\n' > "$T/p4.hc"
+if "$HOLYC" "$T/p4.hc" -o "$T/p4.bin" >/dev/null 2>"$T/p4.err"; then
+  echo "FAIL dropped-labels self-check: an in-function 'la t0, F' block compiled (rc=0) -- dropped silently" >&2
+  exit 1
+fi
+if ! grep -q "label 'F' did not resolve" "$T/p4.err"; then
+  echo "FAIL dropped-labels self-check: the error does not name the unresolved label 'F':" >&2
+  cat "$T/p4.err" >&2
+  exit 1
+fi
 
 # ---- the gate
 got="$(called_dropped "$SRC" "$T/k.bin")" || { echo "FAIL dropped-labels: $SRC did not compile" >&2; tail -5 "$T/k.bin.err" >&2; exit 1; }
