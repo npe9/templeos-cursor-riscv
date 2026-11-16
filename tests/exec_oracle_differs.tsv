@@ -16,3 +16,4 @@
 # case          arm     expected                reason
 x_mem.hc	m68k	000000000003fcff	a 16-bit store of 0x1234 puts 0x12 at +0 on a BIG-ENDIAN arm, so x_mem's two little-endian rows (bits 8-9) are correctly 0 here
 x_portio.hc	x86-64	00000000000555ff	x86-64 is the only arm with a port space, so its in/out ROUND-TRIP rows pass where the other arms pass the paired "no port space" rows -- the same source, two correct answers (MULTIARCH 3ba)
+x_portgroup.hc	x86-64	00000000002abfff	x86-64 is the only arm with a port space, so the nine accessors' LOW branch round-trips there and answers zero on the other four, exactly as the deleted assembly did -- four pairs, a bit for each answer, and never both (MULTIARCH 3bb)

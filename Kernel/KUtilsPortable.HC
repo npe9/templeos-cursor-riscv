@@ -683,3 +683,156 @@ U0 QueRem(I64 *entry)
   pv[0] = nx;
   nx[1] = pv;
 }
+// ── THE PORT / MMIO ACCESSORS ─────────────────────────────────────────────────────────────
+//
+// Nine asm{} blocks in KUtilsRV.HC, every one opening the same dispatch:
+//
+//     li t0,1 ; slli t0,t0,16 ; bltu a0,t0,<skip>
+//
+// RISC-V has no port space, so below 1<<16 the argument is a legacy x86 port number and the
+// block did NOTHING (In* answered 0, Out* dropped the store, RepIn* zero-filled) while above it
+// the argument is an MMIO address and the block did a real load or store. 326 call sites in this
+// tree pass an MMIO address through these names and 126 pass a low port, which is why the
+// threshold stays HERE, in source, and only the low branch became an instruction
+// (docs/MULTIARCH.md 3ay).
+//
+// THE MEMORY HALF IS A PURE CONVERSION; THE PORT HALF IS DELIBERATELY NOT. Below the threshold
+// these call the six `_intern IC_PORT_*` intrinsics, which answer zero on the four arms with no
+// port space -- bit for bit what the assembly answered -- and emit a real `in`/`out` on x86-64,
+// which is the capability this exercise exists to add. tests/exec/cases/e_native_port.hc pins
+// rv64's whole answer at 0x3FFFF, recorded against the assembly before any of it moved.
+//
+// `(U64)` IS LOAD-BEARING AND NOT TIDINESS. There is no unsigned fused compare-and-branch IC in
+// this compiler -- the whole IC_BR_* family is signed -- so `if (addr < 1 << 16)` on an I64 emits
+// IC_BR_GREATER_EQU, which lowers to `bge`, and an address with bit 63 set compares NEGATIVE and
+// takes the PORT branch. The cast emits IC_ULESS instead, which is the assembly's `bltu`. No
+// value row can catch this: the correct behaviour for such an address is a real load there,
+// which faults and kills the reference arm, so it is asserted on the IC stream instead
+// (tests/scripts/check_port_dispatch.sh).
+//
+// AND `addr < 1 << 16` MEANS `addr < (1 << 16)` HERE. `<<` is the TIGHTEST binary operator in
+// HolyC, the opposite of C, where the same text would be `(addr < 1) << 16`. The HolyC reading is
+// the intended one; a C-trained reader will misread it, so it is spelled out rather than
+// parenthesised away, because the parentheses would hide the trap from the next reader of
+// upstream TempleOS source.
+//
+// The six declarations below are also in Kernel/KernelB.HH, which the kernel build includes as
+// well. The double declaration is MEASURED to be accepted and to still become the IC (one per
+// call, by HOLYC_IC_SURVEY); it is here because this file must compile ALONE -- every
+// tests/x86/exec/x_*group.hc `#include`s it by itself with no kernel closure at all.
+public _intern IC_PORT_IN_U8 U8 PortInU8(I64 port);
+public _intern IC_PORT_IN_U16 U16 PortInU16(I64 port);
+public _intern IC_PORT_IN_U32 U32 PortInU32(I64 port);
+public _intern IC_PORT_OUT_U8 U0 PortOutU8(I64 port, I64 val);
+public _intern IC_PORT_OUT_U16 U0 PortOutU16(I64 port, I64 val);
+public _intern IC_PORT_OUT_U32 U0 PortOutU32(I64 port, I64 val);
+U8 InU8(I64 addr)
+{
+  if ((U64)addr < 1 << 16)
+    return PortInU8(addr);
+  return *(U8 *)addr;
+}
+
+U16 InU16(I64 addr)
+{
+  if ((U64)addr < 1 << 16)
+    return PortInU16(addr);
+  return *(U16 *)addr;
+}
+
+U32 InU32(I64 addr)
+{
+  if ((U64)addr < 1 << 16)
+    return PortInU32(addr);
+  return *(U32 *)addr;
+}
+
+U0 OutU8(I64 addr, I64 val)
+{
+  if ((U64)addr < 1 << 16) {
+    PortOutU8(addr, val);
+    return;
+  }
+  *(U8 *)addr = val;
+}
+
+U0 OutU16(I64 addr, I64 val)
+{
+  if ((U64)addr < 1 << 16) {
+    PortOutU16(addr, val);
+    return;
+  }
+  *(U16 *)addr = val;
+}
+
+U0 OutU32(I64 addr, I64 val)
+{
+  if ((U64)addr < 1 << 16) {
+    PortOutU32(addr, val);
+    return;
+  }
+  *(U32 *)addr = val;
+}
+// The three repeaters. THE PORT IS THE THIRD ARGUMENT and it does NOT advance -- only buf does,
+// by the ELEMENT width, while `buf` is declared `U8 *` in KernelB.HH even for 16- and 32-bit
+// elements, so each store is through a cast. The dispatch is hoisted out of the loop exactly as
+// the assembly hoists it, which is why there are two loops and not one with a test inside.
+//
+// THE LOOP TEST IS `cnt != 0`, NOT `cnt > 0`, because the assembly's is `beq a1,zero,<done>`. A
+// negative count therefore runs ~2^63 times instead of returning at once. That is not a
+// conversion defect, it is the behaviour this kernel has today, and no caller passes one.
+//
+// RepInU8, RepOutU8 and RepOutU16 are declared in KernelB.HH and DEFINED NOWHERE -- no asm
+// label, no body, absent from bootstrap/holy_rt_names.h -- with zero callers. They are left
+// undefined here too rather than invented: a first caller would jalr through an import slot
+// left at 0, and that is its own commit.
+U0 RepInU16(U8 *buf, I64 cnt, I64 port)
+{
+  if ((U64)port < 1 << 16) {
+    while (cnt) {
+      *(U16 *)buf = PortInU16(port);
+      buf += 2;
+      cnt--;
+    }
+    return;
+  }
+  while (cnt) {
+    *(U16 *)buf = *(U16 *)port;
+    buf += 2;
+    cnt--;
+  }
+}
+
+U0 RepInU32(U8 *buf, I64 cnt, I64 port)
+{
+  if ((U64)port < 1 << 16) {
+    while (cnt) {
+      *(U32 *)buf = PortInU32(port);
+      buf += 4;
+      cnt--;
+    }
+    return;
+  }
+  while (cnt) {
+    *(U32 *)buf = *(U32 *)port;
+    buf += 4;
+    cnt--;
+  }
+}
+
+U0 RepOutU32(U8 *buf, I64 cnt, I64 port)
+{
+  if ((U64)port < 1 << 16) {
+    while (cnt) {
+      PortOutU32(port, *(U32 *)buf);
+      buf += 4;
+      cnt--;
+    }
+    return;
+  }
+  while (cnt) {
+    *(U32 *)port = *(U32 *)buf;
+    buf += 4;
+    cnt--;
+  }
+}

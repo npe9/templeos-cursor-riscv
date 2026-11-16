@@ -322,145 +322,15 @@ asm {
 	li	a0,0
 	ret
 }
-// Port I/O -> MMIO. RISC-V has no separate I/O port space; device registers are memory-mapped, so
-// In*/Out* become plain loads/stores at the (address) operand and Rep* are count loops. The compiled
-// x86 drivers (ATA/VGA/8259 PIC/i8042/CMOS) address legacy ports below 64KB, which map to NO device
-// on QEMU virt, so accesses in that range are inert (a load returns 0, a store is dropped) -- the
-// correct RISC-V behavior for an absent device -- while real MMIO addresses (Goldfish RTC 0x101000,
-// etc.) do genuine load/store. Threshold 0x10000 = 1<<16 (x86 ports max at 0xFFFF; virt MMIO >=0x101000).
-asm {
-	InU8::
-	li	t0,1
-	slli	t0,t0,16
-	bltu	a0,t0,inu8_none
-	lbu	a0,0(a0)
-	ret
-	inu8_none:
-	li	a0,0
-	ret
-}
-
-asm {
-	InU16::
-	li	t0,1
-	slli	t0,t0,16
-	bltu	a0,t0,inu16_none
-	lhu	a0,0(a0)
-	ret
-	inu16_none:
-	li	a0,0
-	ret
-}
-
-asm {
-	InU32::
-	li	t0,1
-	slli	t0,t0,16
-	bltu	a0,t0,inu32_none
-	lwu	a0,0(a0)
-	ret
-	inu32_none:
-	li	a0,0
-	ret
-}
-
-asm {
-	OutU8::
-	li	t0,1
-	slli	t0,t0,16
-	bltu	a0,t0,outu8_none
-	sb	a1,0(a0)
-	outu8_none:
-	li	a0,0
-	ret
-}
-
-asm {
-	OutU16::
-	li	t0,1
-	slli	t0,t0,16
-	bltu	a0,t0,outu16_none
-	sh	a1,0(a0)
-	outu16_none:
-	li	a0,0
-	ret
-}
-
-asm {
-	OutU32::
-	li	t0,1
-	slli	t0,t0,16
-	bltu	a0,t0,outu32_none
-	sw	a1,0(a0)
-	outu32_none:
-	li	a0,0
-	ret
-}
-// RepInU16(buf,cnt,port): read cnt U16s from the MMIO port into buf (port fixed, buf advances);
-// a legacy port (<64KB) zero-fills buf, matching the runtime stub.
-asm {
-	RepInU16::
-	li	t1,1
-	slli	t1,t1,16
-	bltu	a2,t1,ri16_zero
-	ri16_loop:
-	beq	a1,zero,ri16_done
-	lhu	t0,0(a2)
-	sh	t0,0(a0)
-	addi	a0,a0,2
-	addi	a1,a1,-1
-	j	ri16_loop
-	ri16_zero:
-	beq	a1,zero,ri16_done
-	sh	zero,0(a0)
-	addi	a0,a0,2
-	addi	a1,a1,-1
-	j	ri16_zero
-	ri16_done:
-	li	a0,0
-	ret
-}
-
-asm {
-	RepInU32::
-	li	t1,1
-	slli	t1,t1,16
-	bltu	a2,t1,ri32_zero
-	ri32_loop:
-	beq	a1,zero,ri32_done
-	lwu	t0,0(a2)
-	sw	t0,0(a0)
-	addi	a0,a0,4
-	addi	a1,a1,-1
-	j	ri32_loop
-	ri32_zero:
-	beq	a1,zero,ri32_done
-	sw	zero,0(a0)
-	addi	a0,a0,4
-	addi	a1,a1,-1
-	j	ri32_zero
-	ri32_done:
-	li	a0,0
-	ret
-}
-// RepOutU32(buf,cnt,port): write cnt U32s from buf to the MMIO port (buf advances, port fixed);
-// a legacy port (<64KB) drops the writes, matching the runtime stub.
-asm {
-	RepOutU32::
-	li	t1,1
-	slli	t1,t1,16
-	bltu	a2,t1,ro32_done
-	ro32_loop:
-	beq	a1,zero,ro32_done
-	lwu	t0,0(a0)
-	sw	t0,0(a2)
-	addi	a0,a0,4
-	addi	a1,a1,-1
-	j	ro32_loop
-	ro32_done:
-	li	a0,0
-	ret
-}
+// Port I/O -> MMIO. The nine accessors that used to live HERE -- InU8/InU16/InU32,
+// OutU8/OutU16/OutU32 and the repeaters RepInU16/RepInU32/RepOutU32 -- are portable HolyC in
+// Kernel/KUtilsPortable.HC as of MULTIARCH 3bb (82 words of IC_RAW_RV removed). The threshold
+// they dispatch on is unchanged and still in source: RISC-V has no separate I/O port space, so
+// below 1<<16 the argument is a legacy x86 port number (ATA/VGA/8259 PIC/i8042/CMOS all address
+// those) and above it the argument is a real MMIO address (Goldfish RTC 0x101000, etc.) that
+// takes a genuine load or store. What changed is the LOW branch: it was inert here, and now
+// calls an `_intern IC_PORT_*` intrinsic, which is still inert on RISC-V and is a real
+// `in`/`out` on x86-64.
 // RV64D transcendentals (native FPU, per "use the fpu for the float library"). RISC-V has no hardware
 // ln/exp, so Ln/Exp port rt_ln/rt_exp (holy_rt.h) loop-for-loop on the FPU; 64-bit F64 constants come
 // from the lifp macro. Exp(x): range-reduce by ln2, 30-term Taylor, scale by 2^k. (was x87 in TempleOS)

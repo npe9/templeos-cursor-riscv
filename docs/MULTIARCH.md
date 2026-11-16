@@ -5846,6 +5846,70 @@ leaves open about `Compiler/OptPass_RV.HC`'s existing `IC_IN_*` cases emitting o
 `KUtilsRV.HC`. Moving them is the next commit, and it is the one that has to keep the `1 << 16`
 dispatch visible in HolyC source.
 
+### 3bb. The nine port/MMIO accessors leave assembly: 82 words, and a dispatch no value row can check (2026-11-15)
+
+§3ba built the mechanism; this is what it was for. `InU8`/`InU16`/`InU32`,
+`OutU8`/`OutU16`/`OutU32` and the three repeaters `RepInU16`/`RepInU32`/`RepOutU32` are now
+portable HolyC in `Kernel/KUtilsPortable.HC` and their nine `asm{}` blocks are **deleted** from
+`Kernel/KUtilsRV.HC`. `IC_RAW_RV` **680 → 598**, the largest single step in the ladder so far
+(the bit group was 87 words across 12 blocks; this is 82 across nine).
+
+**THE MEMORY HALF IS A PURE CONVERSION AND THAT IS MEASURED, NOT ASSERTED.**
+`tests/exec/cases/e_native_port.hc` was written and pinned at **0x3FFFF** with every block still
+in place, against the assembly, through the real kernel closure — so against the real
+declarations in `KernelB.HH`, where `RepInU16`'s `buf` is a `U8 *` even for 16-bit elements. With
+the assembly deleted and the HolyC bodies in its place, rv64 answers **0x3FFFF** again: all 18
+rows. It covers both branches of `RepInU16` and `RepOutU32` but only the MEMORY branch of
+`RepInU32` — that one's low branch is exercised by `x_portgroup.hc`'s fourth pair, at port
+`0xCF8`, and by nothing in the native case.
+
+**THE PORT HALF IS DELIBERATELY NOT A PURE CONVERSION.** Below the threshold the bodies call the
+six `_intern IC_PORT_*` intrinsics from §3ba. On the four arms with no port space those answer
+zero — bit for bit what the assembly answered — and on x86-64 they emit a real `in`/`out`, which
+is the capability this whole route exists to add. `tests/x86/exec/x_portgroup.hc` holds both
+answers: the memory half identical on five arms, the port half as **four pairs**, a bit for the
+zero and a bit for the round trip, exactly one of which can be set on any arm. A lone "did the
+read come back zero" bit is also set by a backend that emits nothing at all, which is why §3ba's
+fixture learned to pair and this one is paired by construction. Two of its rows could not fail as first
+written — an equality test over a uniform `0xFF` pre-fill, and a zero test over a BSS window —
+and both now compare against the pre-fill. Measured: deleting the store in `RepInU16`'s low loop
+answers `0x116FFF` (exactly rows `0x1000` and `0x40000` lost), and in `RepInU32`'s `0x057FFF`
+(exactly pair 4's `0x100000`).
+
+**THE ONE THING NO EXEC ROW CAN HOLD, AND HOW IT IS HELD INSTEAD.** The dispatch has to be
+`if ((U64)addr < 1 << 16)`. There is no unsigned fused compare-and-branch IC in this compiler —
+the whole `IC_BR_*` family is signed — so dropping the cast emits `IC_BR_GREATER_EQU`, which
+lowers to `bge`, and an address with bit 63 set then compares **negative** and takes the PORT
+branch: a high MMIO address silently reads zero. No value row can catch that, because the
+correct behaviour for such an address is a real load at it, which faults, and a silent reference
+arm makes `run_exec_oracle.sh` `continue` rather than fail. **Measured, not reasoned:** with one
+`(U64)` removed, `e_native_port.hc` still answers 0x3FFFF — green — while the new
+`tests/scripts/check_port_dispatch.sh` goes red on two predicates at once (`IC_ULESS` 9 → 8, and
+`IC_BR_GREATER_EQU` 10 → 11, above its cap). That gate also pins each `IC_PORT_*` at its exact
+multiplicity — 1, 2, 2, 1, 1, 2, summing to the nine accessors — which is what says a low branch
+still reaches its instruction instead of returning a literal. And the gate carries its own **self-check**: on
+every run it re-surveys the real file with one `(U64)` removed, in a temp include root so the
+worktree is never touched, and fails unless both counts move. A broken self-check anchor fails
+loudly instead of quietly skipping the proof.
+
+And `addr < 1 << 16` means `addr < (1 << 16)` here, because `<<` is the **tightest** binary
+operator in HolyC and nearly the loosest in C. The source keeps the unparenthesised spelling
+upstream TempleOS uses, with the trap written down beside it rather than parenthesised out of
+sight.
+
+**A GATE THIS PORT ALREADY OWNS CAUGHT MY OWN LAST COMMIT.** `make unwired-gates-check` failed
+on `port-intrinsic-check`: §3ba added it as a `.PHONY` target that **no recipe invokes**, so it
+asserted nothing until someone typed it — green by never running — and it was red in-tree at
+`ddd5f997` because that commit's gate run never included this check. Both port gates are now in
+the `ci` bundle beside `blob-imports-check`. The lesson is not about ports: a new gate is not
+wired until an aggregate target names it, and this tree has a gate that says so.
+
+**AND ONE PINNED COUNT IS WEAKER THAN IT READS.** `MUST_BE_IN_BLOB` grew 44 → 53, but its
+predicate is "this name is **not** an unresolved import", which is also true of a name nothing
+references — the not-found-passes shape again. So each of the nine was renamed in turn and the
+gate re-run: every one goes red, so every one of the nine rows is load-bearing and the blob
+really does resolve all nine.
+
 ## 4. Per-ISA phases (P0–P4)
 
 Same phase shape for every new ISA. RV32’s concrete criteria live in
