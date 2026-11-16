@@ -140,12 +140,42 @@ the selector; the generator picks the body. Note it does **not** use `#if`, whic
 `#if <expr>` is a no-op in this host compiler (only a literal `0` is false), so a Kconfig-via-`#if`
 design would silently include everything.
 
-So S0 is: **extend an existing, working, five-instance pattern from per-BOARD to per-ARCH.**
+So the **selection half** of S0 is cheap: extend an existing, working, five-instance pattern
+from per-BOARD to per-ARCH.
 
+**The expensive half is having a body to select — and today there isn't one.** A sibling for
+`GetTSC`, the `L*` atomics or `InvlPg` cannot be written as `asm{}` on any arm but RISC-V,
+because the host's `asm{}` assembler is RISC-V-only. Measured on 2026-11-16 with the kernel's
+own `GetTSC` shape:
+
+| block | `--target rv64` | `--target x86-64` / `arm64` |
+|-------|-----------------|------------------------------|
+| `rdtime a0; ret` | assembles | **refused**: `no lowering yet for -- IC_RAW_RV (0xbc)` |
+| `RDTSC; SHL RDX,32; OR RAX,RDX; RET` | **dropped**, exit 0 | **dropped**, exit 0 |
+
+`rdtsc`, `RDTSC`, `mrs` and `MRS` appear nowhere in `host/`. The second row is the dangerous
+one: an x86-mnemonic block is classified as an "x86 construct" and **dropped with only a note,
+`that code is NOT in the image`, and exit code 0**. An x86 sibling written the obvious way would
+compile green and be absent. (The same happened to an RISC-V block using `rdcycle`, a mnemonic
+this assembler does not know: one unknown mnemonic drops the whole block.)
+
+So each sibling body needs one of two things, and choosing is per primitive:
+
+* **an `_intern IC_*` lowered in every backend** — the route the port accessors took
+  (MULTIARCH §3ay–§3bb), proven on all five arms, with a paired fixture per primitive; or
+* **a per-ISA host `asm{}` assembler** — plan item 9, recorded as *on request only*. The host
+  already has an encoder per backend (306 catalog rows for three of them), so this is wiring an
+  existing encoder to the `asm{}` parser, not writing one; but it is still the larger change.
+
+0. **S0.0** Make a dropped `asm{}` block **fail the build** when the image needs its label, and
+   make an unknown mnemonic an error instead of an "x86 construct". Without this, every later
+   step can pass by silently shipping nothing.
 1. **S0.1** Add `choice ARCH` to the Kconfig (MULTIARCH §5 already specifies this) and teach
    `kconfig.py` to emit `*ArchSelected.HH` the same way it emits `*Selected.HH`.
-2. **S0.2** Prove it on the smallest pair: `GetTSC` (`rdcycle` vs one other arm's counter). Same
-   declaration, two sibling bodies, one gate asserting the *selected* body is the one that ran.
+2. **S0.2** Prove it on the smallest pair: `GetTSC`, with the rv64 body as it is (`rdtime`) and
+   the second arm's body as an `IC_GET_TSC`-style intrinsic lowered by that backend (`rdtsc` on
+   x86-64, `mrs cntvct_el0` on arm64). Same declaration, one gate asserting the *selected* body
+   is the one that ran.
 3. **S0.3** Migrate the 13 blocks plus `GetRSP`/`GetRBP`, arm by arm, each with its own gate.
 4. **S0.4** Only then can axis A reach 0 — and only after A0 and the F64 decision.
 
@@ -255,7 +285,8 @@ than as a machine anyone will run a REPL on.
 
 | Step | Size | Basis |
 |------|------|-------|
-| S0 (selection) | small | extends 5 existing `*Selected.HH` instances |
+| S0 selection | small | extends 5 existing `*Selected.HH` instances |
+| S0 bodies | one intrinsic per primitive per backend, **or** plan item 9 | the port-I/O route is the worked example: 6 ICs, 5 backends, 2 commits |
 | S0.3 | 15 siblings/arm | the blocks are 1–20 words each |
 | A0 (attribution) | small | a gate change |
 | P-1 | one fault, six smokes | they share a symptom |
