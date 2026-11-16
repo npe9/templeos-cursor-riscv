@@ -28,6 +28,38 @@ cannot be worked through, and four independent counters cannot be turned into a 
 which made `Kernel/KUtilsRV.HC`'s failing `Abs::` block look like the `Floor::` block below it, and
 reported `KMathA.HC:648` for a block that begins on line 1 — that whole 648-line file is one `asm{}`.
 
+## S0.0: a RISC-V block is never dropped, and a drop names what it left behind
+
+Two changes (2026-11-16, docs/SELF_HOST_PER_ISA.md S0.0):
+
+**A block that names a RISC-V register is an error, not a drop.** Before this, `rdcycle a0; ret`
+(one mnemonic the assembler lacks) was classed as an "x86 construct", dropped, and the compile
+exited 0. Now:
+
+```
+c.hc:5:2: error: RISC-V asm{} block did not assemble: stopped at 'rdcycle' (line 3) -- the block
+names RISC-V register 'a0', so it is not an x86 construct to drop
+```
+
+The test is "the block contains a0–a7, t0–t6, s0–s11, x0–x31, ra, gp, tp, fp, zero or an FP
+register name". x86 spells none of those (`sp` is excluded, because x86 has SP). Swept before
+flipping: **0 hits** across all 494 sources in the tree that compile (exec, x86 exec, compiler,
+asm, Demo, Adam, Compiler, Kernel, tos). **Hole:** a block naming *no* register (`sfence.vma;
+ret`, data only) still drops. The next paragraph covers that case.
+
+**`HOLYC_ASM_SKIPS=1` also prints `dropped-label import: Name -> _LABEL`** for every
+`_extern _LABEL ... Name(...)` whose `_LABEL` sat in a dropped block, when `Name` never got a body
+of its own. The report records **every** `::` label in a dropped block, not just the first.
+Recording only the first hid `_YIELD`, `_TASK_END_NOW`, `_SAVE_EXCEPT_REGS` and `_FAR_CALL32`,
+which are later labels in their blocks. Intersected with the import trailer, that gives the names
+the image *calls* and does not contain. `make dropped-labels-check` (in `make ci`) ratchets that
+set: today, on every image in the tree, it is exactly `FarCall32 SaveExceptRegs TaskEndNow Yield`,
+the four x86 routines the C runtime provides on purpose.
+
+Renaming the RISC-V `Free` body in `Kernel/KBootRV.HC` (in a copy of the tree) still compiles with
+exit 0: `Free` silently becomes an import, bound to the dropped `_FREE`. This gate is the one
+that catches it.
+
 ## The goal is portability, not RISC-V
 
 Each dropped block implements an *operation*. The fix is to name that operation and express it once,

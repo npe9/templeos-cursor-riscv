@@ -528,8 +528,19 @@ typedef struct HolyAsmSkip {
   I64    line;                          /* line of the dropped construct */
   char  *what;                          /* "asm{} block", "MOV", "CLD", … */
   char  *label;                         /* first `Name::` inside an asm{} block, else NULL */
+  char  *labels;                        /* EVERY `Name::` in the block, space-separated, else NULL.
+                                           `first_label` alone hid _YIELD, _TASK_END_NOW,
+                                           _SAVE_EXCEPT_REGS and _FAR_CALL32: later labels. */
   struct HolyAsmSkip *next;
 } HolyAsmSkip;
+/* `_extern LINK Name(...)` whose LINK named no defined asm label, so Name became an import slot.
+ * Recorded in MakeImportSlot and joined against the dropped blocks' labels at report time, so
+ * HOLYC_ASM_SKIPS can say WHICH callable names a dropped block left to the loader (S0.0). */
+typedef struct HolyLinkBind {
+  char *name;                           /* the C-callable name (`Yield`) */
+  char *link;                           /* the asm label it aliases (`_YIELD`) */
+  struct HolyLinkBind *next;
+} HolyLinkBind;
 
 #define CCF_ARRAY       0x02  // Result is array address
 #define CCF_PAREN       0x04  // Inside parentheses
@@ -658,6 +669,7 @@ typedef struct Compiler {
   I64 asm_blocks_skipped;              // count of dropped x86 constructs (see asm_skips)
   struct HolyAsmSkip *asm_skips;       // ONE registry of every dropped construct, in order
   struct HolyAsmSkip *asm_skips_tail;
+  struct HolyLinkBind *link_binds;     // `_extern LINK Name` that fell through to an import slot
   I64 asm_funcs_translated;            // x86 asm functions translated to RISC-V
   // `_extern _LABEL type Name(...)` — TempleOS's way to make an asm{} routine C-callable. The
   // link symbol is captured here while the declaration is parsed, so MakeImportSlot can bind

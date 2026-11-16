@@ -170,6 +170,14 @@ So each sibling body needs one of two things, and choosing is per primitive:
 0. **S0.0** Make a dropped `asm{}` block **fail the build** when the image needs its label, and
    make an unknown mnemonic an error instead of an "x86 construct". Without this, every later
    step can pass by silently shipping nothing.
+   **DONE 2026-11-16, in two halves that differ in kind.** A block naming a RISC-V register is
+   now a compile **error** that names the mnemonic it stopped at. There were zero such blocks in
+   the tree, so this changed no build. "The image needs its label" could **not** be a compiler
+   error: four called names (`FarCall32 SaveExceptRegs TaskEndNow Yield`) are bound to dropped x86
+   labels and filled by the C runtime on purpose, and the compiler cannot know what a loader
+   provides. So that half is a ratchet, `make dropped-labels-check`, fed by a new
+   `dropped-label import:` line the compiler prints. Details and the hole that remains
+   (register-free blocks): docs/ASM_PORTABILITY.md, S0.0.
 1. **S0.1** Add `choice ARCH` to the Kconfig (MULTIARCH §5 already specifies this) and teach
    `kconfig.py` to emit `*ArchSelected.HH` the same way it emits `*Selected.HH`.
 2. **S0.2** Prove it on the smallest pair: `GetTSC`, with the rv64 body as it is (`rdtime`) and
@@ -186,7 +194,8 @@ true of a name nothing references).
 
 **Known hazard:** these selector headers are *generated **and** tracked* — the class that has
 already bitten this port three times (hand edits vanish; the committed copy drifts stale).
-`Kernel/RVCmpRtPatch.HH` is modified in the worktree right now for exactly that reason. Any new
+`Kernel/RVCmpRtPatch.HH` was stale in HEAD for five commits for exactly that reason (fixed in
+9c5dee3b). Any new
 generated selector needs a check that the committed copy matches what the generator emits.
 
 ---

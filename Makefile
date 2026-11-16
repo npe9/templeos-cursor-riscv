@@ -315,6 +315,7 @@ ci: $(COMPILER_BIN)
 	@$(MAKE) asm-catalog-check
 	@$(MAKE) asm-skip-manifest
 	@$(MAKE) blob-imports-check
+	@$(MAKE) dropped-labels-check
 	@$(MAKE) port-intrinsic-check
 	@$(MAKE) port-dispatch-check
 	@$(MAKE) struct-refusals-check
@@ -999,6 +1000,14 @@ asm-catalog-check:
 blob-imports-check:
 	@chmod +x tests/scripts/check_blob_imports.sh
 	@tests/scripts/check_blob_imports.sh
+
+# S0.0: the CALLED names a dropped asm{} block left to the loader, ratcheted (today: the four x86
+# routines the C runtime provides on purpose). A new one is an asm routine the image silently
+# lacks. Its self-check also proves a RISC-V block with an unknown mnemonic is a compile ERROR.
+.PHONY: dropped-labels-check
+dropped-labels-check: holyc-riscv
+	@chmod +x tests/scripts/check_dropped_labels.sh
+	@tests/scripts/check_dropped_labels.sh
 
 # `_intern IC_*` intrinsic plumbing: a call to an opt-in name becomes its IC, and a name tagged
 # the same way but NOT opted in stays an ordinary call (docs/MULTIARCH.md 3ay).

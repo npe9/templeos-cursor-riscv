@@ -4677,7 +4677,13 @@ static bool RvCheckZimm5(Compiler *cc, int z) {
   return false;
 }
 
+// What TryAssembleRiscV was looking at when it gave up, for the drop report (S0.0). It consumes
+// the block's leading `Name::` and each mnemonic BEFORE it can fail, so the skip loop after it
+// sees neither: `MYCYC:: rdcycle a0` reported no label and "stopped at a0".
+static char g_rv_try_label[128];
+static char g_rv_try_mn[48];
 static bool TryAssembleRiscV(Compiler *cc) {
+  g_rv_try_label[0] = 0; g_rv_try_mn[0] = 0;
   // Two forms:
   //   asm { Name::  insn... }  — define/export a callable function (existing)
   //   asm { insn... }          — inline: emit IC_RAW_RV into the current statement stream
@@ -4693,6 +4699,7 @@ static bool TryAssembleRiscV(Compiler *cc) {
     LexNext(cc);
     if (cc->lex.token == TK_DBL_COLON) {
       inline_mode = false;
+      { int _i = 0; for (; label[_i] && _i < 127; _i++) g_rv_try_label[_i] = label[_i]; g_rv_try_label[_i] = 0; }
       LexPopNoRestore(cc);   // keep position after Name
       LexNext(cc);           // consume ::
     } else {
@@ -4712,6 +4719,7 @@ static bool TryAssembleRiscV(Compiler *cc) {
     if (cc->lex.token != TK_IDENT) return false;
     char raw[48]; { const char *_s=cc->lex.token_str; int _i=0; for(;_s[_i]&&_i<47;_i++) raw[_i]=_s[_i]; raw[_i]=0; }
     char w[48]; RvLowerCopy(w, raw, 48);
+    { int _i=0; for(;raw[_i]&&_i<47;_i++) g_rv_try_mn[_i]=raw[_i]; g_rv_try_mn[_i]=0; }
     // Local label?  `name:` or `name::`  (`::` also exports as HTT_FUN into this blob)
     LexPush(cc); LexNext(cc);
     int is_lab = (cc->lex.token == ':' || cc->lex.token == TK_DBL_COLON);
@@ -5884,16 +5892,45 @@ bool ParseStatement(Compiler *cc) {
       CIntermediateCode *asm_saved_tail = cc->ic_tail;
       bool asm_translated = TryAssembleRiscV(cc) && cc->lex.token == (char)0x7d;
       if (!asm_translated) {
+        // Where the RISC-V assembler STOPPED, captured before the skip loop moves the lexer: the
+        // one fact that names the bad instruction when the block was meant as RISC-V (S0.0).
+        char stop_tok[48]; stop_tok[0] = 0;
+        I64 stop_line = cc->lex.line;
+        { int _i = 0; for (; g_rv_try_mn[_i] && _i < 47; _i++) stop_tok[_i] = g_rv_try_mn[_i]; stop_tok[_i] = 0; }
         if (asm_saved_tail) { asm_saved_tail->next = NULL; cc->ic_tail = asm_saved_tail; }
         else { cc->ic_head = cc->ic_tail = NULL; }
         int brace_count = 1;
-        char *first_label = NULL;   // `_GR_UPDATE_LINE64::` — the name the block would have exported
+        // `_GR_UPDATE_LINE64::` — the name the block would have exported. A LEADING label was
+        // already consumed by TryAssembleRiscV, so start from the one it saw.
+        char *first_label = g_rv_try_label[0] ? strdup(g_rv_try_label) : NULL;
         char *prev_ident = NULL;
+#ifndef BARE_METAL
+        char *all_labels = first_label ? strdup(first_label) : NULL;   // every `Name::`: a LATER
+                                                                        // label (_YIELD) too
+        char rv_reg[48]; rv_reg[0] = 0;   // first RISC-V-only register name in the block
+#endif
         while (brace_count > 0 && cc->lex.token != TK_EOF) {
           if (cc->lex.token == '{') brace_count++;
           if (cc->lex.token == '}') brace_count--;
           if (!first_label && cc->lex.token == TK_DBL_COLON && prev_ident) first_label = strdup(prev_ident);
+#ifndef BARE_METAL
+          if (cc->lex.token == TK_DBL_COLON && prev_ident) {
+            size_t ol = all_labels ? strlen(all_labels) : 0, nl = strlen(prev_ident);
+            char *nb = realloc(all_labels, ol + nl + 2);
+            if (nb) { if (ol) nb[ol++] = ' '; memcpy(nb + ol, prev_ident, nl + 1); all_labels = nb; }
+          }
+#endif
           if (cc->lex.token == TK_IDENT && cc->lex.token_str) {
+#ifndef BARE_METAL
+            // x86 has no register spelled like these. `sp` is excluded: x86 has SP too.
+            if (!rv_reg[0]) {
+              char lw[16]; RvLowerCopy(lw, cc->lex.token_str, 16);
+              if (strcmp(lw, "sp") && (RvRegNum(lw) >= 0 || RvFRegNum(lw) >= 0)) {
+                int _i = 0; for (; cc->lex.token_str[_i] && _i < 47; _i++) rv_reg[_i] = cc->lex.token_str[_i];
+                rv_reg[_i] = 0;
+              }
+            }
+#endif
             free(prev_ident);
             prev_ident = strdup(cc->lex.token_str);
           }
@@ -5909,7 +5946,31 @@ bool ParseStatement(Compiler *cc) {
           return false;
         }
 #endif
+#ifndef BARE_METAL
+        // S0.0: a block holding a RISC-V-only register name was meant as RISC-V, so its drop is
+        // an ASSEMBLER ERROR, not an x86 construct. Before this, `rdcycle a0; ret` -- one mnemonic
+        // the assembler lacks -- dropped the whole block with a stderr note and exit 0, and its
+        // label became an import the C runtime might quietly fill. Swept before flipping: 0 hits
+        // in every source the suite compiles. x86 has no register spelled a0/t0/x5/ra/zero/fa0;
+        // `sp` is excluded because x86 has SP. HOLE: a block naming NO register (`sfence.vma;
+        // ret`, data only) still drops -- the dropped-label report below is what covers that.
+        if (rv_reg[0]) {
+          char msg[200];
+          snprintf(msg, sizeof msg,
+                   "RISC-V asm{} block did not assemble: stopped at '%s' (line %lld) -- the block "
+                   "names RISC-V register '%s', so it is not an x86 construct to drop",
+                   stop_tok[0] ? stop_tok : "?", (long long)stop_line, rv_reg);
+          free(all_labels); free(first_label);
+          Error(cc, msg);
+          return false;
+        }
         HolyAsmSkipNote(cc, asm_start_line, "asm{} block", first_label);
+        if (cc->asm_skips_tail) cc->asm_skips_tail->labels = all_labels;
+        else free(all_labels);
+#else
+        (void)stop_line;
+        HolyAsmSkipNote(cc, asm_start_line, "asm{} block", first_label);
+#endif
         free(first_label);
       }
       // Skip closing brace
@@ -7671,9 +7732,27 @@ static bool ParseTopLevelInner(Compiler *cc) {
        * out of assembly later needs no change here (3ay). */
       if (pending_ic && f && IcIntrinsicFunAllowed(f->str) && !f->entry_label_defined)
         f->ic_intrinsic = pending_ic;
+      char *link_sym = cc->pending_link_symbol ? strdup(cc->pending_link_symbol) : NULL;
       if (is_extern && f && !f->exe_addr && !f->import_var && !f->entry_label_defined) {
         MakeImportSlot(cc, f);
       }
+#ifndef BARE_METAL
+      // `_extern L Name(...)` that left Name an import -- whether MakeImportSlot made the slot
+      // now or an earlier declaration already had (Yield, TaskEndNow, FarCall32 do). Remember
+      // the pair, so the report can name what a DROPPED block left to the loader (S0.0).
+      if (link_sym && f && f->str && f->import_var && !f->entry_label_defined) {
+        HolyLinkBind *b = calloc(1, sizeof(HolyLinkBind));
+        if (b) {
+          b->name = strdup(f->str); b->link = strdup(link_sym);
+          b->next = cc->link_binds; cc->link_binds = b;
+        }
+      }
+#endif
+      free(link_sym);
+      // Consumed either way. Left set, a LATER plain `extern Foo` inherited this declaration's
+      // link symbol: RVAotLibSync was recorded as an alias of _SAVE_EXCEPT_REGS.
+      free(cc->pending_link_symbol);
+      cc->pending_link_symbol = NULL;
       return true;
     }
     return ParseGlobalDeclList(cc);

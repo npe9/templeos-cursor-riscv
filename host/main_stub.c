@@ -320,6 +320,29 @@ int main(int argc, char **argv) {
     for (HolyAsmSkip *s = cc->asm_skips; s; s = s->next)
       fprintf(stderr, "  %s:%lld: %s%s%s\n", s->file ? s->file : "?", (long long)s->line,
               s->what ? s->what : "?", s->label ? " " : "", s->label ? s->label : "");
+    // S0.0: which CALLABLE names those drops left to the loader. `_extern L Name(...)` whose L is
+    // a label of a dropped block, and Name never got a body of its own. One line each, so a gate
+    // can ratchet the set: a new name here is an asm routine the image silently does not contain.
+    for (HolyLinkBind *b = cc->link_binds; b; b = b->next) {
+      CHashEntry *e = HashFind(b->name, cc->hash_table, HTT_FUN);
+      CHashFun *fn = (e && (e->type & HTT_FUN)) ? (CHashFun *)e : NULL;
+      if (!fn || fn->entry_label_defined || !fn->import_var) continue;   // a body arrived later
+      for (HolyAsmSkip *s = cc->asm_skips; s; s = s->next) {
+        if (!s->labels) continue;
+        const char *p = s->labels; size_t ll = strlen(b->link); bool hit = false;
+        while (*p) {
+          const char *q = strchr(p, ' '); size_t n = q ? (size_t)(q - p) : strlen(p);
+          if (n == ll && !strncmp(p, b->link, n)) { hit = true; break; }
+          if (!q) break;
+          p = q + 1;
+        }
+        if (hit) {
+          fprintf(stderr, "  dropped-label import: %s -> %s (%s:%lld)\n", b->name, b->link,
+                  s->file ? s->file : "?", (long long)s->line);
+          break;
+        }
+      }
+    }
   }
 
   if (!quiet) {
