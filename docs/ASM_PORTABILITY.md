@@ -69,6 +69,10 @@ false positive on any x86 block, and two real RISC-V blocks the host had been dr
   both outputs are gitignored local artifacts. Failing is the correct result, because before it
   "validated" a runtime with `Boot::` silently absent. Whether to fix `start.hc` is the owner's
   call.
+* `tests/asm_skips.tsv`: 12 rows (7 blocks) change only their label column. The same 28
+  constructs are dropped, but the label is now the block's **first** `Name::` (`_MALLOC`, not
+  `_FREE`). Before, the assembler consumed a leading label before failing, so the report showed
+  the second one.
 * The shipped REPL image is 108 bytes smaller (`RegSnapAddrFix` removed), so the generated and
   tracked `bootstrap/hc_repl/trap_vec_off.hc` moves from `0x5D020` to `0x5CFB4`.
 * Nothing else moved: 875 of 878 compiling sources are byte-identical to the pre-change compiler.
