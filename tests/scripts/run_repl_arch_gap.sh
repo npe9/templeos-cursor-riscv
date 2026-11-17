@@ -67,7 +67,7 @@ fi
 
 # NEGATIVE CONTROL for the attribution sum (plan step A0): the same survey with ONE raw-rv line
 # removed must fail. Without it, a sum check that could never see a mismatch would read as OK.
-if grep -q '^raw:' "$BASE"; then
+if grep -qE '^ +0x[0-9a-f]+ +IC_RAW_RV ' "$SURVEY"; then
   DROP="$(mktemp "${TMPDIR:-/tmp}/replgapd.XXXXXX")" || exit 1
   awk '/^raw-rv: / && !d {d=1; next} {print}' "$SURVEY" > "$DROP"
   if python3 -I "$SCRIPT_DIR/repl_arch_gap.py" "$DROP" "$BASE" "$UNIT" "$ROOT" 2>&1 \

@@ -173,9 +173,11 @@ def main():
             else:
                 print("repl-arch-gap: %s occurs %d time(s), at its cap" % (name, got))
 
-    if raw_caps:
+    # Keyed on the SURVEY, not on the baseline: with no raw: rows the per-label caps have
+    # nothing to compare, but the image still holds IC_RAW_RV words that must be accounted for.
+    want_total = dict(rows).get("IC_RAW_RV", 0)
+    if raw_caps or want_total:
         attr = attribution(survey, root)
-        want_total = dict(rows).get("IC_RAW_RV", 0)
         got_total = sum(attr.values())
         print()
         # The property that makes the table mean anything: it must account for EVERY word. A

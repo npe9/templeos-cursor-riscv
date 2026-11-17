@@ -5185,12 +5185,15 @@ static bool TryAssembleRiscV(Compiler *cc) {
   }
 
   /* The owner of the words emitted so far: the block's own `Name::`, else (inline) the function
-   * being compiled. Only read under HOLYC_RAW_ATTRIB. */
+   * whose BODY is being parsed. That is current_function_entry_label, which is set only while a
+   * body is open -- not last_compiled_func, which an asm export also sets and which outlives the
+   * function, so a top-level block would have taken the previous function's name. Only read
+   * under HOLYC_RAW_ATTRIB. */
   char attr_fn[128];
   if (!inline_mode && label[0]) snprintf(attr_fn, sizeof attr_fn, "%s", label);
   else snprintf(attr_fn, sizeof attr_fn, "%s",
-                (cc->last_compiled_func && cc->last_compiled_func->str) ? cc->last_compiled_func->str
-                                                                        : "(top-level)");
+                (cc->current_function_entry_label && cc->current_function_entry_label->name)
+                    ? cc->current_function_entry_label->name : "(top-level)");
   const char *attr_name = attr_fn; int attr_words = 0;
   for (int i = 0; i < nins; i++) {
     if (raw_attrib)
