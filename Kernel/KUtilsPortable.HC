@@ -890,3 +890,15 @@ Bool LBEqu(U8 *bit_field, I64 bit, I64 val)
     return LBtsPrim(bit_field, bit);
   return LBtrPrim(bit_field, bit);
 }
+// U0 SysHlt(): ONE halt, then return. That is what the assembly did (`wfi; ret`) and what
+// HolySysHlt does; it is NOT the x86 "loops doing HLT" its KernelB.HH comment describes.
+// Nothing in the kernel's include closure calls it (its only caller, Kernel/KInts.HC:161, is an
+// x86 unit the project excludes), so this is bookkeeping that takes a name off the seam.
+// `HLT;` is IC_HLT on every backend: wfi on rv64/rv32/arm64/arm32, hlt on x86-64, and on m68k
+// `stop #0x2000`, which LOADS SR and so enables interrupts on the way in (see M68Stop in
+// host/backend/m68k/be_m68k.c). No value row can run a halt; tests/x86/form/hlt.hc's bytes are
+// counted by the hlt suite of tests/scripts/check_xchg_atomic.sh instead.
+U0 SysHlt()
+{
+  HLT;
+}

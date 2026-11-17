@@ -35,16 +35,8 @@ asm {
 	li	a0,0
 	ret
 }
-// U0 SysHlt(); one wfi, matching HolySysHlt — NOT the x86 "loops doing HLT" its KernelB.HH comment
-// describes. Nothing in the kernel's 167-file include closure calls it (its only caller,
-// Kernel/KInts.HC:161, is an x86 unit the project excludes), so moving it off the C runtime is
-// bookkeeping rather than a behaviour change. It is here because it is one instruction and it
-// takes a name off the seam.
-asm {
-	SysHlt::
-	wfi
-	ret
-}
+// SysHlt moved to Kernel/KUtilsPortable.HC as `HLT;` (docs/SELF_HOST_PER_ISA.md S0.2). Deleted, not
+// orphaned (unit G).
 // MemCmp moved to Kernel/KUtilsPortable.HC as portable HolyC (3as). It keeps the asm's UNSIGNED
 // BYTE DIFFERENCE; stock `_MEMCMP` returns only -1/0/+1 and that divergence is recorded, not
 // adopted. Deleted, not orphaned, for the reason above (3ap unit G).

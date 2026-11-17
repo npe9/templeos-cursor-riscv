@@ -16,7 +16,7 @@ m68k       1
 # cannot move until the LAST asm{} block is gone: the X2a migration (docs/MULTIARCH.md 3aq/3ar)
 # would read as zero progress for 49 of its 50 steps. This caps what actually moves. Same rule:
 # it may fall and must never rise.
-occ:IC_RAW_RV  523
+occ:IC_RAW_RV  521
 
 # ATTRIBUTION CAPS (plan step A0, docs/SELF_HOST_PER_ISA.md section 2): the occ:IC_RAW_RV words above,
 # by the file and the exported label (or, for inline asm, the function) that owns them. They must
@@ -44,7 +44,6 @@ raw:Kernel/KUtilsRV.HC:Round 5
 raw:Kernel/KUtilsRV.HC:SetRFlags 2
 raw:Kernel/KUtilsRV.HC:Sqr 4
 raw:Kernel/KUtilsRV.HC:Sqrt 4
-raw:Kernel/KUtilsRV.HC:SysHlt 2
 raw:Kernel/KUtilsRV.HC:Trunc 5
 raw:Kernel/RVClkUi.HC:RVClkRdMCycle 2
 raw:Kernel/RVDisasm.HC:RVBpFence 1

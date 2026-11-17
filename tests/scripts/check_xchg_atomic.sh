@@ -1,7 +1,9 @@
 #!/bin/bash
 # xchg-atomic-check -- the ATOMIC intrinsics are atomic on every arm, asserted on the bytes.
-# Two suites: IC_XCHG_I64 (tests/x86/exec/x_xchg.hc) and IC_LOCK_BTS/BTR/BTC
-# (tests/x86/exec/x_lbit.hc). The name predates the second suite.
+# Three suites: IC_XCHG_I64 (tests/x86/exec/x_xchg.hc), IC_LOCK_BTS/BTR/BTC
+# (tests/x86/exec/x_lbit.hc), and IC_HLT (tests/x86/form/hlt.hc), which is not atomic but has
+# the same problem in a stronger form: a halt cannot run under the harness at all, so no value
+# row can see whether it was emitted. The name predates the second and third suites.
 #
 # The fixtures check every VALUE the operations produce, and none of their rows can see
 # atomicity: on one hart a plain load-then-store passes them all. So this disassembles each
@@ -14,6 +16,7 @@
 #         arm32 ldrexd = strexd | m68k cas2l
 #   lbit  rv64/rv32 lr.w.aqrl = sc.w.rl | x86-64 lock bt{s,r,c} | arm64 ldaxrb = stlxrb |
 #         arm32 ldrexb = strexb | m68k casb
+#   hlt   rv64/rv32 wfi | x86-64 hlt | arm64 wfi | arm32 wfi | m68k stop  (control: PAUSE)
 #
 # THE PREDICATE MUST BE ABLE TO SAY NO. Each fixture is compiled a second time with its
 # primitives as ordinary non-atomic HolyC bodies instead of intrinsics, and every arm's count
@@ -59,14 +62,18 @@ count() {  # suite arm disassembly-file -> number of atomic operations it holds
     lbit:arm64)  pair "$f" ldaxrb stlxrb ;;
     lbit:arm32)  pair "$f" ldrexb strexb ;;
     lbit:m68k)   grep -cE '[[:space:]]casb[[:space:]]' "$f" ;;
+    hlt:x86-64)  grep -cE '[[:space:]]hlt[[:space:]]*$' "$f" ;;
+    hlt:m68k)    grep -cE '[[:space:]]stop[[:space:]]' "$f" ;;
+    hlt:*)       grep -cE '[[:space:]]wfi[[:space:]]*$' "$f" ;;
   esac
 }
 
 fail=0
-for suite in xchg lbit; do
+for suite in xchg lbit hlt; do
   case "$suite" in
     xchg) SRC=tests/x86/exec/x_xchg.hc; DECL='^public _intern IC_XCHG_I64'; CALL='XchgPrimI64[(]' ;;
     lbit) SRC=tests/x86/exec/x_lbit.hc; DECL='^public _intern IC_LOCK_BT[SRC]'; CALL='LBt[src]Prim[(]' ;;
+    hlt)  SRC=tests/x86/form/hlt.hc; DECL='^ \* '; CALL='^ +HLT;' ;;
   esac
   # One call site per call after the declaration lines.
   want=$(grep -vE "$DECL" "$SRC" | grep -oE "$CALL" | wc -l | tr -d ' ')
@@ -92,8 +99,10 @@ for suite in xchg lbit; do
           }
           sed -e "$(plain S s '*q | m')" -e "$(plain R r '*q \& ~m')" -e "$(plain C c '*q ^ m')" \
             "$SRC" > "$CTL" ;;
+    hlt) sed 's/^\( *\)HLT;$/\1PAUSE;/' "$SRC" > "$CTL" ;;
   esac
-  grep -qE "$DECL" "$CTL" && { echo "xchg-atomic: $suite: the control rewrite did not apply"; exit 1; }
+  [ "$suite" = hlt ] && grep -qE "$CALL" "$CTL" && { echo "xchg-atomic: $suite: the control rewrite did not apply"; exit 1; }
+  [ "$suite" != hlt ] && grep -qE "$DECL" "$CTL" && { echo "xchg-atomic: $suite: the control rewrite did not apply"; exit 1; }
   for arm in rv64 rv32 x86-64 arm64 arm32 m68k; do
     for kind in real plain; do
       s="$SRC"; [ "$kind" = plain ] && s="$CTL"
@@ -108,15 +117,16 @@ for suite in xchg lbit; do
     done
     # shellcheck disable=SC2154
     if [ "$got_real" != "$want" ]; then
-      echo "xchg-atomic: FAIL $suite $arm -- $got_real atomic operation(s) for $want call site(s)"; fail=1
+      echo "xchg-atomic: FAIL $suite $arm -- $got_real matching operation(s) for $want call site(s)"; fail=1
     elif [ "$got_plain" != 0 ]; then
       echo "xchg-atomic: FAIL $suite $arm -- the predicate counts $got_plain in the NON-atomic control;"
       echo "    it is matching something other than the operation, so its pass above means nothing"; fail=1
     else
-      printf 'xchg-atomic: ok   %-4s %-7s %s atomic of %s call sites; 0 in the plain control\n' \
-        "$suite" "$arm" "$got_real" "$want"
+      noun=atomic; [ "$suite" = hlt ] && noun=halt
+    printf 'xchg-atomic: ok   %-4s %-7s %s %s of %s call sites; 0 in the plain control\n' \
+        "$suite" "$arm" "$got_real" "$noun" "$want"
     fi
   done
 done
 [ "$fail" = 0 ] || exit 1
-echo "xchg-atomic: OK -- every call site is atomic on all six targets, and the predicate says no to a plain one"
+echo "xchg-atomic: OK -- every call site is atomic (and every HLT a halt) on all six targets, and the predicate says no to a plain one"
