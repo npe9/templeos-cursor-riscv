@@ -855,3 +855,38 @@ I64 LXchgI64(I64 *dst, I64 d)
 {
   return XchgPrimI64(dst, d);
 }
+// LBts/LBtr/LBtc(U8 *bit_field, I64 bit): ATOMIC bit test-and-set/reset/complement, returning the
+// OLD bit as 0/1; LBEqu sets the bit to val (any nonzero val sets) the same way. Bit n is bit
+// (n&7) of byte n>>3, as in Bts above. Each body is one `_intern IC_LOCK_BT*` per backend
+// (docs/SELF_HOST_PER_ISA.md S0.2), not an ISA branch here:
+//
+//   rv64/rv32 lr.w.aqrl/sc.w.rl on the aligned word | x86-64 lock bt[s/r/c] on the aligned dword
+//   arm64 ldaxrb/stlxrb | arm32 ldrexb/strexb between dmb | m68k cas.b
+//
+// The asm used plain lr.w/sc.w, so the ordering bits are a strengthening; the value answer is
+// pinned in tests/exec/cases/e_native_lbit.hc and tests/x86/exec/x_lbit.hc, and the atomic FORM in
+// tests/scripts/check_xchg_atomic.sh. LBEqu, like its asm, has no null check (BEqu has one).
+public _intern IC_LOCK_BTS Bool LBtsPrim(U8 *bit_field, I64 bit);
+public _intern IC_LOCK_BTR Bool LBtrPrim(U8 *bit_field, I64 bit);
+public _intern IC_LOCK_BTC Bool LBtcPrim(U8 *bit_field, I64 bit);
+Bool LBts(U8 *bit_field, I64 bit)
+{
+  return LBtsPrim(bit_field, bit);
+}
+
+Bool LBtr(U8 *bit_field, I64 bit)
+{
+  return LBtrPrim(bit_field, bit);
+}
+
+Bool LBtc(U8 *bit_field, I64 bit)
+{
+  return LBtcPrim(bit_field, bit);
+}
+
+Bool LBEqu(U8 *bit_field, I64 bit, I64 val)
+{
+  if (val)
+    return LBtsPrim(bit_field, bit);
+  return LBtrPrim(bit_field, bit);
+}

@@ -61,75 +61,8 @@ asm {
 // BEqu, Bsf, Bsr and the two BFieldU32 bodies. Bit n of a byte array is bit (n&7) of byte
 // n>>3 -- BYTE addressing, which is why the group converts without an endian question; the
 // blocks are DELETED, not left beside the bodies (unit G).
-// LBts/LBtr/LBtc below stay: they use LR.W/SC.W on the containing aligned word (A-ext), and
-// an atomic read-modify-write has no portable HolyC spelling to move to.
-asm {
-	LBts::
-	// a0=bf, a1=bit → atomic set; return old bit
-	srai	t0,a1,3
-	add	t0,a0,t0
-	andi	t1,t0,3
-	sub	t2,t0,t1
-	slli	t1,t1,3
-	andi	t3,a1,7
-	add	t1,t1,t3
-	li	t3,1
-	sll	t3,t3,t1
-	lbts_retry:
-	lr.w	t4,(t2)
-	and	t5,t4,t3
-	sltu	t5,zero,t5
-	or	t6,t4,t3
-	sc.w	t0,t6,(t2)
-	bnez	t0,lbts_retry
-	mv	a0,t5
-	ret
-}
-
-asm {
-	LBtr::
-	srai	t0,a1,3
-	add	t0,a0,t0
-	andi	t1,t0,3
-	sub	t2,t0,t1
-	slli	t1,t1,3
-	andi	t3,a1,7
-	add	t1,t1,t3
-	li	t3,1
-	sll	t3,t3,t1
-	lbtr_retry:
-	lr.w	t4,(t2)
-	and	t5,t4,t3
-	sltu	t5,zero,t5
-	not	t6,t3
-	and	t6,t4,t6
-	sc.w	t0,t6,(t2)
-	bnez	t0,lbtr_retry
-	mv	a0,t5
-	ret
-}
-
-asm {
-	LBtc::
-	srai	t0,a1,3
-	add	t0,a0,t0
-	andi	t1,t0,3
-	sub	t2,t0,t1
-	slli	t1,t1,3
-	andi	t3,a1,7
-	add	t1,t1,t3
-	li	t3,1
-	sll	t3,t3,t1
-	lbtc_retry:
-	lr.w	t4,(t2)
-	and	t5,t4,t3
-	sltu	t5,zero,t5
-	xor	t6,t4,t3
-	sc.w	t0,t6,(t2)
-	bnez	t0,lbtc_retry
-	mv	a0,t5
-	ret
-}
+// LBts/LBtr/LBtc and LBEqu moved to Kernel/KUtilsPortable.HC as HolyC over the per-backend
+// `_intern IC_LOCK_BT*` intrinsics (docs/SELF_HOST_PER_ISA.md S0.2). Deleted, not orphaned (unit G).
 // ToUpper, AbsI64, MaxI64, MinI64, ClampI64, SqrI64, SwapI64 and ModU64 moved to PORTABLE HolyC
 // in Kernel/KUtilsPortable.HC (MULTIARCH 3au). The blocks are DELETED, not left beside the bodies:
 // rv64 silently prefers the body while an orphan keeps emitting IC_RAW_RV, so behaviour would
@@ -139,33 +72,6 @@ asm {
 // that something actually calls — MaxU64 and MinU64 are declared in KernelB.HH but have no call
 // site anywhere, which is why they never appear in the import trailer.
 
-asm {
-	LBEqu::
-	srai	t0,a1,3
-	add	t0,a0,t0
-	andi	t1,t0,3
-	sub	t2,t0,t1
-	slli	t1,t1,3
-	andi	t3,a1,7
-	add	t1,t1,t3
-	li	t3,1
-	sll	t3,t3,t1
-	lbeq_retry:
-	lr.w	t4,(t2)
-	and	t5,t4,t3
-	sltu	t5,zero,t5
-	beq	a2,zero,lbeq_clr
-	or	t6,t4,t3
-	j	lbeq_sc
-	lbeq_clr:
-	not	t0,t3
-	and	t6,t4,t0
-	lbeq_sc:
-	sc.w	t0,t6,(t2)
-	bnez	t0,lbeq_retry
-	mv	a0,t5
-	ret
-}
 // StrICmp moved to Kernel/KUtilsPortable.HC as portable HolyC (docs/MULTIARCH.md 3ar).
 // QueInit/QueIns/QueInsRev/QueRem moved to PORTABLE HolyC in Kernel/KUtilsPortable.HC
 // (MULTIARCH 3ax). Pure pointer work on CQue {next@0, last@8}, so there was no endian question

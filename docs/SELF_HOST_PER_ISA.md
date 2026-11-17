@@ -83,13 +83,13 @@ it on rv64 is shared work, not rv64 polish.**
 
 ## 2. Axis A's real finish line
 
-`IC_RAW_RV` was **598** at A0 (**596** once S0.2 moved `LXchgI64`), and that is an occurrence count in one image's IC stream — *not* a source
+`IC_RAW_RV` was **598** at A0 (**596** once S0.2 moved `LXchgI64`, **523** once it moved the four `LB*`), and that is an occurrence count in one image's IC stream — *not* a source
 word count, and **not attributed per file** by any gate today. In `Kernel/` alone the source side
-is **39 RISC-V `asm{}` blocks across 9 files** (40 at A0; S0.2 removed `LXchgI64`):
+is **35 RISC-V `asm{}` blocks across 9 files** (40 at A0; S0.2 removed `LXchgI64` and the four `LB*`):
 
 | File | Blocks |
 |------|-------:|
-| `Kernel/KUtilsRV.HC` | 22 |
+| `Kernel/KUtilsRV.HC` | 18 |
 | `Kernel/StrA_RV.HC` | 6 |
 | `Kernel/Drv/RVPlicAplic.HC`, `Kernel/Drv/RVSmp.HC` | 3 each |
 | `RVFwCfgYes.HC`, `VirtioPci.HC`, `KCmpStubsRV.HC`, `RVClkUi.HC`, `RVWinSerial.HC` | 1 each |
@@ -107,11 +107,11 @@ filename:
   TempleOS x86 assembly. They are not `IC_RAW_RV`, and for the x86-64 port they may be
   *reusable* rather than work to do.
 
-`KUtilsRV.HC`'s 22 remaining labels are: `Call SysHlt LBts LBtr LBtc LBEqu GetRSP GetRBP
+`KUtilsRV.HC`'s 18 remaining labels are: `Call SysHlt GetRSP GetRBP
 Sqrt Sqr Abs Floor Trunc Round GetTSC GetRFlags SetRFlags InvlPg CPUId Exp Ln`.
 They fall into three groups, and only one is a conversion:
 
-1. **12 per-ISA blocks** (`LBts/LBtr/LBtc/LBEqu`; `LXchgI64`, the 13th, is done in S0.2; `GetRFlags/SetRFlags/InvlPg/CPUId`,
+1. **8 per-ISA blocks** (`LXchgI64` and `LBts/LBtr/LBtc/LBEqu`, five more, are done in S0.2; `GetRFlags/SetRFlags/InvlPg/CPUId`,
    `SysHlt`, `_GET_MCAUSE`, `Call`, `GetTSC`) — no portable HolyC exists; they need S0.
 2. **`GetRSP`/`GetRBP`** — reading the stack and frame pointer is per-ISA in the same way.
 3. **8 F64 blocks** (`Sqrt Sqr Abs Floor Trunc Round Exp Ln`) — only `Sqr` is a clean pure
@@ -254,7 +254,21 @@ So each sibling body needs one of two things, and choosing is per primitive:
      Kernel.BIN is host-packed, not a guest build of `Kernel_RV.PRJ`
      (`tests/scripts/run_kernel_phase3_smoke.sh:7`). When the guest compiles the kernel itself,
      it will need these ICs, which is part of axes D1/D2 (guest emit and rebuild).
-3. **S0.3** Migrate the 13 blocks plus `GetRSP`/`GetRBP`, arm by arm, each with its own gate.
+   **Status (2026-11-17): the four `LB*` are DONE too**, as a lowering commit (bd9c6003) and a
+   move. `IC_LOCK_BTS/BTR/BTC` are opted in under the names `LBtsPrim/LBtrPrim/LBtcPrim`, so
+   `KernelB.HH`'s upstream `_intern IC_LBTS` tags stay ordinary calls, which
+   `port-intrinsic-check` asserts. `LBEqu` is HolyC choosing between two of them on `val`, which
+   is one atomic operation either way, as the assembly was. `occ:IC_RAW_RV` 596 -> 523 (the four
+   `raw:` rows, 73 words). Forms: rv64/rv32 `lr.w.aqrl`/`sc.w.rl` on the aligned word (so **rv32
+   is genuinely atomic here**, unlike its `LXchgI64`); x86-64 `lock bts/btr/btc` on the aligned
+   dword; arm64 `ldaxrb`/`stlxrb`; arm32 `ldrexb`/`strexb` between `dmb`s; m68k `cas.b`. The
+   three non-x86, non-RISC-V arms work on bytes, so no endianness question arises. As with the
+   swap, the assembly's plain `lr.w`/`sc.w` became acquire-release. Values are pinned in
+   `e_native_lbit.hc` (0x3FFF, the asm's answer before the move and the HolyC's after) and
+   `x_lbit.hc` (0x1FFF on all six arms), and the atomic form at 22/22 call sites by the `lbit`
+   suite of `xchg-atomic-check`. `blob-imports-check` lists all four; deleting the `LBEqu`
+   wrapper turns it red. The guest-compiler caveat above applies unchanged.
+3. **S0.3** Migrate the remaining 8 per-ISA blocks plus `GetRSP`/`GetRBP`, arm by arm, each with its own gate.
 4. **S0.4** Only then can axis A reach 0 — and only after A0 and the F64 decision.
 
 **Gate for S0:** an `arch-sibling-check` — every sibling set has one member per supported ARCH,
