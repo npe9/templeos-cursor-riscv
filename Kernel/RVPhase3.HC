@@ -724,18 +724,18 @@ Bool RVPhase3LoadFullCompiler()
    * them at live Adam / kernel bitmaps before Call(CInit). */
   if (RV_CMP_FS_OFF) {
     U8 *mod = bfh(U8 *) + sizeof(CBinFile);
-    (mod + RV_CMP_FS_OFF)(CTask **) = Fs;
+    *(mod + RV_CMP_FS_OFF)(CTask **) = Fs;
     if (RV_CMP_ADAM_TASK_OFF)
-      (mod + RV_CMP_ADAM_TASK_OFF)(CTask **) = adam_task;
+      *(mod + RV_CMP_ADAM_TASK_OFF)(CTask **) = adam_task;
     if (RV_CMP_GS_OFF && Gs)
-      (mod + RV_CMP_GS_OFF)(CCPU **) = Gs;
+      *(mod + RV_CMP_GS_OFF)(CCPU **) = Gs;
     if (RV_CMP_BLKDEV_OFF)
       MemCpy(mod + RV_CMP_BLKDEV_OFF, &blkdev, sizeof(CBlkDevGlbls));
     /* The standalone module has no `doldoc` of its own to take the address of, so its
      * asm_hash plant handed guest BINs a MODULE-LOCAL dummy. Give it the real one.
      * Unwired, RVExePubInternDolDocIn refuses to plant rather than plant a wrong address. */
     if (RV_CMP_DOLDOC_OFF) {
-      (mod + RV_CMP_DOLDOC_OFF)(U8 **) = &doldoc;
+      *(mod + RV_CMP_DOLDOC_OFF)(U8 **) = &doldoc;
       RVPhase3UartHex64("RVPhase3: wired compiler rv_cmp_doldoc = 0x", &doldoc);
     } else
       RVPhase3Uart("RVPhase3: RV_CMP_DOLDOC_OFF is 0 — compiler doldoc UNWIRED (no plant).\n");

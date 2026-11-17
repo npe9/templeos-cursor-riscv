@@ -623,6 +623,12 @@ typedef struct Compiler {
   char *error_file;
   U8 cast_elem_type;       // pointee type after a pointer cast (`s(U8 *)[i]`), 0 = none
   CHashClass *cast_elem_class;
+  /* A sub-word cast on a deref (`b[4](U32)`) appends a mask after the retyped load. When the
+   * expression turns out to be an lvalue, RequireLvalue cuts the list back to that load:
+   * cast_mask_deref is the load, cast_mask_tail the mask's last IC (only valid while it is
+   * still cc->ic_tail). */
+  struct CIntermediateCode *cast_mask_deref;
+  struct CIntermediateCode *cast_mask_tail;
   bool addr_of_ident;      // `&name` pending: a function name here is an address, not a call
   CIntermediateCode *fn_addr_slot_deref;  // tail IC of the last `&ExternFn` slot load (keep its DEREF)
   bool class_decl_follows; // ParseClass returned at `class X {…} a`: the caller parses declarators        // File where the first pending error was raised

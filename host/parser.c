@@ -1047,6 +1047,8 @@ static U8 ParseType(Compiler *cc) {
   return type;
 }
 
+static bool RequireLvalue(Compiler *cc, const char *op);
+
 // Apply a cast to the value on the eval stack (prefix `(T)x` and HolyC postfix `x(T)`).
 static void ApplyCast(Compiler *cc, U8 cast_type, bool cast_ptr, CHashClass *cls) {
   // HolyC casts relabel; they never convert ("To typecast int or F64, use ToI64()/ToF64()",
@@ -1070,6 +1072,13 @@ static void ApplyCast(Compiler *cc, U8 cast_type, bool cast_ptr, CHashClass *cls
     I64 bits = (cast_type == RT_I8 || cast_type == RT_U8) ? 8 :
                (cast_type == RT_I16 || cast_type == RT_U16) ? 16 :
                (cast_type == RT_I32 || cast_type == RT_U32) ? 32 : 0;
+    // On a deref the mask below is redundant (the retyped load is already width-correct), but
+    // it is kept so every READ's bytes stay as they were. If the expression is then used as an
+    // lvalue (=, op=, ++, --), RequireLvalue cuts the list back to the load. Without that, the
+    // mask was the LHS tail and `buf[4](U32) = v` stored v at the LOADED VALUE as an address
+    // (Kernel/KMain.HC border_chars, DskCDDVD, FileSysFAT).
+    cc->cast_mask_deref = NULL;
+    cc->cast_mask_tail = NULL;
     if (bits) {
       bool is_unsigned = (cast_type == RT_U8 || cast_type == RT_U16 || cast_type == RT_U32);
       if (is_unsigned) {
@@ -1080,6 +1089,10 @@ static void ApplyCast(Compiler *cc, U8 cast_type, bool cast_ptr, CHashClass *cls
         ICAdd(cc, IC_SHL, 0, RT_I64);
         ICAdd(cc, IC_IMM_I64, 64 - bits, RT_I64);
         ICAdd(cc, IC_SHR, 0, RT_I64);   // arithmetic shift: sign-extends
+      }
+      if (cast_deref) {
+        cc->cast_mask_deref = cast_deref;
+        cc->cast_mask_tail = cc->ic_tail;
       }
     }
   }
@@ -2041,6 +2054,7 @@ static bool ParseUnary(Compiler *cc) {
     // lvalue gets an 8-byte read-modify-write (neighbour bytes in the result, and a
     // tail member overruns its class).
     U8 lty_pp = 0;
+    if (!RequireLvalue(cc, "++")) return false;
     if (cc->ic_tail && cc->ic_tail->ic_code == IC_DEREF) { lty_pp = cc->ic_tail->arg1_type_pointed_to; cc->ic_tail->ic_code = IC_NOP1; }
     // step != 0 means the lvalue is itself a pointer/array (8 bytes wide) — keep I64.
     { U8 pe; I64 pd; I64 step = PtrElemInfo(cc, &pe, &pd); ICAdd(cc, IC_PP_, step > 1 ? step : 0, RT_I64);
@@ -2054,6 +2068,7 @@ static bool ParseUnary(Compiler *cc) {
     if (!ParseUnary(cc)) return false;
     // Operand must stay an address: retract the auto-deref ParsePostfix appended.
     U8 lty_mm = 0;
+    if (!RequireLvalue(cc, "--")) return false;
     if (cc->ic_tail && cc->ic_tail->ic_code == IC_DEREF) { lty_mm = cc->ic_tail->arg1_type_pointed_to; cc->ic_tail->ic_code = IC_NOP1; }
     { U8 pe; I64 pd; I64 step = PtrElemInfo(cc, &pe, &pd); ICAdd(cc, IC_MM_, step > 1 ? step : 0, RT_I64);
       if (!step && lty_mm && cc->ic_tail) cc->ic_tail->arg1_type_pointed_to = lty_mm; }  // pre-decrement
@@ -2703,6 +2718,7 @@ static bool ParsePostfix(Compiler *cc) {
       // variable in an expression gets one before this loop runs).
       // The retracted DEREF carries the lvalue's width — see the ++var site above.
       U8 lty_ppost = 0;
+      if (!RequireLvalue(cc, "++")) return false;
       if (cc->ic_tail && cc->ic_tail->ic_code == IC_DEREF) { lty_ppost = cc->ic_tail->arg1_type_pointed_to; cc->ic_tail->ic_code = IC_NOP1; }
       { U8 pe; I64 pd; I64 step = PtrElemInfo(cc, &pe, &pd); ICAdd(cc, IC__PP, step > 1 ? step : 0, RT_I64);
         if (!step && lty_ppost && cc->ic_tail) cc->ic_tail->arg1_type_pointed_to = lty_ppost; }  // post-increment (scaled)
@@ -2715,6 +2731,7 @@ static bool ParsePostfix(Compiler *cc) {
       // Operand must stay an address: retract the early auto-deref (first reference of a
       // variable in an expression gets one before this loop runs).
       U8 lty_mpost = 0;
+      if (!RequireLvalue(cc, "--")) return false;
       if (cc->ic_tail && cc->ic_tail->ic_code == IC_DEREF) { lty_mpost = cc->ic_tail->arg1_type_pointed_to; cc->ic_tail->ic_code = IC_NOP1; }
       { U8 pe; I64 pd; I64 step = PtrElemInfo(cc, &pe, &pd); ICAdd(cc, IC__MM, step > 1 ? step : 0, RT_I64);
         if (!step && lty_mpost && cc->ic_tail) cc->ic_tail->arg1_type_pointed_to = lty_mpost; }  // post-decrement
@@ -3205,6 +3222,28 @@ static bool ParseTernary(Compiler *cc) {
 }
 
 
+// An assignment's left side must END in the load it retracts (IC_DEREF) or in an address
+// (IC_LEA). Anything else is a VALUE, and EnsureLvalueAddressPushed then leaves that value where
+// the address belongs: `*(I64 *)MEM_HOST_SLOTS + 0x58 = v` -- an unparenthesised macro -- stored v
+// at (slot 0) + 0x58, i.e. address 0x58, and the REPL's TrapInit faulted before mtvec was set.
+// TempleOS rejects them ("Invalid lval at ", Compiler/PrsExp.HC); so does this compiler now.
+static bool RequireLvalue(Compiler *cc, const char *op) {
+  CIntermediateCode *ic = cc->ic_tail;
+  if (ic && cc->cast_mask_tail == ic && cc->cast_mask_deref) {   // `b[4](U32)` as an lvalue
+    cc->cast_mask_deref->next = NULL;
+    cc->ic_tail = ic = cc->cast_mask_deref;
+    cc->cast_mask_deref = NULL;
+    cc->cast_mask_tail = NULL;
+  }
+  if (ic && (ic->ic_code == IC_DEREF || ic->ic_code == IC_LEA)) return true;
+  char msg[256];
+  snprintf(msg, sizeof msg, "the left side of '%s' is a value, not something that can be assigned -- "
+           "parenthesise an address macro (*(T *)(BASE + off)), or dereference a computed "
+           "address (*(p + off)(T *))", op);
+  Error(cc, msg);
+  return false;
+}
+
 // Turn the expression just parsed into an lvalue whose address sits on the eval stack: retract
 // the auto-deref, converting it into a push when its producer left the address in a0 only
 // (IC_LEA / IC_EVAL_DROP); IC_IMM_I64 / IC_ADD producers already pushed it.
@@ -3318,6 +3357,7 @@ static bool ParseAssignment(Compiler *cc) {
     }
     // SET CCF_RAX to indicate lvalue (address needed, not value)
     // Match original PrsExp.HC:201-209
+    if (!RequireLvalue(cc, "=")) return false;
     CIntermediateCode *lval_ic = cc->ic_tail;
     U8 store_type = RT_I64;
     if (lval_ic && lval_ic->ic_code == IC_DEREF) {
@@ -3371,6 +3411,7 @@ static bool ParseAssignment(Compiler *cc) {
   if (cc->lex.token == TK_SHL_EQU || cc->lex.token == TK_SHR_EQU || cc->lex.token == TK_MOD_EQU) {
     int op = cc->lex.token == TK_SHL_EQU ? IC_SHL_EQU : cc->lex.token == TK_SHR_EQU ? IC_SHR_EQU : IC_MOD_EQU;
     LexNext(cc);
+    if (!RequireLvalue(cc, "op=")) return false;
     U8 cw = CompoundStoreType(cc);
     EnsureLvalueAddressPushed(cc);
     if (!ParseAssignment(cc)) return false;
@@ -3381,6 +3422,7 @@ static bool ParseAssignment(Compiler *cc) {
   if (cc->lex.token == TK_ADD_EQU) {
     bool f64 = (cc->last_expr_type == RT_F64);
     LexNext(cc);
+    if (!RequireLvalue(cc, "op=")) return false;
     U8 cw = CompoundStoreType(cc);
     EnsureLvalueAddressPushed(cc);
     if (!ParseAssignment(cc)) return false;
@@ -3393,6 +3435,7 @@ static bool ParseAssignment(Compiler *cc) {
   if (cc->lex.token == TK_SUB_EQU) {
     bool f64 = (cc->last_expr_type == RT_F64);
     LexNext(cc);
+    if (!RequireLvalue(cc, "op=")) return false;
     U8 cw = CompoundStoreType(cc);
     EnsureLvalueAddressPushed(cc);
     if (!ParseAssignment(cc)) return false;
@@ -3405,6 +3448,7 @@ static bool ParseAssignment(Compiler *cc) {
   if (cc->lex.token == TK_MUL_EQU) {
     bool f64 = (cc->last_expr_type == RT_F64);
     LexNext(cc);
+    if (!RequireLvalue(cc, "op=")) return false;
     U8 cw = CompoundStoreType(cc);
     EnsureLvalueAddressPushed(cc);
     if (!ParseAssignment(cc)) return false;
@@ -3417,6 +3461,7 @@ static bool ParseAssignment(Compiler *cc) {
   if (cc->lex.token == TK_DIV_EQU) {
     bool f64 = (cc->last_expr_type == RT_F64);
     LexNext(cc);
+    if (!RequireLvalue(cc, "op=")) return false;
     U8 cw = CompoundStoreType(cc);
     EnsureLvalueAddressPushed(cc);
     if (!ParseAssignment(cc)) return false;
@@ -3428,6 +3473,7 @@ static bool ParseAssignment(Compiler *cc) {
   
   if (cc->lex.token == TK_AND_EQU) {
     LexNext(cc);
+    if (!RequireLvalue(cc, "op=")) return false;
     U8 cw = CompoundStoreType(cc);
     EnsureLvalueAddressPushed(cc);
     if (!ParseAssignment(cc)) return false;
@@ -3438,6 +3484,7 @@ static bool ParseAssignment(Compiler *cc) {
   
   if (cc->lex.token == TK_OR_EQU) {
     LexNext(cc);
+    if (!RequireLvalue(cc, "op=")) return false;
     U8 cw = CompoundStoreType(cc);
     EnsureLvalueAddressPushed(cc);
     if (!ParseAssignment(cc)) return false;
@@ -3448,6 +3495,7 @@ static bool ParseAssignment(Compiler *cc) {
   
   if (cc->lex.token == TK_XOR_EQU) {
     LexNext(cc);
+    if (!RequireLvalue(cc, "op=")) return false;
     U8 cw = CompoundStoreType(cc);
     EnsureLvalueAddressPushed(cc);
     if (!ParseAssignment(cc)) return false;
