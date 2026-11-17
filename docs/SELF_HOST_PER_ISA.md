@@ -203,21 +203,54 @@ generated selector needs a check that the committed copy matches what the genera
 
 ## 4. P-1 — fix interactive input on rv64 before porting it four times
 
-Six of the nine standing `qemu-integration` reds share one symptom: **the REPL prints its banner
-and prompt, then never answers the first command** — `bootloader-smoke` (`1+1;`),
-`gdb-uart-smoke`, `trap-frame-smoke`, `term-probe-pty`, `repl-uart-echo-pty` (no echo at any
-delay, Ctrl-C does not interrupt), `repl-uart-xon-pty`. Meanwhile `repl-holyc-smoke`,
-`repl-holyc-regression`, `asm-repl-smoke` and `asm-repl-ui-smoke` pass — and those drive the same
-compile loop **without needing interactive input**. That localises the fault to input delivery
-rather than eval.
+**DONE 2026-11-16. It was not input.** The six smokes (`bootloader-smoke`, `gdb-uart-smoke`,
+`trap-frame-smoke`, `term-probe-pty`, `repl-uart-echo-pty`, `repl-uart-xon-pty`) all boot
+`build/hc_repl.elf` as built by `make -C bootstrap/hc_repl all`, the image compiled from
+`bootstrap/seed/*.hc`. Every failing log already showed the typed line echoed (`> 1+1;`), so the
+input arrived. What hung was evaluating it. The plan's reading ("localises the fault to input
+delivery") was wrong, and so was the reasoning behind it: the passing `repl-holyc-smoke` boots a
+*different* image (`repl-cmp.elf`), and that image answers typed input fine.
 
-The thing this plan exists to deliver — *a prompt that answers you* — is therefore broken on the
-one arm where everything else works. Porting it to four more arms first reproduces the bug four
-times. There is also a board-only precedent: on the FU740 a UART IRQ made Ctrl-C untestable, a
-class QEMU cannot show.
+gdb on the hang: `pc=0`, `mtvec=0`, and on the way there a **store access fault at address
+0x58** inside `TrapInit`, before `TrapInit` reached the line that installs `mtvec`, so the fault
+handler was address 0 and the core looped there forever. The cause is 290c20a4 (the ULX3S
+commit), which replaced literal host-slot addresses with `MEM_*` names and dropped the
+parentheses that turned the sum into one value:
 
-**P-1 is a prerequisite, not a side quest.** Fix the cluster on rv64 with a gate that types a
-command and asserts the answer, before any arm starts axis C.
+    #define TRAP_NAME_BUF_SLOT MEM_HOST_SLOTS+0x58
+    *(I64 *)TRAP_NAME_BUF_SLOT = TRAP_NAME_FIXED;   // = *(I64 *)MEM_HOST_SLOTS + 0x58 = ...
+
+That is "load slot 0 and add 0x58". Slot 0 holds 0, so the store went to 0x58. The same
+substitution appears **60 times in 11 seed files**: 10 `#define`s and 50 inline
+`*(T *)MEM_HOST_SLOTS + 0x..` reads, among them the UART RX ring pointers that `term.hc`,
+`uart.hc`, `zmodem.hc` and `trap.hc` drain, and `Reset()`'s re-entry store. All are now
+`*(T *)(MEM_X + off)`, which is what the same commit had written correctly elsewhere
+(`*(I64 *)(MEM_HOST_SLOTS + 0x140)`). After the fix, all six smokes pass.
+
+**Why it compiled:** the *host* compiler accepted an assignment to a value. `a + 1 = 5`,
+`7 = a`, `a++ = 3` and `(a+1)++` all compiled with rc=0 and stored to an address equal to the
+value. The guest compiler never did: typed at `repl-cmp.elf`, `a+1=5;` answers TempleOS's own
+"Invalid lval at" (`Compiler/PrsExp.HC`). The host now rejects it too, for `=`, all ten compound
+operators and both forms of `++`/`--`; `tests/compiler/negative/n_assign_to_*.hc` pin it.
+
+Turning it on exposed a second silent host miscompile of the same kind. A postfix cast to a
+sub-word type used as a store target (`b[4](U32) = v`, and likewise `op=`, `++`, `--`) appended
+a mask after the load, so the assignment stored `v` at the *loaded value*. The guest compiler
+gets this right too. The mask is now cut off whenever the expression is used as an lvalue, and
+kept on reads, so no read's bytes move. There are six sites in `Kernel/` (`KMain.HC` SysGrInit's
+border chars, `DskCDDVD.HC` ISOInit, `FileSysFAT.HC` FAT32DirFill). Across every compiling source
+in the tree only those three functions change size (-96/-104/-112 bytes, the removed masks).
+`tests/exec/cases/e_postfix_cast_store_narrow.hc` (0xFFFF) holds it, and it crashes on the old
+compiler. `e_postfix_cast_store.hc` could never have seen this, because it casts only to `(I64)`,
+which has no mask. The only intended uses of value-assignment were four `(mod + OFF)(CTask **) = Fs;`
+lines in `Kernel/RVPhase3.HC`, now `*(mod + OFF)(CTask **) = Fs;`. Under one compiler the whole
+3 MB phase3 image is byte-identical either way.
+
+**What still holds from the original framing:** a gate that types a command and asserts the
+answer was the right ask. Those six smokes are that gate (with `baremetal-smoke`, which booted
+the same seed image and went green with them). They were red from 290c20a4 (2026-10-28) to
+2026-11-16 because the cluster was read as one known bug rather than measured. Lesson recorded in memory: an echo
+in the log is evidence the input path works.
 
 (The other three reds are separate: `kernel-demo-blot-smoke` and `kernel-gr-scenes-smoke` are
 moved framebuffer hashes that predate the X2a group — do not re-pin without bisecting the commit
@@ -299,7 +332,7 @@ than as a machine anyone will run a REPL on.
 | S0 bodies | one intrinsic per primitive per backend, **or** plan item 9 | the port-I/O route is the worked example: 6 ICs, 5 backends, 2 commits |
 | S0.3 | 15 siblings/arm | the blocks are 1–20 words each |
 | A0 (attribution) | small | a gate change |
-| P-1 | one fault, six smokes | they share a symptom |
+| P-1 | DONE: one macro substitution, six smokes | measured with gdb, not inferred from the symptom |
 | Axis B per arm | a shim plus a HolyC UART driver | `boot_x86_64.S` is 126 lines plus a 21-byte payload; `exec_arm64.S` already does MMU setup |
 | Axis C per arm | kernel-sized | rv64 is the only template |
 | **Axis D per arm** | **~7,900 lines** | the `Compiler/*RV*` codegen set, below |
@@ -323,7 +356,7 @@ file and the PRJs). An earlier note in this port put it at "~4,500"; that was lo
   kernel image is compiled for an arm, not at the oracle.
 * **No arm but rv64 has ever run a HolyC kernel.** Every axis-C estimate is extrapolated from one
   data point.
-* **P-1 might not be one cause.** Six smokes sharing a symptom is suggestive; five of the nine
-  reds were confirmed to predate the X2a group, three are cleared only against `ea710a72`.
+* **P-1 might not be one cause.** It was one cause: all six went green on one seed fix
+  (2026-11-16). The risk was real, though. The diagnosis written here was wrong.
 * **The `bootstrap/` count is by mnemonic grep**, not by an assembler: about 29 RISC-V blocks,
   and a block could be misclassified. Nothing in CI tracks that population at all.
