@@ -179,3 +179,4 @@ tests/x86/exec/x_portgroup.hc	0000000000157fff
 tests/exec/cases/e_native_port.hc	000000000003ffff
 tests/exec/cases/e_postfix_cast_store_narrow.hc	000000000000ffff
 tests/x86/exec/x_xchg.hc	00000000000001ff
+tests/exec/cases/e_native_lbit.hc	0000000000003fff
