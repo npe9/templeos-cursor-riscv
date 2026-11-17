@@ -836,3 +836,22 @@ U0 RepOutU32(U8 *buf, I64 cnt, I64 port)
     cnt--;
   }
 }
+// I64 LXchgI64(I64 *dst, I64 d): atomic swap, returns the old *dst (KernelB.HH `_extern
+// _LXCHG_I64`; KHashB.HC's HashVal swap and RVSmp's lock bookkeeping are its callers). The body is
+// one `_intern IC_XCHG_I64` per backend, not an ISA branch here (docs/SELF_HOST_PER_ISA.md S0.2):
+//
+//   rv64 amoswap.d.aqrl | x86-64 xchg (locked) | arm64 ldaxr/stlxr | arm32 ldrexd/strexd | m68k cas2.l
+//   rv32 masks MIE around a lw/lw sw/sw pair -- atomic on ONE hart only, an ISA limit.
+//
+// NOT a pure conversion of the assembly: that was a bare `amoswap.d`, with no ordering bits. The
+// intrinsic is `.aqrl`, matching x86's locked xchg rather than the weakest arm. The value answer
+// is unchanged and pinned (tests/exec/cases/e_native_reg.hc, tests/x86/exec/x_xchg.hc), and
+// tests/scripts/check_xchg_atomic.sh asserts the atomic FORM, which no value row can.
+//
+// Declared here as well as wherever else it is needed for the same reason as the port group above:
+// this file must compile ALONE.
+public _intern IC_XCHG_I64 I64 XchgPrimI64(I64 *dst, I64 d);
+I64 LXchgI64(I64 *dst, I64 d)
+{
+  return XchgPrimI64(dst, d);
+}

@@ -199,12 +199,7 @@ asm {
 	mv	a0,fp
 	ret
 }
-// LXchgI64(d,v): atomic swap *d with v (amoswap.d), return the old value.
-asm {
-	LXchgI64::
-	amoswap.d	a0,a1,(a0)
-	ret
-}
+// LXchgI64 moved to Kernel/KUtilsPortable.HC over the `_intern IC_XCHG_I64` intrinsic (S0.2).
 // StrMatch / StrIMatch moved to Kernel/KUtilsPortable.HC as portable HolyC (docs/MULTIARCH.md 3ar).
 // Deleted rather than left beside the body: a surviving asm block still emits IC_RAW_RV, so the
 // four non-RISC-V arms keep refusing while rv64 silently uses the HolyC (3ap unit G).

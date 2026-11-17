@@ -83,7 +83,7 @@ it on rv64 is shared work, not rv64 polish.**
 
 ## 2. Axis A's real finish line
 
-`IC_RAW_RV` is **598**, and that is an occurrence count in one image's IC stream — *not* a source
+`IC_RAW_RV` was **598** at A0 (**596** once S0.2 moved `LXchgI64`), and that is an occurrence count in one image's IC stream — *not* a source
 word count, and **not attributed per file** by any gate today. In `Kernel/` alone the source side
 is **40 RISC-V `asm{}` blocks across 9 files**:
 
@@ -228,6 +228,26 @@ So each sibling body needs one of two things, and choosing is per primitive:
    config on an x86 build. Start with a pure-ISA primitive whose value an oracle row can check:
    `LXchgI64` (one `amoswap.d`), then the `LB*` bit atomics, which `Kernel/KernelB.HH` already
    tags `_intern IC_LBTS/IC_LBTR/IC_LBTC` exactly as upstream TempleOS does.
+
+   **Status (2026-11-17): `LXchgI64` is DONE**, in three commits so each could be checked alone.
+   Plumbing (b23fc8d0) added `IC_XCHG_I64` with nothing lowered. Lowering (58ae53ce) gave it a
+   form on all six targets: rv64 `amoswap.d.aqrl`; x86-64 `xchg` (implicitly locked); arm64
+   `ldaxr`/`stlxr` (cortex-a57 is ARMv8.0 and has no LSE `swp`); arm32 `ldrexd`/`strexd`
+   between `dmb`s; m68k `cas2.l` over the two longs. The move replaced the `asm{}` body with a
+   HolyC wrapper in `Kernel/KUtilsPortable.HC`, taking `occ:IC_RAW_RV` from 598 to 596.
+   Three things about it are not obvious:
+   * **The ordering is stronger than before.** The assembly was a bare `amoswap.d`. The
+     intrinsic is `.aqrl` so that it matches x86's locked `xchg` rather than the weakest arm.
+   * **rv32 is atomic on ONE hart only.** It has no 64-bit AMO, and the rv32 lifter silently
+     narrows any `.d` AMO to `.w`, which would swap half the word. The rv32 form masks `MIE`
+     around a `lw`/`lw` `sw`/`sw` pair. That is an ISA limit, and an SMP rv32 board would need
+     a lock instead.
+   * **No value row can tell an atomic swap from a load and a store**, so
+     `make xchg-atomic-check` (run inside `cross-exec-oracle`) disassembles every arm and
+     requires the atomic form at all 7 call sites in `tests/x86/exec/x_xchg.hc`. Its control
+     rewrites the declaration as plain HolyC and must count 0. `blob-imports-check` now lists
+     `LXchgI64`, because `bootstrap/holy_rt.h` also defines it: if the HolyC body ever dropped
+     out of the image, the C runtime would answer and every value case would still pass.
 3. **S0.3** Migrate the 13 blocks plus `GetRSP`/`GetRBP`, arm by arm, each with its own gate.
 4. **S0.4** Only then can axis A reach 0 — and only after A0 and the F64 decision.
 
