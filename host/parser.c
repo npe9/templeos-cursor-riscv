@@ -4739,6 +4739,17 @@ static bool RvCheckZimm5(Compiler *cc, int z) {
   return false;
 }
 
+/* HOLYC_RAW_ATTRIB=1: name every IC_RAW_RV word by the asm{} block that wrote it (plan step A0,
+ * docs/SELF_HOST_PER_ISA.md section 2). One stderr line per (block, owning name):
+ *   raw-rv: <file>:<line> <name> <words>
+ * where <name> is the exported `Name::` label the words follow, or for an inline block (or the
+ * words before a block's first export) the function being compiled, else "(top-level)". It is
+ * printed at emission, so tests/scripts/run_raw_rv_attrib.sh checks the lines SUM to the survey's
+ * IC_RAW_RV count -- a block this misses, or one the optimizer drops, shows as a mismatch. */
+static void RawAttribFlush(const char *file, int line, const char *name, int words) {
+  if (words > 0) fprintf(stderr, "raw-rv: %s:%d %s %d\n", file ? file : "?", line, name, words);
+}
+
 static bool TryAssembleRiscV(Compiler *cc) {
   g_rv_try_label[0] = 0; g_rv_try_mn[0] = 0; g_rv_try_reg[0] = 0; g_rv_try_unres[0] = 0;
   // Two forms:
@@ -4749,6 +4760,8 @@ static bool TryAssembleRiscV(Compiler *cc) {
 
   bool inline_mode = true;
   char label[128]; label[0] = 0;
+  const bool raw_attrib = getenv("HOLYC_RAW_ATTRIB") != NULL;
+  const char *attr_file = cc->lex.filename; int attr_line = cc->lex.line;
   if (cc->lex.token == TK_IDENT) {
     LexPush(cc);
     { const char *_s = cc->lex.token_str; int _i = 0;
@@ -5171,7 +5184,21 @@ static bool TryAssembleRiscV(Compiler *cc) {
     }
   }
 
+  /* The owner of the words emitted so far: the block's own `Name::`, else (inline) the function
+   * being compiled. Only read under HOLYC_RAW_ATTRIB. */
+  char attr_fn[128];
+  if (!inline_mode && label[0]) snprintf(attr_fn, sizeof attr_fn, "%s", label);
+  else snprintf(attr_fn, sizeof attr_fn, "%s",
+                (cc->last_compiled_func && cc->last_compiled_func->str) ? cc->last_compiled_func->str
+                                                                        : "(top-level)");
+  const char *attr_name = attr_fn; int attr_words = 0;
   for (int i = 0; i < nins; i++) {
+    if (raw_attrib)
+      for (int li = 0; li < nlabs; li++)
+        if (labs[li].is_export && labs[li].idx == i && strcmp(labs[li].name, attr_name)) {
+          RawAttribFlush(attr_file, attr_line, attr_name, attr_words);
+          attr_name = labs[li].name; attr_words = 0;
+        }
     for (int li = 0; li < nlabs; li++) {
       if (export_lab[li] && labs[li].idx == i) {
         ICAdd(cc, IC_LABEL, (I64)export_lab[li], RT_I64);
@@ -5433,7 +5460,9 @@ static bool TryAssembleRiscV(Compiler *cc) {
     else if (!strcmp(m,"fencei"))     word = 0x0000100Fu;
     rv_word_done:
     ICAdd(cc, IC_RAW_RV, (I64)word, RT_I64);
+    attr_words++;
   }
+  if (raw_attrib) RawAttribFlush(attr_file, attr_line, attr_name, attr_words);
   #undef RV_LBL
 
   if (inline_mode) {

@@ -35,6 +35,21 @@ def demand(path):
     return rows
 
 
+def attribution(path, root):
+    """HOLYC_RAW_ATTRIB lines -> {(file, name): words}. File is repo-relative; the line number is
+    left out of the key because it moves with every edit above the block."""
+    out = {}
+    for ln in open(path):
+        m = re.match(r"raw-rv: (.+):(\d+) (\S+) (\d+)\s*$", ln)
+        if m:
+            f = m.group(1)
+            if root and f.startswith(root.rstrip("/") + "/"):
+                f = f[len(root.rstrip("/")) + 1:]
+            elif f.startswith("./"):
+                f = f[2:]
+            k = (f, m.group(3))
+            out[k] = out.get(k, 0) + int(m.group(4))
+    return out
 def handled(path):
     return set(re.findall(r"case\s+(IC_\w+)\s*:", open(path).read()))
 
@@ -76,6 +91,7 @@ def main():
     if sys.argv[1] == "--self-check":
         return self_check(sys.argv[2])
     survey, basefile, unit = sys.argv[1], sys.argv[2], sys.argv[3]
+    root = sys.argv[4] if len(sys.argv) > 4 else ""
     rows = demand(survey)
     if not rows:
         print("repl-arch-gap: the survey listed no ICs", file=sys.stderr)
@@ -98,8 +114,17 @@ def main():
     # removes none -- 49 of the 50 X2a conversions would read as zero progress. This ratchets what
     # actually moves. Same direction rule as the per-arm gap: may fall, must never rise.
     occ_caps = {k.split(":", 1)[1]: v for k, v in base.items() if k.startswith("occ:")}
+    # ATTRIBUTION CAPS ("raw:<file>:<label> n", plan step A0). The occ: cap says how many
+    # IC_RAW_RV words the image holds; these say WHOSE they are, so a migration shows up against
+    # the file and label it touched. Same rule: each may fall, none may rise, and a (file, label)
+    # with no row is a new block, which fails.
+    raw_caps = {}
+    for k, v in base.items():
+        if k.startswith("raw:"):
+            f, _, lab = k[4:].rpartition(":")
+            raw_caps[(f, lab)] = v
     for k in list(base):
-        if k.startswith("occ:"):
+        if k.startswith("occ:") or k.startswith("raw:"):
             del base[k]
 
     fail = 0
@@ -148,6 +173,36 @@ def main():
             else:
                 print("repl-arch-gap: %s occurs %d time(s), at its cap" % (name, got))
 
+    if raw_caps:
+        attr = attribution(survey, root)
+        want_total = dict(rows).get("IC_RAW_RV", 0)
+        got_total = sum(attr.values())
+        print()
+        # The property that makes the table mean anything: it must account for EVERY word. A
+        # block the attribution misses, or words the optimizer drops after it counted them, both
+        # show here -- and the run script feeds this a copy with one line removed to prove it can.
+        if got_total != want_total:
+            print("repl-arch-gap: raw-rv attribution sums to %d word(s) but the survey counts %d "
+                  "IC_RAW_RV -- the per-label table does not account for the image" % (got_total, want_total))
+            fail = 1
+        byfile = {}
+        for (f, lab), n in attr.items():
+            byfile[f] = byfile.get(f, 0) + n
+        print("  IC_RAW_RV by file (%d word(s), %d label(s)):" % (got_total, len(attr)))
+        for f, n in sorted(byfile.items(), key=lambda x: (-x[1], x[0])):
+            print("      %5d  %s" % (n, f))
+        for k in sorted(set(attr) | set(raw_caps)):
+            got, cap = attr.get(k, 0), raw_caps.get(k)
+            name = "%s:%s" % k
+            if cap is None:
+                print("repl-arch-gap: raw:%s %d has NO ROW -- a new asm{} block (or a renamed label)" % (name, got))
+                fail = 1
+            elif got > cap:
+                print("repl-arch-gap: raw:%s %d, cap %d -- GREW" % (name, got, cap))
+                fail = 1
+            elif got < cap:
+                print("repl-arch-gap: raw:%s %d, cap %d -- lower it in %s%s"
+                      % (name, got, cap, basefile, " (delete the row)" if got == 0 else ""))
     if not fail:
         print("repl-arch-gap: OK -- no arm's gap grew. A zero here would be P1, not a REPL:")
         print("  boot entry, linker script, UART/timer, the trap frame and the GUEST compiler")

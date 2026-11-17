@@ -120,6 +120,29 @@ They fall into three groups, and only one is a conversion:
 
 **Step A0, before anything claims `IC_RAW_RV` can reach 0:** make the gate attribute the 598 by
 file and label, so the remaining work is visible per file instead of as one number.
+**DONE 2026-11-17.** `HOLYC_RAW_ATTRIB=1` makes the compiler name the owner of every word it
+emits: the exported `Name::` label, or for an inline block the function it sits in. `make
+repl-arch-gap` now caps each `raw:<file>:<label>` row the same way it caps `occ:IC_RAW_RV`. The
+rows must **sum to the survey's count**, and the gate feeds itself a copy with one block removed
+to prove it notices. The REPL image's 598 words, by file:
+
+| File | Words | Labels |
+|------|------:|-------:|
+| `Kernel/KUtilsRV.HC` | 383 | 22 |
+| `Kernel/RVWinSerial.HC` | 155 | 49 |
+| `Kernel/StrA_RV.HC` | 34 | 6 |
+| `Kernel/KCmpStubsRV.HC` | 9 | 2 |
+| `Kernel/Drv/RVSmp.HC` | 7 | 3 |
+| `Kernel/Drv/VirtioPci.HC` | 4 | 1 |
+| `RVFwCfgYes.HC`, `RVClkUi.HC` | 2 each | 1 each |
+| `RVDisasm.HC`, `RVExplore.HC` | 1 each | 1 each |
+
+Measured, the work behind the number is lopsided. **`Exp` (135) and `Ln` (112) are 247 of the 598
+words**, 41%, and they are the F64 blocks that need a decision about the answer, not a
+conversion. Next come `RVWinSerial.HC`'s register snapshot/restore pair (42 + 17), then the four
+`LB*` bit atomics (73 together). The file table above differs from the source-side table: that
+one counts blocks in the tree, this one counts words in one image, and `RVPlicAplic.HC`'s blocks
+are not in it.
 
 ---
 
@@ -179,12 +202,32 @@ So each sibling body needs one of two things, and choosing is per primitive:
    provides. So that half is a ratchet, `make dropped-labels-check`, fed by a new
    `dropped-label import:` line the compiler prints. Details and the hole that remains
    (register-free blocks): docs/ASM_PORTABILITY.md, S0.0.
-1. **S0.1** Add `choice ARCH` to the Kconfig (MULTIARCH §5 already specifies this) and teach
-   `kconfig.py` to emit `*ArchSelected.HH` the same way it emits `*Selected.HH`.
-2. **S0.2** Prove it on the smallest pair: `GetTSC`, with the rv64 body as it is (`rdtime`) and
-   the second arm's body as an `IC_GET_TSC`-style intrinsic lowered by that backend (`rdtsc` on
-   x86-64, `mrs cntvct_el0` on arm64). Same declaration, one gate asserting the *selected* body
-   is the one that ran.
+1. **S0.1 (rewritten 2026-11-17): the selector is the target the compiler already has, never a
+   Kconfig header.** The earlier text said to add `choice ARCH` and have `kconfig.py` emit
+   `*ArchSelected.HH`. Two measurements rule that out:
+   * `cross-exec-oracle` picks the arm with `--target` alone (`tests/scripts/run_exec_oracle.sh`)
+     and never runs `kconfig.py`. It compiles one tree for five arms, and a tracked generated
+     header can name only one of them.
+   * The per-BOARD selectors already pay for being generated **and** tracked.
+     `kernel-plat-matrix` rewrites them in place for each machine and restores virt at the end,
+     so they are single-occupancy, and a concurrent build has raced them once already.
+   `docs/MULTIARCH.md` §10 had reached the same conclusion (a `choice ARCH` stub is "superseded";
+   `ARCH_RISCV32`/`ARCH_RISCV64` already exist and follow the `-march` choice). So:
+   * **A primitive that is one instruction or one short sequence becomes an `_intern IC_*`
+     lowered by every backend, rv64 included.** The IC is the selection, there is no sibling
+     file, and the port accessors are the worked example. This covers the `L*` atomics,
+     `InvlPg`, `SysHlt`, the flags pair, `GetRSP`/`GetRBP` and `CPUId`.
+   * **Whole-file selection** (UART, trap, boot: axes C/D/E) will key on the `holyc_target`
+     the compiler holds, e.g. a per-target include directory, so `arch-neutral-check` stays
+     green. It is designed when the first of those axes needs it, not before. It must not be
+     `#if`, which is a no-op in this compiler.
+   * Kconfig's role is only to choose which `--target` a board build passes.
+2. **S0.2 (rewritten): the first pair is NOT `GetTSC`.** Its rv64 body is board-dependent
+   (`#ifdef CONFIG_HAS_CLINT`: an MMIO `mtime` read, because `rdtime` traps on SiFive cores),
+   so an intrinsic would have to carry a board choice, and the `#ifdef` would read RISC-V board
+   config on an x86 build. Start with a pure-ISA primitive whose value an oracle row can check:
+   `LXchgI64` (one `amoswap.d`), then the `LB*` bit atomics, which `Kernel/KernelB.HH` already
+   tags `_intern IC_LBTS/IC_LBTR/IC_LBTC` exactly as upstream TempleOS does.
 3. **S0.3** Migrate the 13 blocks plus `GetRSP`/`GetRBP`, arm by arm, each with its own gate.
 4. **S0.4** Only then can axis A reach 0 — and only after A0 and the F64 decision.
 

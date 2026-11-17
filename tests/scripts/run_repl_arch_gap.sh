@@ -39,8 +39,8 @@ make -s holyc-riscv >/dev/null 2>&1 || { echo "repl-arch-gap: host compiler did 
 
 SURVEY="$(mktemp "${TMPDIR:-/tmp}/replgap.XXXXXX")" || exit 1
 trap 'rm -f "$SURVEY"' EXIT INT TERM
-HOLYC_IC_SURVEY=1 HOLYC_INCLUDE_ROOT="$ROOT" "$COMPILER" "$UNIT" --target rv64 -o /dev/null \
-  >/dev/null 2>"$SURVEY"
+HOLYC_IC_SURVEY=1 HOLYC_RAW_ATTRIB=1 HOLYC_INCLUDE_ROOT="$ROOT" "$COMPILER" "$UNIT" --target rv64 \
+  -o /dev/null >/dev/null 2>"$SURVEY"
 # The survey ABORTS the compile by design, so a nonzero exit is expected; an empty report is not.
 grep -q 'IC survey:' "$SURVEY" || {
   echo "repl-arch-gap: the IC survey printed nothing -- the unit did not parse" >&2
@@ -65,4 +65,19 @@ if [ -d "$CASES" ]; then
   python3 -I "$SCRIPT_DIR/repl_arch_gap.py" --self-check "$UNION" || exit 1
 fi
 
-python3 -I "$SCRIPT_DIR/repl_arch_gap.py" "$SURVEY" "$BASE" "$UNIT"
+# NEGATIVE CONTROL for the attribution sum (plan step A0): the same survey with ONE raw-rv line
+# removed must fail. Without it, a sum check that could never see a mismatch would read as OK.
+if grep -q '^raw:' "$BASE"; then
+  DROP="$(mktemp "${TMPDIR:-/tmp}/replgapd.XXXXXX")" || exit 1
+  awk '/^raw-rv: / && !d {d=1; next} {print}' "$SURVEY" > "$DROP"
+  if python3 -I "$SCRIPT_DIR/repl_arch_gap.py" "$DROP" "$BASE" "$UNIT" "$ROOT" 2>&1 \
+       | grep -q 'attribution sums to'; then
+    echo "repl-arch-gap: attribution control OK -- one dropped block is caught"
+  else
+    echo "repl-arch-gap: attribution control FAILED -- a missing block went unseen" >&2
+    rm -f "$DROP"; exit 1
+  fi
+  rm -f "$DROP"
+fi
+
+python3 -I "$SCRIPT_DIR/repl_arch_gap.py" "$SURVEY" "$BASE" "$UNIT" "$ROOT"
