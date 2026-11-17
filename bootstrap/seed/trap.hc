@@ -11,18 +11,18 @@
 #ifndef TRAP_VEC_OFF
 #define TRAP_VEC_OFF 0
 #endif
-#define TRAP_DISPATCH_SLOT MEM_FIXED+0x10
+#define TRAP_DISPATCH_SLOT (MEM_FIXED+0x10)
 // Canonical x0..x31 view of the fault freeze: TRAP_SNAP_X + N*8 == xN, the same convention
 // MEM_REGS_SNAP uses for the live snap. It sits ABOVE the live snap, not at MEM_TRAP_SNAP+0x100:
 // MEM_FIXED+0x200/MEM_FIXED+0x208 are the live-Bt ra/s0 scratch in BOTH images (debug.hc BtLive,
 // Kernel/RVWinSerial.HC:1023), so an array there would have x0/x1 clobbered by any `bt`.
 // MEM_FIXED+0x400..MEM_FIXED+0x500 is unreferenced; MEM_HOST_SLOTS starts at MEM_HOST_SLOTS+0x0.
-#define TRAP_SNAP_X MEM_FIXED+0x400
-#define TRAP_NAME_BUF_SLOT MEM_HOST_SLOTS+0x58
-#define TRAP_DISP_FN_SLOT MEM_HOST_SLOTS+0x60
-#define TRAP_FALLBACK_VEC_SLOT MEM_HOST_SLOTS+0x68
-#define TRAP_NAME_FIXED MEM_HOST_SLOTS+0x90
-#define REPL_JB_FIXED MEM_HOST_SLOTS+0x1000
+#define TRAP_SNAP_X (MEM_FIXED+0x400)
+#define TRAP_NAME_BUF_SLOT (MEM_HOST_SLOTS+0x58)
+#define TRAP_DISP_FN_SLOT (MEM_HOST_SLOTS+0x60)
+#define TRAP_FALLBACK_VEC_SLOT (MEM_HOST_SLOTS+0x68)
+#define TRAP_NAME_FIXED (MEM_HOST_SLOTS+0x90)
+#define REPL_JB_FIXED (MEM_HOST_SLOTS+0x1000)
 #define TRAP_UART_IRQ 10
 #define TRAP_EXCEPT_BREAK 0x6B61657242
 #define TRAP_CH_CTRLC 3
@@ -466,10 +466,10 @@ U0 TrapUartHwDrain()
   I64 ch, n, rx, rhp, rtp, cap, rh, rt, skip;
   PUSHFD;
   CLI;
-  rx = *(I64 *)MEM_HOST_SLOTS + 0x20;
-  rhp = *(I64 *)MEM_HOST_SLOTS + 0x28;
-  rtp = *(I64 *)MEM_HOST_SLOTS + 0x30;
-  cap = *(I64 *)MEM_HOST_SLOTS + 0x38;
+  rx = *(I64 *)(MEM_HOST_SLOTS + 0x20);
+  rhp = *(I64 *)(MEM_HOST_SLOTS + 0x28);
+  rtp = *(I64 *)(MEM_HOST_SLOTS + 0x30);
+  cap = *(I64 *)(MEM_HOST_SLOTS + 0x38);
   if (rx && rhp && rtp && cap >= 2) {
     while (*(U8 *)(MEM_UART + 5) & 1) {
       ch = *(U8 *)MEM_UART;
@@ -752,7 +752,7 @@ U0 Reset()
     UartStr("Reset: no Boot()\n");
     return;
   }
-  *(I64 *)MEM_FIXED + 0x0 = *(I64 *)MEM_HOST_SLOTS + 0x80;
+  *(I64 *)(MEM_FIXED + 0x0) = *(I64 *)(MEM_HOST_SLOTS + 0x80);
   TrapCall0(boot);
 }
 // SiFive test finisher @ MEM_TEST (QEMU virt sifive_test @ 0x100000).

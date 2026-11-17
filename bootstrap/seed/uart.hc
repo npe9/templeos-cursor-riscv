@@ -13,8 +13,8 @@
 #define UART_CH_CTRLC 3
 #define UART_XON 0x11
 #define UART_XOFF 0x13
-#define UART_FC_ADDR MEM_HOST_SLOTS+0xF0
-#define UART_TX_PAUSED_ADDR MEM_HOST_SLOTS+0xF8
+#define UART_FC_ADDR (MEM_HOST_SLOTS+0xF0)
+#define UART_TX_PAUSED_ADDR (MEM_HOST_SLOTS+0xF8)
 // Default on at load (C HostSlotsInstall seeds 0 until this Run; then on).
 // CI PTY smokes must clear host IXON or boot floods freeze Put — see FLOW_CONTROL.md.
 *(I64 *)UART_FC_ADDR = 1;
@@ -113,10 +113,10 @@ U0 UartRxDrain()
   I64 ch, n, rx, rhp, rtp, cap, rh, rt;
   PUSHFD;
   CLI;
-  rx = *(I64 *)MEM_HOST_SLOTS + 0x20;
-  rhp = *(I64 *)MEM_HOST_SLOTS + 0x28;
-  rtp = *(I64 *)MEM_HOST_SLOTS + 0x30;
-  cap = *(I64 *)MEM_HOST_SLOTS + 0x38;
+  rx = *(I64 *)(MEM_HOST_SLOTS + 0x20);
+  rhp = *(I64 *)(MEM_HOST_SLOTS + 0x28);
+  rtp = *(I64 *)(MEM_HOST_SLOTS + 0x30);
+  cap = *(I64 *)(MEM_HOST_SLOTS + 0x38);
   if (rx && rhp && rtp && cap >= 2) {
     while (*(U8 *)(MEM_UART + UART_LSR_OFF) & UART_LSR_DR) {
       ch = *(U8 *)MEM_UART;
@@ -178,10 +178,10 @@ I64 HcUartGet()
   I64 ch, rx, rhp, rtp, cap, rh, rt;
   while (1) {
     UartRxDrain();
-    rx = *(I64 *)MEM_HOST_SLOTS + 0x20;
-    rhp = *(I64 *)MEM_HOST_SLOTS + 0x28;
-    rtp = *(I64 *)MEM_HOST_SLOTS + 0x30;
-    cap = *(I64 *)MEM_HOST_SLOTS + 0x38;
+    rx = *(I64 *)(MEM_HOST_SLOTS + 0x20);
+    rhp = *(I64 *)(MEM_HOST_SLOTS + 0x28);
+    rtp = *(I64 *)(MEM_HOST_SLOTS + 0x30);
+    cap = *(I64 *)(MEM_HOST_SLOTS + 0x38);
     if (!rx || !rhp || !rtp || cap < 2) {
       while (!(*(U8 *)(MEM_UART + UART_LSR_OFF) & UART_LSR_DR))
         ;
@@ -210,7 +210,7 @@ I64 HcUartGet()
 I64 HcTermKeyGet()
 {
   I64 (*get)();
-  get = *(I64 *)MEM_HOST_SLOTS + 0xD0;
+  get = *(I64 *)(MEM_HOST_SLOTS + 0xD0);
   if (!get)
     return 0;
   return get();

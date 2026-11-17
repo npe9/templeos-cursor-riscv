@@ -116,7 +116,7 @@ I64 DbgReg(I64 n)
 {
   return *(I64 *)(MEM_TRAP_SNAP + n * 8);
 }
-#define TRAP_POST_S1 MEM_FIXED+0x500
+#define TRAP_POST_S1 (MEM_FIXED+0x500)
 // scratch: s1 after resume (above the x array, below MEM_HOST_SLOTS)
 // TrapFrameEdit -- SetTrap("TrapFrameEdit")
 // NAME
@@ -373,8 +373,8 @@ U0 Bt()
 	sd	ra, 0x200(t6)
 	sd	s0, 0x208(t6)
   }
-  ra = *(I64 *)MEM_FIXED + 0x200;
-  fp = *(I64 *)MEM_FIXED + 0x208;
+  ra = *(I64 *)(MEM_FIXED + 0x200);
+  fp = *(I64 *)(MEM_FIXED + 0x208);
   UartStr("Bt (live):\n");
   // Match C StkRep: start at caller using saved s0 chain when present.
   if (DbgInRam(fp - 16))
@@ -803,7 +803,7 @@ U0 DbgHelp()
 U0 StkRep()
 {
   I64 (*sr)();
-  sr = *(I64 *)MEM_HOST_SLOTS + 0x138;
+  sr = *(I64 *)(MEM_HOST_SLOTS + 0x138);
   if (SoftDbgSlotFnOk(sr)) {
     sr();
     return;

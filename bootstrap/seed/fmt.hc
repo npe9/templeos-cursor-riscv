@@ -10,7 +10,7 @@
 I64 HcFmt(U8 *src)
 {
   I64 (*fmt)(U8 *src);
-  fmt = *(I64 *)MEM_HOST_SLOTS + 0xC0;
+  fmt = *(I64 *)(MEM_HOST_SLOTS + 0xC0);
   if (!fmt)
     return -1;
   return fmt(src);
@@ -19,7 +19,7 @@ I64 HcFmt(U8 *src)
 I64 HcFmtFile(U8 *name)
 {
   I64 (*ff)(U8 *name);
-  ff = *(I64 *)MEM_HOST_SLOTS + 0xD8;
+  ff = *(I64 *)(MEM_HOST_SLOTS + 0xD8);
   if (!ff)
     return -1;
   return ff(name);
@@ -27,7 +27,7 @@ I64 HcFmtFile(U8 *name)
 
 U8 *FmtHostBuf()
 {
-  return *(I64 *)MEM_HOST_SLOTS + 0xC8;
+  return *(I64 *)(MEM_HOST_SLOTS + 0xC8);
 }
 
 I64 IsHcName(U8 *name)

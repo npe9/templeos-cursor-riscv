@@ -440,7 +440,7 @@ U0 EdHoly(U8 *name)
 U0 EdC(U8 *name)
 {
   I64 (*ed)(U8 *name);
-  ed = *(I64 *)MEM_HOST_SLOTS + 0xB8;
+  ed = *(I64 *)(MEM_HOST_SLOTS + 0xB8);
   if (ed)
     ed(name);
 }
