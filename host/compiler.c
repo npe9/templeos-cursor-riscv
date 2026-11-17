@@ -2732,6 +2732,39 @@ static void EmitOneIC(Compiler *cc, CIntermediateCode *ic,
         (*psd)++;
         break;
       }
+      /* IC_XCHG_I64: `old = *dst; *dst = d;` as one indivisible step (LXchgI64's body,
+       * docs/SELF_HOST_PER_ISA.md S0.2). The call contract: d on top, dst under it, and the old
+       * value pushed.
+       *
+       * rv64: one `amoswap.d.aqrl`, exactly the instruction the assembly used.
+       *
+       * rv32 HAS NO 64-BIT AMO, and the lifter would make this worse than useless: it turns
+       * every `.d` AMO into `.w` without a word (host/rv32_lift.c, "lock word is 0/1"), so an
+       * amoswap.d here would swap the LOW HALF ONLY and compile clean. What rv32 gets instead
+       * is the two halves loaded and stored with machine interrupts masked -- the virtual
+       * `ld`/`sd` below lift to lw/lw and sw/sw over the {lo @+0, hi @+4} pair. That is atomic
+       * against an interrupt handler on the same hart and NOT against another hart, which is
+       * the honest limit of this ISA without a lock; tests/exec_oracle_differs.tsv says so. */
+      case IC_XCHG_I64: {
+        if ((*psd) < 2) break;   /* malformed stream; EmitOneIC cannot refuse (see the port case) */
+        RVU32(buf, pptr, prip, 0x03 | (RV_T1<<7) | (g_wd3<<12) | (RV_SP<<15));            // ld t1, 0(sp)  (d)
+        RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (8<<20));                // addi sp,sp,8
+        RVU32(buf, pptr, prip, 0x03 | (RV_T0<<7) | (g_wd3<<12) | (RV_SP<<15));            // ld t0, 0(sp)  (dst)
+        RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (8<<20));                // addi sp,sp,8
+        (*psd) -= 2;
+        if (g_xlen == 64) {
+          RVU32(buf, pptr, prip, RvAmo(0x01, 3, (U32)g_wd3, RV_A0, RV_T0, RV_T1));        // amoswap.d.aqrl a0,t1,(t0)
+        } else {
+          RVU32(buf, pptr, prip, 0x73 | (RV_A5<<7) | (7<<12) | (8<<15) | (0x300u<<20));   // csrrci a5,mstatus,MIE
+          RVU32(buf, pptr, prip, 0x03 | (RV_A0<<7) | (g_wd3<<12) | (RV_T0<<15));          // ld a0, 0(t0)
+          RVU32(buf, pptr, prip, 0x23 | (g_wd3<<12) | (RV_T0<<15) | (RV_T1<<20));         // sd t1, 0(t0)
+          RVU32(buf, pptr, prip, 0x73 | (1<<12) | (RV_A5<<15) | (0x300u<<20));            // csrw mstatus,a5
+        }
+        RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (0xFF8<<20));            // addi sp,sp,-8
+        RVU32(buf, pptr, prip, 0x23 | (RV_SP<<15) | (RV_A0<<20) | (g_wd3<<12));           // sd a0, 0(sp)
+        (*psd)++;
+        break;
+      }
       case IC_RETURN_VAL:
       case IC_RETURN_VAL2:
         // Return value should be in a0

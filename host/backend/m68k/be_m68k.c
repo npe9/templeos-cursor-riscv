@@ -502,6 +502,14 @@ static void M68Nop(U8 *b, U8 **p, I64 *r) { M68W(b, p, r, 0x4E71u); }
  *
  * TAS's own trap: 0x4AFC, one encoding away in the same 0x4Axx space, is ILLEGAL -- which
  * this backend already emits as its no-handler trap. The catalog row exists for that. */
+/* cas2.l Dc1:Dc2,Du1:Du2,(Rn1):(Rn2) with both bases ADDRESS registers: the 68040's two-location
+ * compare-and-swap, which is how IC_XCHG_I64 is atomic on this arm. Each extension word is
+ * D/A(15) Rn(14:12) Du(8:6) Dc(2:0); the D/A bit is 1 for an address register. */
+static void M68Cas2L(U8 *b, U8 **p, I64 *r, int dc1, int dc2, int du1, int du2, int an1, int an2) {
+  M68W(b, p, r, 0x0EFCu);
+  M68W(b, p, r, 0x8000u | ((U32)KREG(an1) << 12) | ((U32)KREG(du1) << 6) | (U32)KREG(dc1));
+  M68W(b, p, r, 0x8000u | ((U32)KREG(an2) << 12) | ((U32)KREG(du2) << 6) | (U32)KREG(dc2));
+}
 static void M68Tas(U8 *b, U8 **p, I64 *r, int an) {
   M68W(b, p, r, 0x4AC0u | (U32)EA_AIND(an));
 }
@@ -739,6 +747,10 @@ static int M68Catalog(void) {
    * clear bytes TAS never touched and would pass every row the corpus can write. */
   CatBegin(); M68Tas(CB, K_SCR2);                             rc |= CatEnd("tas (%a1)", 0);
   CatBegin(); M68ClrB(CB, K_SCR2);                            rc |= CatEnd("clr.b (%a1)", 0);
+  /* IC_XCHG_I64's compare-and-swap: two extension words whose Dc/Du/Rn fields are three
+   * registers each, any of which swapped still assembles and runs -- compare against the new
+   * value, or update the wrong long -- so `as` checks every field. */
+  CatBegin(); M68Cas2L(CB, K_D0, K_D1, K_D2, K_D3, K_A1, K_A2); rc |= CatEnd("cas2.l %d0:%d1,%d2:%d3,(%a1):(%a2)", 0);
   CatBegin(); M68Illegal(CB);                                 rc |= CatEnd("illegal", 0);
   /* the two amount constants the pair shift computes with */
   CatBegin(); M68SubiL(CB, K_SCR0HI, 32);  rc |= CatEnd("subi.l #32,%d2", 0);
@@ -1665,6 +1677,33 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
      *
      * THE ARGUMENTS ARE DROPPED WITHOUT BEING USED, which is deliberate: nothing on this arm
      * can use a port number. The slots must still go, or every later pop is off by one. */
+    /* ── ATOMIC EXCHANGE (IC_XCHG_I64, LXchgI64's body) ─────────────────────────────────
+     * The 68040 has a genuine two-location compare-and-swap, `cas2.l`, so the 64-bit exchange
+     * is atomic here and not IRQ-masked: read the pair, then cas2 it against what was read, and
+     * if another writer got there first cas2 has already reloaded d0:d1 with the current value,
+     * so the loop simply tries again. BIG-ENDIAN: the HIGH long is at +0 (a1) and the low at +4
+     * (a2). The dst pointer arrives in a data pair whose LOW half is the address, and no m68k
+     * instruction can use a data register as a base, hence the movea. Words checked against
+     * m68k-elf-as -m68040: 0efc 9080 a0c1 = cas2.l d0:d1,d2:d3,(a1):(a2). (68060 traps cas2;
+     * the harness and the plan's boards are 68040-class.) */
+    case IC_XCHG_I64: {
+      I64 loop;
+      if (*psd < 2) return KRefuse("exchange with fewer than 2 eval-stack operands", ic->ic_code);
+      KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);      /* d   -> d2:d3                        */
+      KPopPair(b, p, r, psd, K_SCR3HI, K_SCR3LO);      /* dst -> d5:d6, address in d6         */
+      M68MoveDToA(b, p, r, K_A1, K_SCR3LO);            /* movea.l d6,a1   (high long)         */
+      if (M68LeaDisp(b, p, r, K_A2, K_A1, 4))          /* lea 4(a1),a2    (low long)          */
+        return KRefuse("exchange: lea displacement", ic->ic_code);
+      M68MoveL(b, p, r, 0, K_ACCHI, EA_AIND(K_A1));    /* move.l (a1),d0                      */
+      M68MoveL(b, p, r, 0, K_ACCLO, EA_AIND(K_A2));    /* move.l (a2),d1                      */
+      loop = *r;
+      M68Cas2L(b, p, r, K_ACCHI, K_ACCLO, K_SCR0HI, K_SCR0LO, K_A1, K_A2);   /* cas2.l d0:d1,d2:d3,(a1):(a2) */
+      if (M68Branch(b, p, r, KC_NE, loop))             /* lost the race -- d0:d1 reloaded     */
+        return KRefuse("exchange: retry branch out of range", ic->ic_code);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);       /* the old value                       */
+      break;
+    }
+
     case IC_PORT_IN_U8: case IC_PORT_IN_U16: case IC_PORT_IN_U32:
     case IC_PORT_OUT_U8: case IC_PORT_OUT_U16: case IC_PORT_OUT_U32: {
       int argc = (ic->ic_code == IC_PORT_OUT_U8 || ic->ic_code == IC_PORT_OUT_U16 ||

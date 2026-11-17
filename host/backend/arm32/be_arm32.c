@@ -381,6 +381,16 @@ static void A32Strex(U8 *b, U8 **p, I64 *r, int rd, int rt, int rn) {
   A32W(b, p, r, 0xE1800F90u | ((U32)rn << 16) | ((U32)rd << 12) | (U32)rt);
 }
 static void A32DmbIsh(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xF57FF05Bu); }
+/* The DOUBLEWORD exclusive pair, ARMv7-A (the harness runs a Cortex-A15). Rt must be EVEN and
+ * Rt2 is Rt+1 implicitly, so a pair is named by its low register; strexd's status Rd must differ
+ * from Rn, Rt and Rt+1. Words from arm-none-eabi-as: e1bc4f9f = ldrexd r4,r5,[ip] and
+ * e1ac3f96 = strexd r3,r6,r7,[ip]. */
+static void A32Ldrexd(U8 *b, U8 **p, I64 *r, int rt, int rn) {
+  A32W(b, p, r, 0xE1B00F9Fu | ((U32)rn << 16) | ((U32)rt << 12));
+}
+static void A32Strexd(U8 *b, U8 **p, I64 *r, int rd, int rt, int rn) {
+  A32W(b, p, r, 0xE1A00F90u | ((U32)rn << 16) | ((U32)rd << 12) | (U32)rt);
+}
 /* bkpt #imm16 -- the resumable DEBUG breakpoint, and it DOES exist in ARM state: `bkpt #0`
  * assembles to 0xE1200070. An earlier version of this file claimed it did not and used `udf`
  * for IC_INT, which would have made a debugger entry and a throw-with-no-handler the same
@@ -599,6 +609,10 @@ static int A32Catalog(void) {
   CatBegin(); A32Ldrex(CB, M_SCR1, M_SCR0);        rc |= CatEnd("ldrex r7, [r6]", 0);
   CatBegin(); A32Strex(CB, M_SCR1, M_SCR2, M_SCR0); rc |= CatEnd("strex r7, r12, [r6]", 0);
   CatBegin(); A32DmbIsh(CB);                       rc |= CatEnd("dmb ish", 0);
+  /* IC_XCHG_I64's doubleword pair: Rt names an even/odd PAIR, and strexd's status Rd sits
+   * where strex's does -- the same swap hazard, one register wider. */
+  CatBegin(); A32Ldrexd(CB, M_ACC, M_SCR2);         rc |= CatEnd("ldrexd r4, r5, [r12]", 0);
+  CatBegin(); A32Strexd(CB, M_SCR3, M_SCR0, M_SCR2); rc |= CatEnd("strexd r3, r6, r7, [r12]", 0);
   /* the conditional moves a boolean is built from -- one row per CONDITION FAMILY, because the
    * condition field is what the comparison lowering computes and a wrong one is a wrong answer
    * rather than a wrong encoding */
@@ -1349,6 +1363,29 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       for (i = 0; i < argc; i++) A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);
       A32MovImm64(b, p, r, M_ACC, M_ACCHI, 0);
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+    }
+
+    /* ── ATOMIC EXCHANGE (IC_XCHG_I64, LXchgI64's body) ─────────────────────────────────
+     * An I64 is a register PAIR here, so the exchange is the doubleword exclusive pair:
+     * ldrexd the old {lo, hi} into ACC:ACCHI (r4:r5), strexd d's pair (r6:r7) back, and retry
+     * if the monitor was lost. Both pairs are even/odd as the instructions require. DMB on both
+     * sides makes it a full barrier, which is what the reference's `.aqrl` promises. */
+    case IC_XCHG_I64: {
+      int bad = 0;
+      I64 loop;
+      if (*psd < 2) return A32Refuse("exchange with fewer than 2 eval-stack operands", ic->ic_code);
+      A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);        /* d -> r6:r7                          */
+      A32PopPair(b, p, r, psd, M_SCR2, M_SCR3);        /* dst -> ip (its high half is unused) */
+      A32DmbIsh(b, p, r);
+      loop = *r;
+      A32Ldrexd(b, p, r, M_ACC, M_SCR2);               /* r4:r5 = *dst, exclusive            */
+      A32Strexd(b, p, r, M_SCR3, M_SCR0, M_SCR2);      /* *dst = r6:r7 if still exclusive    */
+      bad |= A32DpImm(b, p, r, A32_AL, A32_CMP, 1, 0, M_SCR3, 0);
+      bad |= A32Branch(b, p, r, A32_NE, loop, 0);      /* monitor lost -- start over          */
+      A32DmbIsh(b, p, r);
+      if (bad) return A32Refuse("exchange: retry branch out of range", ic->ic_code);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);       /* the old value                       */
       break;
     }
 

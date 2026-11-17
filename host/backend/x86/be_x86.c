@@ -1495,6 +1495,20 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       break;
     }
 
+    /* ── ATOMIC EXCHANGE (IC_XCHG_I64, LXchgI64's body) ──────────────────────────────
+     * `xchg [rdx], rax`: an xchg with a memory operand is LOCKED by the processor whether or
+     * not it carries a lock prefix, so this one instruction is the whole primitive. d is on
+     * top (arg1) and dst under it (arg0); the old value comes back in rax and is pushed, as
+     * the call it replaces would. Bytes from x86_64-elf-as: 48 87 02. */
+    case IC_XCHG_I64: {
+      if (*psd < 2) return X86Refuse(ic, "exchange with fewer than 2 eval-stack operands");
+      PopVal(b, p, r, psd, X_ACC);                      /* d                               */
+      PopVal(b, p, r, psd, X_DX);                       /* dst                             */
+      { U8 o[3] = {0x48, 0x87, 0x02}; Eb(b, p, r, o, 3); }   /* xchg [rdx], rax          */
+      PushVal(b, p, r, psd, X_ACC);                     /* the old value                   */
+      break;
+    }
+
     /* ── UNWINDING ──────────────────────────────────────────────────────────────────
      * A four-field record {prev, sp, fp, catch_pc} in a frame local, whose address IC_LEA has
      * left in ACC without pushing.

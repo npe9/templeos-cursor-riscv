@@ -1243,6 +1243,27 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       A64LockLeave(b, p, r, (I64)cc->tgt->stmt_lock_addr);
       break;
 
+    /* ── ATOMIC EXCHANGE (IC_XCHG_I64, LXchgI64's body) ─────────────────────────────────
+     * The harness core is a Cortex-A57, ARMv8.0, which has no LSE `swpal`, so this is the
+     * exclusive pair the statement lock already uses: load-acquire exclusive the old value,
+     * store-release exclusive the new one, and go round again if the monitor was lost. d is on
+     * top and dst under it; the old value is pushed. */
+    case IC_XCHG_I64: {
+      int bad = 0;
+      I64 loop;
+      if (*psd < 2) return A64Refuse("exchange with fewer than 2 eval-stack operands", ic->ic_code);
+      A64Pop(b, p, r, psd, A_SCR2);                    /* d                                   */
+      A64Pop(b, p, r, psd, A_SCR0);                    /* dst                                 */
+      loop = *r;
+      A64Ldaxr(b, p, r, A_ACC, A_SCR0);                /* acc = *dst, exclusive              */
+      A64Stlxr(b, p, r, A_SCR1, A_SCR2, A_SCR0);       /* *dst = d if still exclusive        */
+      bad |= A64CmpImm(b, p, r, A_SCR1, 0);
+      bad |= A64BCond(b, p, r, A64_NE, loop);          /* monitor lost -- start over          */
+      if (bad) return A64Refuse("exchange: retry branch out of range", ic->ic_code);
+      A64Push(b, p, r, psd, A_ACC);                    /* the old value                       */
+      break;
+    }
+
     /* ── PORT I/O: THIS ISA HAS NO PORT SPACE ────────────────────────────────────────────
      * `PortInU8`..`PortOutU32` are `_intern IC_PORT_*` names the HolyC accessors call only
      * BELOW `1 << 16` (docs/MULTIARCH.md 3ay). Only x86-64 has a second address space to

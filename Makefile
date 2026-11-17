@@ -118,7 +118,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check arm-harness-check encoder-check backend-controls repl-arch-gap fixture-literals-check
+.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check arm-harness-check encoder-check backend-controls repl-arch-gap fixture-literals-check
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -187,6 +187,8 @@ cross-exec-oracle:
 	# caught x_f64_mod.hc returning 0x3E7FF with all five arms in agreement: `0.75` and
 	# `0.375` each lexed +1 ULP high.
 	@$(MAKE) fixture-literals-check
+	# Atomicity, which no value row can see: on one hart a plain load-then-store passes them all.
+	@$(MAKE) xchg-atomic-check
 	@tests/scripts/run_exec_oracle.sh $(CASE)
 
 # Alias kept because docs/MULTIARCH.md sections 3i-3l and this tree's negative-control notes
@@ -200,6 +202,12 @@ x86-exec-oracle:
 # same link-and-run recipe cross-exec-oracle uses for a compiled blob. Those arms refuse every
 # IC today, so without this their link map, UART writes and hex printer are never executed by
 # any gate -- and the first lowering to land would have two suspect halves at once.
+# IC_XCHG_I64 is atomic on every arm, checked on the disassembly once per call site, with a
+# plain-HolyC control the predicate must answer ZERO for (tests/scripts/check_xchg_atomic.sh).
+xchg-atomic-check: holyc-riscv
+	@chmod +x tests/scripts/check_xchg_atomic.sh
+	@tests/scripts/check_xchg_atomic.sh
+
 arm-harness-check:
 	@chmod +x tests/scripts/run_exec_oracle.sh
 	@HARNESS_SELFTEST=1 ARMS="arm64 arm32 m68k" tests/scripts/run_exec_oracle.sh
