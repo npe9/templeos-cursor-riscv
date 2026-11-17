@@ -27,7 +27,8 @@ grep -qE 'IC survey: [0-9]+ distinct' "$OUT/survey.log" || {
 
 count_ic() { awk -v n="$1" '$2 == n { print $3 }' "$OUT/survey.log" | head -1; }
 fail=0
-for n in IC_PORT_IN_U8 IC_PORT_IN_U16 IC_PORT_IN_U32 IC_PORT_OUT_U8 IC_PORT_OUT_U16 IC_PORT_OUT_U32; do
+for n in IC_PORT_IN_U8 IC_PORT_IN_U16 IC_PORT_IN_U32 IC_PORT_OUT_U8 IC_PORT_OUT_U16 IC_PORT_OUT_U32 \
+         IC_XCHG_I64; do
   got="$(count_ic "$n")"
   if [ "${got:-0}" != 1 ]; then
     echo "port-intrinsic: FAIL -- $n appears ${got:-0} time(s), expected 1."
@@ -56,5 +57,5 @@ if ! grep -qE '__imp_NotOptedInPortRead$' "$OUT/a.map" 2>/dev/null; then
   echo "    may not be reaching the compiler at all. Check the fixture still calls it."
 fi
 [ "$fail" = 0 ] || exit 1
-echo "port-intrinsic: OK -- each of 6 opt-in name(s) became its own IC exactly once, and"
+echo "port-intrinsic: OK -- each of 7 opt-in name(s) became its own IC exactly once, and"
 echo "  QueInit, tagged _intern the same way but not opted in, is still an ordinary call"

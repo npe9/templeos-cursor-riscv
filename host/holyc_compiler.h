@@ -179,6 +179,12 @@ typedef bool      Bool;
 #define IC_PORT_OUT_U8   0xC3
 #define IC_PORT_OUT_U16  0xC4
 #define IC_PORT_OUT_U32  0xC5
+/* ATOMIC 64-BIT EXCHANGE, the body of LXchgI64 (docs/SELF_HOST_PER_ISA.md S0.2). `old = *dst;
+ * *dst = d; return old;` as ONE indivisible step. Reached by a call to the opt-in primitive
+ * XchgPrimI64, never by LXchgI64 itself: that name must stay callable, because the C runtime
+ * fills it by name (bootstrap/holy_rt_names.h) and the REPL can call it. Arity 2 (dst deepest,
+ * then d), and it pushes the old value, exactly as the call it replaces would. */
+#define IC_XCHG_I64      0xC6
 /* The HolyC `lock` word's address. ONE definition, shared with bootstrap/holy_rt.h's
  * HolyLock/HolyUnlock -- it used to be a second literal here. Only the rv64/rv32 target
  * descriptors read it; every other arm carries its own (host/backend/target.h). */

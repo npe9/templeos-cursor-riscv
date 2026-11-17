@@ -13,6 +13,7 @@ public _intern IC_PORT_IN_U32 U32 PortInU32(I64 port);
 public _intern IC_PORT_OUT_U8 U0 PortOutU8(I64 port, I64 val);
 public _intern IC_PORT_OUT_U16 U0 PortOutU16(I64 port, I64 val);
 public _intern IC_PORT_OUT_U32 U0 PortOutU32(I64 port, I64 val);
+public _intern IC_XCHG_I64 I64 XchgPrimI64(I64 *dst, I64 d);
 public _intern IC_QUE_INIT U0 QueInit(I64 *head);
 // THE CONTROL FOR THE OPT-IN LIST ITSELF, and the reason it is not redundant. This name is
 // tagged with an IC that IS in host/parser.c's IC_INTRINSIC_NAMES table, but the name is not on
@@ -31,6 +32,7 @@ U0 PortIntrinsicProbe()
   PortInU8(0x71);
   PortInU16(0x71);
   PortInU32(0x71);
+  XchgPrimI64(&h, 5);
   QueInit(&h);
   NotOptedInPortRead(0x71);
 }

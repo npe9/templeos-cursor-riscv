@@ -648,9 +648,11 @@ static const CIcIntrinsicName IC_INTRINSIC_NAMES[] = {
   { "IC_PORT_OUT_U8",  IC_PORT_OUT_U8  },
   { "IC_PORT_OUT_U16", IC_PORT_OUT_U16 },
   { "IC_PORT_OUT_U32", IC_PORT_OUT_U32 },
+  { "IC_XCHG_I64",     IC_XCHG_I64     },
 };
 static const char *const IC_INTRINSIC_FUNS[] = {
   "PortInU8", "PortInU16", "PortInU32", "PortOutU8", "PortOutU16", "PortOutU32",
+  "XchgPrimI64",
 };
 /* The IC a `_intern IC_<NAME>` symbol names, or 0 when the symbol is not one of them. */
 I64 IcIntrinsicByName(const char *sym) {

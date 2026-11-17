@@ -1656,6 +1656,7 @@ static int IcNetStack(CIntermediateCode *p) {
    * depth-neutral, which is one slot off for every FRAME_SLOT match across one. */
   case IC_PORT_IN_U8: case IC_PORT_IN_U16: case IC_PORT_IN_U32: return 0;
   case IC_PORT_OUT_U8: case IC_PORT_OUT_U16: case IC_PORT_OUT_U32: return -1;
+  case IC_XCHG_I64: return -1;      /* pops dst and d, pushes the old value */
   default: return 0;
   }
 }
