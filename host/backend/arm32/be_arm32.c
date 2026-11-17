@@ -110,7 +110,7 @@ static int A32RsbImm(U8 *b, U8 **p, I64 *r, int rd, int rn, I64 imm, int s, int 
 enum { A32_EQ = 0, A32_NE = 1, A32_HS = 2, A32_LO = 3, A32_GE = 10, A32_LT = 11,
        A32_GT = 12, A32_LE = 13, A32_AL = 14 };
 enum { A32_AND = 0x0, A32_EOR = 0x1, A32_SUB = 0x2, A32_SBC = 0x6, A32_ORR = 0xC,
-       A32_MOV = 0xD, A32_CMP = 0xA };
+       A32_MOV = 0xD, A32_CMP = 0xA, A32_BIC = 0xE };
 
 /* FLOATING POINT (VFP), and THE AXIS THIS ARM SITS ON THE OTHER SIDE OF. rv64, x86-64 and
  * arm64 each convert a 64-bit integer to a double in ONE instruction. VFP converts 32-BIT
@@ -381,6 +381,14 @@ static void A32Strex(U8 *b, U8 **p, I64 *r, int rd, int rt, int rn) {
   A32W(b, p, r, 0xE1800F90u | ((U32)rn << 16) | ((U32)rd << 12) | (U32)rt);
 }
 static void A32DmbIsh(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xF57FF05Bu); }
+/* The BYTE exclusives (ARMv6K+, so cortex-a15 has them), for IC_LOCK_BT*: one byte holds the
+ * whole bit, so those ops never meet a byte-order question. */
+static void A32Ldrexb(U8 *b, U8 **p, I64 *r, int rt, int rn) {
+  A32W(b, p, r, 0xE1D00F9Fu | ((U32)rn << 16) | ((U32)rt << 12));
+}
+static void A32Strexb(U8 *b, U8 **p, I64 *r, int rd, int rt, int rn) {
+  A32W(b, p, r, 0xE1C00F90u | ((U32)rn << 16) | ((U32)rd << 12) | (U32)rt);
+}
 /* The DOUBLEWORD exclusive pair, ARMv7-A (the harness runs a Cortex-A15). Rt must be EVEN and
  * Rt2 is Rt+1 implicitly, so a pair is named by its low register; strexd's status Rd must differ
  * from Rn, Rt and Rt+1. Words from arm-none-eabi-as: e1bc4f9f = ldrexd r4,r5,[ip] and
@@ -613,6 +621,11 @@ static int A32Catalog(void) {
    * where strex's does -- the same swap hazard, one register wider. */
   CatBegin(); A32Ldrexd(CB, M_ACC, M_SCR2);         rc |= CatEnd("ldrexd r4, r5, [r12]", 0);
   CatBegin(); A32Strexd(CB, M_SCR3, M_SCR0, M_SCR2); rc |= CatEnd("strexd r3, r6, r7, [r12]", 0);
+  CatBegin(); A32Ldrexb(CB, M_ACC, M_SCR2);         rc |= CatEnd("ldrexb r4, [r12]", 0);
+  CatBegin(); A32Strexb(CB, M_SCR3, M_ACCHI, M_SCR2); rc |= CatEnd("strexb r3, r5, [r12]", 0);
+  CatBegin(); A32DpReg(CB, A32_AL, A32_BIC, 0, M_ACCHI, M_ACC, M_SCR1); rc |= CatEnd("bic r5, r4, r7", 0);
+  CatBegin(); A32DpShiftImm(CB, A32_AL, A32_ORR, 0, M_SCR3, M_SCR3, M_SCR1, A32_LSL, 29);
+  rc |= CatEnd("orr r3, r3, r7, lsl #29", 0);
   /* the conditional moves a boolean is built from -- one row per CONDITION FAMILY, because the
    * condition field is what the comparison lowering computes and a wrong one is a wrong answer
    * rather than a wrong encoding */
@@ -1386,6 +1399,44 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       A32DmbIsh(b, p, r);
       if (bad) return A32Refuse("exchange: retry branch out of range", ic->ic_code);
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);       /* the old value                       */
+      break;
+    }
+    /* IC_LOCK_BTS/BTR/BTC: LBts/LBtr/LBtc's bodies, on the ONE BYTE field+(bit>>3) with an
+     * ldrexb/strexb loop between dmbs (the same fences IC_XCHG_I64 uses). Byte-wide, so there is
+     * no word or byte order involved.
+     *
+     * THE BYTE OFFSET IS THE LOW WORD OF THE 64-BIT `bit >> 3`, which is (lo >> 3) | (hi << 29).
+     * Shifting the low word alone would be wrong for any negative bit: -1 is lo 0xFFFFFFFF, and
+     * lo >> 3 would give +0x1FFFFFFF where the arithmetic answer's low word is 0xFFFFFFFF.
+     * Registers: r6:r7 bit, r12 field (r3 takes its unused high half, then the offset, then the
+     * store status -- which must differ from r5 and r12, and does), r4 old byte, r5 new byte,
+     * r7 mask. The loop branches back to the LOAD: the new byte depends on the old one. */
+    case IC_LOCK_BTS: case IC_LOCK_BTR: case IC_LOCK_BTC: {
+      int bad = 0;
+      I64 loop;
+      U32 op = ic->ic_code == IC_LOCK_BTS ? A32_ORR : ic->ic_code == IC_LOCK_BTR ? A32_BIC : A32_EOR;
+      if (*psd < 2) return A32Refuse("locked bit op with fewer than 2 eval-stack operands", ic->ic_code);
+      A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);        /* bit -> r6:r7                        */
+      A32PopPair(b, p, r, psd, M_SCR2, M_SCR3);        /* field -> r12                        */
+      A32DpShiftImm(b, p, r, A32_AL, A32_MOV, 0, M_SCR3, 0, M_SCR0, A32_LSR, 3);
+      A32DpShiftImm(b, p, r, A32_AL, A32_ORR, 0, M_SCR3, M_SCR3, M_SCR1, A32_LSL, 29);
+      A32AddSubReg(b, p, r, M_SCR2, M_SCR2, M_SCR3, 0, 0, 0);   /* the byte's address           */
+      bad |= A32DpImm(b, p, r, A32_AL, A32_AND, 0, M_SCR0, M_SCR0, 7);   /* bit & 7            */
+      A32MovImm(b, p, r, M_SCR1, 1);
+      A32DpShiftReg(b, p, r, A32_AL, A32_MOV, 0, M_SCR1, 0, M_SCR1, A32_LSL, M_SCR0);   /* mask */
+      A32DmbIsh(b, p, r);
+      loop = *r;
+      A32Ldrexb(b, p, r, M_ACC, M_SCR2);               /* old byte, exclusive                 */
+      A32DpReg(b, p, r, A32_AL, op, 0, M_ACCHI, M_ACC, M_SCR1);   /* new byte                  */
+      A32Strexb(b, p, r, M_SCR3, M_ACCHI, M_SCR2);     /* store if still exclusive            */
+      bad |= A32DpImm(b, p, r, A32_AL, A32_CMP, 1, 0, M_SCR3, 0);
+      bad |= A32Branch(b, p, r, A32_NE, loop, 0);      /* monitor lost -- reload              */
+      A32DmbIsh(b, p, r);
+      A32DpReg(b, p, r, A32_AL, A32_AND, 1, M_ACC, M_ACC, M_SCR1);   /* ands: the old bit      */
+      A32MovImmCond(b, p, r, A32_NE, M_ACC, 1);        /* exactly 0 or 1                      */
+      A32MovImm(b, p, r, M_ACCHI, 0);
+      if (bad) return A32Refuse("locked bit op: an operand or branch out of range", ic->ic_code);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
       break;
     }
 

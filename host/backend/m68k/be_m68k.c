@@ -510,6 +510,12 @@ static void M68Cas2L(U8 *b, U8 **p, I64 *r, int dc1, int dc2, int du1, int du2, 
   M68W(b, p, r, 0x8000u | ((U32)KREG(an1) << 12) | ((U32)KREG(du1) << 6) | (U32)KREG(dc1));
   M68W(b, p, r, 0x8000u | ((U32)KREG(an2) << 12) | ((U32)KREG(du2) << 6) | (U32)KREG(dc2));
 }
+/* cas.b Dc,Du,(An): the BYTE compare-and-swap, for IC_LOCK_BT*. On a mismatch it loads the
+ * byte it found into Dc, so a retry loop recomputes Du from Dc and tries again. */
+static void M68CasB(U8 *b, U8 **p, I64 *r, int dc, int du, int an) {
+  M68W(b, p, r, 0x0AC0u | (U32)EA_AIND(an));
+  M68W(b, p, r, ((U32)KREG(du) << 6) | (U32)KREG(dc));
+}
 static void M68Tas(U8 *b, U8 **p, I64 *r, int an) {
   M68W(b, p, r, 0x4AC0u | (U32)EA_AIND(an));
 }
@@ -751,6 +757,10 @@ static int M68Catalog(void) {
    * registers each, any of which swapped still assembles and runs -- compare against the new
    * value, or update the wrong long -- so `as` checks every field. */
   CatBegin(); M68Cas2L(CB, K_D0, K_D1, K_D2, K_D3, K_A1, K_A2); rc |= CatEnd("cas2.l %d0:%d1,%d2:%d3,(%a1):(%a2)", 0);
+  CatBegin(); M68CasB(CB, K_D0, K_D1, K_A1);        rc |= CatEnd("cas.b %d0,%d1,(%a1)", 0);
+  CatBegin(); M68ShiftL(CB, K_SH_RO, 0, 1, 3, K_ACCLO); rc |= CatEnd("ror.l #3,%d1", 0);
+  CatBegin(); M68ShiftL(CB, K_SH_LS, 0, 1, 3, K_ACCHI); rc |= CatEnd("lsr.l #3,%d0", 0);
+  CatBegin(); M68MoveSz(CB, K_SZ_B, 0, K_ACCHI, EA_AIND(K_A1)); rc |= CatEnd("move.b (%a1),%d0", 0);
   CatBegin(); M68Illegal(CB);                                 rc |= CatEnd("illegal", 0);
   /* the two amount constants the pair shift computes with */
   CatBegin(); M68SubiL(CB, K_SCR0HI, 32);  rc |= CatEnd("subi.l #32,%d2", 0);
@@ -1701,6 +1711,50 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
       if (M68Branch(b, p, r, KC_NE, loop))             /* lost the race -- d0:d1 reloaded     */
         return KRefuse("exchange: retry branch out of range", ic->ic_code);
       KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);       /* the old value                       */
+      break;
+    }
+    /* IC_LOCK_BTS/BTR/BTC: LBts/LBtr/LBtc's bodies, as a cas.b loop on the ONE BYTE
+     * field+(bit>>3). Byte-wide, so big-endian never enters into it: bit (bit&7) of that byte is
+     * the same bit on every arm. The byte offset is the low long of the 64-bit `bit >> 3`, i.e.
+     * (lo >> 3) | (hi << 29) -- `ror.l #3` + `andi.l #$E0000000` is hi << 29 without a count
+     * register -- because shifting the low long alone is wrong for a negative bit.
+     * cas.b reloads d0 when it loses, so the loop recomputes the new byte from d0 each pass.
+     * Registers: d2:d3 bit (then d2 mask, d3 bit&7), d5:d6 field (d5 then ~mask for BTR),
+     * a1 the byte's address, d0 old byte, d1 new byte. */
+    case IC_LOCK_BTS: case IC_LOCK_BTR: case IC_LOCK_BTC: {
+      I64 loop;
+      if (*psd < 2) return KRefuse("locked bit op with fewer than 2 eval-stack operands", ic->ic_code);
+      KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);      /* bit   -> d2:d3                      */
+      KPopPair(b, p, r, psd, K_SCR3HI, K_SCR3LO);      /* field -> d5:d6, address in d6       */
+      M68MoveDD(b, p, r, K_ACCHI, K_SCR0LO);           /* move.l d3,d0                        */
+      M68ShiftL(b, p, r, K_SH_LS, 0, 1, 3, K_ACCHI);   /* lsr.l #3,d0                         */
+      M68MoveDD(b, p, r, K_ACCLO, K_SCR0HI);           /* move.l d2,d1                        */
+      M68ShiftL(b, p, r, K_SH_RO, 0, 1, 3, K_ACCLO);   /* ror.l #3,d1                         */
+      M68AndiL(b, p, r, K_ACCLO, 0xE0000000u);         /* d1 = hi << 29                       */
+      M68LogicDD(b, p, r, K_LOG_OR, K_ACCHI, K_ACCLO); /* d0 = low long of bit >> 3           */
+      M68AddSubDD(b, p, r, K_SCR3LO, K_ACCHI, 0);      /* add.l d0,d6                         */
+      M68MoveDToA(b, p, r, K_A1, K_SCR3LO);            /* movea.l d6,a1   the byte            */
+      M68AndiL(b, p, r, K_SCR0LO, 7);                  /* d3 = bit & 7                        */
+      M68MoveImmToD(b, p, r, K_SCR0HI, 1);
+      M68ShiftL(b, p, r, K_SH_LS, 1, 0, K_SCR0LO, K_SCR0HI);   /* d2 = mask                  */
+      if (ic->ic_code == IC_LOCK_BTR) {
+        M68MoveDD(b, p, r, K_SCR3HI, K_SCR0HI);
+        M68NotL(b, p, r, K_SCR3HI);                    /* d5 = ~mask                          */
+      }
+      M68MoveSz(b, p, r, K_SZ_B, 0, K_ACCHI, EA_AIND(K_A1));   /* move.b (a1),d0  old byte    */
+      loop = *r;
+      M68MoveDD(b, p, r, K_ACCLO, K_ACCHI);            /* d1 = old                            */
+      if (ic->ic_code == IC_LOCK_BTS)      M68LogicDD(b, p, r, K_LOG_OR,  K_ACCLO, K_SCR0HI);
+      else if (ic->ic_code == IC_LOCK_BTC) M68LogicDD(b, p, r, K_LOG_EOR, K_ACCLO, K_SCR0HI);
+      else                                 M68LogicDD(b, p, r, K_LOG_AND, K_ACCLO, K_SCR3HI);
+      M68CasB(b, p, r, K_ACCHI, K_ACCLO, K_A1);        /* cas.b d0,d1,(a1)                    */
+      if (M68Branch(b, p, r, KC_NE, loop))             /* lost -- d0 holds the byte now there */
+        return KRefuse("locked bit op: retry branch out of range", ic->ic_code);
+      M68LogicDD(b, p, r, K_LOG_AND, K_ACCHI, K_SCR0HI);   /* d0 = old & mask                 */
+      M68ShiftL(b, p, r, K_SH_LS, 0, 0, K_SCR0LO, K_ACCHI);   /* lsr.l d3,d0 -> exactly 0/1   */
+      M68MoveDD(b, p, r, K_ACCLO, K_ACCHI);
+      M68MoveImmToD(b, p, r, K_ACCHI, 0);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);       /* hi 0 : lo old bit                   */
       break;
     }
 

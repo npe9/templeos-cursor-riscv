@@ -302,6 +302,14 @@ static void A64Ldaxr(U8 *b, U8 **p, I64 *r, int rt, int rn) {
 static void A64Stlxr(U8 *b, U8 **p, I64 *r, int rs, int rt, int rn) {
   A64W(b, p, r, 0xC800FC00u | ((U32)(rs & 31) << 16) | ((U32)(rn & 31) << 5) | (U32)(rt & 31));
 }
+/* The BYTE exclusives, for IC_LOCK_BT*: a byte-wide reservation is what makes those ops free of
+ * any byte-order question (the bit is (bit&7) of ONE byte), so no word or shift is involved. */
+static void A64Ldaxrb(U8 *b, U8 **p, I64 *r, int rt, int rn) {
+  A64W(b, p, r, 0x085FFC00u | ((U32)(rn & 31) << 5) | (U32)(rt & 31));
+}
+static void A64Stlxrb(U8 *b, U8 **p, I64 *r, int rs, int rt, int rn) {
+  A64W(b, p, r, 0x0800FC00u | ((U32)(rs & 31) << 16) | ((U32)(rn & 31) << 5) | (U32)(rt & 31));
+}
 static void A64Stlr(U8 *b, U8 **p, I64 *r, int rt, int rn) {
   A64W(b, p, r, 0xC89FFC00u | ((U32)(rn & 31) << 5) | (U32)(rt & 31));
 }
@@ -309,7 +317,8 @@ static void A64Stlr(U8 *b, U8 **p, I64 *r, int rt, int rn) {
 /* The three-register logical ops, plus ORN, which is how `~x` is spelled (`mvn` is ORN with
  * xzr). Register 31 is XZR in all of these -- a data-processing form -- which is the aliasing
  * regs.h refuses to hide in the role map. */
-enum { A64_AND = 0x8A000000u, A64_ORR = 0xAA000000u, A64_EOR = 0xCA000000u, A64_ORN = 0xAA200000u };
+enum { A64_AND = 0x8A000000u, A64_ORR = 0xAA000000u, A64_EOR = 0xCA000000u, A64_ORN = 0xAA200000u,
+       A64_BIC = 0x8A200000u };
 static void A64Logic(U8 *b, U8 **p, I64 *r, U32 op, int rd, int rn, int rm) {
   A64W(b, p, r, op | ((U32)rm << 16) | ((U32)rn << 5) | (U32)rd);
 }
@@ -1263,6 +1272,43 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       A64Push(b, p, r, psd, A_ACC);                    /* the old value                       */
       break;
     }
+    /* IC_LOCK_BTS/BTR/BTC: LBts/LBtr/LBtc's bodies, on the ONE BYTE field+(bit>>3) with an
+     * ldaxrb/stlxrb loop -- byte-wide, so bit (bit&7) of that byte is the whole story and there is
+     * no word, shift or byte order to get wrong (rv64 and x86 go through the aligned word).
+     * cortex-a57 is ARMv8.0: no LSE ldsetb/ldclrb/ldeorb, which is why this is a loop.
+     *
+     * THE STATUS REGISTER IS x13. The store-exclusive status must differ from both its data and
+     * base registers, and the four registers this backend names are all live here (ACC = old
+     * byte, SCR0 = address, SCR1 = new byte, SCR2 = mask). x13 is caller-saved and the backend
+     * keeps nothing in it, so it is free inside one IC. The loop branches back to the LOAD,
+     * because the new byte depends on the old one. */
+    case IC_LOCK_BTS: case IC_LOCK_BTR: case IC_LOCK_BTC: {
+      int bad = 0;
+      I64 loop;
+      U32 op = ic->ic_code == IC_LOCK_BTS ? A64_ORR : ic->ic_code == IC_LOCK_BTR ? A64_BIC : A64_EOR;
+      if (*psd < 2) return A64Refuse("locked bit op with fewer than 2 eval-stack operands", ic->ic_code);
+      A64Pop(b, p, r, psd, A_ACC);                     /* bit                                 */
+      A64Pop(b, p, r, psd, A_SCR0);                    /* field                               */
+      A64MovImm(b, p, r, A_SCR1, 3);
+      A64ShiftReg(b, p, r, A64_ASR, A_SCR1, A_ACC, A_SCR1);   /* bit >> 3, arithmetic         */
+      A64AddSubReg(b, p, r, A_SCR0, A_SCR0, A_SCR1, 0);       /* the byte's address           */
+      A64MovImm(b, p, r, A_SCR1, 7);
+      A64Logic(b, p, r, A64_AND, A_ACC, A_ACC, A_SCR1);       /* bit & 7                      */
+      A64MovImm(b, p, r, A_SCR2, 1);
+      A64ShiftReg(b, p, r, A64_LSL, A_SCR2, A_SCR2, A_ACC);   /* mask                         */
+      loop = *r;
+      A64Ldaxrb(b, p, r, A_ACC, A_SCR0);               /* old byte, exclusive                 */
+      A64Logic(b, p, r, op, A_SCR1, A_ACC, A_SCR2);    /* new byte                            */
+      A64Stlxrb(b, p, r, A_X13, A_SCR1, A_SCR0);       /* store if still exclusive            */
+      bad |= A64CmpImm(b, p, r, A_X13, 0);
+      bad |= A64BCond(b, p, r, A64_NE, loop);          /* monitor lost -- reload              */
+      A64Logic(b, p, r, A64_AND, A_ACC, A_ACC, A_SCR2);
+      bad |= A64CmpImm(b, p, r, A_ACC, 0);
+      A64Cset(b, p, r, A_ACC, A64_NE);                 /* the old bit, exactly 0 or 1         */
+      if (bad) return A64Refuse("locked bit op: retry branch out of range", ic->ic_code);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+    }
 
     /* ── PORT I/O: THIS ISA HAS NO PORT SPACE ────────────────────────────────────────────
      * `PortInU8`..`PortOutU32` are `_intern IC_PORT_*` names the HolyC accessors call only
@@ -1627,6 +1673,9 @@ static int A64Catalog(void) {
   CatBegin(); A64Ldaxr(CB, A_SCR1, A_SCR0);          rc |= CatEnd("ldaxr x11, [x10]", 0);
   CatBegin(); A64Stlxr(CB, A_SCR1, A_SCR2, A_SCR0);  rc |= CatEnd("stlxr w11, x12, [x10]", 0);
   CatBegin(); A64Stlr(CB, A_XZR_SP, A_SCR0);         rc |= CatEnd("stlr xzr, [x10]", 0);
+  CatBegin(); A64Ldaxrb(CB, A_ACC, A_SCR0);          rc |= CatEnd("ldaxrb w9, [x10]", 0);
+  CatBegin(); A64Stlxrb(CB, A_X13, A_SCR1, A_SCR0);  rc |= CatEnd("stlxrb w13, w11, [x10]", 0);
+  CatBegin(); A64Logic(CB, A64_BIC, A_SCR1, A_ACC, A_SCR2); rc |= CatEnd("bic x11, x9, x12", 0);
   /* logic, including the ORN that spells `~x`, and the SUB that spells `-x` */
   CatBegin(); A64Logic(CB, A64_AND, A_ACC, A_SCR0, A_SCR1); rc |= CatEnd("and x9, x10, x11", 0);
   CatBegin(); A64Logic(CB, A64_ORR, A_ACC, A_SCR0, A_SCR1); rc |= CatEnd("orr x9, x10, x11", 0);

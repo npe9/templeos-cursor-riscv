@@ -1657,6 +1657,7 @@ static int IcNetStack(CIntermediateCode *p) {
   case IC_PORT_IN_U8: case IC_PORT_IN_U16: case IC_PORT_IN_U32: return 0;
   case IC_PORT_OUT_U8: case IC_PORT_OUT_U16: case IC_PORT_OUT_U32: return -1;
   case IC_XCHG_I64: return -1;      /* pops dst and d, pushes the old value */
+  case IC_LOCK_BTS: case IC_LOCK_BTR: case IC_LOCK_BTC: return -1;   /* pops field and bit, pushes the old bit */
   default: return 0;
   }
 }
@@ -2744,7 +2745,7 @@ static void EmitOneIC(Compiler *cc, CIntermediateCode *ic,
        * is the two halves loaded and stored with machine interrupts masked -- the virtual
        * `ld`/`sd` below lift to lw/lw and sw/sw over the {lo @+0, hi @+4} pair. That is atomic
        * against an interrupt handler on the same hart and NOT against another hart, which is
-       * the honest limit of this ISA without a lock; tests/exec_oracle_differs.tsv says so. */
+       * the honest limit of this ISA without a lock, and docs/SELF_HOST_PER_ISA.md S0.2 says so. */
       case IC_XCHG_I64: {
         if ((*psd) < 2) break;   /* malformed stream; EmitOneIC cannot refuse (see the port case) */
         RVU32(buf, pptr, prip, 0x03 | (RV_T1<<7) | (g_wd3<<12) | (RV_SP<<15));            // ld t1, 0(sp)  (d)
@@ -2760,6 +2761,61 @@ static void EmitOneIC(Compiler *cc, CIntermediateCode *ic,
           RVU32(buf, pptr, prip, 0x23 | (g_wd3<<12) | (RV_T0<<15) | (RV_T1<<20));         // sd t1, 0(t0)
           RVU32(buf, pptr, prip, 0x73 | (1<<12) | (RV_A5<<15) | (0x300u<<20));            // csrw mstatus,a5
         }
+        RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (0xFF8<<20));            // addi sp,sp,-8
+        RVU32(buf, pptr, prip, 0x23 | (RV_SP<<15) | (RV_A0<<20) | (g_wd3<<12));           // sd a0, 0(sp)
+        (*psd)++;
+        break;
+      }
+      /* IC_LOCK_BTS/BTR/BTC: the bodies of LBts/LBtr/LBtc. RISC-V has no byte AMO, so this is the
+       * assembly's own method: an lr.w/sc.w loop on the ALIGNED WORD that holds byte
+       * field+(bit>>3), with the bit at ((addr&3)*8 + (bit&7)) of that little-endian word.
+       *
+       * THE REGISTERS ARE NOT THE ASSEMBLY'S. It used t3-t6, which on rv32 are the HIGH halves
+       * of the t0-t2 pairs and the lifter's own scratch (host/rv32_lift.c). Here the two 64-bit
+       * operands stay in the pair registers t0/t1, and everything 32-bit -- the address, the
+       * mask, the word -- lives in the plain registers a2/a3/a4/a5/a6, which hold no value
+       * between ICs. Every word from the lr.w to the bnez is plain-register only, so each lifts
+       * to exactly itself and the branch offset taken from *rip is the real one, as in
+       * EmitLockEnter. rv32 is therefore GENUINELY atomic here (a .w reservation is all it
+       * needs), unlike IC_XCHG_I64.
+       *
+       * Ordering: lr.w.aqrl + sc.w.rl, the A-extension's sequentially consistent mapping. The
+       * assembly used bare lr.w/sc.w; this is the same strengthening IC_XCHG_I64 made. */
+      case IC_LOCK_BTS: case IC_LOCK_BTR: case IC_LOCK_BTC: {
+        if ((*psd) < 2) break;   /* malformed stream; EmitOneIC cannot refuse (see the port case) */
+        RVU32(buf, pptr, prip, 0x03 | (RV_T1<<7) | (g_wd3<<12) | (RV_SP<<15));            // ld t1, 0(sp)  (bit)
+        RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (8<<20));                // addi sp,sp,8
+        RVU32(buf, pptr, prip, 0x03 | (RV_T0<<7) | (g_wd3<<12) | (RV_SP<<15));            // ld t0, 0(sp)  (field)
+        RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (8<<20));                // addi sp,sp,8
+        (*psd) -= 2;
+        RVU32(buf, pptr, prip, 0x13 | (RV_A2<<7) | (5<<12) | (RV_T1<<15) | (3<<20) | (0x400u<<20)); // srai a2,t1,3
+        RVU32(buf, pptr, prip, 0x33 | (RV_A2<<7) | (RV_T0<<15) | (RV_A2<<20));            // add a2,t0,a2   byte address
+        RVU32(buf, pptr, prip, 0x13 | (RV_A3<<7) | (7<<12) | (RV_A2<<15) | (3<<20));      // andi a3,a2,3
+        RVU32(buf, pptr, prip, 0x33 | (RV_A4<<7) | (RV_A2<<15) | (RV_A3<<20) | (0x20u<<25)); // sub a4,a2,a3  word address
+        RVU32(buf, pptr, prip, 0x13 | (RV_A3<<7) | (1<<12) | (RV_A3<<15) | (3<<20));      // slli a3,a3,3
+        RVU32(buf, pptr, prip, 0x13 | (RV_A6<<7) | (7<<12) | (RV_T1<<15) | (7<<20));      // andi a6,t1,7
+        RVU32(buf, pptr, prip, 0x33 | (RV_A3<<7) | (RV_A3<<15) | (RV_A6<<20));            // add a3,a3,a6   bit in word
+        RVU32(buf, pptr, prip, 0x13 | (RV_A6<<7) | (1<<20));                              // addi a6,zero,1
+        RVU32(buf, pptr, prip, 0x33 | (RV_A6<<7) | (1<<12) | (RV_A6<<15) | (RV_A3<<20));  // sll a6,a6,a3   mask
+        I64 loop = *prip;
+        RVU32(buf, pptr, prip, RvAmo(0x02, 3, 2, RV_A2, RV_A4, RV_ZERO));                 // lr.w.aqrl a2,(a4)
+        if (ic->ic_code == IC_LOCK_BTS) {
+          RVU32(buf, pptr, prip, 0x33 | (RV_A5<<7) | (6<<12) | (RV_A2<<15) | (RV_A6<<20)); // or a5,a2,a6
+        } else if (ic->ic_code == IC_LOCK_BTC) {
+          RVU32(buf, pptr, prip, 0x33 | (RV_A5<<7) | (4<<12) | (RV_A2<<15) | (RV_A6<<20)); // xor a5,a2,a6
+        } else {
+          RVU32(buf, pptr, prip, 0x13 | (RV_A5<<7) | (4<<12) | (RV_A6<<15) | (0xFFFu<<20)); // xori a5,a6,-1
+          RVU32(buf, pptr, prip, 0x33 | (RV_A5<<7) | (7<<12) | (RV_A2<<15) | (RV_A5<<20)); // and a5,a2,a5
+        }
+        RVU32(buf, pptr, prip, RvAmo(0x03, 1, 2, RV_A3, RV_A4, RV_A5));                   // sc.w.rl a3,a5,(a4)
+        {
+          I64 off = loop - *prip;                                                         // bnez a3, loop
+          RVU32(buf, pptr, prip,
+                0x63 | (1u << 12) | (((U32)(off >> 11) & 1) << 7) | (((U32)(off >> 1) & 0xF) << 8) |
+                    ((U32)RV_A3 << 15) | (((U32)(off >> 5) & 0x3F) << 25) | (((U32)(off >> 12) & 1) << 31));
+        }
+        RVU32(buf, pptr, prip, 0x33 | (RV_A2<<7) | (7<<12) | (RV_A2<<15) | (RV_A6<<20));  // and a2,a2,a6   old bit
+        RVU32(buf, pptr, prip, 0x33 | (RV_A0<<7) | (3<<12) | (RV_ZERO<<15) | (RV_A2<<20)); // sltu a0,zero,a2 -> 0/1
         RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (0xFF8<<20));            // addi sp,sp,-8
         RVU32(buf, pptr, prip, 0x23 | (RV_SP<<15) | (RV_A0<<20) | (g_wd3<<12));           // sd a0, 0(sp)
         (*psd)++;

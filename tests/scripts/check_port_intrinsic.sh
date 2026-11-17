@@ -28,7 +28,7 @@ grep -qE 'IC survey: [0-9]+ distinct' "$OUT/survey.log" || {
 count_ic() { awk -v n="$1" '$2 == n { print $3 }' "$OUT/survey.log" | head -1; }
 fail=0
 for n in IC_PORT_IN_U8 IC_PORT_IN_U16 IC_PORT_IN_U32 IC_PORT_OUT_U8 IC_PORT_OUT_U16 IC_PORT_OUT_U32 \
-         IC_XCHG_I64; do
+         IC_XCHG_I64 IC_LOCK_BTS IC_LOCK_BTR IC_LOCK_BTC; do
   got="$(count_ic "$n")"
   if [ "${got:-0}" != 1 ]; then
     echo "port-intrinsic: FAIL -- $n appears ${got:-0} time(s), expected 1."
@@ -38,10 +38,12 @@ for n in IC_PORT_IN_U8 IC_PORT_IN_U16 IC_PORT_IN_U32 IC_PORT_OUT_U8 IC_PORT_OUT_
 done
 # The other direction, and it is the one a well-meaning simplification breaks.
 calls=$(( $(count_ic IC_CALL 2>/dev/null || echo 0) + $(count_ic IC_CALL_INDIRECT2 2>/dev/null || echo 0) ))
-if [ "$calls" -lt 1 ]; then
-  echo "port-intrinsic: FAIL -- the fixture emitted no call at all, so QueInit was intrinsified."
-  echo "    It is tagged _intern IC_QUE_INIT but must NOT be: the X2a ladder reaches it by a"
-  echo "    call to a HolyC body in Kernel/KUtilsPortable.HC. Honour the opt-in list, not the tag."
+# Three ordinary calls: QueInit, LBts and NotOptedInPortRead. Fewer means one was intrinsified.
+if [ "$calls" -lt 3 ]; then
+  echo "port-intrinsic: FAIL -- the fixture emitted $calls call(s), not 3, so QueInit or LBts was"
+  echo "    intrinsified. They are tagged _intern IC_QUE_INIT / IC_LBTS but must NOT be: each is"
+  echo "    reached by a call to a HolyC body in Kernel/KUtilsPortable.HC. Honour the opt-in list,"
+  echo "    not the tag."
   fail=1
 fi
 if count_ic IC_QUE_INIT | grep -q '^[1-9]'; then
@@ -57,5 +59,5 @@ if ! grep -qE '__imp_NotOptedInPortRead$' "$OUT/a.map" 2>/dev/null; then
   echo "    may not be reaching the compiler at all. Check the fixture still calls it."
 fi
 [ "$fail" = 0 ] || exit 1
-echo "port-intrinsic: OK -- each of 7 opt-in name(s) became its own IC exactly once, and"
-echo "  QueInit, tagged _intern the same way but not opted in, is still an ordinary call"
+echo "port-intrinsic: OK -- each of 10 opt-in name(s) became its own IC exactly once, and"
+echo "  QueInit and LBts, tagged _intern the same way but not opted in, are still ordinary calls"

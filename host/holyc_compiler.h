@@ -185,6 +185,15 @@ typedef bool      Bool;
  * fills it by name (bootstrap/holy_rt_names.h) and the REPL can call it. Arity 2 (dst deepest,
  * then d), and it pushes the old value, exactly as the call it replaces would. */
 #define IC_XCHG_I64      0xC6
+/* LOCKED BIT TEST-AND-{SET,RESET,COMPLEMENT}, the bodies of LBts/LBtr/LBtc (docs/SELF_HOST_PER_ISA.md
+ * S0.2). Bit n of the field is bit (n&7) of byte bit_field+(n>>3), with n signed (the shift is
+ * arithmetic), and the old bit is returned as exactly 0 or 1. Reached by a call to the opt-in
+ * primitives LBtsPrim/LBtrPrim/LBtcPrim, never by LBts/LBtr/LBtc: KernelB.HH tags those with
+ * upstream's own `_intern IC_LBTS`.. spelling, which deliberately names nothing here, and the C
+ * runtime fills them by name. Arity 2 (bit_field deepest, then bit); pushes the old bit. */
+#define IC_LOCK_BTS      0xC7
+#define IC_LOCK_BTR      0xC8
+#define IC_LOCK_BTC      0xC9
 /* The HolyC `lock` word's address. ONE definition, shared with bootstrap/holy_rt.h's
  * HolyLock/HolyUnlock -- it used to be a second literal here. Only the rv64/rv32 target
  * descriptors read it; every other arm carries its own (host/backend/target.h). */

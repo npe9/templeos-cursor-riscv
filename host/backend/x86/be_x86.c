@@ -1508,6 +1508,36 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       PushVal(b, p, r, psd, X_ACC);                     /* the old value                   */
       break;
     }
+    /* IC_LOCK_BTS/BTR/BTC: LBts/LBtr/LBtc's bodies. `lock bts/btr/btc` on the ALIGNED DWORD that
+     * holds byte field+(bit>>3), at bit ((addr&3)*8 + (bit&7)) -- the same four bytes the rv64
+     * lr.w/sc.w touches, and the dword is naturally aligned, so the locked access can never
+     * split a cache line. The 64-bit bit-string form (`lock bts [field], bit`) would give the
+     * same answer but touch an 8-byte unit up to 7 bytes past the target, which no other arm
+     * does. CF is the old bit: setc + movzx makes it exactly 0 or 1. rdx is scratch as in IC_XCHG_I64,
+     * and rcx as in the shift and frame lowerings above (an argument only inside a call). */
+    case IC_LOCK_BTS: case IC_LOCK_BTR: case IC_LOCK_BTC: {
+      if (*psd < 2) return X86Refuse(ic, "locked bit op with fewer than 2 eval-stack operands");
+      PopVal(b, p, r, psd, X_ACC);                      /* bit                             */
+      PopVal(b, p, r, psd, X_DX);                       /* field                           */
+      U8 op = ic->ic_code == IC_LOCK_BTS ? 0xAB : ic->ic_code == IC_LOCK_BTR ? 0xB3 : 0xBB;
+      U8 o[] = {
+        0x48, 0x89, 0xC1,                               /* mov rcx, rax                    */
+        0x48, 0xC1, 0xF9, 0x03,                         /* sar rcx, 3                      */
+        0x48, 0x01, 0xCA,                               /* add rdx, rcx       byte address */
+        0x83, 0xE0, 0x07,                               /* and eax, 7                      */
+        0x89, 0xD1,                                     /* mov ecx, edx                    */
+        0x83, 0xE1, 0x03,                               /* and ecx, 3                      */
+        0xC1, 0xE1, 0x03,                               /* shl ecx, 3                      */
+        0x01, 0xC8,                                     /* add eax, ecx       bit in dword */
+        0x48, 0x83, 0xE2, 0xFC,                         /* and rdx, -4        dword        */
+        0xF0, 0x0F, op, 0x02,                           /* lock bt{s,r,c} dword [rdx], eax */
+        0x0F, 0x92, 0xC0,                               /* setc al                         */
+        0x0F, 0xB6, 0xC0,                               /* movzx eax, al                   */
+      };
+      Eb(b, p, r, o, (int)sizeof o);
+      PushVal(b, p, r, psd, X_ACC);                     /* the old bit                     */
+      break;
+    }
 
     /* ── UNWINDING ──────────────────────────────────────────────────────────────────
      * A four-field record {prev, sp, fp, catch_pc} in a frame local, whose address IC_LEA has
