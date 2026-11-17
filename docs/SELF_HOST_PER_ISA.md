@@ -85,11 +85,11 @@ it on rv64 is shared work, not rv64 polish.**
 
 `IC_RAW_RV` was **598** at A0 (**596** once S0.2 moved `LXchgI64`), and that is an occurrence count in one image's IC stream — *not* a source
 word count, and **not attributed per file** by any gate today. In `Kernel/` alone the source side
-is **40 RISC-V `asm{}` blocks across 9 files**:
+is **39 RISC-V `asm{}` blocks across 9 files** (40 at A0; S0.2 removed `LXchgI64`):
 
 | File | Blocks |
 |------|-------:|
-| `Kernel/KUtilsRV.HC` | 23 |
+| `Kernel/KUtilsRV.HC` | 22 |
 | `Kernel/StrA_RV.HC` | 6 |
 | `Kernel/Drv/RVPlicAplic.HC`, `Kernel/Drv/RVSmp.HC` | 3 each |
 | `RVFwCfgYes.HC`, `VirtioPci.HC`, `KCmpStubsRV.HC`, `RVClkUi.HC`, `RVWinSerial.HC` | 1 each |
@@ -107,11 +107,11 @@ filename:
   TempleOS x86 assembly. They are not `IC_RAW_RV`, and for the x86-64 port they may be
   *reusable* rather than work to do.
 
-`KUtilsRV.HC`'s 23 remaining labels are: `Call SysHlt LBts LBtr LBtc LBEqu GetRSP GetRBP
-LXchgI64 Sqrt Sqr Abs Floor Trunc Round GetTSC GetRFlags SetRFlags InvlPg CPUId Exp Ln`.
+`KUtilsRV.HC`'s 22 remaining labels are: `Call SysHlt LBts LBtr LBtc LBEqu GetRSP GetRBP
+Sqrt Sqr Abs Floor Trunc Round GetTSC GetRFlags SetRFlags InvlPg CPUId Exp Ln`.
 They fall into three groups, and only one is a conversion:
 
-1. **13 per-ISA blocks** (`LBts/LBtr/LBtc/LBEqu/LXchgI64`, `GetRFlags/SetRFlags/InvlPg/CPUId`,
+1. **12 per-ISA blocks** (`LBts/LBtr/LBtc/LBEqu`; `LXchgI64`, the 13th, is done in S0.2; `GetRFlags/SetRFlags/InvlPg/CPUId`,
    `SysHlt`, `_GET_MCAUSE`, `Call`, `GetTSC`) — no portable HolyC exists; they need S0.
 2. **`GetRSP`/`GetRBP`** — reading the stack and frame pointer is per-ISA in the same way.
 3. **8 F64 blocks** (`Sqrt Sqr Abs Floor Trunc Round Exp Ln`) — only `Sqr` is a clean pure
@@ -124,7 +124,8 @@ file and label, so the remaining work is visible per file instead of as one numb
 emits: the exported `Name::` label, or for an inline block the function it sits in. `make
 repl-arch-gap` now caps each `raw:<file>:<label>` row the same way it caps `occ:IC_RAW_RV`. The
 rows must **sum to the survey's count**, and the gate feeds itself a copy with one block removed
-to prove it notices. The REPL image's 598 words, by file:
+to prove it notices. The REPL image's 598 words at A0, by file (this table is a snapshot, and the gate's baseline is the
+current one):
 
 | File | Words | Labels |
 |------|------:|-------:|
@@ -248,6 +249,11 @@ So each sibling body needs one of two things, and choosing is per primitive:
      rewrites the declaration as plain HolyC and must count 0. `blob-imports-check` now lists
      `LXchgI64`, because `bootstrap/holy_rt.h` also defines it: if the HolyC body ever dropped
      out of the image, the C runtime would answer and every value case would still pass.
+   * **The guest compiler has not compiled any of this yet.** `Compiler/` has no `IC_XCHG_I64`
+     and no `IC_PORT_*`, and `kernel-phase3-smoke` does not witness this change, because its
+     Kernel.BIN is host-packed, not a guest build of `Kernel_RV.PRJ`
+     (`tests/scripts/run_kernel_phase3_smoke.sh:7`). When the guest compiles the kernel itself,
+     it will need these ICs, which is part of axes D1/D2 (guest emit and rebuild).
 3. **S0.3** Migrate the 13 blocks plus `GetRSP`/`GetRBP`, arm by arm, each with its own gate.
 4. **S0.4** Only then can axis A reach 0 — and only after A0 and the F64 decision.
 
