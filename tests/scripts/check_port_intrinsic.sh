@@ -28,7 +28,7 @@ grep -qE 'IC survey: [0-9]+ distinct' "$OUT/survey.log" || {
 count_ic() { awk -v n="$1" '$2 == n { print $3 }' "$OUT/survey.log" | head -1; }
 fail=0
 for n in IC_PORT_IN_U8 IC_PORT_IN_U16 IC_PORT_IN_U32 IC_PORT_OUT_U8 IC_PORT_OUT_U16 IC_PORT_OUT_U32 \
-         IC_XCHG_I64 IC_LOCK_BTS IC_LOCK_BTR IC_LOCK_BTC IC_GET_FLAGS IC_SET_FLAGS; do
+         IC_XCHG_I64 IC_LOCK_BTS IC_LOCK_BTR IC_LOCK_BTC IC_GET_FLAGS IC_SET_FLAGS IC_INVLPG; do
   got="$(count_ic "$n")"
   if [ "${got:-0}" != 1 ]; then
     echo "port-intrinsic: FAIL -- $n appears ${got:-0} time(s), expected 1."
@@ -38,12 +38,12 @@ for n in IC_PORT_IN_U8 IC_PORT_IN_U16 IC_PORT_IN_U32 IC_PORT_OUT_U8 IC_PORT_OUT_
 done
 # The other direction, and it is the one a well-meaning simplification breaks.
 calls=$(( $(count_ic IC_CALL 2>/dev/null || echo 0) + $(count_ic IC_CALL_INDIRECT2 2>/dev/null || echo 0) ))
-# Four ordinary calls: QueInit, LBts, GetRFlags and NotOptedInPortRead. Fewer means one was
-# intrinsified.
-if [ "$calls" -lt 4 ]; then
-  echo "port-intrinsic: FAIL -- the fixture emitted $calls call(s), not 4, so QueInit, LBts or"
-  echo "    GetRFlags was intrinsified. They are tagged _intern IC_QUE_INIT / IC_LBTS /"
-  echo "    IC_GET_RFLAGS but must NOT be: each is"
+# Five ordinary calls: QueInit, LBts, GetRFlags, InvlPg and NotOptedInPortRead. Fewer means one
+# was intrinsified.
+if [ "$calls" -lt 5 ]; then
+  echo "port-intrinsic: FAIL -- the fixture emitted $calls call(s), not 5, so QueInit, LBts,"
+  echo "    GetRFlags or InvlPg was intrinsified. They are tagged _intern IC_QUE_INIT / IC_LBTS /"
+  echo "    IC_GET_RFLAGS / IC_INVLPG but must NOT be: each is"
   echo "    reached by a call to a HolyC body in Kernel/KUtilsPortable.HC. Honour the opt-in list,"
   echo "    not the tag."
   fail=1
@@ -61,5 +61,5 @@ if ! grep -qE '__imp_NotOptedInPortRead$' "$OUT/a.map" 2>/dev/null; then
   echo "    may not be reaching the compiler at all. Check the fixture still calls it."
 fi
 [ "$fail" = 0 ] || exit 1
-echo "port-intrinsic: OK -- each of 12 opt-in name(s) became its own IC exactly once, and"
-echo "  QueInit, LBts and GetRFlags, tagged _intern the same way but not opted in, are still ordinary calls"
+echo "port-intrinsic: OK -- each of 13 opt-in name(s) became its own IC exactly once, and"
+echo "  QueInit, LBts, GetRFlags and InvlPg, tagged _intern the same way but not opted in, are still ordinary calls"

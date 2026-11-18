@@ -284,6 +284,18 @@ So each sibling body needs one of two things, and choosing is per primitive:
    pinned 0xFF against the assembly first, adding the rv64-only row that CLI/STI differ in
    exactly mstatus.MIE. **arm32 writes `cpsr_fc`, not POPFD's `cpsr_c`**: with `cpsr_c`, NZCV
    from the code between a Set and a Get showed through (measured: 0x67).
+   **`IC_INVLPG` is lowered on all six arms** (InvlPg's body, through the opt-in `InvlPgPrim`).
+   Each arm uses its all-ASID form, so an unaligned address's low bits are never read as an ASID:
+   rv `sfence.vma` (rs2 = zero), x86 `invlpg (%rax)`, arm64 `ubfx #12,#44` + `dsb ishst` + `tlbi vaae1is` +
+   `dsb ish` + `isb`, arm32 the same barriers around TLBIMVAAIS (`c8,c3,3`), and m68k `pflush (a1)` (68040).
+   No harness maps a page whose translation could change under the flush, so `x_invlpg.hc`'s
+   rows (0x1F) can only see that it executes at the harness's privilege, consumes its one operand,
+   and leaves memory alone. They pass with the flush deleted. The witness is the new `invlpg`
+   suite of `xchg-atomic-check`. It counts the whole sequence once per call site, so the harness's
+   own startup flush cannot satisfy it. The plain-body control counts 0, and deleting arm64's
+   `ubfx` or x86's `invlpg` turns that arm red. KernelB.HH tags InvlPg itself `_intern IC_INVLPG`,
+   an IC now in the table, so only the opt-in list keeps it an ordinary call. `port-intrinsic`
+   holds that as its fourth control.
 3. **S0.3** Migrate the remaining 5 per-ISA blocks plus `GetRSP`/`GetRBP`, arm by arm, each with its own gate.
 4. **S0.4** Only then can axis A reach 0 — and only after A0 and the F64 decision.
 

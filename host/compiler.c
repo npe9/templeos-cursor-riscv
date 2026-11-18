@@ -1660,6 +1660,7 @@ static int IcNetStack(CIntermediateCode *p) {
   case IC_LOCK_BTS: case IC_LOCK_BTR: case IC_LOCK_BTC: return -1;   /* pops field and bit, pushes the old bit */
   case IC_GET_FLAGS: return 1;      /* pushes the status word */
   case IC_SET_FLAGS: return 0;      /* pops the word, pushes 0 */
+  case IC_INVLPG: return 0;         /* pops the address, pushes 0 */
   default: return 0;
   }
 }
@@ -2770,6 +2771,15 @@ static void EmitOneIC(Compiler *cc, CIntermediateCode *ic,
         RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (0xFF8<<20));           // addi sp,sp,-8
         RVU32(buf, pptr, prip, 0x23 | (RV_SP<<15) | (RV_A0<<20) | (g_wd3<<12));          // sd a0, 0(sp)
         (*psd)++;
+        break;
+      /* IC_INVLPG: InvlPg's body, the assembly's own `sfence.vma a0` (rs2 = zero: every ASID).
+       * The address slot is overwritten with the pushed 0 in place, so sp never moves. On rv32
+       * the lifter passes a funct3=0 SYSTEM word through, and the low half is the address. */
+      case IC_INVLPG:
+        if ((*psd) < 1) break;   /* malformed stream; EmitOneIC cannot refuse (see the port case) */
+        RVU32(buf, pptr, prip, 0x03 | (RV_T0<<7) | (g_wd3<<12) | (RV_SP<<15));           // ld t0, 0(sp)
+        RVU32(buf, pptr, prip, 0x12000073u | (RV_T0<<15));                                // sfence.vma t0
+        RVU32(buf, pptr, prip, 0x23 | (RV_SP<<15) | (0<<20) | (g_wd3<<12));             // sd zero, 0(sp)
         break;
       case IC_XCHG_I64: {
         if ((*psd) < 2) break;   /* malformed stream; EmitOneIC cannot refuse (see the port case) */

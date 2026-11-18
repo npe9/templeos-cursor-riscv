@@ -502,6 +502,8 @@ static void Sti(U8 *b, U8 **p, I64 *r)    { U8 o[1]; o[0] = 0xFB; Eb(b, p, r, o,
 static void Pause(U8 *b, U8 **p, I64 *r)  { U8 o[2]; o[0] = 0xF3; o[1] = 0x90; Eb(b, p, r, o, 2); }
 static void Hlt(U8 *b, U8 **p, I64 *r)    { U8 o[1]; o[0] = 0xF4; Eb(b, p, r, o, 1); }
 static void Int3(U8 *b, U8 **p, I64 *r)   { U8 o[1]; o[0] = 0xCC; Eb(b, p, r, o, 1); }
+/* invlpg (%rax): 0F 01 /7, mod=00 rm=000. IC_INVLPG pops its address into X_ACC (rax). */
+static void InvlpgRax(U8 *b, U8 **p, I64 *r) { U8 o[3]; o[0] = 0x0F; o[1] = 0x01; o[2] = 0x38; Eb(b, p, r, o, 3); }
 
 /* Address of a planted global (__try_top, __task, Fs) into rd, PC-relative into the data
  * section. Refuses rather than falling back on the reference's absolute host pointer, which is
@@ -1439,6 +1441,14 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       PopVal(b, p, r, psd, X_ACC);
       PushReg(b, p, r, X_ACC);
       Popfq(b, p, r);
+      MovRegImm(b, p, r, X_ACC, 0);
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+    /* IC_INVLPG: InvlPg's body. The address is popped into rax, the one register InvlpgRax names. */
+    case IC_INVLPG:
+      if (*psd < 1) return X86Refuse(ic, "TLB flush with an empty eval stack");
+      PopVal(b, p, r, psd, X_ACC);
+      InvlpgRax(b, p, r);
       MovRegImm(b, p, r, X_ACC, 0);
       PushVal(b, p, r, psd, X_ACC);
       break;

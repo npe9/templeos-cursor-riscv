@@ -203,6 +203,12 @@ typedef bool      Bool;
  * GET pops nothing and pushes the word (net +1); SET pops it and pushes 0, as a call would. */
 #define IC_GET_FLAGS     0xCA
 #define IC_SET_FLAGS     0xCB
+/* FLUSH ONE TLB ENTRY, the body of InvlPg (docs/SELF_HOST_PER_ISA.md S0.2): sfence.vma (rv64/rv32),
+ * invlpg (x86-64), tlbi vaae1is (arm64), TLBIMVAAIS (arm32), pflush (An) (m68k, 68040). Every
+ * form is the ALL-ASID one, so an unaligned address's low bits are ignored rather than read as
+ * an ASID. Reached through the opt-in primitive InvlPgPrim. Pops the address and pushes 0, as
+ * a call would (net 0). */
+#define IC_INVLPG        0xCC
 /* The HolyC `lock` word's address. ONE definition, shared with bootstrap/holy_rt.h's
  * HolyLock/HolyUnlock -- it used to be a second literal here. Only the rv64/rv32 target
  * descriptors read it; every other arm carries its own (host/backend/target.h). */

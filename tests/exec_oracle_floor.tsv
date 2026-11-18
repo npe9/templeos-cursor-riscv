@@ -9,8 +9,8 @@
 # an arm is above its floor.
 #
 # arm      min agreeing cases
-x86-64     45
-rv32       45
-arm64      45
-arm32      45
-m68k       45
+x86-64     46
+rv32       46
+arm64      46
+arm32      46
+m68k       46

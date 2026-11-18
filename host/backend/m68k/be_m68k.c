@@ -549,6 +549,9 @@ static void M68LockLeave(U8 *b, U8 **p, I64 *r, I64 addr) {
 static void M68Stop(U8 *b, U8 **p, I64 *r, U32 imm16) {
   M68W(b, p, r, 0x4E72u); M68W(b, p, r, imm16 & 0xFFFFu);
 }
+/* pflush (An): the 68040 form (0xF508|An), flushing every ATC entry for that page whatever
+ * its function code. The 68030 spells it differently; the harness and catalog are 68040. */
+static void M68PflushInd(U8 *b, U8 **p, I64 *r, int an) { M68W(b, p, r, 0xF508u | (U32)(an & 7)); }
 /* lea (bd32,PC),An — the PC-relative address form, ALWAYS in the 68020 full-extension-word
  * shape with a 32-bit base displacement. The displacement's base is the EXTENSION word's
  * address, i.e. the instruction + 2, in both this form and the short one — measured against
@@ -703,6 +706,7 @@ static int M68Catalog(void) {
   CatBegin(); M68AndiSr(CB, 0xF8FF);      rc |= CatEnd("andi.w #0xf8ff,%sr", 0);
   CatBegin(); M68Nop(CB);                 rc |= CatEnd("nop", 0);
   CatBegin(); M68Stop(CB, 0x2000);        rc |= CatEnd("stop #0x2000", 0);
+  CatBegin(); M68PflushInd(CB, K_A1);     rc |= CatEnd("pflush (%a1)", 0);
   /* The PC-relative address form, in the 68020 FULL extension word it now always emits.
    * `as` picks the short (d16,PC) form for a near target unless the displacement is
    * written `.l`, so the near row says so explicitly -- without it this row would check
@@ -1643,6 +1647,16 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
      * the pair, so the offset is a CONVENTION rather than a requirement, and it follows the
      * arm's own so that nobody has to work out a second one. A function that parks flags has
      * IC_END_EXP's frame-pointer unwind disabled by FnParksFlags in the neutral walk. */
+    /* IC_INVLPG: InvlPg's body. pflush takes an ADDRESS register, so the low half moves to
+     * K_SCR2 (a1) first, as the indirect call does. */
+    case IC_INVLPG:
+      if (*psd < 1) return KRefuse("TLB flush with an empty eval stack", ic->ic_code);
+      KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);
+      M68MoveDToA(b, p, r, K_SCR2, K_SCR0LO);
+      M68PflushInd(b, p, r, K_SCR2);
+      KMovImm64(b, p, r, K_ACCHI, K_ACCLO, 0);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
     /* IC_GET_FLAGS / IC_SET_FLAGS: SR, the word PUSHFD/POPFD park. `move sr,dn` writes the
      * low WORD only, so the pair is cleared first and the pushed value is SR zero-extended. */
     case IC_GET_FLAGS:

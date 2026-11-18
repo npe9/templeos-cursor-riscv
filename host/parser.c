@@ -654,10 +654,12 @@ static const CIcIntrinsicName IC_INTRINSIC_NAMES[] = {
   { "IC_LOCK_BTC",     IC_LOCK_BTC     },
   { "IC_GET_FLAGS",    IC_GET_FLAGS    },
   { "IC_SET_FLAGS",    IC_SET_FLAGS    },
+  { "IC_INVLPG",       IC_INVLPG       },
 };
 static const char *const IC_INTRINSIC_FUNS[] = {
   "PortInU8", "PortInU16", "PortInU32", "PortOutU8", "PortOutU16", "PortOutU32",
   "XchgPrimI64", "LBtsPrim", "LBtrPrim", "LBtcPrim", "GetFlagsPrim", "SetFlagsPrim",
+  "InvlPgPrim",
 };
 /* The IC a `_intern IC_<NAME>` symbol names, or 0 when the symbol is not one of them. */
 I64 IcIntrinsicByName(const char *sym) {

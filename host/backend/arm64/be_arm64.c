@@ -282,6 +282,17 @@ static void A64MsrDaifClr(U8 *b, U8 **p, I64 *r, int imm4) {
 }
 static void A64Yield(U8 *b, U8 **p, I64 *r) { A64W(b, p, r, 0xD503203Fu); }
 static void A64Wfi(U8 *b, U8 **p, I64 *r)   { A64W(b, p, r, 0xD503207Fu); }
+/* IC_INVLPG's pieces. TLBI's operand is VA[55:12] in bits [43:0], so the address is first
+ * extracted with ubfx #12,#44 (UBFM immr=12 imms=55). vaae1is is the ALL-ASID, inner-shareable
+ * form: an unaligned address's low bits never reach an ASID field. dsb ishst orders a page-table
+ * write before the flush; dsb ish + isb make the flush complete before the next fetch. */
+static void A64UbfxPage(U8 *b, U8 **p, I64 *r, int rd, int rn) {
+  A64W(b, p, r, 0xD3400000u | (12u << 16) | (55u << 10) | ((U32)(rn & 31) << 5) | (U32)(rd & 31));
+}
+static void A64TlbiVaae1is(U8 *b, U8 **p, I64 *r, int rt) { A64W(b, p, r, 0xD5088360u | (U32)(rt & 31)); }
+static void A64DsbIshst(U8 *b, U8 **p, I64 *r) { A64W(b, p, r, 0xD5033A9Fu); }
+static void A64DsbIsh(U8 *b, U8 **p, I64 *r)   { A64W(b, p, r, 0xD5033B9Fu); }
+static void A64Isb(U8 *b, U8 **p, I64 *r)      { A64W(b, p, r, 0xD5033FDFu); }
 
 /* ── THE `lock` STATEMENT: load-exclusive / store-exclusive ─────────────────────────────────
  *
@@ -1222,6 +1233,18 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
      * why a function containing PUSHFD must not unwind IC_END_EXP from the frame pointer:
      * `sp = fp - frame` would discard the park. The guard is FnParksFlags, applied once in
      * the neutral walk (host/compiler.c) so every arm gets it from one place. */
+    /* IC_INVLPG: InvlPg's body; the encoders above say why each instruction is there. */
+    case IC_INVLPG:
+      if (*psd < 1) return A64Refuse("TLB flush with an empty eval stack", ic->ic_code);
+      A64Pop(b, p, r, psd, A_SCR0);
+      A64UbfxPage(b, p, r, A_SCR0, A_SCR0);
+      A64DsbIshst(b, p, r);
+      A64TlbiVaae1is(b, p, r, A_SCR0);
+      A64DsbIsh(b, p, r);
+      A64Isb(b, p, r);
+      A64MovImm(b, p, r, A_ACC, 0);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
     /* IC_GET_FLAGS / IC_SET_FLAGS: DAIF, the word PUSHFD/POPFD park. */
     case IC_GET_FLAGS:
       A64MrsDaif(b, p, r, A_ACC);
@@ -1678,6 +1701,11 @@ static int A64Catalog(void) {
   CatBegin(); A64MsrDaifClr(CB, 2);      rc |= CatEnd("msr daifclr, #0x2", 0);
   CatBegin(); A64Yield(CB);              rc |= CatEnd("yield", 0);
   CatBegin(); A64Wfi(CB);                rc |= CatEnd("wfi", 0);
+  CatBegin(); A64UbfxPage(CB, A_SCR0, A_SCR0); rc |= CatEnd("ubfx x10, x10, #12, #44", 0);
+  CatBegin(); A64TlbiVaae1is(CB, A_SCR0); rc |= CatEnd("tlbi vaae1is, x10", 0);
+  CatBegin(); A64DsbIshst(CB);           rc |= CatEnd("dsb ishst", 0);
+  CatBegin(); A64DsbIsh(CB);             rc |= CatEnd("dsb ish", 0);
+  CatBegin(); A64Isb(CB);                rc |= CatEnd("isb", 0);
   /* the `lock` statement's exclusive-monitor loop. LDXR/STXR (no acquire, no release) are
    * ONE BIT from these and would run identically on a single hart, so `as` is the only thing
    * that can tell the ordered forms from the unordered ones. STLR names xzr as Rt, which in

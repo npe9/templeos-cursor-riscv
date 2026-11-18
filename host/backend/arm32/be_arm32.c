@@ -386,6 +386,13 @@ static void A32Strex(U8 *b, U8 **p, I64 *r, int rd, int rt, int rn) {
   A32W(b, p, r, 0xE1800F90u | ((U32)rn << 16) | ((U32)rd << 12) | (U32)rt);
 }
 static void A32DmbIsh(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xF57FF05Bu); }
+/* IC_INVLPG's pieces. TLBIMVAAIS (mcr p15,0,Rt,c8,c3,3) is the ALL-ASID, inner-shareable form:
+ * it ignores the operand's low 12 bits, where the by-ASID TLBIMVA (c8,c7,1) would read an
+ * unaligned address's low byte as an ASID. dsb ishst before, dsb ish + isb after, as on arm64. */
+static void A32TlbiMvaaIs(U8 *b, U8 **p, I64 *r, int rt) { A32W(b, p, r, 0xEE080F73u | ((U32)rt << 12)); }
+static void A32DsbIshst(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xF57FF04Au); }
+static void A32DsbIsh(U8 *b, U8 **p, I64 *r)   { A32W(b, p, r, 0xF57FF04Bu); }
+static void A32Isb(U8 *b, U8 **p, I64 *r)      { A32W(b, p, r, 0xF57FF06Fu); }
 /* The BYTE exclusives (ARMv6K+, so cortex-a15 has them), for IC_LOCK_BT*: one byte holds the
  * whole bit, so those ops never meet a byte-order question. */
 static void A32Ldrexb(U8 *b, U8 **p, I64 *r, int rt, int rn) {
@@ -623,6 +630,10 @@ static int A32Catalog(void) {
   CatBegin(); A32Ldrex(CB, M_SCR1, M_SCR0);        rc |= CatEnd("ldrex r7, [r6]", 0);
   CatBegin(); A32Strex(CB, M_SCR1, M_SCR2, M_SCR0); rc |= CatEnd("strex r7, r12, [r6]", 0);
   CatBegin(); A32DmbIsh(CB);                       rc |= CatEnd("dmb ish", 0);
+  CatBegin(); A32TlbiMvaaIs(CB, M_SCR0);           rc |= CatEnd("mcr p15, 0, r6, c8, c3, 3", 0);
+  CatBegin(); A32DsbIshst(CB);                     rc |= CatEnd("dsb ishst", 0);
+  CatBegin(); A32DsbIsh(CB);                       rc |= CatEnd("dsb ish", 0);
+  CatBegin(); A32Isb(CB);                          rc |= CatEnd("isb", 0);
   /* IC_XCHG_I64's doubleword pair: Rt names an even/odd PAIR, and strexd's status Rd sits
    * where strex's does -- the same swap hazard, one register wider. */
   CatBegin(); A32Ldrexd(CB, M_ACC, M_SCR2);         rc |= CatEnd("ldrexd r4, r5, [r12]", 0);
@@ -1329,6 +1340,18 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
      * eval-stack value, and a function that parks flags has IC_END_EXP's frame-pointer
      * unwind disabled by FnParksFlags in the neutral walk, or `sp = fp - frame` would throw
      * the park away at the next statement boundary. */
+    /* IC_INVLPG: InvlPg's body. An address is 32 bits, so the LOW half; the encoders say why
+     * each instruction is there. */
+    case IC_INVLPG:
+      if (*psd < 1) return A32Refuse("TLB flush with an empty eval stack", ic->ic_code);
+      A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);
+      A32DsbIshst(b, p, r);
+      A32TlbiMvaaIs(b, p, r, M_SCR0);
+      A32DsbIsh(b, p, r);
+      A32Isb(b, p, r);
+      A32MovImm64(b, p, r, M_ACC, M_ACCHI, 0);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
     /* IC_GET_FLAGS / IC_SET_FLAGS: CPSR, the word PUSHFD/POPFD park. Unlike POPFD the write is
      * cpsr_fc, the flags byte as well as the control byte. Get reads NZCV, so a cpsr_c write left whatever condition
      * codes the code between them produced, and x_rflags.hc measured exactly that (0x67, its

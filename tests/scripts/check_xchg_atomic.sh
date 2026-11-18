@@ -3,7 +3,9 @@
 # Three suites: IC_XCHG_I64 (tests/x86/exec/x_xchg.hc), IC_LOCK_BTS/BTR/BTC
 # (tests/x86/exec/x_lbit.hc), and IC_HLT (tests/x86/form/hlt.hc), which is not atomic but has
 # the same problem in a stronger form: a halt cannot run under the harness at all, so no value
-# row can see whether it was emitted. The name predates the second and third suites.
+# row can see whether it was emitted. IC_INVLPG (tests/x86/exec/x_invlpg.hc) is the fourth, for
+# the same reason: no harness maps a page whose translation could change under it, so its value
+# rows pass with the flush deleted. The name predates every suite after the first.
 #
 # The fixtures check every VALUE the operations produce, and none of their rows can see
 # atomicity: on one hart a plain load-then-store passes them all. So this disassembles each
@@ -17,6 +19,10 @@
 #   lbit  rv64/rv32 lr.w.aqrl = sc.w.rl | x86-64 lock bt{s,r,c} | arm64 ldaxrb = stlxrb |
 #         arm32 ldrexb = strexb | m68k casb
 #   hlt   rv64/rv32 wfi | x86-64 hlt | arm64 wfi | arm32 wfi | m68k stop  (control: PAUSE)
+#   invlpg rv64/rv32 sfence.vma | x86-64 invlpg (%rax) | arm64 ubfx #12,#44 = dsb ishst = tlbi
+#         vaae1is = dsb ish = isb | arm32 dsb ishst = TLBIMVAAIS = dsb ish = isb | m68k pflush
+#         (a "=" is the NEXT instruction: the operand prep and barriers are counted, not only the
+#         flush, since the harness's own startup flush would otherwise satisfy a bare match)
 #
 # THE PREDICATE MUST BE ABLE TO SAY NO. Each fixture is compiled a second time with its
 # primitives as ordinary non-atomic HolyC bodies instead of intrinsics, and every arm's count
@@ -46,6 +52,17 @@ pair() {  # file load-regex store-regex -> the count, or UNPAIRED(a/b)
   a=$(grep -cE "[[:space:]]$2[[:space:]]" "$1"); b=$(grep -cE "[[:space:]]$3[[:space:]]" "$1")
   [ "$a" -eq "$b" ] && echo "$a" || echo "UNPAIRED($a/$b)"
 }
+seq() {   # file regex... -> how many times the regexes match CONSECUTIVE instruction lines
+  local f="$1"; shift
+  awk -v n="$#" -v pats="$(printf '%s\034' "$@")" '
+    BEGIN { split(pats, P, "\034") }
+    /^ *[0-9a-f]+:/ { L[++m] = $0 }
+    END { c = 0
+          for (i = 1; i + n - 1 <= m; i++) { ok = 1
+            for (j = 1; j <= n; j++) if (L[i + j - 1] !~ P[j]) { ok = 0; break }
+            c += ok }
+          print c }' "$f"
+}
 count() {  # suite arm disassembly-file -> number of atomic operations it holds
   local f="$3" a b
   case "$1:$2" in
@@ -65,15 +82,23 @@ count() {  # suite arm disassembly-file -> number of atomic operations it holds
     hlt:x86-64)  grep -cE '[[:space:]]hlt[[:space:]]*$' "$f" ;;
     hlt:m68k)    grep -cE '[[:space:]]stop[[:space:]]' "$f" ;;
     hlt:*)       grep -cE '[[:space:]]wfi[[:space:]]*$' "$f" ;;
+    invlpg:rv64|invlpg:rv32) grep -cE '[[:space:]]sfence\.vma[[:space:]]' "$f" ;;
+    invlpg:x86-64) grep -cE '[[:space:]]invlpg[[:space:]]+\(%rax\)' "$f" ;;
+    invlpg:arm64) seq "$f" 'ubfx[[:space:]]+x10, x10, #12, #44' 'dsb[[:space:]]+ishst' \
+                    'tlbi[[:space:]]+vaae1is, x10' 'dsb[[:space:]]+ish$' 'isb' ;;
+    invlpg:arm32) seq "$f" 'dsb[[:space:]]+ishst' 'mcr[[:space:]]+15, 0, r[0-9]+, cr8, cr3, [{]3[}]' \
+                    'dsb[[:space:]]+ish$' 'isb' ;;
+    invlpg:m68k) grep -cE '[[:space:]]pflush[[:space:]]+%a[0-7]@' "$f" ;;
   esac
 }
 
 fail=0
-for suite in xchg lbit hlt; do
+for suite in xchg lbit hlt invlpg; do
   case "$suite" in
     xchg) SRC=tests/x86/exec/x_xchg.hc; DECL='^public _intern IC_XCHG_I64'; CALL='XchgPrimI64[(]' ;;
     lbit) SRC=tests/x86/exec/x_lbit.hc; DECL='^public _intern IC_LOCK_BT[SRC]'; CALL='LBt[src]Prim[(]' ;;
     hlt)  SRC=tests/x86/form/hlt.hc; DECL='^ \* '; CALL='^ +HLT;' ;;
+    invlpg) SRC=tests/x86/exec/x_invlpg.hc; DECL='^public _intern IC_INVLPG|^ \* |^/\* '; CALL='InvlPgPrim[(]' ;;
   esac
   # One call site per call after the declaration lines.
   want=$(grep -vE "$DECL" "$SRC" | grep -oE "$CALL" | wc -l | tr -d ' ')
@@ -100,9 +125,13 @@ for suite in xchg lbit hlt; do
           sed -e "$(plain S s '*q | m')" -e "$(plain R r '*q \& ~m')" -e "$(plain C c '*q ^ m')" \
             "$SRC" > "$CTL" ;;
     hlt) sed 's/^\( *\)HLT;$/\1PAUSE;/' "$SRC" > "$CTL" ;;
+    invlpg) sed 's/^public _intern IC_INVLPG U0 InvlPgPrim(U8 \*a);$/U0 InvlPgPrim(U8 *a)\
+{\
+}/' "$SRC" > "$CTL" ;;
   esac
   [ "$suite" = hlt ] && grep -qE "$CALL" "$CTL" && { echo "xchg-atomic: $suite: the control rewrite did not apply"; exit 1; }
-  [ "$suite" != hlt ] && grep -qE "$DECL" "$CTL" && { echo "xchg-atomic: $suite: the control rewrite did not apply"; exit 1; }
+  [ "$suite" = invlpg ] && grep -qE '^public _intern IC_INVLPG' "$CTL" && { echo "xchg-atomic: $suite: the control rewrite did not apply"; exit 1; }
+  [ "$suite" != hlt ] && [ "$suite" != invlpg ] && grep -qE "$DECL" "$CTL" && { echo "xchg-atomic: $suite: the control rewrite did not apply"; exit 1; }
   for arm in rv64 rv32 x86-64 arm64 arm32 m68k; do
     for kind in real plain; do
       s="$SRC"; [ "$kind" = plain ] && s="$CTL"
@@ -122,11 +151,11 @@ for suite in xchg lbit hlt; do
       echo "xchg-atomic: FAIL $suite $arm -- the predicate counts $got_plain in the NON-atomic control;"
       echo "    it is matching something other than the operation, so its pass above means nothing"; fail=1
     else
-      noun=atomic; [ "$suite" = hlt ] && noun=halt
+      noun=atomic; [ "$suite" = hlt ] && noun=halt; [ "$suite" = invlpg ] && noun=flush
     printf 'xchg-atomic: ok   %-4s %-7s %s %s of %s call sites; 0 in the plain control\n' \
         "$suite" "$arm" "$got_real" "$noun" "$want"
     fi
   done
 done
 [ "$fail" = 0 ] || exit 1
-echo "xchg-atomic: OK -- every call site is atomic (and every HLT a halt) on all six targets, and the predicate says no to a plain one"
+echo "xchg-atomic: OK -- every call site is atomic (every HLT a halt, every InvlPg a flush) on all six targets, and the predicate says no to a plain one"
