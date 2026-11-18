@@ -184,12 +184,7 @@ asm {
 // CPU status/introspection -> RISC-V CSR equivalents (replacing x86 RFLAGS/CPUID/INVLPG).
 // GetRFlags/SetRFlags moved to Kernel/KUtilsPortable.HC over IC_GET_FLAGS/IC_SET_FLAGS
 // (docs/SELF_HOST_PER_ISA.md S0.2). Deleted, not orphaned (unit G).
-// InvlPg(a): flush the TLB entry for address a (sfence.vma). Legal in M-mode; a no-op with no MMU.
-asm {
-	InvlPg::
-	sfencevma	a0
-	ret
-}
+// InvlPg moved to Kernel/KUtilsPortable.HC over IC_INVLPG (docs/SELF_HOST_PER_ISA.md S0.2).
 // CPUId(func,res): x86 CPUID has no RISC-V analog; fill the 32-byte res buffer with the RISC-V
 // identity CSRs mvendorid/marchid/mimpid/misa (func in a0 is ignored, as in the runtime stub).
 asm {

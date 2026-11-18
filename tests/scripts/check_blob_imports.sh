@@ -34,7 +34,7 @@ MUST_BE_IN_BLOB=(Abs Sqr Floor Trunc Round Sin Cos Tan ATan Ceil MemCmp StrCat M
                  ToUpper AbsI64 MaxI64 ClampI64 SqrI64 SwapI64 ModU64
                  Bt Bts Btr BEqu Bsf Bsr BFieldExtU32 BFieldOrU32
                  QueInit QueIns QueInsRev QueRem LXchgI64
-                 LBts LBtr LBtc LBEqu GetRFlags SetRFlags
+                 LBts LBtr LBtc LBEqu GetRFlags SetRFlags InvlPg
                  InU8 InU16 InU32 OutU8 OutU16 OutU32 RepInU16 RepInU32 RepOutU32)
 
 SRC="$ROOT/tests/exec/cases/e_kernel_fabs.hc"

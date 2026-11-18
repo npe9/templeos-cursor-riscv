@@ -83,13 +83,13 @@ it on rv64 is shared work, not rv64 polish.**
 
 ## 2. Axis A's real finish line
 
-`IC_RAW_RV` was **598** at A0 (**596** once S0.2 moved `LXchgI64`, **523** once it moved the four `LB*`, **521** with `SysHlt`, **517** with `GetRFlags`/`SetRFlags`), and that is an occurrence count in one image's IC stream — *not* a source
+`IC_RAW_RV` was **598** at A0 (**596** once S0.2 moved `LXchgI64`, **523** once it moved the four `LB*`, **521** with `SysHlt`, **517** with `GetRFlags`/`SetRFlags`, **515** with `InvlPg`), and that is an occurrence count in one image's IC stream — *not* a source
 word count, and **not attributed per file** by any gate today. In `Kernel/` alone the source side
-is **32 RISC-V `asm{}` blocks across 9 files** (40 at A0; S0.2 removed `LXchgI64`, the four `LB*`, `SysHlt` and the flags pair):
+is **31 RISC-V `asm{}` blocks across 9 files** (40 at A0; S0.2 removed `LXchgI64`, the four `LB*`, `SysHlt`, the flags pair and `InvlPg`):
 
 | File | Blocks |
 |------|-------:|
-| `Kernel/KUtilsRV.HC` | 15 |
+| `Kernel/KUtilsRV.HC` | 14 |
 | `Kernel/StrA_RV.HC` | 6 |
 | `Kernel/Drv/RVPlicAplic.HC`, `Kernel/Drv/RVSmp.HC` | 3 each |
 | `RVFwCfgYes.HC`, `VirtioPci.HC`, `KCmpStubsRV.HC`, `RVClkUi.HC`, `RVWinSerial.HC` | 1 each |
@@ -107,11 +107,11 @@ filename:
   TempleOS x86 assembly. They are not `IC_RAW_RV`, and for the x86-64 port they may be
   *reusable* rather than work to do.
 
-`KUtilsRV.HC`'s 15 remaining labels are: `Call GetRSP GetRBP
-Sqrt Sqr Abs Floor Trunc Round GetTSC InvlPg CPUId Exp Ln`.
+`KUtilsRV.HC`'s 14 remaining labels are: `Call GetRSP GetRBP
+Sqrt Sqr Abs Floor Trunc Round GetTSC CPUId Exp Ln`.
 They fall into three groups, and only one is a conversion:
 
-1. **5 per-ISA blocks** (`LXchgI64`, `LBts/LBtr/LBtc/LBEqu`, `SysHlt` and `GetRFlags/SetRFlags`, eight more, are done in S0.2; `InvlPg/CPUId`,
+1. **4 per-ISA blocks** (`LXchgI64`, `LBts/LBtr/LBtc/LBEqu`, `SysHlt`, `GetRFlags/SetRFlags` and `InvlPg`, nine more, are done in S0.2; `CPUId`,
    `_GET_MCAUSE`, `Call`, `GetTSC`) — no portable HolyC exists; they need S0.
 2. **`GetRSP`/`GetRBP`** — reading the stack and frame pointer is per-ISA in the same way.
 3. **8 F64 blocks** (`Sqrt Sqr Abs Floor Trunc Round Exp Ln`) — only `Sqr` is a clean pure
@@ -296,7 +296,9 @@ So each sibling body needs one of two things, and choosing is per primitive:
    `ubfx` or x86's `invlpg` turns that arm red. KernelB.HH tags InvlPg itself `_intern IC_INVLPG`,
    an IC now in the table, so only the opt-in list keeps it an ordinary call. `port-intrinsic`
    holds that as its fourth control.
-3. **S0.3** Migrate the remaining 5 per-ISA blocks plus `GetRSP`/`GetRBP`, arm by arm, each with its own gate.
+   **`InvlPg` is HolyC over it**, 517 -> 515. There is no pin case: InvlPg is U0, and the only value
+   the assembly produced was the address its `ret` left in a0, which no caller can read.
+3. **S0.3** Migrate the remaining 4 per-ISA blocks plus `GetRSP`/`GetRBP`, arm by arm, each with its own gate.
 4. **S0.4** Only then can axis A reach 0 — and only after A0 and the F64 decision.
 
 **Gate for S0:** an `arch-sibling-check` — every sibling set has one member per supported ARCH,
