@@ -239,10 +239,11 @@ So each sibling body needs one of two things, and choosing is per primitive:
      Layers, per the plan this follows: **compiler** (only ops generated code must inline),
      **ASP** (`Kernel/Arch/<isa>/`, by `--target`), **BSP** (the Kconfig-selected `Kernel/Drv/`
      drivers, by board; GetTSC is the first function moved there).
-     **Not done, by decision: renaming the port's `RV*` files.** 117 Kernel files carry `RV`, and
-     four of the stripped names (`Job`, `KMain`, `StrA`, `Kernel.PRJ`) are upstream x86 files that
-     still sit beside them. In this tree `RV` means "the port's version of an upstream file", not
-     "ISA-specific", so dropping it would erase that and gain no portability. What IS ISA-specific
+     **Deferred: renaming the port's `RV*` files.** No arm needs it yet: a file's name does not
+     stop another ISA compiling it, and 117 Kernel files carry `RV`, four of whose stripped names
+     (`Job`, `KMain`, `StrA`, `Kernel.PRJ`) collide with upstream x86 files still beside them. The
+     neutral subset was not surveyed file by file; it is revisited when an arm needs it. What is
+     ISA-specific, whatever the name,
      is the assembly, and the ratchet names it: 22 RISC-V blocks in ten port files remain outside
      `Kernel/Arch/` (StrA_RV's PUT_HEX_*, RVWinSerial's CSR reads, RVSmp/RVPlicAplic/RVFwCfgYes/
      VirtioPci driver CSR and AMO ops, RVClkUi, RVDisasm, RVExplore, KCmpStubsRV). Those move next.
