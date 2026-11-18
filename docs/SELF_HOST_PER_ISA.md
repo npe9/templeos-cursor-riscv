@@ -83,13 +83,13 @@ it on rv64 is shared work, not rv64 polish.**
 
 ## 2. Axis A's real finish line
 
-`IC_RAW_RV` was **598** at A0 (**596** once S0.2 moved `LXchgI64`, **523** once it moved the four `LB*`, **521** with `SysHlt`), and that is an occurrence count in one image's IC stream — *not* a source
+`IC_RAW_RV` was **598** at A0 (**596** once S0.2 moved `LXchgI64`, **523** once it moved the four `LB*`, **521** with `SysHlt`, **517** with `GetRFlags`/`SetRFlags`), and that is an occurrence count in one image's IC stream — *not* a source
 word count, and **not attributed per file** by any gate today. In `Kernel/` alone the source side
-is **34 RISC-V `asm{}` blocks across 9 files** (40 at A0; S0.2 removed `LXchgI64`, the four `LB*` and `SysHlt`):
+is **32 RISC-V `asm{}` blocks across 9 files** (40 at A0; S0.2 removed `LXchgI64`, the four `LB*`, `SysHlt` and the flags pair):
 
 | File | Blocks |
 |------|-------:|
-| `Kernel/KUtilsRV.HC` | 17 |
+| `Kernel/KUtilsRV.HC` | 15 |
 | `Kernel/StrA_RV.HC` | 6 |
 | `Kernel/Drv/RVPlicAplic.HC`, `Kernel/Drv/RVSmp.HC` | 3 each |
 | `RVFwCfgYes.HC`, `VirtioPci.HC`, `KCmpStubsRV.HC`, `RVClkUi.HC`, `RVWinSerial.HC` | 1 each |
@@ -107,11 +107,11 @@ filename:
   TempleOS x86 assembly. They are not `IC_RAW_RV`, and for the x86-64 port they may be
   *reusable* rather than work to do.
 
-`KUtilsRV.HC`'s 17 remaining labels are: `Call GetRSP GetRBP
-Sqrt Sqr Abs Floor Trunc Round GetTSC GetRFlags SetRFlags InvlPg CPUId Exp Ln`.
+`KUtilsRV.HC`'s 15 remaining labels are: `Call GetRSP GetRBP
+Sqrt Sqr Abs Floor Trunc Round GetTSC InvlPg CPUId Exp Ln`.
 They fall into three groups, and only one is a conversion:
 
-1. **7 per-ISA blocks** (`LXchgI64`, `LBts/LBtr/LBtc/LBEqu` and `SysHlt`, six more, are done in S0.2; `GetRFlags/SetRFlags/InvlPg/CPUId`,
+1. **5 per-ISA blocks** (`LXchgI64`, `LBts/LBtr/LBtc/LBEqu`, `SysHlt` and `GetRFlags/SetRFlags`, eight more, are done in S0.2; `InvlPg/CPUId`,
    `_GET_MCAUSE`, `Call`, `GetTSC`) — no portable HolyC exists; they need S0.
 2. **`GetRSP`/`GetRBP`** — reading the stack and frame pointer is per-ISA in the same way.
 3. **8 F64 blocks** (`Sqrt Sqr Abs Floor Trunc Round Exp Ln`) — only `Sqr` is a clean pure
@@ -275,7 +275,16 @@ So each sibling body needs one of two things, and choosing is per primitive:
    all six arms, with a `PAUSE;` control that must count 0. The one-halt answer is kept (stock
    loops; the asm and HolySysHlt did not), and so is m68k's `stop #0x2000` divergence, which
    enables interrupts (M68Stop).
-3. **S0.3** Migrate the remaining 7 per-ISA blocks plus `GetRSP`/`GetRBP`, arm by arm, each with its own gate.
+   **`GetRFlags`/`SetRFlags` are HolyC over `IC_GET_FLAGS`/`IC_SET_FLAGS`**, 521 -> 517. The word
+   is the one PUSHFD/POPFD park (mstatus, RFLAGS, DAIF, CPSR, SR), so its VALUE is per-arm by
+   design. No oracle row prints it, and none needs a differs row: `x_rflags.hc` compares
+   snapshots taken on the same code path. Its rows check that Get is stable, that it sees
+   CLI/STI, that Set overrides, and that Set is not a constant (0x7F on all six arms). Its
+   x86 controls gave 0x67 for a no-op Set and 0x1B for a constant Get. `e_native_rflags.hc`
+   pinned 0xFF against the assembly first, adding the rv64-only row that CLI/STI differ in
+   exactly mstatus.MIE. **arm32 writes `cpsr_fc`, not POPFD's `cpsr_c`**: with `cpsr_c`, NZCV
+   from the code between a Set and a Get showed through (measured: 0x67).
+3. **S0.3** Migrate the remaining 5 per-ISA blocks plus `GetRSP`/`GetRBP`, arm by arm, each with its own gate.
 4. **S0.4** Only then can axis A reach 0 — and only after A0 and the F64 decision.
 
 **Gate for S0:** an `arch-sibling-check` — every sibling set has one member per supported ARCH,

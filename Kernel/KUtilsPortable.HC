@@ -902,3 +902,23 @@ U0 SysHlt()
 {
   HLT;
 }
+// I64 GetRFlags() / U0 SetRFlags(I64 d): read and write the interrupt-status word, the one
+// PUSHFD/POPFD park. Its VALUE is per-arm by design: mstatus (rv64/rv32, as the assembly read it),
+// RFLAGS (x86-64), DAIF (arm64), CPSR (arm32), SR (m68k). Every caller in the closure only
+// round-trips what GetRFlags returned (Job.HC, KTask.HC, KExcept.HC); RFLAGG_NORMAL and
+// RFLAGf_INT are used only by x86 units the project excludes, or are merely stored.
+// The bodies are one `_intern IC_GET_FLAGS`/`IC_SET_FLAGS` per backend. The values are pinned in
+// tests/exec/cases/e_native_rflags.hc (0xFF, recorded against the assembly) and
+// tests/x86/exec/x_rflags.hc (0x7F on all six arms). bootstrap/holy_rt.h fills both names too,
+// with constants, which is why blob-imports-check lists them.
+public _intern IC_GET_FLAGS I64 GetFlagsPrim();
+public _intern IC_SET_FLAGS U0 SetFlagsPrim(I64 f);
+I64 GetRFlags()
+{
+  return GetFlagsPrim();
+}
+
+U0 SetRFlags(I64 d)
+{
+  SetFlagsPrim(d);
+}

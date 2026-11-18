@@ -182,18 +182,8 @@ asm {
 }
 #endif
 // CPU status/introspection -> RISC-V CSR equivalents (replacing x86 RFLAGS/CPUID/INVLPG).
-// GetRFlags/SetRFlags read/write mstatus (the M-mode status register, RISC-V's flags analog).
-asm {
-	GetRFlags::
-	csrr	a0,0x300
-	ret
-}
-
-asm {
-	SetRFlags::
-	csrw	0x300,a0
-	ret
-}
+// GetRFlags/SetRFlags moved to Kernel/KUtilsPortable.HC over IC_GET_FLAGS/IC_SET_FLAGS
+// (docs/SELF_HOST_PER_ISA.md S0.2). Deleted, not orphaned (unit G).
 // InvlPg(a): flush the TLB entry for address a (sfence.vma). Legal in M-mode; a no-op with no MMU.
 asm {
 	InvlPg::
