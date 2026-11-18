@@ -29,9 +29,9 @@ U0 RVXpsTimerEnsureFree()
   if (xps_timer_free_on)
     return;
   // Timer0: count-up free-run from 0 with auto-reload (QEMU TCR = ~ptimer).
-  OutU32(b + XPS_T0_TLR, 0);
-  OutU32(b + XPS_T0_TCSR, XPS_TCSR_LOAD);
-  OutU32(b + XPS_T0_TCSR, XPS_TCSR_ENT | XPS_TCSR_ARHT);
+  *(U32 *)(b + XPS_T0_TLR) = 0;
+  *(U32 *)(b + XPS_T0_TCSR) = XPS_TCSR_LOAD;
+  *(U32 *)(b + XPS_T0_TCSR) = XPS_TCSR_ENT | XPS_TCSR_ARHT;
   xps_timer_free_on = 1;
 }
 
@@ -39,7 +39,7 @@ I64 RVClintMtime()
 {
   U8 *b = CONFIG_XPS_TIMER_BASE;
   RVXpsTimerEnsureFree;
-  return InU32(b + XPS_T0_TCR);
+  return *(U32 *)(b + XPS_T0_TCR);
 }
 
 U0 RVClintSetMtimecmp(I64 when)
@@ -54,10 +54,10 @@ U0 RVClintSetMtimecmp(I64 when)
   if (delta > 0xFFFFFFFF)
     delta = 0xFFFFFFFF;
   // Timer1 one-shot down-count; clear TINT by writing the bit.
-  OutU32(b + XPS_T1_TCSR, XPS_TCSR_TINT);
-  OutU32(b + XPS_T1_TLR, delta);
-  OutU32(b + XPS_T1_TCSR, XPS_TCSR_UDT | XPS_TCSR_LOAD);
-  OutU32(b + XPS_T1_TCSR, XPS_TCSR_UDT | XPS_TCSR_ENT | XPS_TCSR_ENIT);
+  *(U32 *)(b + XPS_T1_TCSR) = XPS_TCSR_TINT;
+  *(U32 *)(b + XPS_T1_TLR) = delta;
+  *(U32 *)(b + XPS_T1_TCSR) = XPS_TCSR_UDT | XPS_TCSR_LOAD;
+  *(U32 *)(b + XPS_T1_TCSR) = XPS_TCSR_UDT | XPS_TCSR_ENT | XPS_TCSR_ENIT;
 }
 
 U0 RVClintArmTicks(I64 ticks_from_now)
@@ -78,12 +78,12 @@ U0 RVIdleMs(I64 mS)
     ticks = 1;
   if (ticks > 0xFFFFFFFF)
     ticks = 0xFFFFFFFF;
-  OutU32(b + XPS_T1_TCSR, XPS_TCSR_TINT);
-  OutU32(b + XPS_T1_TLR, ticks);
-  OutU32(b + XPS_T1_TCSR, XPS_TCSR_UDT | XPS_TCSR_LOAD);
-  OutU32(b + XPS_T1_TCSR, XPS_TCSR_UDT | XPS_TCSR_ENT);
-  while (!(InU32(b + XPS_T1_TCSR) & XPS_TCSR_TINT))
+  *(U32 *)(b + XPS_T1_TCSR) = XPS_TCSR_TINT;
+  *(U32 *)(b + XPS_T1_TLR) = ticks;
+  *(U32 *)(b + XPS_T1_TCSR) = XPS_TCSR_UDT | XPS_TCSR_LOAD;
+  *(U32 *)(b + XPS_T1_TCSR) = XPS_TCSR_UDT | XPS_TCSR_ENT;
+  while (!(*(U32 *)(b + XPS_T1_TCSR) & XPS_TCSR_TINT))
     Yield;
-  OutU32(b + XPS_T1_TCSR, XPS_TCSR_TINT);
+  *(U32 *)(b + XPS_T1_TCSR) = XPS_TCSR_TINT;
 }
 #endif

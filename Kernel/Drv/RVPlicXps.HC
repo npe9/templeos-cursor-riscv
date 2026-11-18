@@ -22,7 +22,7 @@ U0 RVXpsIntcEnsure()
   U8 *b = CONFIG_XPS_INTC_BASE;
   if (xps_intc_ready)
     return;
-  OutU32(b + XPS_INTC_MER, XPS_INTC_MER_ME | XPS_INTC_MER_HIE);
+  *(U32 *)(b + XPS_INTC_MER) = XPS_INTC_MER_ME | XPS_INTC_MER_HIE;
   xps_intc_ready = 1;
 }
 
@@ -33,7 +33,7 @@ U0 RVPlicEnable(I64 irq, I64 priority)
   if (irq < 0 || irq > 31)
     return;
   RVXpsIntcEnsure;
-  OutU32(b + XPS_INTC_SIE, 1 << irq);
+  *(U32 *)(b + XPS_INTC_SIE) = 1 << irq;
 }
 
 U0 RVPlicSetThreshold(I64 thr)
@@ -48,7 +48,7 @@ I64 RVPlicClaim()
   U8 *b = CONFIG_XPS_INTC_BASE;
   I64 ivr;
   RVXpsIntcEnsure;
-  ivr = InU32(b + XPS_INTC_IVR);
+  ivr = *(U32 *)(b + XPS_INTC_IVR);
   if (ivr < 0 || ivr > 31)
     return 0;
   // Note: XPS IRQ 0 (timer) returns 0 — same as PLIC "none". Callers that need
@@ -62,6 +62,6 @@ U0 RVPlicComplete(I64 irq)
   if (irq < 0 || irq > 31)
     return;
   RVXpsIntcEnsure;
-  OutU32(b + XPS_INTC_IAR, 1 << irq);
+  *(U32 *)(b + XPS_INTC_IAR) = 1 << irq;
 }
 #endif

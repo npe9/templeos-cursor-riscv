@@ -317,6 +317,16 @@ if ! HOLYC_INCLUDE_ROOT="$ROOT" "$COMPILER" "$SRC" -o "$T/blob.bin" >/dev/null 2
   HOLYC_INCLUDE_ROOT="$ROOT" "$COMPILER" "$SRC" -o "$T/blob.bin" 2>&1 | tail -20 >&2
   exit 1
 fi
+# A board driver's register access must be IN the image. The demo does not include KUtils, so an
+# InU32/OutU32 it calls is an unresolved import that oracle_out.c's C runtime fills with a stub
+# returning 0 and writing nothing -- and every printed check still passes. That hid the Xps timer
+# and interrupt controller on amd_microblaze_v (Timer0 read 0 forever; `clint_ok` said nothing).
+# The HOFYIMP1 trailer is the only witness (tools/blob_imports.py).
+if ! python3 -I "$ROOT/tools/blob_imports.py" "$T/blob.bin" --absent \
+    InU8 InU16 InU32 OutU8 OutU16 OutU32 RepInU16 RepInU32 RepOutU32 >&2; then
+  echo "FAIL build kernel ($DEFCONFIG) — a port-I/O call is left to the C runtime's stub; use MMIO" >&2
+  exit 1
+fi
 ( cd "$T" && "$OBJCOPY" -I binary -O elf64-littleriscv blob.bin blob_in.o && \
   "$LD" -T "$LINK_LD" -nostdlib --no-warn-mismatch -o plat.elf \
     "$CRT_OBJ" "$ORACLE_OBJ" blob_in.o ) \
