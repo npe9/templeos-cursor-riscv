@@ -184,3 +184,4 @@ tests/x86/exec/x_lbit.hc	0000000000001fff
 tests/x86/exec/x_rflags.hc	000000000000007f
 tests/exec/cases/e_native_rflags.hc	00000000000000ff
 tests/x86/exec/x_invlpg.hc	000000000000001f
+tests/exec/cases/e_native_tsc_clint.hc	000000000000001f
