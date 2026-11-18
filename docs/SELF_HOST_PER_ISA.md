@@ -239,6 +239,15 @@ So each sibling body needs one of two things, and choosing is per primitive:
      Layers, per the plan this follows: **compiler** (only ops generated code must inline),
      **ASP** (`Kernel/Arch/<isa>/`, by `--target`), **BSP** (the Kconfig-selected `Kernel/Drv/`
      drivers, by board; GetTSC is the first function moved there).
+     **Not done, by decision: renaming the port's `RV*` files.** 117 Kernel files carry `RV`, and
+     four of the stripped names (`Job`, `KMain`, `StrA`, `Kernel.PRJ`) are upstream x86 files that
+     still sit beside them. In this tree `RV` means "the port's version of an upstream file", not
+     "ISA-specific", so dropping it would erase that and gain no portability. What IS ISA-specific
+     is the assembly, and the ratchet names it: 22 RISC-V blocks in ten port files remain outside
+     `Kernel/Arch/` (StrA_RV's PUT_HEX_*, RVWinSerial's CSR reads, RVSmp/RVPlicAplic/RVFwCfgYes/
+     VirtioPci driver CSR and AMO ops, RVClkUi, RVDisasm, RVExplore, KCmpStubsRV). Those move next.
+     Driver blocks cannot go into `ArchUtils`, because `kernel_plat_demo` compiles drivers without
+     it; they need their own `Arch/Target/` include.
    * Kconfig's role is only to choose which `--target` a board build passes.
 2. **S0.2 (rewritten): the first pair is NOT `GetTSC`.** Its rv64 body is board-dependent
    (`#ifdef CONFIG_HAS_CLINT`: an MMIO `mtime` read, because `rdtime` traps on SiFive cores),
