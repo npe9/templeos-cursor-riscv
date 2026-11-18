@@ -1658,6 +1658,27 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
      * the pair, so the offset is a CONVENTION rather than a requirement, and it follows the
      * arm's own so that nobody has to work out a second one. A function that parks flags has
      * IC_END_EXP's frame-pointer unwind disabled by FnParksFlags in the neutral walk. */
+    /* IC_GET_TSC: GetTSC's body, and a DIVERGENCE. The 68040 has no counter, and a board timer
+     * would put a board's MMIO address in the backend. So this reads, increments and writes back a
+     * 64-bit word at stmt_lock_addr + 8: one word per MACHINE, as target.h argues for the lock.
+     * It is monotonic and advances per read, which is all a `GetTSC > stamp + delta` caller needs
+     * to make progress, but it is NOT time, and x_tsc.hc passes on this arm for that reason. Big
+     * endian: hi at +0, lo at +4. Not interrupt-atomic: a handler's GetTSC between this load and
+     * store returns and stores v+1, and this one then stores v+1 too, so the two reads REPEAT a
+     * value; neither goes backwards. The open item is a board timer. */
+    case IC_GET_TSC: {
+      I64 w = (I64)cc->tgt->stmt_lock_addr + 8;
+      M68MoveImmToA(b, p, r, K_SCR2, (U32)w);
+      if (M68LoadDFromDisp(b, p, r, K_ACCHI, K_SCR2, 0) || M68LoadDFromDisp(b, p, r, K_ACCLO, K_SCR2, 4))
+        return KRefuse("time counter: load", ic->ic_code);
+      KMovImm64(b, p, r, K_SCR0HI, K_SCR0LO, 1);
+      M68AddSubDD(b, p, r, K_ACCLO, K_SCR0LO, 0);          /* add.l  : sets X */
+      M68AddSubXDD(b, p, r, K_ACCHI, K_SCR0HI, 0);         /* addx.l : consumes it */
+      if (M68StoreDToDisp(b, p, r, K_ACCHI, K_SCR2, 0) || M68StoreDToDisp(b, p, r, K_ACCLO, K_SCR2, 4))
+        return KRefuse("time counter: store", ic->ic_code);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+    }
     /* IC_INVLPG: InvlPg's body. pflush takes an ADDRESS register, so the low half moves to
      * K_SCR2 (a1) first, as the indirect call does. It flushes one function code's entries (the
      * one in DFC), so it runs twice, supervisor data (5) then user data (1), and DFC is put

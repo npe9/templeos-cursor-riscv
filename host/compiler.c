@@ -1661,6 +1661,7 @@ static int IcNetStack(CIntermediateCode *p) {
   case IC_GET_FLAGS: return 1;      /* pushes the status word */
   case IC_SET_FLAGS: return 0;      /* pops the word, pushes 0 */
   case IC_INVLPG: return 0;         /* pops the address, pushes 0 */
+  case IC_GET_TSC: return 1;        /* pushes the count */
   default: return 0;
   }
 }
@@ -2780,6 +2781,14 @@ static void EmitOneIC(Compiler *cc, CIntermediateCode *ic,
         RVU32(buf, pptr, prip, 0x03 | (RV_T0<<7) | (g_wd3<<12) | (RV_SP<<15));           // ld t0, 0(sp)
         RVU32(buf, pptr, prip, 0x12000073u | (RV_T0<<15));                                // sfence.vma t0
         RVU32(buf, pptr, prip, 0x23 | (RV_SP<<15) | (0<<20) | (g_wd3<<12));             // sd zero, 0(sp)
+        break;
+      /* IC_GET_TSC: GetTSC's body, the assembly's own `rdtime a0` (csrrs a0,time,zero). On rv32
+       * the lifter turns a read of `time` into a pair register into the timeh/time/timeh retry. */
+      case IC_GET_TSC:
+        RVU32(buf, pptr, prip, 0x73 | (RV_A0<<7) | (2<<12) | (0xC01u<<20));             // rdtime a0
+        RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (0xFF8<<20));           // addi sp,sp,-8
+        RVU32(buf, pptr, prip, 0x23 | (RV_SP<<15) | (RV_A0<<20) | (g_wd3<<12));          // sd a0, 0(sp)
+        (*psd)++;
         break;
       case IC_XCHG_I64: {
         if ((*psd) < 2) break;   /* malformed stream; EmitOneIC cannot refuse (see the port case) */

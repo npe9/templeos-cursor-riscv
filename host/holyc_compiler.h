@@ -209,6 +209,17 @@ typedef bool      Bool;
  * bits are ignored rather than read as an ASID. Reached through the opt-in primitive InvlPgPrim. Pops the address and pushes 0, as
  * a call would (net 0). */
 #define IC_INVLPG        0xCC
+/* READ THE TIME COUNTER, the body of GetTSC (docs/SELF_HOST_PER_ISA.md S0.2): rdtime (rv64; rv32's
+ * lifter reads timeh/time/timeh and retries, so the pair is never torn), rdtsc (x86-64), cntvct_el0
+ * (arm64), CNTVCT through mrrc (arm32). m68k has NO counter in the ISA: it increments a 64-bit
+ * word one machine-word past the statement lock (target.h's stmt_lock_addr + 8), which is
+ * monotonic and advances per read but is NOT time -- a board timer is the open item. The unit
+ * and origin are per-board on every arm, so only relational properties are common
+ * (tests/x86/exec/x_tsc.hc). Reached through GetTSCPrim; KernelB.HH's upstream
+ * `_intern IC_RDTSC` names nothing here. rdtime TRAPS on SiFive U cores, so a CLINT board's
+ * GetTSC stays the HolyC mtime read and only a CLINT-less board reaches this. Pops nothing,
+ * pushes the count (net +1). */
+#define IC_GET_TSC       0xCD
 /* The HolyC `lock` word's address. ONE definition, shared with bootstrap/holy_rt.h's
  * HolyLock/HolyUnlock -- it used to be a second literal here. Only the rv64/rv32 target
  * descriptors read it; every other arm carries its own (host/backend/target.h). */

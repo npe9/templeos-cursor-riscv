@@ -20,6 +20,7 @@ public _intern IC_LOCK_BTC Bool LBtcPrim(U8 *bit_field, I64 bit);
 public _intern IC_GET_FLAGS I64 GetFlagsPrim();
 public _intern IC_SET_FLAGS U0 SetFlagsPrim(I64 f);
 public _intern IC_INVLPG U0 InvlPgPrim(U8 *a);
+public _intern IC_GET_TSC I64 GetTSCPrim();
 // A SECOND control of QueInit's kind, for the bit group: Kernel/KernelB.HH declares LBts with
 // upstream's own `_intern IC_LBTS`, and that spelling must name nothing on the host -- LBts has
 // a HolyC body and the C runtime fills it by name, so it must stay an ordinary call.
@@ -29,6 +30,8 @@ public _intern IC_GET_RFLAGS I64 GetRFlags();
 // A FOURTH, and the sharpest: KernelB.HH tags InvlPg `_intern IC_INVLPG`, which IS in the table,
 // so only the opt-in list keeps the kernel's InvlPg an ordinary call to its HolyC body.
 public _intern IC_INVLPG U0 InvlPg(U8 *a);
+// A FIFTH: KernelB.HH tags GetTSC with upstream's `_intern IC_RDTSC`, which names nothing here.
+public _intern IC_RDTSC I64 GetTSC();
 public _intern IC_QUE_INIT U0 QueInit(I64 *head);
 // THE CONTROL FOR THE OPT-IN LIST ITSELF, and the reason it is not redundant. This name is
 // tagged with an IC that IS in host/parser.c's IC_INTRINSIC_NAMES table, but the name is not on
@@ -57,6 +60,8 @@ U0 PortIntrinsicProbe()
   GetRFlags();
   InvlPgPrim(&h);
   InvlPg(&h);
+  h = GetTSCPrim();
+  h = GetTSC();
   QueInit(&h);
   NotOptedInPortRead(0x71);
 }

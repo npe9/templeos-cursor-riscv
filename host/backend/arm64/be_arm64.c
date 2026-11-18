@@ -290,6 +290,9 @@ static void A64UbfxPage(U8 *b, U8 **p, I64 *r, int rd, int rn) {
   A64W(b, p, r, 0xD3400000u | (12u << 16) | (55u << 10) | ((U32)(rn & 31) << 5) | (U32)(rd & 31));
 }
 static void A64TlbiVaae1is(U8 *b, U8 **p, I64 *r, int rt) { A64W(b, p, r, 0xD5088360u | (U32)(rt & 31)); }
+/* mrs xt, cntvct_el0: the generic timer's virtual count, readable at EL1 (and EL0 when
+ * CNTKCTL allows). IC_GET_TSC's read. */
+static void A64MrsCntvct(U8 *b, U8 **p, I64 *r, int rt) { A64W(b, p, r, 0xD53BE040u | (U32)(rt & 31)); }
 static void A64DsbIshst(U8 *b, U8 **p, I64 *r) { A64W(b, p, r, 0xD5033A9Fu); }
 static void A64DsbIsh(U8 *b, U8 **p, I64 *r)   { A64W(b, p, r, 0xD5033B9Fu); }
 static void A64Isb(U8 *b, U8 **p, I64 *r)      { A64W(b, p, r, 0xD5033FDFu); }
@@ -1233,6 +1236,11 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
      * why a function containing PUSHFD must not unwind IC_END_EXP from the frame pointer:
      * `sp = fp - frame` would discard the park. The guard is FnParksFlags, applied once in
      * the neutral walk (host/compiler.c) so every arm gets it from one place. */
+    /* IC_GET_TSC: GetTSC's body. */
+    case IC_GET_TSC:
+      A64MrsCntvct(b, p, r, A_ACC);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
     /* IC_INVLPG: InvlPg's body; the encoders above say why each instruction is there. */
     case IC_INVLPG:
       if (*psd < 1) return A64Refuse("TLB flush with an empty eval stack", ic->ic_code);
@@ -1706,6 +1714,7 @@ static int A64Catalog(void) {
   CatBegin(); A64DsbIshst(CB);           rc |= CatEnd("dsb ishst", 0);
   CatBegin(); A64DsbIsh(CB);             rc |= CatEnd("dsb ish", 0);
   CatBegin(); A64Isb(CB);                rc |= CatEnd("isb", 0);
+  CatBegin(); A64MrsCntvct(CB, A_ACC);   rc |= CatEnd("mrs x9, cntvct_el0", 0);
   /* the `lock` statement's exclusive-monitor loop. LDXR/STXR (no acquire, no release) are
    * ONE BIT from these and would run identically on a single hart, so `as` is the only thing
    * that can tell the ordered forms from the unordered ones. STLR names xzr as Rt, which in

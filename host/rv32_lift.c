@@ -488,6 +488,20 @@ int Rv32Lift(uint32_t w, const Rv32LiftEnv *env, Rv32EmitFn emit, void *ctx) {
     if (hd >= 0) W(&o, LI0(hd));
     break;
   case 0x73:                                                    /* csr ops */
+    /* A read of cycle/time/instret (0xC00-0xC02) into a PAIR: on rv32 the counter's high half
+     * is its own CSR (+0x80), and reading the halves one after the other can tear when the low
+     * half wraps between them. So: hi, lo, hi again, and retry if hi moved -- four words
+     * whatever the immediate, which keeps the sizing invariant above. A zeroed hi half would
+     * wrap every 2^32 ticks (about 7 minutes at the virt board's 10 MHz), and a
+     * `GetTSC > stamp + delta` caller would then stay false until its stamp was refreshed. */
+    if (hd >= 0 && ((w >> 12) & 7) == 2 && ((w >> 15) & 31) == 0 && (w >> 20) >= 0xC00 && (w >> 20) <= 0xC02) {
+      uint32_t csr = w >> 20;
+      W(&o, I((int32_t)((csr + 0x80) << 20) >> 20, X_ZERO, 2, hd, 0x73));    /* csrr hi, <csr>h */
+      W(&o, w);                                                                 /* csrr lo, <csr>  */
+      W(&o, I((int32_t)((csr + 0x80) << 20) >> 20, X_ZERO, 2, SC1, 0x73));   /* csrr t6, <csr>h */
+      W(&o, B(-12, hd, SC1, 1));                                                /* bne t6, hi, -12 */
+      break;
+    }
     W(&o, w);
     if (hd >= 0 && ((w >> 12) & 7)) W(&o, LI0(hd));
     break;

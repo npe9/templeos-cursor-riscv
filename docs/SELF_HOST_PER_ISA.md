@@ -300,6 +300,33 @@ So each sibling body needs one of two things, and choosing is per primitive:
    holds that as its fourth control.
    **`InvlPg` is HolyC over it**, 517 -> 515. There is no pin case: InvlPg is U0, and the only value
    the assembly produced was the address its `ret` left in a0, which no caller can read.
+   **`IC_GET_TSC` is lowered on all six arms** (GetTSC's body, through `GetTSCPrim`). The arms read:
+   * rv64: `rdtime`, the assembly's own word. It traps on SiFive U cores, which is why the
+     kernel's GetTSC reads the CLINT's mtime wherever `CONFIG_HAS_CLINT` is set (virt included).
+     The intrinsic serves only the `#else`, the CLINT-less boards (OpenTitan, MicroBlaze-V), and
+     the other arms.
+   * rv32: the lifter now turns any read of cycle/time/instret into a pair into
+     `timeh`/`time`/`timeh` + `bne` retry. A zeroed high half would wrap in about 7 minutes at
+     10 MHz and freeze every `GetTSC > stamp + delta` caller.
+   * x86: `rdtsc` with edx:eax joined.
+   * arm64: `mrs cntvct_el0`.
+   * arm32: `mrrc` CNTVCT, lo r4 and hi r5.
+   * **m68k: a software counter**, a 64-bit word at `stmt_lock_addr + 8` read, incremented and
+     stored. The 68040 has no counter in the ISA. This is monotonic and advances per read, but it
+     is NOT time; a board timer is the open item.
+
+   The unit and origin are per-board everywhere, so `x_tsc.hc`'s rows (0x1F) are relational:
+   non-decreasing, advances by bounded retry, nearby delta below 2^32, a value live across the
+   read, and three reads ordered. A constant-return control gives 0x1D. A dropped or swapped high
+   half passes them all until the low half wraps, so the `tsc` form suite counts each arm's whole
+   read: the x86 join, the rv32 retry, both arm32 registers, and m68k's load/add/addx/store.
+   Disabling the rv32 retry or x86's `shl` turns those arms red. `e_native_tsc_clint.hc` (0x1F)
+   runs the same rows through the kernel's GetTSC. That is the CLINT path, not the asm, which is
+   why GetTSC never had an `IC_RAW_RV` row: the default image does not contain the asm.
+   **Open, guest compiler (D1/D2):** `Compiler/OptPass_RV.HC` lowers upstream's `IC_RDTSC`
+   (KernelB.HH's tag on GetTSC) to `csrr a0,cycle` (0xC00), not `time`. So a GetTSC the guest
+   compiler intrinsifies reads a different counter from the kernel's GetTSC. No gate covers that
+   lowering.
 3. **S0.3** Migrate the remaining 4 per-ISA blocks plus `GetRSP`/`GetRBP`, arm by arm, each with its own gate.
 4. **S0.4** Only then can axis A reach 0 — and only after A0 and the F64 decision.
 

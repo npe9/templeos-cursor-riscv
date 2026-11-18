@@ -1,14 +1,16 @@
 // The kernel's time counter: GetTSC, its relational rows and the CLINT row. The older
 // e_native_tsc.hc (0xF) checks non-zero and advance-over-a-loop; this one adds what it does not.
 //
-// This is an asm{} block in Kernel/KUtilsRV.HC, `rdtime a0`. Rows 0x01-0x08 are
-// tests/x86/exec/x_tsc.hc's relational rows through the KERNEL's own function: no row compares
-// a raw count, because the count's unit and origin are per-board. Row 0x10 is the one this arm
-// can say and the others cannot: on the virt board the counter IS the CLINT's mtime, so one
-// mtime read lands between two GetTSC reads.
+// On the default board (RVAutoConf.HH: CONFIG_HAS_CLINT) GetTSC is NOT the `rdtime` asm{} block
+// in Kernel/KUtilsRV.HC: it is HolyC reading the CLINT's memory-mapped mtime, because `rdtime`
+// traps on SiFive cores (KUtilsRV.HC says why). The asm is only the #else, for CLINT-less boards.
+// So this case measures the CLINT path, and the commit that added it (92169a37) was wrong to
+// call it a measurement against the assembly. Row 0x10 (one mtime read lands between two GetTSC
+// reads) CANNOT FAIL on virt: the CLINT path reads mtime itself, and `rdtime` on virt is the same
+// counter. It states which counter is meant; it does not test it. Rows 0x01-0x08 are tests/x86/exec/x_tsc.hc's relational rows through the
+// kernel's own function: no row compares a raw count, because the unit and origin are per-board.
 //
-// THE BEFORE/AFTER MEASUREMENT: this hex was recorded against the ASSEMBLY, before the body
-// moved, and the move to a per-backend intrinsic must reproduce it exactly on rv64.
+// The asm path is reached only by the CLINT-less boards in kernel-plat-matrix.
 //
 // Expected: 0x1F
 #include "/Kernel/Kernel_RV.PRJ"

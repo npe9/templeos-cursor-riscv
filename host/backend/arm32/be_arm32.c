@@ -390,6 +390,12 @@ static void A32DmbIsh(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xF57FF05Bu); }
  * it ignores the operand's low 12 bits, where the by-ASID TLBIMVA (c8,c7,1) would read an
  * unaligned address's low byte as an ASID. dsb ishst before, dsb ish + isb after, as on arm64. */
 static void A32TlbiMvaaIs(U8 *b, U8 **p, I64 *r, int rt) { A32W(b, p, r, 0xEE080F73u | ((U32)rt << 12)); }
+/* mrrc p15, 1, rlo, rhi, c14: CNTVCT, the generic timer's 64-bit virtual count, in ONE
+ * instruction (no torn read). Rt is the LOW word and Rt2 the HIGH; swapped halves would stay
+ * monotonic for a minute at a time, so the catalog row and the tsc suite pin both. */
+static void A32MrrcCntvct(U8 *b, U8 **p, I64 *r, int lo, int hi) {
+  A32W(b, p, r, 0xEC500F1Eu | ((U32)hi << 16) | ((U32)lo << 12));
+}
 static void A32DsbIshst(U8 *b, U8 **p, I64 *r) { A32W(b, p, r, 0xF57FF04Au); }
 static void A32DsbIsh(U8 *b, U8 **p, I64 *r)   { A32W(b, p, r, 0xF57FF04Bu); }
 static void A32Isb(U8 *b, U8 **p, I64 *r)      { A32W(b, p, r, 0xF57FF06Fu); }
@@ -634,6 +640,7 @@ static int A32Catalog(void) {
   CatBegin(); A32DsbIshst(CB);                     rc |= CatEnd("dsb ishst", 0);
   CatBegin(); A32DsbIsh(CB);                       rc |= CatEnd("dsb ish", 0);
   CatBegin(); A32Isb(CB);                          rc |= CatEnd("isb", 0);
+  CatBegin(); A32MrrcCntvct(CB, M_ACC, M_ACCHI);   rc |= CatEnd("mrrc p15, 1, r4, r5, c14", 0);
   /* IC_XCHG_I64's doubleword pair: Rt names an even/odd PAIR, and strexd's status Rd sits
    * where strex's does -- the same swap hazard, one register wider. */
   CatBegin(); A32Ldrexd(CB, M_ACC, M_SCR2);         rc |= CatEnd("ldrexd r4, r5, [r12]", 0);
@@ -1340,6 +1347,11 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
      * eval-stack value, and a function that parks flags has IC_END_EXP's frame-pointer
      * unwind disabled by FnParksFlags in the neutral walk, or `sp = fp - frame` would throw
      * the park away at the next statement boundary. */
+    /* IC_GET_TSC: GetTSC's body. */
+    case IC_GET_TSC:
+      A32MrrcCntvct(b, p, r, M_ACC, M_ACCHI);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
     /* IC_INVLPG: InvlPg's body. An address is 32 bits, so the LOW half; the encoders say why
      * each instruction is there. */
     case IC_INVLPG:
