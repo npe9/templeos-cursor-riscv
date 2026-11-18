@@ -85,11 +85,11 @@ it on rv64 is shared work, not rv64 polish.**
 
 `IC_RAW_RV` was **598** at A0 (**596** once S0.2 moved `LXchgI64`, **523** once it moved the four `LB*`, **521** with `SysHlt`, **517** with `GetRFlags`/`SetRFlags`, **515** with `InvlPg`), and that is an occurrence count in one image's IC stream — *not* a source
 word count, and **not attributed per file** by any gate today. In `Kernel/` alone the source side
-is **31 RISC-V `asm{}` blocks across 9 files** (40 at A0; S0.2 removed `LXchgI64`, the four `LB*`, `SysHlt`, the flags pair and `InvlPg`):
+is **30 RISC-V `asm{}` blocks across 9 files** (40 at A0; S0.2 removed `LXchgI64`, the four `LB*`, `SysHlt`, the flags pair, `InvlPg` and `GetTSC`'s CLINT-less `#else`):
 
 | File | Blocks |
 |------|-------:|
-| `Kernel/KUtilsRV.HC` | 14 |
+| `Kernel/KUtilsRV.HC` | 13 |
 | `Kernel/StrA_RV.HC` | 6 |
 | `Kernel/Drv/RVPlicAplic.HC`, `Kernel/Drv/RVSmp.HC` | 3 each |
 | `RVFwCfgYes.HC`, `VirtioPci.HC`, `KCmpStubsRV.HC`, `RVClkUi.HC`, `RVWinSerial.HC` | 1 each |
@@ -107,12 +107,12 @@ filename:
   TempleOS x86 assembly. They are not `IC_RAW_RV`, and for the x86-64 port they may be
   *reusable* rather than work to do.
 
-`KUtilsRV.HC`'s 14 remaining labels are: `Call GetRSP GetRBP
-Sqrt Sqr Abs Floor Trunc Round GetTSC CPUId Exp Ln`.
+`KUtilsRV.HC`'s 13 remaining labels are: `Call GetRSP GetRBP
+Sqrt Sqr Abs Floor Trunc Round CPUId Exp Ln _GET_MCAUSE`.
 They fall into three groups, and only one is a conversion:
 
-1. **4 per-ISA blocks** (`LXchgI64`, `LBts/LBtr/LBtc/LBEqu`, `SysHlt`, `GetRFlags/SetRFlags` and `InvlPg`, nine more, are done in S0.2; `CPUId`,
-   `_GET_MCAUSE`, `Call`, `GetTSC`) — no portable HolyC exists; they need S0.
+1. **3 per-ISA blocks** (`LXchgI64`, `LBts/LBtr/LBtc/LBEqu`, `SysHlt`, `GetRFlags/SetRFlags`, `InvlPg` and `GetTSC`, ten more, are done in S0.2; `CPUId`,
+   `_GET_MCAUSE`, `Call`) — no portable HolyC exists; they need S0.
 2. **`GetRSP`/`GetRBP`** — reading the stack and frame pointer is per-ISA in the same way.
 3. **8 F64 blocks** (`Sqrt Sqr Abs Floor Trunc Round Exp Ln`) — only `Sqr` is a clean pure
    conversion and `Trunc` is plausible; the other six cannot move without **adopting a different
@@ -323,11 +323,17 @@ So each sibling body needs one of two things, and choosing is per primitive:
    Disabling the rv32 retry or x86's `shl` turns those arms red. `e_native_tsc_clint.hc` (0x1F)
    runs the same rows through the kernel's GetTSC. That is the CLINT path, not the asm, which is
    why GetTSC never had an `IC_RAW_RV` row: the default image does not contain the asm.
+   **`GetTSC` now lives in `KUtilsPortable.HC`**, the whole `#ifdef CONFIG_HAS_CLINT` block: the
+   mtime read is unchanged and the `#else` is `GetTSCPrim()` instead of `rdtime`. `IC_RAW_RV` stays
+   515 for the reason above, and blob-imports lists GetTSC because holy_rt.h has a HolyGetTSC to
+   stand in for it. **No gate compiles the `#else`:** `kernel-plat-matrix` builds
+   `kernel_plat_demo.hc`, which never includes KUtils, so the two CLINT-less boards' images do not
+   contain GetTSC at all (no `rdtime` word in any of the 13). The fix is the BSP step below.
    **Open, guest compiler (D1/D2):** `Compiler/OptPass_RV.HC` lowers upstream's `IC_RDTSC`
    (KernelB.HH's tag on GetTSC) to `csrr a0,cycle` (0xC00), not `time`. So a GetTSC the guest
    compiler intrinsifies reads a different counter from the kernel's GetTSC. No gate covers that
    lowering.
-3. **S0.3** Migrate the remaining 4 per-ISA blocks plus `GetRSP`/`GetRBP`, arm by arm, each with its own gate.
+3. **S0.3** Migrate the remaining 3 per-ISA blocks plus `GetRSP`/`GetRBP`, arm by arm, each with its own gate.
 4. **S0.4** Only then can axis A reach 0 — and only after A0 and the F64 decision.
 
 **Gate for S0:** an `arch-sibling-check` — every sibling set has one member per supported ARCH,
