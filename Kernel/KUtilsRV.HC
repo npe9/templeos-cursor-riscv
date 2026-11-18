@@ -153,8 +153,8 @@ asm {
 	fmvxd	a0,fa0
 	ret
 }
-// GetTSC moved to Kernel/KUtilsPortable.HC: CLINT mtime where there is one, IC_GET_TSC where
-// there is not (docs/SELF_HOST_PER_ISA.md S0.2). Deleted, not orphaned (unit G).
+// GetTSC is a board function now: Kernel/Drv/RVTimer.HC, over the Kconfig-selected timer driver
+// (docs/SELF_HOST_PER_ISA.md S0.2, BSP). Deleted, not orphaned (unit G).
 // CPU status/introspection -> RISC-V CSR equivalents (replacing x86 RFLAGS/CPUID/INVLPG).
 // GetRFlags/SetRFlags moved to Kernel/KUtilsPortable.HC over IC_GET_FLAGS/IC_SET_FLAGS
 // (docs/SELF_HOST_PER_ISA.md S0.2). Deleted, not orphaned (unit G).

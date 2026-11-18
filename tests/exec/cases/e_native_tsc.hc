@@ -1,4 +1,5 @@
-// Verifies native RISC-V GetTSC (rdtime CSR) in KUtilsRV.HC: monotonic, non-zero, advances.
+// Verifies the kernel's GetTSC (the board timer driver's read, Kernel/Drv/RVTimer.HC; CLINT mtime
+// on virt): monotonic, non-zero, advances.
 #include "/Kernel/Kernel_RV.PRJ"
 I64 main()
 {
