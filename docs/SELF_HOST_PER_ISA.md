@@ -302,9 +302,8 @@ So each sibling body needs one of two things, and choosing is per primitive:
    the assembly produced was the address its `ret` left in a0, which no caller can read.
    **`IC_GET_TSC` is lowered on all six arms** (GetTSC's body, through `GetTSCPrim`). The arms read:
    * rv64: `rdtime`, the assembly's own word. It traps on SiFive U cores, which is why the
-     kernel's GetTSC reads the CLINT's mtime wherever `CONFIG_HAS_CLINT` is set (virt included).
-     The intrinsic serves only the `#else`, the CLINT-less boards (OpenTitan, MicroBlaze-V), and
-     the other arms.
+     kernel's GetTSC is the board timer driver's read (see below), on every board. On RISC-V the
+     intrinsic is reached only through `GetTSCPrim` in tests.
    * rv32: the lifter now turns any read of cycle/time/instret into a pair into
      `timeh`/`time`/`timeh` + `bne` retry. A zeroed high half would wrap in about 7 minutes at
      10 MHz and freeze every `GetTSC > stamp + delta` caller.
@@ -323,12 +322,24 @@ So each sibling body needs one of two things, and choosing is per primitive:
    Disabling the rv32 retry or x86's `shl` turns those arms red. `e_native_tsc_clint.hc` (0x1F)
    runs the same rows through the kernel's GetTSC. That is the CLINT path, not the asm, which is
    why GetTSC never had an `IC_RAW_RV` row: the default image does not contain the asm.
-   **`GetTSC` now lives in `KUtilsPortable.HC`**, the whole `#ifdef CONFIG_HAS_CLINT` block: the
-   mtime read is unchanged and the `#else` is `GetTSCPrim()` instead of `rdtime`. `IC_RAW_RV` stays
-   515 for the reason above, and blob-imports lists GetTSC because holy_rt.h has a HolyGetTSC to
-   stand in for it. **No gate compiles the `#else`:** `kernel-plat-matrix` builds
-   `kernel_plat_demo.hc`, which never includes KUtils, so the two CLINT-less boards' images do not
-   contain GetTSC at all (no `rdtime` word in any of the 13). The fix is the BSP step below.
+   **`GetTSC` is a BSP function now**, the first one: `Kernel/Drv/RVTimer.HC` defines it as the
+   Kconfig-selected timer driver's `RVClintMtime` (CLINT mtime, the Ibex hi/lo/hi pair, the Xps
+   Timer0). The kernel no longer tests `CONFIG_HAS_CLINT` for it or reads a CSR, so no RISC-V
+   kernel board reaches `IC_GET_TSC`; the IC stays as the primitive for arms whose counter is in
+   the ISA, held by `x_tsc.hc`. (An intermediate commit moved the `#ifdef` block into
+   KUtilsPortable and claimed `kernel-plat-matrix` compiled its `#else`. It did not: the matrix
+   builds `kernel_plat_demo.hc`, which never included KUtils.) The demo now calls GetTSC on every
+   matrix board, outside its CLINT `#ifdef`, and requires it to advance and stay ordered
+   (`tsc_ok`). blob-imports lists GetTSC because holy_rt.h has a HolyGetTSC to stand in for it.
+   That check went red on amd_microblaze_v at once, and the cause was NOT GetTSC: the Xps timer
+   and interrupt-controller drivers did their MMIO through `InU32`/`OutU32`, which the plat demo
+   (no KUtils) left as unresolved imports for the C runtime's stubs: reads 0, writes nothing.
+   Timer0 had never run in the matrix, and its `clint_ok` line passed on a constant. Both drivers
+   now use `*(U32 *)` MMIO like the CLINT and Ibex ones, and `build_kernel_plat.sh` refuses an
+   image whose HOFYIMP1 trailer still lists a port-I/O name (a control restoring the old driver
+   fails the build; one making GetTSC return a constant fails virt on `tsc_fail`).
+   **Open:** the Xps Timer0 is 32 bits, so amd_microblaze_v's GetTSC wraps every ~43 s at 100 MHz;
+   opentitan's matrix image is an RV32 asm harness, so the Ibex read is not run by any gate.
    **Open, guest compiler (D1/D2):** `Compiler/OptPass_RV.HC` lowers upstream's `IC_RDTSC`
    (KernelB.HH's tag on GetTSC) to `csrr a0,cycle` (0xC00), not `time`. So a GetTSC the guest
    compiler intrinsifies reads a different counter from the kernel's GetTSC. No gate covers that

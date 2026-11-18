@@ -52,6 +52,22 @@ I64 main()
   RVUartPutS("plat-smoke: uart_ok\n");
   t = RVClintMtime();
   RVUartPutS("plat-smoke: clint_ok\n");
+  // GetTSC is the board's timer driver read (Kernel/Drv/RVTimer.HC), so it is checked on EVERY
+  // board here, including the ones without a CLINT that the #ifdef below skips: it must move
+  // within a bounded spin, and three later reads must be ordered.
+  t1 = GetTSC;
+  i = 0;
+  while (GetTSC <= t1 && i < 50000000)
+    i++;
+  id = GetTSC;
+  s = GetTSC;
+  deadline = GetTSC;
+  if (id > t1 && s >= id && deadline >= s) {
+    RVUartPutS("plat-smoke: tsc_ok\n");
+  } else {
+    RVUartPutS("plat-smoke: tsc_fail\n");
+    return 1;
+  }
 #ifdef CONFIG_HAS_CLINT
   s = 0;
   i = 0;

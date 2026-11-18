@@ -216,9 +216,10 @@ typedef bool      Bool;
  * monotonic and advances per read but is NOT time -- a board timer is the open item. The unit
  * and origin are per-board on every arm, so only relational properties are common
  * (tests/x86/exec/x_tsc.hc). Reached through GetTSCPrim; KernelB.HH's upstream
- * `_intern IC_RDTSC` names nothing here. rdtime TRAPS on SiFive U cores, so a CLINT board's
- * GetTSC stays the HolyC mtime read and only a CLINT-less board reaches this. Pops nothing,
- * pushes the count (net +1). */
+ * `_intern IC_RDTSC` names nothing here. No RISC-V kernel board reaches it: rdtime TRAPS on
+ * SiFive U cores, so the kernel's GetTSC is the board timer driver's read (Kernel/Drv/RVTimer.HC).
+ * It is the primitive for an arm whose counter IS in the ISA. Pops nothing, pushes the count
+ * (net +1). */
 #define IC_GET_TSC       0xCD
 /* The HolyC `lock` word's address. ONE definition, shared with bootstrap/holy_rt.h's
  * HolyLock/HolyUnlock -- it used to be a second literal here. Only the rv64/rv32 target
