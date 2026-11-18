@@ -287,7 +287,9 @@ So each sibling body needs one of two things, and choosing is per primitive:
    **`IC_INVLPG` is lowered on all six arms** (InvlPg's body, through the opt-in `InvlPgPrim`).
    Each arm uses its all-ASID form, so an unaligned address's low bits are never read as an ASID:
    rv `sfence.vma` (rs2 = zero), x86 `invlpg (%rax)`, arm64 `ubfx #12,#44` + `dsb ishst` + `tlbi vaae1is` +
-   `dsb ish` + `isb`, arm32 the same barriers around TLBIMVAAIS (`c8,c3,3`), and m68k `pflush (a1)` (68040).
+   `dsb ish` + `isb`, arm32 the same barriers around TLBIMVAAIS (`c8,c3,3`), and m68k `pflush (a1)` (68040) run twice, under DFC 5 and then DFC 1, with DFC put back. A 68040
+   `pflush` matches only the function code in DFC, and QEMU ignores DFC, so that is argued from the
+   manual, not measured.
    No harness maps a page whose translation could change under the flush, so `x_invlpg.hc`'s
    rows (0x1F) can only see that it executes at the harness's privilege, consumes its one operand,
    and leaves memory alone. They pass with the flush deleted. The witness is the new `invlpg`

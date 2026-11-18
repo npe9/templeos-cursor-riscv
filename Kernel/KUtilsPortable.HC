@@ -923,7 +923,7 @@ U0 SetRFlags(I64 d)
   SetFlagsPrim(d);
 }
 // U0 InvlPg(U8 *a): flush the TLB entry for address a, in each arm's ALL-ASID form (rv
-// sfence.vma, x86 invlpg, arm64 tlbi vaae1is, arm32 TLBIMVAAIS, m68k pflush). The body is one
+// sfence.vma, x86 invlpg, arm64 tlbi vaae1is, arm32 TLBIMVAAIS, m68k pflush per function code). The body is one
 // `_intern IC_INVLPG`, gated by xchg-atomic-check's invlpg suite. KernelB.HH tags InvlPg
 // `_intern IC_INVLPG` itself; host/parser.c's opt-in list keeps it an ordinary call to this body.
 // bootstrap/holy_rt.h would fill a missing InvlPg with a stub, which is why blob-imports-check lists it.

@@ -549,9 +549,18 @@ static void M68LockLeave(U8 *b, U8 **p, I64 *r, I64 addr) {
 static void M68Stop(U8 *b, U8 **p, I64 *r, U32 imm16) {
   M68W(b, p, r, 0x4E72u); M68W(b, p, r, imm16 & 0xFFFFu);
 }
-/* pflush (An): the 68040 form (0xF508|An), flushing every ATC entry for that page whatever
- * its function code. The 68030 spells it differently; the harness and catalog are 68040. */
+/* pflush (An): the 68040 form (0xF508|An). It flushes the ATC entries for that page whose
+ * function code matches DFC (supervisor or user space), NOT every function code, so IC_INVLPG
+ * sets DFC around it (movec below). The 68030 spells it differently; the harness and catalog are
+ * 68040. QEMU ignores DFC here, so no row can see a wrong DFC; that is argued, not measured. */
 static void M68PflushInd(U8 *b, U8 **p, I64 *r, int an) { M68W(b, p, r, 0xF508u | (U32)(an & 7)); }
+/* movec dfc,dn / movec dn,dfc (control register 0x001), the function code pflush reads. */
+static void M68MovecDfcToD(U8 *b, U8 **p, I64 *r, int dn) {
+  M68W(b, p, r, 0x4E7Au); M68W(b, p, r, ((U32)(dn & 7) << 12) | 0x001u);
+}
+static void M68MovecDToDfc(U8 *b, U8 **p, I64 *r, int dn) {
+  M68W(b, p, r, 0x4E7Bu); M68W(b, p, r, ((U32)(dn & 7) << 12) | 0x001u);
+}
 /* lea (bd32,PC),An — the PC-relative address form, ALWAYS in the 68020 full-extension-word
  * shape with a 32-bit base displacement. The displacement's base is the EXTENSION word's
  * address, i.e. the instruction + 2, in both this form and the short one — measured against
@@ -707,6 +716,8 @@ static int M68Catalog(void) {
   CatBegin(); M68Nop(CB);                 rc |= CatEnd("nop", 0);
   CatBegin(); M68Stop(CB, 0x2000);        rc |= CatEnd("stop #0x2000", 0);
   CatBegin(); M68PflushInd(CB, K_A1);     rc |= CatEnd("pflush (%a1)", 0);
+  CatBegin(); M68MovecDfcToD(CB, K_SCR0HI); rc |= CatEnd("movec %dfc,%d2", 0);
+  CatBegin(); M68MovecDToDfc(CB, K_SCR0LO); rc |= CatEnd("movec %d3,%dfc", 0);
   /* The PC-relative address form, in the 68020 FULL extension word it now always emits.
    * `as` picks the short (d16,PC) form for a near target unless the displacement is
    * written `.l`, so the near row says so explicitly -- without it this row would check
@@ -1648,12 +1659,21 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
      * arm's own so that nobody has to work out a second one. A function that parks flags has
      * IC_END_EXP's frame-pointer unwind disabled by FnParksFlags in the neutral walk. */
     /* IC_INVLPG: InvlPg's body. pflush takes an ADDRESS register, so the low half moves to
-     * K_SCR2 (a1) first, as the indirect call does. */
+     * K_SCR2 (a1) first, as the indirect call does. It flushes one function code's entries (the
+     * one in DFC), so it runs twice, supervisor data (5) then user data (1), and DFC is put
+     * back: that is what makes this the every-address-space form the other arms use. */
     case IC_INVLPG:
       if (*psd < 1) return KRefuse("TLB flush with an empty eval stack", ic->ic_code);
       KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);
       M68MoveDToA(b, p, r, K_SCR2, K_SCR0LO);
+      M68MovecDfcToD(b, p, r, K_SCR0HI);
+      M68MoveImmToD(b, p, r, K_SCR0LO, 5);
+      M68MovecDToDfc(b, p, r, K_SCR0LO);
       M68PflushInd(b, p, r, K_SCR2);
+      M68MoveImmToD(b, p, r, K_SCR0LO, 1);
+      M68MovecDToDfc(b, p, r, K_SCR0LO);
+      M68PflushInd(b, p, r, K_SCR2);
+      M68MovecDToDfc(b, p, r, K_SCR0HI);
       KMovImm64(b, p, r, K_ACCHI, K_ACCLO, 0);
       KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
       break;

@@ -3,7 +3,7 @@
  *
  * What each arm emits (checked against its own GNU assembler where it has a catalog):
  *   rv64/rv32 sfence.vma t0 | x86-64 invlpg (%rax) | arm64 ubfx + tlbi vaae1is + dsb/isb
- *   arm32 mcr p15 TLBIMVAAIS + dsb/isb | m68k pflush (a1), 68040
+ *   arm32 mcr p15 TLBIMVAAIS + dsb/isb | m68k pflush (a1) under DFC 5 then 1, 68040
  * Every form is the all-ASID one, so row 0x08's unaligned addresses are not read as ASIDs.
  *
  * NO ROW HERE CAN SEE AN INVALIDATION: no harness maps a page whose translation it could change

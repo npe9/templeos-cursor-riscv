@@ -20,7 +20,8 @@
 #         arm32 ldrexb = strexb | m68k casb
 #   hlt   rv64/rv32 wfi | x86-64 hlt | arm64 wfi | arm32 wfi | m68k stop  (control: PAUSE)
 #   invlpg rv64/rv32 sfence.vma | x86-64 invlpg (%rax) | arm64 ubfx #12,#44 = dsb ishst = tlbi
-#         vaae1is = dsb ish = isb | arm32 dsb ishst = TLBIMVAAIS = dsb ish = isb | m68k pflush
+#         vaae1is = dsb ish = isb | arm32 dsb ishst = TLBIMVAAIS = dsb ish = isb | m68k save DFC =
+#         DFC 5 = pflush = DFC 1 = pflush = restore (a 68040 pflush matches ONE function code)
 #         (a "=" is the NEXT instruction: the operand prep and barriers are counted, not only the
 #         flush, since the harness's own startup flush would otherwise satisfy a bare match)
 #
@@ -88,7 +89,9 @@ count() {  # suite arm disassembly-file -> number of atomic operations it holds
                     'tlbi[[:space:]]+vaae1is, x10' 'dsb[[:space:]]+ish$' 'isb' ;;
     invlpg:arm32) seq "$f" 'dsb[[:space:]]+ishst' 'mcr[[:space:]]+15, 0, r[0-9]+, cr8, cr3, [{]3[}]' \
                     'dsb[[:space:]]+ish$' 'isb' ;;
-    invlpg:m68k) grep -cE '[[:space:]]pflush[[:space:]]+%a[0-7]@' "$f" ;;
+    invlpg:m68k) seq "$f" 'movec[[:space:]]+%dfc,%d2' 'moveq[[:space:]]+#5,%d3' 'movec[[:space:]]+%d3,%dfc' \
+                   'pflush[[:space:]]+%a1@' 'moveq[[:space:]]+#1,%d3' 'movec[[:space:]]+%d3,%dfc' \
+                   'pflush[[:space:]]+%a1@' 'movec[[:space:]]+%d2,%dfc' ;;
   esac
 }
 
