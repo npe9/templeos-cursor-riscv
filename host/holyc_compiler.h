@@ -194,6 +194,15 @@ typedef bool      Bool;
 #define IC_LOCK_BTS      0xC7
 #define IC_LOCK_BTR      0xC8
 #define IC_LOCK_BTC      0xC9
+/* READ / WRITE THE INTERRUPT-STATUS WORD, the bodies of GetRFlags/SetRFlags (docs/SELF_HOST_PER_ISA.md
+ * S0.2). The word is the one PUSHFD/POPFD park: mstatus (rv64/rv32), RFLAGS (x86-64), DAIF
+ * (arm64), CPSR (arm32; written back through cpsr_fc, flags included), SR (m68k).
+ * Its VALUE is per-arm by design -- only what a Get/Set round trip does to it is common, and
+ * tests/x86/exec/x_rflags.hc checks exactly that. Reached through the opt-in primitives
+ * GetFlagsPrim/SetFlagsPrim; KernelB.HH's upstream `_intern IC_GET_RFLAGS` names nothing here.
+ * GET pops nothing and pushes the word (net +1); SET pops it and pushes 0, as a call would. */
+#define IC_GET_FLAGS     0xCA
+#define IC_SET_FLAGS     0xCB
 /* The HolyC `lock` word's address. ONE definition, shared with bootstrap/holy_rt.h's
  * HolyLock/HolyUnlock -- it used to be a second literal here. Only the rv64/rv32 target
  * descriptors read it; every other arm carries its own (host/backend/target.h). */

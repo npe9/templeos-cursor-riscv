@@ -1222,6 +1222,18 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
      * why a function containing PUSHFD must not unwind IC_END_EXP from the frame pointer:
      * `sp = fp - frame` would discard the park. The guard is FnParksFlags, applied once in
      * the neutral walk (host/compiler.c) so every arm gets it from one place. */
+    /* IC_GET_FLAGS / IC_SET_FLAGS: DAIF, the word PUSHFD/POPFD park. */
+    case IC_GET_FLAGS:
+      A64MrsDaif(b, p, r, A_ACC);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
+    case IC_SET_FLAGS:
+      if (*psd < 1) return A64Refuse("flag write with an empty eval stack", ic->ic_code);
+      A64Pop(b, p, r, psd, A_SCR0);
+      A64MsrDaif(b, p, r, A_SCR0);
+      A64MovImm(b, p, r, A_ACC, 0);
+      A64Push(b, p, r, psd, A_ACC);
+      break;
     case IC_PUSHFD:
       A64MrsDaif(b, p, r, A_SCR0);
       if (A64AddSubImm(b, p, r, A_SP, A_SP, g_slot, 1))

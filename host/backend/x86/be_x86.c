@@ -1427,6 +1427,21 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
      * next statement boundary and `popfq` would then load a FRAME SLOT into RFLAGS. That is
      * not a quiet wrong answer on this arm: a frame slot with bit 8 set turns on TF and the
      * next instruction single-steps into the harness's trap handler. */
+    /* IC_GET_FLAGS / IC_SET_FLAGS: the word PUSHFD/POPFD park, moved through the machine stack
+     * because pushfq/popfq are the only way to it. Balanced, so the eval stack never sees it. */
+    case IC_GET_FLAGS:
+      Pushfq(b, p, r);
+      PopReg(b, p, r, X_ACC);
+      PushVal(b, p, r, psd, X_ACC);
+      break;
+    case IC_SET_FLAGS:
+      if (*psd < 1) return X86Refuse(ic, "flag write with an empty eval stack");
+      PopVal(b, p, r, psd, X_ACC);
+      PushReg(b, p, r, X_ACC);
+      Popfq(b, p, r);
+      MovRegImm(b, p, r, X_ACC, 0);
+      PushVal(b, p, r, psd, X_ACC);
+      break;
     case IC_PUSHFD: Pushfq(b, p, r); break;
     case IC_POPFD:  Popfq(b, p, r);  break;
     case IC_CLI:    Cli(b, p, r);    break;

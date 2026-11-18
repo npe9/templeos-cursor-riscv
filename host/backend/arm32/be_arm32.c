@@ -356,6 +356,11 @@ static void A32MrsCpsr(U8 *b, U8 **p, I64 *r, int rd) {
 static void A32MsrCpsrC(U8 *b, U8 **p, I64 *r, int rm) {
   A32W(b, p, r, 0xE121F000u | (U32)(rm & 15));
 }
+/* msr cpsr_fc, rm: the control byte AND the flags byte (NZCVQ). IC_SET_FLAGS's write, so that
+ * Set(Get()) restores the whole word the way popfq and `move dn,sr` do on the other arms. */
+static void A32MsrCpsrFc(U8 *b, U8 **p, I64 *r, int rm) {
+  A32W(b, p, r, 0xE129F000u | (U32)(rm & 15));
+}
 /* cpsid/cpsie #iflags -- the operand is a MASK over {A,I,F} in bits 8..6; 0x80 is I alone. */
 static void A32Cpsid(U8 *b, U8 **p, I64 *r, U32 iflags) { A32W(b, p, r, 0xF10C0000u | iflags); }
 static void A32Cpsie(U8 *b, U8 **p, I64 *r, U32 iflags) { A32W(b, p, r, 0xF1080000u | iflags); }
@@ -551,6 +556,7 @@ static int A32Catalog(void) {
    * encoding family from everything else here, and their #0x80 is the I bit alone. */
   CatBegin(); A32MrsCpsr(CB, M_SCR0);   rc |= CatEnd("mrs r6, CPSR", 0);
   CatBegin(); A32MsrCpsrC(CB, M_SCR0);  rc |= CatEnd("msr CPSR_c, r6", 0);
+  CatBegin(); A32MsrCpsrFc(CB, M_SCR0); rc |= CatEnd("msr CPSR_fc, r6", 0);
   CatBegin(); A32Cpsid(CB, 0x80);       rc |= CatEnd("cpsid i", 0);
   CatBegin(); A32Cpsie(CB, 0x80);       rc |= CatEnd("cpsie i", 0);
   CatBegin(); A32Yield(CB);             rc |= CatEnd("yield", 0);
@@ -1323,6 +1329,23 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
      * eval-stack value, and a function that parks flags has IC_END_EXP's frame-pointer
      * unwind disabled by FnParksFlags in the neutral walk, or `sp = fp - frame` would throw
      * the park away at the next statement boundary. */
+    /* IC_GET_FLAGS / IC_SET_FLAGS: CPSR, the word PUSHFD/POPFD park. Unlike POPFD the write is
+     * cpsr_fc, the flags byte as well as the control byte. Get reads NZCV, so a cpsr_c write left whatever condition
+     * codes the code between them produced, and x_rflags.hc measured exactly that (0x67, its
+     * "Set wins" rows failing). x86's popfq and m68k's `move dn,sr` restore theirs too, and
+     * across a call the condition codes are dead, so this costs nothing. */
+    case IC_GET_FLAGS:
+      A32MrsCpsr(b, p, r, M_ACC);
+      A32MovImm(b, p, r, M_ACCHI, 0);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
+    case IC_SET_FLAGS:
+      if (*psd < 1) return A32Refuse("flag write with an empty eval stack", ic->ic_code);
+      A32PopPair(b, p, r, psd, M_SCR0, M_SCR1);
+      A32MsrCpsrFc(b, p, r, M_SCR0);
+      A32MovImm64(b, p, r, M_ACC, M_ACCHI, 0);
+      A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
+      break;
     case IC_PUSHFD:
       A32MrsCpsr(b, p, r, M_SCR0);
       if (A32AddSubImm(b, p, r, M_SP, M_SP, g_slot, 1))

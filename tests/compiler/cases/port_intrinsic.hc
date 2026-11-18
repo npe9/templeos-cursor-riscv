@@ -17,10 +17,14 @@ public _intern IC_XCHG_I64 I64 XchgPrimI64(I64 *dst, I64 d);
 public _intern IC_LOCK_BTS Bool LBtsPrim(U8 *bit_field, I64 bit);
 public _intern IC_LOCK_BTR Bool LBtrPrim(U8 *bit_field, I64 bit);
 public _intern IC_LOCK_BTC Bool LBtcPrim(U8 *bit_field, I64 bit);
+public _intern IC_GET_FLAGS I64 GetFlagsPrim();
+public _intern IC_SET_FLAGS U0 SetFlagsPrim(I64 f);
 // A SECOND control of QueInit's kind, for the bit group: Kernel/KernelB.HH declares LBts with
 // upstream's own `_intern IC_LBTS`, and that spelling must name nothing on the host -- LBts has
 // a HolyC body and the C runtime fills it by name, so it must stay an ordinary call.
 public _intern IC_LBTS Bool LBts(U8 *bit_field, I64 bit);
+// A THIRD, for the status-word pair: KernelB.HH tags GetRFlags `_intern IC_GET_RFLAGS`.
+public _intern IC_GET_RFLAGS I64 GetRFlags();
 public _intern IC_QUE_INIT U0 QueInit(I64 *head);
 // THE CONTROL FOR THE OPT-IN LIST ITSELF, and the reason it is not redundant. This name is
 // tagged with an IC that IS in host/parser.c's IC_INTRINSIC_NAMES table, but the name is not on
@@ -44,6 +48,9 @@ U0 PortIntrinsicProbe()
   LBtrPrim(&h, 1);
   LBtcPrim(&h, 1);
   LBts(&h, 1);
+  h = GetFlagsPrim();
+  SetFlagsPrim(h);
+  GetRFlags();
   QueInit(&h);
   NotOptedInPortRead(0x71);
 }

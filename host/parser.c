@@ -652,10 +652,12 @@ static const CIcIntrinsicName IC_INTRINSIC_NAMES[] = {
   { "IC_LOCK_BTS",     IC_LOCK_BTS     },
   { "IC_LOCK_BTR",     IC_LOCK_BTR     },
   { "IC_LOCK_BTC",     IC_LOCK_BTC     },
+  { "IC_GET_FLAGS",    IC_GET_FLAGS    },
+  { "IC_SET_FLAGS",    IC_SET_FLAGS    },
 };
 static const char *const IC_INTRINSIC_FUNS[] = {
   "PortInU8", "PortInU16", "PortInU32", "PortOutU8", "PortOutU16", "PortOutU32",
-  "XchgPrimI64", "LBtsPrim", "LBtrPrim", "LBtcPrim",
+  "XchgPrimI64", "LBtsPrim", "LBtrPrim", "LBtcPrim", "GetFlagsPrim", "SetFlagsPrim",
 };
 /* The IC a `_intern IC_<NAME>` symbol names, or 0 when the symbol is not one of them. */
 I64 IcIntrinsicByName(const char *sym) {
@@ -677,8 +679,8 @@ bool IcIntrinsicFunAllowed(const char *fn_name) {
 // slot (a global: absolute in the REPL, data-section relative in AOT).
 static bool EmitCallDispatch(Compiler *cc, CHashFun *fn) {
   /* An `_intern IC_*` intrinsic on the opt-in list: the arguments are already on the eval stack,
-   * so the IC replaces the call outright. No backend lowers these yet, which is why no shipped
-   * call site exists; see docs/MULTIARCH.md 3ay for the order of work. */
+   * so the IC replaces the call outright. Every backend lowers each one on the list; the order
+   * of work is docs/SELF_HOST_PER_ISA.md S0.2 (and docs/MULTIARCH.md 3ay before it). */
   if (fn->ic_intrinsic) {
     ICAdd(cc, fn->ic_intrinsic, 0, fn->raw_type ? fn->raw_type : RT_I64);
     return true;

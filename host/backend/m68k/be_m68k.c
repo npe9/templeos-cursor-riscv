@@ -1643,6 +1643,20 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
      * the pair, so the offset is a CONVENTION rather than a requirement, and it follows the
      * arm's own so that nobody has to work out a second one. A function that parks flags has
      * IC_END_EXP's frame-pointer unwind disabled by FnParksFlags in the neutral walk. */
+    /* IC_GET_FLAGS / IC_SET_FLAGS: SR, the word PUSHFD/POPFD park. `move sr,dn` writes the
+     * low WORD only, so the pair is cleared first and the pushed value is SR zero-extended. */
+    case IC_GET_FLAGS:
+      KMovImm64(b, p, r, K_ACCHI, K_ACCLO, 0);
+      M68MoveSrToD(b, p, r, K_ACCLO);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
+    case IC_SET_FLAGS:
+      if (*psd < 1) return KRefuse("flag write with an empty eval stack", ic->ic_code);
+      KPopPair(b, p, r, psd, K_SCR0HI, K_SCR0LO);
+      M68MoveDToSr(b, p, r, K_SCR0LO);
+      KMovImm64(b, p, r, K_ACCHI, K_ACCLO, 0);
+      KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
+      break;
     case IC_PUSHFD:
       M68MoveSrToD(b, p, r, K_SCR0LO);
       if (M68LeaDisp(b, p, r, K_A7, K_A7, -g_slot))

@@ -1658,6 +1658,8 @@ static int IcNetStack(CIntermediateCode *p) {
   case IC_PORT_OUT_U8: case IC_PORT_OUT_U16: case IC_PORT_OUT_U32: return -1;
   case IC_XCHG_I64: return -1;      /* pops dst and d, pushes the old value */
   case IC_LOCK_BTS: case IC_LOCK_BTR: case IC_LOCK_BTC: return -1;   /* pops field and bit, pushes the old bit */
+  case IC_GET_FLAGS: return 1;      /* pushes the status word */
+  case IC_SET_FLAGS: return 0;      /* pops the word, pushes 0 */
   default: return 0;
   }
 }
@@ -2746,6 +2748,29 @@ static void EmitOneIC(Compiler *cc, CIntermediateCode *ic,
        * `ld`/`sd` below lift to lw/lw and sw/sw over the {lo @+0, hi @+4} pair. That is atomic
        * against an interrupt handler on the same hart and NOT against another hart, which is
        * the honest limit of this ISA without a lock, and docs/SELF_HOST_PER_ISA.md S0.2 says so. */
+      /* IC_GET_FLAGS / IC_SET_FLAGS: GetRFlags/SetRFlags's bodies, the assembly's own
+       * `csrr a0,mstatus` and `csrw mstatus,a0`. On rv32 the lifter follows a CSR read into a
+       * pair register with `li a1,0` (host/rv32_lift.c), so the pushed high half is zero, and
+       * the write takes the low half, which is all of rv32's mstatus. */
+      case IC_GET_FLAGS:
+        RVU32(buf, pptr, prip, 0x73 | (RV_A0<<7) | (2<<12) | (0x300u<<20));             // csrr a0,mstatus
+        RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (0xFF8<<20));           // addi sp,sp,-8
+        RVU32(buf, pptr, prip, 0x23 | (RV_SP<<15) | (RV_A0<<20) | (g_wd3<<12));          // sd a0, 0(sp)
+        (*psd)++;
+        break;
+      case IC_SET_FLAGS:
+        if ((*psd) < 1) break;   /* malformed stream; EmitOneIC cannot refuse (see the port case) */
+        RVU32(buf, pptr, prip, 0x03 | (RV_T0<<7) | (g_wd3<<12) | (RV_SP<<15));           // ld t0, 0(sp)
+        RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (8<<20));               // addi sp,sp,8
+        (*psd)--;
+        RVU32(buf, pptr, prip, 0x73 | (1<<12) | (RV_T0<<15) | (0x300u<<20));             // csrw mstatus,t0
+        /* The pushed 0. Spelled with a cast so it is not byte-identical to the port case's
+         * line, which tests/scripts/run_backend_controls.sh mutates by exact text. */
+        EmitLoadImm64(buf, pptr, prip, RV_A0, (I64)0);
+        RVU32(buf, pptr, prip, 0x13 | (RV_SP<<7) | (RV_SP<<15) | (0xFF8<<20));           // addi sp,sp,-8
+        RVU32(buf, pptr, prip, 0x23 | (RV_SP<<15) | (RV_A0<<20) | (g_wd3<<12));          // sd a0, 0(sp)
+        (*psd)++;
+        break;
       case IC_XCHG_I64: {
         if ((*psd) < 2) break;   /* malformed stream; EmitOneIC cannot refuse (see the port case) */
         RVU32(buf, pptr, prip, 0x03 | (RV_T1<<7) | (g_wd3<<12) | (RV_SP<<15));            // ld t1, 0(sp)  (d)
