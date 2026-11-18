@@ -131,12 +131,14 @@ const holyc_target holyc_target_rv64 = {
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/3, /*sd_funct3*/3,
   /*lowers_reg_local*/1,   /* the s1-s8 promotion map IS this arm's registers */
   /*stmt_lock_addr*/HOLYC_STMT_LOCK_ADDR,   /* == bootstrap/holy_rt.h's HolyLock word */
+  /*arch_dir*/"riscv",
 };
 const holyc_target holyc_target_rv32 = {
   HOLYC_ARCH_RV32, "rv32", /*xlen*/32, /*ptr_width*/4, /*slot_size*/8,
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/2, /*sd_funct3*/2,
   /*lowers_reg_local*/0,   /* s1-s8 hold 32 bits; a promoted I64 local needs two */
   /*stmt_lock_addr*/HOLYC_STMT_LOCK_ADDR,   /* same RAM map, same word as rv64 */
+  /*arch_dir*/"riscv",
 };
 /* x86-64. Widths equal rv64's on purpose (see backend/target.h): the frontend's two
  * `xlen == 32` guards then take their existing rv64 side, so adding this target changes
@@ -147,6 +149,7 @@ const holyc_target holyc_target_x86_64 = {
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,   /* only rbx and r12-r15 survive a call once rbp is the FP */
   /*stmt_lock_addr*/0x00C00000ULL,   /* blob 0x00800000 + 4 MiB; -m 256, identity-mapped */
+  /*arch_dir*/"x86_64",
 };
 /* arm64 (AArch64, AAPCS64). slot_size is 16, not 8: SCTLR_EL1.SA faults a load or store
  * based on an `sp` that is not 16-byte aligned, so the 8-byte eval-stack push the other arms
@@ -157,6 +160,7 @@ const holyc_target holyc_target_arm64 = {
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,
   /*stmt_lock_addr*/0x40C00000ULL,   /* blob 0x40800000 + 4 MiB; GiB 1-3 are the harness's NORMAL memory */
+  /*arch_dir*/"arm64",
 };
 /* arm32 (ARM A32, AAPCS). ILP32 like rv32; stack_align is 8, not 16 — AAPCS requires 8-byte
  * alignment at a public interface, and claiming 16 would be inventing a constraint. The arm
@@ -166,6 +170,7 @@ const holyc_target holyc_target_arm32 = {
   /*stack_align*/8, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,
   /*stmt_lock_addr*/0x40C00000ULL,   /* blob 0x40800000 + 4 MiB; same virt RAM base as arm64 */
+  /*arch_dir*/"arm32",
 };
 
 /* m68k (Motorola 68000) — a PROBE, not a scheduled arm. The only registered target with
@@ -179,6 +184,7 @@ const holyc_target holyc_target_m68k = {
   /*stack_align*/2, /*little_endian*/0, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,
   /*stmt_lock_addr*/0x00480000ULL,   /* blob 0x00080000 + 4 MiB; RAM is 0..0x07FFFFFF */
+  /*arch_dir*/"m68k",
 };
 
 /* ── The target TABLE: the one place a target name, a descriptor and a backend meet ───────
@@ -2702,7 +2708,7 @@ static void EmitOneIC(Compiler *cc, CIntermediateCode *ic,
        * `PortInU8`..`PortOutU32` are `_intern IC_PORT_*` names the HolyC accessors call only
        * BELOW `1 << 16` (docs/MULTIARCH.md 3ay). x86-64 turns them into a real `in`/`out`;
        * RISC-V, arm64, arm32 and m68k have no second address space to reach, so the answer
-       * here is the one the assembly in Kernel/KUtilsRV.HC already gives on that branch: a
+       * here is the one the assembly in Kernel/Arch/riscv/ArchUtils.HC already gives on that branch: a
        * read of ZERO, a write DROPPED.
        *
        * THE CONTRACT IS IC_CALL'S, because the frontend emitted this in a call's place -- the

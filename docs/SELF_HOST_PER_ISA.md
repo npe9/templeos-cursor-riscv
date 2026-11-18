@@ -89,7 +89,7 @@ is **30 RISC-V `asm{}` blocks across 9 files** (40 at A0; S0.2 removed `LXchgI64
 
 | File | Blocks |
 |------|-------:|
-| `Kernel/KUtilsRV.HC` | 13 |
+| `Kernel/Arch/riscv/ArchUtils.HC` | 13 |
 | `Kernel/StrA_RV.HC` | 6 |
 | `Kernel/Drv/RVPlicAplic.HC`, `Kernel/Drv/RVSmp.HC` | 3 each |
 | `RVFwCfgYes.HC`, `VirtioPci.HC`, `KCmpStubsRV.HC`, `RVClkUi.HC`, `RVWinSerial.HC` | 1 each |
@@ -107,7 +107,7 @@ filename:
   TempleOS x86 assembly. They are not `IC_RAW_RV`, and for the x86-64 port they may be
   *reusable* rather than work to do.
 
-`KUtilsRV.HC`'s 13 remaining labels are: `Call GetRSP GetRBP
+`Arch/riscv/ArchUtils.HC`'s 13 remaining labels are: `Call GetRSP GetRBP
 Sqrt Sqr Abs Floor Trunc Round CPUId Exp Ln _GET_MCAUSE`.
 They fall into three groups, and only one is a conversion:
 
@@ -129,7 +129,7 @@ current one):
 
 | File | Words | Labels |
 |------|------:|-------:|
-| `Kernel/KUtilsRV.HC` | 383 | 22 |
+| `Kernel/Arch/riscv/ArchUtils.HC` | 383 | 22 |
 | `Kernel/RVWinSerial.HC` | 155 | 49 |
 | `Kernel/StrA_RV.HC` | 34 | 6 |
 | `Kernel/KCmpStubsRV.HC` | 9 | 2 |
@@ -220,8 +220,25 @@ So each sibling body needs one of two things, and choosing is per primitive:
      `InvlPg`, `SysHlt`, the flags pair, `GetRSP`/`GetRBP` and `CPUId`.
    * **Whole-file selection** (UART, trap, boot: axes C/D/E) will key on the `holyc_target`
      the compiler holds, e.g. a per-target include directory, so `arch-neutral-check` stays
-     green. It is designed when the first of those axes needs it, not before. It must not be
-     `#if`, which is a no-op in this compiler.
+     green. It must not be `#if`, which is a no-op in this compiler.
+     **BUILT 2026-11-18, as the ASP (architecture support package).** `holyc_target` has an
+     `arch_dir` field ("riscv" for rv64 and rv32; x86_64, arm64, arm32, m68k), and host/lexer.c
+     resolves `Arch/Target/` in an include path to `Kernel/Arch/<arch_dir>/`. KUtilsRV.HC and
+     KMathA_RV.HC moved there as `Kernel/Arch/riscv/ArchUtils.HC` and `ArchMath.HC` by `git mv`.
+     Four kernel blobs (e_kernel_fabs, e_native_tsc, kernel_timer_demo, kernel_virtio_9p_probe)
+     are byte-identical before and after. A probe tree with an `Arch/riscv/` and an `Arch/x86_64/`
+     body shows the selection: breaking only the x86_64 file fails `--target x86-64` and leaves
+     rv64 green, and arm64, with no directory, fails on the include. `asm-placement-check`
+     ratchets the rest: a Kernel `asm{}` block lives under `Kernel/Arch/<isa>/` or on
+     `tests/asm_placement_allow.tsv` (42 blocks in 28 files, the x86 upstream corpus included).
+     Controls: a new block in RVDoc.HC, a cap above the count, and a deleted row each fail it.
+     **Open:** the guest compiler's include path does not resolve `Arch/Target/`. Phase3 loads a
+     host-built Kernel.BIN and guest-compiles only the `MakeAdam_RV_Lite` units, so no gate has
+     the guest compile `Kernel_RV.PRJ` (`Adam/MakeAdam_RV.PRJ` includes it); a guest build of it
+     would fail on the include. That must be closed before self-hosting compiles the kernel.
+     Layers, per the plan this follows: **compiler** (only ops generated code must inline),
+     **ASP** (`Kernel/Arch/<isa>/`, by `--target`), **BSP** (the Kconfig-selected `Kernel/Drv/`
+     drivers, by board; GetTSC is the first function moved there).
    * Kconfig's role is only to choose which `--target` a board build passes.
 2. **S0.2 (rewritten): the first pair is NOT `GetTSC`.** Its rv64 body is board-dependent
    (`#ifdef CONFIG_HAS_CLINT`: an MMIO `mtime` read, because `rdtime` traps on SiFive cores),

@@ -1,4 +1,4 @@
-// Verifies the native RISC-V bit-ops in Kernel/KUtilsRV.HC (Bt/Bts/Btr set-and-return-old on a byte
+// Verifies the native RISC-V bit-ops in Kernel/Arch/riscv/ArchUtils.HC (Bt/Bts/Btr set-and-return-old on a byte
 // array; Bsf/Bsr find lowest/highest set bit). Each check contributes a bit to the result.
 #include "/Kernel/Kernel_RV.PRJ"
 I64 main()

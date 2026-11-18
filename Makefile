@@ -118,7 +118,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check arm-harness-check encoder-check backend-controls repl-arch-gap fixture-literals-check
+.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check backend-controls repl-arch-gap fixture-literals-check
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -265,6 +265,13 @@ arch-neutral-check:
 	@chmod +x tests/scripts/check_arch_neutral.sh
 	@tests/scripts/check_arch_neutral.sh
 
+# asm{} is per-ISA by definition, so in Kernel/ it belongs under Kernel/Arch/<isa>/ (the ASP that
+# `#include "Arch/Target/..."` selects by --target). Every other file that still has a block is a
+# row in tests/asm_placement_allow.tsv; a ratchet both ways. See tests/scripts/check_asm_placement.sh.
+asm-placement-check:
+	@chmod +x tests/scripts/check_asm_placement.sh
+	@tests/scripts/check_asm_placement.sh
+
 ic-names:
 	@python3 tools/ic/gen_ic_names.py host/holyc_compiler.h host/ic_names.inc
 
@@ -341,6 +348,8 @@ ci: $(COMPILER_BIN)
 	# gate that runs nowhere is a claim, not a check (the lesson unwired-gates-check above
 	# exists for). It caught nothing new when added -- the one instance was already fixed.
 	@$(MAKE) arch-neutral-check
+	# Assembly lives in the ASP (Kernel/Arch/<isa>/) or on a ratcheted allowlist. Pure grep.
+	@$(MAKE) asm-placement-check
 	# The N-way differential: ONE HolyC source, every registered arm, ORACLE lines must match
 	# rv64 hex for hex. It also runs arm-harness-check (see that recipe).
 	#
@@ -1764,6 +1773,7 @@ help:
 	@echo "  encoder-check   - every arm's encoders byte-for-byte against that ISA's own GNU as (run by cross-exec-oracle)"
 	@echo "  x86-exec-oracle - the x86 arm of cross-exec-oracle, alone (the fast form for an x86 control)"
 	@echo "  arch-neutral-check - neutral code must not branch on WHICH ISA it compiles for (a field or a hook, never tgt->arch ==)"
+	@echo "  asm-placement-check - Kernel asm{} lives under Kernel/Arch/<isa>/ or on tests/asm_placement_allow.tsv (a ratchet)"
 	@echo "  qemu-integration - asm/compiler-stress + oracles + templeos + kernel smokes + plat/phase3 + HolyC REPL honesty (A3 Done)"
 	@echo "  repl-holyc / repl-holyc-smoke - HolyC memfs/Dir REPL (ExePutS→Jit bridge; no C guest)"
 	@echo "  repl-cmp / repl-cmp-smoke - A2/A3 required: Kernel+Compiler_RV ExePutS (build/repl-cmp.elf; =kernel-repl-exepubs-smoke)"

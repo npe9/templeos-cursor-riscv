@@ -3,7 +3,7 @@
 #
 # Why this exists: a dropped asm{} block does not fail a build. The symbol simply becomes an
 # unresolved host-import, and every gate that links tests/exec/harness/oracle_out.c fills it from
-# bootstrap/holy_rt_names.h. `Abs` was in that state — Kernel/KUtilsRV.HC's block used the `fabsd`
+# bootstrap/holy_rt_names.h. `Abs` was in that state — Kernel/Arch/riscv/ArchUtils.HC's block used the `fabsd`
 # PSEUDO-instruction, the assembler rejected the block, and the C Abs answered every test
 # correctly. Behaviour cannot see this. The blob's HOFYIMP1 trailer can.
 #
@@ -14,15 +14,15 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 # Abs/Sqr/Floor/Trunc/Round: the fabs.d asm-block drop. Sin/Cos/Tan/ATan/Ceil: the libm five, which
-# had no HolyC body at all until Kernel/KUtilsRV.HC grew one — their behavioural test passes either
+# had no HolyC body at all until Kernel/Arch/riscv/ArchUtils.HC grew one — their behavioural test passes either
 # way, because C libm is also correct, so this list is the only thing that can tell them apart.
-# MemCmp/StrCat/MinI64: the strmem three, native RISC-V asm in KUtilsRV.HC beside the nine that
+# MemCmp/StrCat/MinI64: the strmem three, native RISC-V asm in Arch/riscv/ArchUtils.HC beside the nine that
 # were already there. Same situation as the libm five — C also computes them correctly, so only
 # this list can tell whose code is in the image.
 # Call/SysHlt: tier 1 of the platform seam. Call is load-bearing — KLoad.HC:183 enters a freshly
 # loaded module through it — and its fence.i is what makes just-written bytes fetchable.
 # StrCpy/StrCmp/StrNCmp/StrICmp/StrMatch/StrIMatch: the `_extern` string group, moved OUT of
-# KUtilsRV.HC's assembly into portable HolyC on 2026-11-13 (MULTIARCH 3ar). They are here because
+# Arch/riscv/ArchUtils.HC's assembly into portable HolyC on 2026-11-13 (MULTIARCH 3ar). They are here because
 # that move is exactly the situation this list exists for: each name has a C-runtime definition in
 # bootstrap/holy_rt.h published through holy_rt_names.h, so if a HolyC body ever stops being
 # compiled into the image the runtime answers and every behavioural case still passes. Since the

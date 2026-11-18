@@ -1,4 +1,4 @@
-// The bit group out of Kernel/KUtilsRV.HC's assembly (MULTIARCH 3aw): Bt, Bts, Btr, BEqu, Bsf,
+// The bit group out of Kernel/Arch/riscv/ArchUtils.HC's assembly (MULTIARCH 3aw): Bt, Bts, Btr, BEqu, Bsf,
 // Bsr, BFieldExtU32, BFieldOrU32.
 //
 // Expected: 0xFFFFFFF. The VALUE is pinned in tests/exec/oracle_manifest.tsv, not here -- this

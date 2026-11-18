@@ -1,4 +1,4 @@
-// Verifies native RISC-V port-I/O-as-MMIO primitives (load/store at address) in KUtilsRV.HC.
+// Verifies native RISC-V port-I/O-as-MMIO primitives (load/store at address) in Arch/riscv/ArchUtils.HC.
 #include "/Kernel/Kernel_RV.PRJ"
 I64 main()
 {

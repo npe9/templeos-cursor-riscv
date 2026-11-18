@@ -1249,7 +1249,7 @@ U0 DocEntryDel(CDoc *doc, CDocEntry *doc_e)
   if (doc->cur_entry == doc_e)
     doc->cur_entry = doc_e->next;
   QueRem(doc_e);
-  // KUtilsRV QueRem null-safe (no sd through NULL last/next)
+  // ArchUtils QueRem null-safe (no sd through NULL last/next)
   if (doc_e->de_flags & DOCEF_TAG)
     Free(doc_e->tag);
   if (doc_e->de_flags & DOCEF_AUX_STR)

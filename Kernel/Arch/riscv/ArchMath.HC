@@ -1,5 +1,5 @@
-// KMathA_RV — HolyC D3* replacing x86 FPU asm in KMathA.HC (skipped on RV).
-// Abs/Sqr native asm live in KUtilsRV; Sign/Ceil still holy_rt / later port.
+// ArchMath — HolyC D3* replacing x86 FPU asm in KMathA.HC (skipped on RV).
+// Abs/Sqr native asm live in ArchUtils; Sign/Ceil still holy_rt / later port.
 CD3 *D3Zero(CD3 *dst)
 {
   dst->x = 0.0;

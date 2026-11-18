@@ -299,6 +299,27 @@ static bool LoadIncludeFile(Compiler *cc,
   /* `::/Adam/…`, `A:/Kernel/…`, `:/Demo/…` → distribution-rooted absolute. */
   filename = StripTempleOSPathPrefix(filename);
 
+  /* `Arch/Target/` names the CURRENT target's ASP directory (Kernel/Arch/<arch_dir>/, see
+   * backend/target.h), the one per-ARCH whole-file selector. It keys on cc->tgt, the --target this
+   * compile was given, so neutral code includes one path and every arm gets its own body. */
+  char arch_buf[MAX_INCLUDE_PATH];
+  const char *arch_at = strstr(filename, "Arch/Target/");
+  if (arch_at) {
+    if (!cc || !cc->tgt || !cc->tgt->arch_dir) {
+#ifndef BARE_METAL
+      fprintf(stderr, "error: #include \"%s\": Arch/Target/ needs a target with an ASP directory\n", filename);
+#endif
+      return false;
+    }
+    size_t pre = (size_t)(arch_at - filename);
+    if (pre >= sizeof(arch_buf)) return false;
+    memcpy(arch_buf, filename, pre);   /* no %.*s: BARE_METAL's StrPrintFV does not take one */
+    int aw = StrPrintF(arch_buf + pre, sizeof(arch_buf) - pre, "Arch/%s/%s", cc->tgt->arch_dir,
+                       arch_at + strlen("Arch/Target/"));
+    if (aw <= 0 || aw >= (int)(sizeof(arch_buf) - pre)) return false;
+    filename = arch_buf;
+  }
+
   /* `~/HomeLocalize` is the CURRENT USER'S Home directory — where a TempleOS account keeps the
    * files it overrides (see docs/ACCT_EXAMPLE.md). On the host there is no logged-in account, so
    * HOLYC_HOME_ROOT names one; it defaults to the distribution's `/Home`, which is `tos/` in this

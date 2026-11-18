@@ -1,6 +1,6 @@
 // The kernel's status-word pair: GetRFlags and SetRFlags.
 //
-// These are two asm{} blocks in Kernel/KUtilsRV.HC, `csrr a0,mstatus` and `csrw mstatus,a0`.
+// These are two asm{} blocks in Kernel/Arch/riscv/ArchUtils.HC, `csrr a0,mstatus` and `csrw mstatus,a0`.
 // Rows 0x01-0x40 are tests/x86/exec/x_rflags.hc's, through the KERNEL's own functions: every
 // row compares two snapshots taken on the same code path, never a raw word. Row 0x80 is the one
 // this arm can say and the others cannot: the word IS mstatus, so CLI and STI move exactly its

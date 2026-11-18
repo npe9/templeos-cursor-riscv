@@ -1,7 +1,7 @@
 // The kernel's port/MMIO accessors: InU8/InU16/InU32, OutU8/OutU16/OutU32 and the three
 // repeaters RepInU16/RepInU32/RepOutU32.
 //
-// These were nine asm{} blocks in Kernel/KUtilsRV.HC. Every one of them opens the same
+// These were nine asm{} blocks in Kernel/Arch/riscv/ArchUtils.HC. Every one of them opens the same
 // dispatch -- `li t0,1; slli t0,t0,16; bltu a0,t0,<skip>` -- because RISC-V has no port space:
 // below 1<<16 the argument is a legacy x86 port number and the block does nothing (reads
 // answer 0, writes are dropped, RepIn* zero-fill), while above it the argument is an MMIO
@@ -15,7 +15,7 @@
 // even for 16- and 32-bit elements -- and not only for a fixture's copy of their shape.
 //
 // IT IS ALSO THE BEFORE/AFTER MEASUREMENT. This hex was recorded against the ASSEMBLY, with
-// every block still in KUtilsRV.HC, and the conversion must reproduce it exactly on rv64. That
+// every block still in Arch/riscv/ArchUtils.HC, and the conversion must reproduce it exactly on rv64. That
 // is what makes the memory half a PURE CONVERSION. The low branch is deliberately NOT pure: it
 // routes through the six `_intern IC_PORT_*` intrinsics, which answer zero on the four arms
 // with no port space -- the same as the assembly -- and do REAL port I/O on x86-64, which is

@@ -1,7 +1,7 @@
 // Sin/Cos/Tan/ATan/Ceil are computed BY THE PORT and agree with libm.
 //
 // All five were unresolved imports in every image: nothing under Kernel/ defined them, so the C
-// runtime in bootstrap/holy_rt.h answered — including for Kernel/KUtilsRV.HC's own RVF64Sin/Cos/Tan/
+// runtime in bootstrap/holy_rt.h answered — including for Kernel/Arch/riscv/ArchUtils.HC's own RVF64Sin/Cos/Tan/
 // ATan wrappers, whose entire purpose is to hand the guest JIT a callable Sin. They are now HolyC
 // over the native RISC-V FPU, ported from rt_sin/rt_atan loop-for-loop so the results match.
 //

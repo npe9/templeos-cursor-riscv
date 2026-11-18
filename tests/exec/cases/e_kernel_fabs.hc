@@ -2,7 +2,7 @@
 // trusting this case for anything else.
 //
 // This case CANNOT detect the bug it was written for. `Abs` lives in an asm{} block in
-// Kernel/KUtilsRV.HC written with `fabsd`, a PSEUDO-instruction (fabs.d rd,rs IS fsgnjx.d rd,rs,rs;
+// Kernel/Arch/riscv/ArchUtils.HC written with `fabsd`, a PSEUDO-instruction (fabs.d rd,rs IS fsgnjx.d rd,rs,rs;
 // there is no fabs.d opcode). The assembler rejected the block, so `Abs` left the blob and became
 // an unresolved host-import — and this harness links tests/exec/harness/oracle_out.c, whose C
 // runtime (bootstrap/holy_rt_names.h) supplies `Abs` and answers correctly. Measured, both ways:

@@ -638,7 +638,7 @@ TRAP mcause=0x2 (illegal-insn) mepc=0x808cba64 mtval=0xc0102573 blob+0xcba64
 ```
 
 `0xc0102573` decodes as `csrrs a0, 0xc01, zero` — `csrr a0, time`. The source is
-`Kernel/KUtilsRV.HC:714`:
+`Kernel/Arch/riscv/ArchUtils.HC:714`:
 
 ```
 asm {

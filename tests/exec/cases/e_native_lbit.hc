@@ -1,6 +1,6 @@
 // The kernel's locked bit operations: LBts, LBtr, LBtc and LBEqu.
 //
-// These are four asm{} blocks in Kernel/KUtilsRV.HC. Each one finds the aligned 32-bit word
+// These are four asm{} blocks in Kernel/Arch/riscv/ArchUtils.HC. Each one finds the aligned 32-bit word
 // that contains byte bit>>3 and does an lr.w/sc.w read-modify-write on it. Bit n of the field
 // is bit (n&7) of byte n>>3, the same BYTE addressing that the unlocked Bt/Bts/Btr use, so
 // every row below checks BYTES, and no row is a claim about byte order.

@@ -1,6 +1,6 @@
 // The kernel's doubly-linked circular queue: QueInit/QueIns/QueInsRev/QueRem.
 //
-// These were four asm{} blocks in Kernel/KUtilsRV.HC and are portable HolyC in
+// These were four asm{} blocks in Kernel/Arch/riscv/ArchUtils.HC and are portable HolyC in
 // Kernel/KUtilsPortable.HC as of MULTIARCH 3ax. The layout is CQue {next@0, last@8} and the
 // operations are pure pointer work, so there is no endian question here -- unlike the bit-field
 // pair in 3aw, nothing about these encodes a word order.

@@ -7,7 +7,7 @@ translating:
 $ HOLYC_ASM_SKIPS=1 ./holyc-riscv case.hc -o /dev/null
 note: 17 x86 construct(s) dropped — that code is NOT in the image
   Kernel/KMathA.HC:1: asm{} block _D3_NORM_SQR
-  Kernel/KUtilsRV.HC:587: asm{} block
+  Kernel/Arch/riscv/ArchUtils.HC:587: asm{} block
   …
 ```
 
@@ -25,7 +25,7 @@ and the `asm{}` path — and they all call `HolyAsmSkipNote(cc, line, what, labe
 cannot be worked through, and four independent counters cannot be turned into a worklist.
 
 `line` is where the construct STARTS. Reading `cc->lex.line` at note time reports the CLOSING BRACE,
-which made `Kernel/KUtilsRV.HC`'s failing `Abs::` block look like the `Floor::` block below it, and
+which made `Kernel/Arch/riscv/ArchUtils.HC`'s failing `Abs::` block look like the `Floor::` block below it, and
 reported `KMathA.HC:648` for a block that begins on line 1 — that whole 648-line file is one `asm{}`.
 
 ## S0.0: a RISC-V block is never dropped, and a drop names what it left behind
@@ -140,8 +140,8 @@ in the trailer.
 
 | construct | operation | fix |
 |---|---|---|
-| `KMathA.HC:1` `_D3_NORM_SQR` | 3-vector norm² | **DONE — file removed from `Kernel_RV.PRJ`.** 648 of its 649 lines are that one block; removing it leaves the image byte-identical (measured). `Kernel/KMathA_RV.HC` has the HolyC `D3*` |
-| `KUtils.HC:1` `_MEMSET_U16` | fill 16-bit units | **DONE — removed, byte-identical.** 471 of 472 lines in the block; `Kernel/KUtilsRV.HC` has the RISC-V primitives |
+| `KMathA.HC:1` `_D3_NORM_SQR` | 3-vector norm² | **DONE — file removed from `Kernel_RV.PRJ`.** 648 of its 649 lines are that one block; removing it leaves the image byte-identical (measured). `Kernel/Arch/riscv/ArchMath.HC` has the HolyC `D3*` |
+| `KUtils.HC:1` `_MEMSET_U16` | fill 16-bit units | **DONE — removed, byte-identical.** 471 of 472 lines in the block; `Kernel/Arch/riscv/ArchUtils.HC` has the RISC-V primitives |
 | `StrA.HC:20` `PUT_HEX_U32` | format a U32 as hex | **already covered** — nothing it defines is in the trailer, so a live HolyC body exists. Unlike the three removed above, `StrA.HC` has 359 live lines outside the block, so the FILE stays |
 | `Mem/MAllocFree.HC:1` `_FREE` | allocator free fast path | **already covered** — `Free` is not in the trailer. 381 of 465 lines are the block but 9 are live, so the file stays |
 | `KHashA.HC:1` `SYS_HASH_SINGLE_TABLE_FIND1` | hash lookup | **DONE — removed, byte-identical.** `Kernel/KHashRV.HC` is what runs |
@@ -154,7 +154,7 @@ in the trailer.
 | `KMain.HC:229` `SYS_KERNEL_END` | a link-time symbol | **op hook or linker symbol** — and `SYS_KERNEL_END` is one of the symbols `docs/DEMO_SURVEY.md` lists as missing, so this unblocks `Demo/AcctExample/TOS/TOSCfg.HC` |
 | `SerialDev/Keyboard.HC:413`, `Mouse.HC:92` `CLD` | clear the x86 direction flag | **not applicable** — nothing to write |
 | `PCIBIOS.HC:1` `SYS_PCIBIOS_SERVICE_DIR` | call the x86 PCI BIOS | **not applicable** |
-| `KUtilsRV.HC:587` `Abs::` | absolute value | **OUR BUG, not stock** — see below |
+| `Arch/riscv/ArchUtils.HC:587` `Abs::` | absolute value | **OUR BUG, not stock** — see below |
 
 ## The two lists are the same seam, seen from opposite sides
 
@@ -327,13 +327,13 @@ vector. Note the ordering principle differs from the DolDoc work: there, severit
 because every row was a live defect; here nothing is broken, so **coupling** ranks it.
 
 The precedent for the move is already in the tree and was extended twice this session:
-`Kernel/KUtilsRV.HC` took `MemSet`/`MemCpy`/`StrLen`/… off the C runtime years of commits ago, then
+`Kernel/Arch/riscv/ArchUtils.HC` took `MemSet`/`MemCpy`/`StrLen`/… off the C runtime years of commits ago, then
 `Exp`/`Ln`, then the libm five and the strmem three. The `platform` rows are harder — they touch
 CSRs and the trap frame rather than pure computation — but the pattern and the gate are the same.
 
-## `KUtilsRV.HC:587` was ours — FIXED, and the fix taught the bigger lesson
+## `Arch/riscv/ArchUtils.HC:587` was ours — FIXED, and the fix taught the bigger lesson
 
-`Kernel/KUtilsRV.HC` is the port's own native-RISC-V assembly: 59 `asm{}` blocks, 58 of which
+`Kernel/Arch/riscv/ArchUtils.HC` is the port's own native-RISC-V assembly: 59 `asm{}` blocks, 58 of which
 assembled. The one that did not was `Abs::`, and the cause was `fabsd` — a **pseudo-instruction**.
 `fabs.d rd,rs` *is* `fsgnjx.d rd,rs,rs` (sign-inject XOR with itself clears the sign bit); there is
 no fabs.d opcode. `fneg.d` is `fsgnjn.d rd,rs,rs` and `fmv.d` is `fsgnj.d rd,rs,rs`, all three now
@@ -476,7 +476,7 @@ so neither can go in whole; these five need lifting or reconciling, like `DocRem
 
 ## Done: the `strmem` three — the original ask, exactly
 
-`MemCmp`, `StrCat` and `MinI64`, written as native RISC-V `asm{}` in `Kernel/KUtilsRV.HC`. This is
+`MemCmp`, `StrCat` and `MinI64`, written as native RISC-V `asm{}` in `Kernel/Arch/riscv/ArchUtils.HC`. This is
 the plainest instance of "translate the x86 primitive" in the whole list, because the pattern was
 already there and these were the holes in it: that file holds nine such blocks — `MemSet` `MemCpy`
 `StrLen` `StrCpy` `StrCmp` `StrNCmp` `StrICmp` `StrMatch` `StrIMatch` — translated off the x86 in
@@ -518,7 +518,7 @@ counter-example is in this very section's subject matter. Measured against the k
 | `GetRAX` | `_intern IC_GET_RAX` | **no** — only `KernelB.HH:252` | **yes** |
 | `MaxU64` | `_intern IC_MAX_U64` | no — only `KernelB.HH:100` | **no** |
 | `MinU64` | `_intern IC_MIN_U64` | no — only `KernelB.HH:102` | **no** |
-| `MaxI64` | `_intern IC_MAX_I64` | yes | no — `KUtilsRV.HC` defines `MaxI64::` |
+| `MaxI64` | `_intern IC_MAX_I64` | yes | no — `Arch/riscv/ArchUtils.HC` defines `MaxI64::` |
 | `GetMcause` | plain HolyC | yes, from a body nothing calls | **yes** |
 
 So a declaration alone CAN produce a slot (`SysHlt`, `GetRAX`), and two declarations of the same
@@ -536,7 +536,7 @@ calls it" is one possible reading of an effect I cannot yet fully explain.
 ## Done: the `libm` five — and a bug in the gate itself
 
 `Sin Cos Tan ATan Ceil` had **no HolyC body anywhere in the port**. The C runtime answered for all
-five — including for `Kernel/KUtilsRV.HC`'s own `RVF64Sin`/`Cos`/`Tan`/`ATan`, wrappers whose entire
+five — including for `Kernel/Arch/riscv/ArchUtils.HC`'s own `RVF64Sin`/`Cos`/`Tan`/`ATan`, wrappers whose entire
 purpose is to hand the guest JIT a callable `Sin`, and which were therefore forwarding to C.
 
 Now ported from `rt_sin`/`rt_atan` in `bootstrap/holy_rt.h` loop-for-loop onto the native FPU, the

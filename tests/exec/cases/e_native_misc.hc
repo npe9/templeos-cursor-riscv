@@ -1,4 +1,4 @@
-// Verifies native RISC-V ToUpper/AbsI64/MaxI64/ClampI64/SqrI64/SwapI64/StrICmp in KUtilsRV.HC.
+// Verifies native RISC-V ToUpper/AbsI64/MaxI64/ClampI64/SqrI64/SwapI64/StrICmp in Arch/riscv/ArchUtils.HC.
 #include "/Kernel/Kernel_RV.PRJ"
 I64 main()
 {

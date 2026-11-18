@@ -1,5 +1,5 @@
 // Verifies StrMatch / StrIMatch through the WHOLE kernel project. They were native RISC-V asm in
-// KUtilsRV.HC until 2026-11-13 and are now portable HolyC in KUtilsPortable.HC (MULTIARCH 3ar);
+// Arch/riscv/ArchUtils.HC until 2026-11-13 and are now portable HolyC in KUtilsPortable.HC (MULTIARCH 3ar);
 // this case is unchanged across that move except for the last two rows, which gate the one
 // deliberate behaviour change.
 //

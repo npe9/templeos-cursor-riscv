@@ -1,4 +1,4 @@
-// Verifies native RISC-V GetRSP / GetRBP / LXchgI64 in KUtilsRV.HC.
+// Verifies native RISC-V GetRSP / GetRBP / LXchgI64 in Arch/riscv/ArchUtils.HC.
 #include "/Kernel/Kernel_RV.PRJ"
 I64 main()
 {

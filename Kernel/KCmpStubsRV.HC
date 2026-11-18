@@ -168,7 +168,7 @@ U0 RVSwapI64(I64 *a, I64 *b)
 {
   SwapI64(a, b);
 }
-/* KUtilsRV asm labels: &MemSet is not a reliable jalr entry for Load()'d IMM_I64. */
+/* ArchUtils asm labels: &MemSet is not a reliable jalr entry for Load()'d IMM_I64. */
 U8 *RVMemSet(U8 *dst, I64 dat, I64 size)
 {
   return MemSet(dst, dat, size);

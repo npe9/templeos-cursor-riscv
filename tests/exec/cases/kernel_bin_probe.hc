@@ -731,7 +731,7 @@ I64 KernelUartGetC()
     return -1;
   return *uart & 0xFF;
 }
-// In-BIN ports of KUtilsRV mem surface (pack Kernel_RV-shaped code, no imports).
+// In-BIN ports of ArchUtils mem surface (pack Kernel_RV-shaped code, no imports).
 I64 KernelStrLen(U8 *s)
 {
   I64 n = 0;

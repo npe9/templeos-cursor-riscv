@@ -2369,16 +2369,16 @@ lines, 66% of the RISC-V asm**, and they are concentrated:
 
 | file | lines | blocks | privileged | candidate |
 |------|------:|-------:|-----------:|----------:|
-| `Kernel/KUtilsRV.HC` | 631 | 64 | 17 | **54 blocks / 538 lines** |
+| `Kernel/Arch/riscv/ArchUtils.HC` | 631 | 64 | 17 | **54 blocks / 538 lines** |
 | `Kernel/RVWinSerial.HC` | 157 | 4 | **45** | **0** |
 | `Kernel/StrA_RV.HC` | 40 | 6 | 0 | 6 blocks / 40 lines |
 | 13 others | 71 | 26 | 5 | 3 blocks / 12 lines |
 
 `RVWinSerial.HC` is the counterexample that keeps the test honest: 157 lines, 45 of them
-privileged, **nothing convertible**. And `KUtilsRV.HC` is 91% of the opportunity, so X2a is
+privileged, **nothing convertible**. And `Arch/riscv/ArchUtils.HC` is 91% of the opportunity, so X2a is
 really one file.
 
-An earlier version of this section put the per-file table over `KUtilsRV.HC`,
+An earlier version of this section put the per-file table over `Arch/riscv/ArchUtils.HC`,
 `bootstrap/boot_runtime.hc`, `bootstrap/seed/csr.hc` and `bootstrap/seed/trap.hc` — 1,756 lines,
 **190 privileged**. Those `bootstrap/` files contribute **nothing to this unit**: the table was
 measured over a different corpus than the 984 words it was explaining, and three of its four
@@ -2387,7 +2387,7 @@ which is the opcode share, not the block share. **66%, by a stated per-block tes
 that means what the sentence says.**
 
 * **Deliverable** move the candidate lines into HolyC and let five backends compile it, one
-  block at a time, `KUtilsRV.HC` first. **Started — §3aq (`StrCat`, 984 → 971) and §3ar (the `_extern` string group, 971 → 873).** No new assembler, measurable commit by commit (blocks
+  block at a time, `Arch/riscv/ArchUtils.HC` first. **Started — §3aq (`StrCat`, 984 → 971) and §3ar (the `_extern` string group, 971 → 873).** No new assembler, measurable commit by commit (blocks
   moved, `IC_RAW_RV` count down), and each move checkable against the bytes it replaces. A block
   that passes the test and still cannot be HolyC — because it reads `sp`, or depends on a
   register ABI HolyC does not expose — is a finding to record, not a failure of the step.
@@ -4423,7 +4423,7 @@ the Nth arm of anything, compile the reference arm with the thing removed and `c
 
 ### 3ao. X2a is not a rewrite: FIVE definers of one name, and three answers (2026-11-13)
 
-§3v's X2a says "move the candidate 590 lines into HolyC, `KUtilsRV.HC` first". Scoping that
+§3v's X2a says "move the candidate 590 lines into HolyC, `Arch/riscv/ArchUtils.HC` first". Scoping that
 before moving anything changed what the sentence means. **An earlier version of this section got
 three of its numbers wrong; the corrections are inline below, because each was found the same
 way — by searching where the answer actually lives rather than where it was convenient.**
@@ -4464,7 +4464,7 @@ listed below as what it is, because a reader who greps for definitions will hit 
 | 1 | `Kernel/StrA.HC:222` `_STRMATCH::` — **stock TempleOS x86** | **`hay`** (`JZ @@20` → `MOV RAX,RSI`) | `0` (`TEST RSI,RSI / JZ @@25`, both args) |
 | 2 | `bootstrap/seed/str.hc:261` — HolyC | **`hay`** (`if (!*needle) return hay`) | `0` |
 | — | `bootstrap/boot_runtime.hc:893` — **not a definer**: a generated, gitignored snapshot of row 2, byte-identical to it | (row 2's) | (row 2's) |
-| 4 | `Kernel/KUtilsRV.HC:596` `StrMatch::` — **the RV port's asm** | **`0`** — the outer NUL check fires first | **faults** — no NULL test before `lbu` |
+| 4 | `Kernel/Arch/riscv/ArchUtils.HC:596` `StrMatch::` — **the RV port's asm** | **`0`** — the outer NUL check fires first | **faults** — no NULL test before `lbu` |
 | 3 | `bootstrap/holy_rt.h:338` `HolyStrMatch` — the **C runtime**, published as the import `StrMatch` via `holy_rt_names.h`'s `Holy##n` paste | ~~`0`~~ → **`hay`** (fixed; see below) | `0` |
 
 The `boot_runtime.hc` row is the **same body byte for byte** as row 2, read in full rather than
@@ -4486,7 +4486,7 @@ these nine inputs.
 
 **The RV port's assembly and the C runtime were the two outliers against stock** — which matters
 because a name the kernel fails to define is silently filled by that very runtime
-(`KUtilsRV.HC:70` records `MemCmp` having been exactly that), so leaving the fallback divergent
+(`Arch/riscv/ArchUtils.HC:70` records `MemCmp` having been exactly that), so leaving the fallback divergent
 would make behaviour depend on whether the link succeeded.
 
 **Definer 4 (the C runtime) is now fixed.** `HolyStrMatch`/`HolyStrIMatch` gained stock's `if (!*needle) return
@@ -4494,7 +4494,7 @@ hay;`, measured through the only path that reaches them —
 `tests/scratch/rt_probes/x_rt_strmatch.hc` declares `StrMatch` without defining it, so the blob
 keeps an unresolved import and `oracle_out.c` resolves it to the runtime (§3ap, unit E).
 Predicted and measured **`0xD` before, `0xF` after**, the changed bit being exactly
-`StrMatch("","")`. Three of the four source definers now agree with stock; **`Kernel/KUtilsRV.HC`'s
+`StrMatch("","")`. Three of the four source definers now agree with stock; **`Kernel/Arch/riscv/ArchUtils.HC`'s
 assembly is the only outlier left**, and it is the one X2a deletes.
 
 **Two things that block "just point the kernel at the existing HolyC":**
@@ -4530,7 +4530,7 @@ otherwise. Every one returns a value that names its own winner:
 | A | no declaration + HolyC body | `42` | all ok | baseline |
 | B | `_extern _LBL` + `_LBL::` asm | `42` | REFUSED | the stock x86 shape; `MakeImportSlot` binds straight to the label |
 | C | `_extern _LBL`, `_LBL` never defined, + **HolyC body** | `42` | **all ok** | **converting an `_extern` candidate needs no change to its declaration** |
-| D | `_extern _LBL` + `Name::` asm | `42` | REFUSED | today's `KUtilsRV.HC` shape |
+| D | `_extern _LBL` + `Name::` asm | `42` | REFUSED | today's `Arch/riscv/ArchUtils.HC` shape |
 | E | `_intern IC_STRLEN`, **no definition at all** | `42` | **SILENT** | `_intern` is IGNORED — see below |
 | F | `_intern IC_STRLEN` + **HolyC body returning 7** | **`38`** | **all ok** | a body SHADOWS the declaration |
 | G | `_extern` + `Name::` asm + HolyC body | **`8`** | REFUSED | a half-done conversion silently prefers the HolyC body while the dead asm keeps refusing |
@@ -4542,7 +4542,7 @@ its blob carries a **`HOFYIMP1` trailer**, and the `42` came from the C runtime'
 (`bootstrap/holy_rt_names.h:8`) — resolved by `tests/exec/harness/oracle_out.c:59`, which only
 the rv64 harness has. The four SILENT columns are the documented missing-resolver harness fact
 (`crt0_rv32.S` says "No resolve_imports" in as many words), not a codegen gap. In the kernel the
-`_intern` names are not undefined — `KUtilsRV.HC`'s asm blocks define them — which is why this
+`_intern` names are not undefined — `Arch/riscv/ArchUtils.HC`'s asm blocks define them — which is why this
 only shows up in a unit small enough to have nothing else in it.
 
 **So the three-way split does not change the work.** All 50 candidates convert identically: write
@@ -4564,7 +4564,7 @@ It was chosen because it is the **only** candidate with no declaration anywhere 
 exercises the mechanism with no `_extern` wiring in the way — and because this port has no stock
 x86 `_STRCAT::`, so there was no third opinion to reconcile, unlike `StrMatch`.
 
-New file `Kernel/KUtilsPortable.HC`, included by `Kernel_RV.PRJ` immediately after `KUtilsRV`.
+New file `Kernel/KUtilsPortable.HC`, included by `Kernel_RV.PRJ` immediately after `ArchUtils`.
 
 | check | result |
 |---|---|
@@ -4635,7 +4635,7 @@ value-pinning gate: `compiler-stress` reads `tests/compiler/stress_oracle.tsv` i
 format, and `qemu-integration` runs both. It is simply the larger corpus and the one this
 case was added to.)
 
-**Semantics**: `KUtilsRV.HC`'s (walk `dst` to its NUL, copy `src` THROUGH its NUL, return `dst`)
+**Semantics**: `Arch/riscv/ArchUtils.HC`'s (walk `dst` to its NUL, copy `src` THROUGH its NUL, return `dst`)
 plus `bootstrap/seed/str.hc`'s NULL guards, which are a superset for every input the assembly
 survived — the assembly had none and would fault.
 
@@ -4647,7 +4647,7 @@ conversions look like no progress at all.
 
 ### 3ar. The `_extern` string group, and a declaration that disagrees with its body (2026-11-13)
 
-Six blocks out of `Kernel/KUtilsRV.HC` in one increment: `StrCpy`, `StrCmp`, `StrNCmp`,
+Six blocks out of `Kernel/Arch/riscv/ArchUtils.HC` in one increment: `StrCpy`, `StrCmp`, `StrNCmp`,
 `StrICmp`, `StrMatch`, `StrIMatch`. **`IC_RAW_RV` 971 → 873**, 98 words. All six are
 `_extern _NAME` in `Kernel/StrA.HC:308-320`, which §3ap had already measured to be irrelevant
 to the conversion — but two of those declarations disagree with the bodies in a way §3ap did
@@ -4765,7 +4765,7 @@ So the two empty-needle rows went into **`e_native_match.hc`**, which includes t
 
 ### 3as. The memory group, and four definers that disagree about three answers (2026-11-13)
 
-`MemSet`, `MemCpy`, `MemCmp`, `StrLen`, `MemSetI64` out of `Kernel/KUtilsRV.HC`'s assembly and
+`MemSet`, `MemCpy`, `MemCmp`, `StrLen`, `MemSetI64` out of `Kernel/Arch/riscv/ArchUtils.HC`'s assembly and
 into `Kernel/KUtilsPortable.HC`. **`occ:IC_RAW_RV` 873 → 833**, which is 6+8+12+7+7 — predicted
 before measuring, so a survivor would have shown as a mismatch rather than as a smaller win.
 Floor **36 → 37**; `x_memgroup.hc` pinned at `0x3fffffff` (30 rows).
@@ -4985,9 +4985,9 @@ m68k encoder rows **97 → 99**.
 ### 3au. The scalar group, and the census I got wrong (2026-11-14)
 
 `ToUpper`, `AbsI64`, `MaxI64`, `MinI64`, `ClampI64`, `SqrI64`, `SwapI64` and `ModU64` out of
-`Kernel/KUtilsRV.HC`'s assembly and into `Kernel/KUtilsPortable.HC`. **`occ:IC_RAW_RV` 833 → 793**
+`Kernel/Arch/riscv/ArchUtils.HC`'s assembly and into `Kernel/KUtilsPortable.HC`. **`occ:IC_RAW_RV` 833 → 793**
 — 6+3+4+4+7+2+6+8 = 40, written down before the measurement, so a block that survived the delete
-would have shown up as a mismatch rather than as a smaller win. `KUtilsRV.HC` is down to **44 asm
+would have shown up as a mismatch rather than as a smaller win. `Arch/riscv/ArchUtils.HC` is down to **44 asm
 labels**. Floor **37 → 38**; `x_scalargroup.hc` pinned at `0xfffffffff` (36 rows).
 
 The eight bodies also made **`x_memgroup.hc` refuse on m68k** — not the new case, and not for any
@@ -5060,7 +5060,7 @@ The comment now says that, instead of a reason that no longer holds.
 
 **A formatter quirk worth naming, because the workaround looks like noise.** `holyc-riscv --fmt`
 renders `i * i` as `i *i` — it reads identifier-star-identifier as a pointer declaration. It is the
-same quirk that makes `fmt-check` demand `x2 = x *x` of `KUtilsRV.HC`'s `Sin`, one of that file's
+same quirk that makes `fmt-check` demand `x2 = x *x` of `Arch/riscv/ArchUtils.HC`'s `Sin`, one of that file's
 long-standing complaints. `SqrI64`'s body is therefore written
 `return (i) * (i);` — the parentheses are for the formatter, not for precedence — with the
 explanation on its own line above the body, because a trailing `//` comment on the statement line
@@ -5232,7 +5232,7 @@ different axis, and one no amount of converting assembly to HolyC moves.
 
 ### 3aw. The bit group, and three declared widths that lie (2026-11-14, corrected 2026-11-15)
 
-Eight more blocks out of `Kernel/KUtilsRV.HC` into portable HolyC: `Bt`, `Bts`, `Btr`, `BEqu`,
+Eight more blocks out of `Kernel/Arch/riscv/ArchUtils.HC` into portable HolyC: `Bt`, `Bts`, `Btr`, `BEqu`,
 `Bsf`, `Bsr`, `BFieldExtU32`, `BFieldOrU32`. 138 lines of assembly deleted, **36** asm blocks
 left in that file (one label each, counted both ways), and `IC_RAW_RV` **793 → 706**. That is 87
 occurrences, against 40 for each of the two previous increments (873 → 833 → 793), because a
@@ -5312,7 +5312,7 @@ became `I64 c` in 3au.
 Two things in that table matter more than the rest. **The C runtime disagrees twice** — and the
 TempleOS ABI for `BEqu` is the old bit (`old = BEqu(..., new)` is how `Silent`, `Raw` and the
 progress bars restore), while the `(lo..hi)` reading of the bit-field pair is the exact mistake
-`KUtilsRV.HC`'s own comment records breaking `e_native_bfield.hc` once already. So a block
+`Arch/riscv/ArchUtils.HC`'s own comment records breaking `e_native_bfield.hc` once already. So a block
 deleted with no body is a SILENT WRONG ANSWER, not a link error.
 
 **That is why all eight went into `MUST_BE_IN_BLOB`, and why it is not a vacuous entry.**
@@ -5395,7 +5395,7 @@ number the assembly gave before any of it was deleted.
 
 ### 3ax. The Que group, and a premise worth a row (2026-11-15)
 
-Four more blocks out of `Kernel/KUtilsRV.HC` into portable HolyC: `QueInit`, `QueIns`,
+Four more blocks out of `Kernel/Arch/riscv/ArchUtils.HC` into portable HolyC: `QueInit`, `QueIns`,
 `QueInsRev`, `QueRem`. 46 lines of assembly deleted, **32** asm blocks left in that file, and
 `IC_RAW_RV` **706 → 680** — 26 words, which is what the four blocks held (4 + 7 + 7 + 8), stated
 before it was measured.
@@ -5458,7 +5458,7 @@ and belongs in its own commit, the way `StrMatch`'s empty-needle answer did in 3
 
 Two things about that guard I did **not** establish and will not imply. Its provenance is only
 that it arrived in `080f7292`, a large WIP landing with no note about it —
-`git log -S qr_done -- Kernel/KUtilsRV.HC` returns exactly two commits, that one adding the
+`git log -S qr_done -- Kernel/Arch/riscv/ArchUtils.HC` returns exactly two commits, that one adding the
 label and this one removing it, so the guard has no history before it and none after. Why it
 was added is unrecorded, and whether any caller depends on it is unmeasured. And the
 consequence for self-hosting is a standing disagreement: **guest-compiled code inlines the
@@ -5568,7 +5568,7 @@ alias path. **The call sites decide it, and they rule out the obvious one.**
 **THE OBVIOUS ROUTE IS WRONG HERE, AND IT IS WRONG ON 326 CALL SITES.** Upstream makes `InU8`
 *itself* the instruction. But `in` and `out` take a **16-bit port**, and in this tree these names
 are the MMIO accessor too. Classifying every argument in `Kernel/`, `Compiler/`, `Adam/` and
-`Demo/` outside `KUtilsRV.HC`:
+`Demo/` outside `Arch/riscv/ArchUtils.HC`:
 
 | first argument | occurrences | files | what they are |
 |---|---:|---:|---|
@@ -5607,7 +5607,7 @@ portable structure, with the per-ISA part isolated to one branch.
    concept is the opposite problem.
 3. Each backend lowers those six. **x86-64** emits a real `in`/`out`; the other four emit the
    "this ISA has no port space" answer, which is bit-for-bit what they do today.
-4. Only then do the nine blocks leave `KUtilsRV.HC`.
+4. Only then do the nine blocks leave `Arch/riscv/ArchUtils.HC`.
 
 **Order of work, and the control that comes first.** The `_intern` mapping is a `parser.c` change
 (M5), and it must be **opt-in per name**: `KernelB.HH` tags the Que and bit groups `_intern` too,
@@ -5699,7 +5699,7 @@ its `case` grows that backend's gap.
 **x86-64 EMITS A REAL `in`/`out`; THE OTHER FOUR ANSWER "NO PORT SPACE".** The bytes came from
 `x86_64-elf-as`, not from memory: `ec` / `66 ed` / `ed` for the three reads, `ee` / `66 ef` /
 `ef` for the writes, `0f b6 c0` and `0f b7 c0` for the two zero-extends. The four arms with no
-second address space give the answer the assembly in `Kernel/KUtilsRV.HC` already gives below
+second address space give the answer the assembly in `Kernel/Arch/riscv/ArchUtils.HC` already gives below
 its `1 << 16` threshold: a read of **zero**, a write **dropped**, and the arguments discarded
 without being read at all — there is nothing on those arms that could use a port number, and
 loading it would only make it look as though it were going somewhere.
@@ -5713,7 +5713,7 @@ arity is the IC code itself: one for a read, two for a write. And **each of the 
 from a call's in any expression context.
 
 **THE PUSHED VALUE IS ZEROED ON x86 TOO -- AND THAT IS NOT AN INVENTION, IT IS THE REFERENCE'S
-OWN ANSWER.** Every one of the nine blocks in `Kernel/KUtilsRV.HC` ends `li a0,0; ret`, the three
+OWN ANSWER.** Every one of the nine blocks in `Kernel/Arch/riscv/ArchUtils.HC` ends `li a0,0; ret`, the three
 writes and the two `RepIn*` and `RepOutU32` included, so zero is what this tree's port accessors
 have always returned. On x86 the written byte is sitting in `al` right there and pushing it would
 be a silent cross-arm difference in a slot nobody should read. Rows `0x1`/`0x2`/`0x4` of the new
@@ -5843,7 +5843,7 @@ leaves open about `Compiler/OptPass_RV.HC`'s existing `IC_IN_*` cases emitting o
 
 **WHAT THIS COMMIT DELIBERATELY DOES NOT DO.** No kernel caller: `IC_RAW_RV` stays at **680**,
 `codegen-bytediff` stays byte-identical, and the nine accessor blocks are still in
-`KUtilsRV.HC`. Moving them is the next commit, and it is the one that has to keep the `1 << 16`
+`Arch/riscv/ArchUtils.HC`. Moving them is the next commit, and it is the one that has to keep the `1 << 16`
 dispatch visible in HolyC source.
 
 ### 3bb. The nine port/MMIO accessors leave assembly: 82 words, and a dispatch no value row can check (2026-11-15)
@@ -5851,7 +5851,7 @@ dispatch visible in HolyC source.
 §3ba built the mechanism; this is what it was for. `InU8`/`InU16`/`InU32`,
 `OutU8`/`OutU16`/`OutU32` and the three repeaters `RepInU16`/`RepInU32`/`RepOutU32` are now
 portable HolyC in `Kernel/KUtilsPortable.HC` and their nine `asm{}` blocks are **deleted** from
-`Kernel/KUtilsRV.HC`. `IC_RAW_RV` **680 → 598**, the largest single step in the ladder so far
+`Kernel/Arch/riscv/ArchUtils.HC`. `IC_RAW_RV` **680 → 598**, the largest single step in the ladder so far
 (the bit group was 87 words across 12 blocks; this is 82 across nine).
 
 **THE MEMORY HALF IS A PURE CONVERSION AND THAT IS MEASURED, NOT ASSERTED.**
@@ -6057,7 +6057,7 @@ Help speak board + `MEM_*`, not “we are QEMU.”
 | **Artifact names** | Arch-qualified BINs and smoke targets (`kernel-*-aarch64-smoke`, …). |
 | **TempleOS x86 (the PRODUCT)** | Reference tree in `tos/`; [TOS_X86_PARITY.md](../templeos-riscv/TOS_X86_PARITY.md) maps subsystems for the **RV** port. No `ARCH_X86` *product* track here — we do not ship TempleOS-on-x86. |
 | **x86 (the TARGET)** | **In scope** since 2026-10-08: M7 emits x86-64, M11 x86-32, bare-metal, GNU-verifiable. Encoder is the in-tree TempleOS assembler (`Compiler/OpCodes.DD` + `Asm.HC`), ported rather than reinvented. Read the row above as "no x86 OS", not "no x86 emit". |
-| **x86-isms in the compiler** | Four layers, measured in §3u and planned in §3v — and §3u's own first counts were grep artefacts, corrected there. **Names**: 9 x86-only IC names (a regex found 7; reading all 132 found `IC_RBP` and `IC_INT`) plus `rip`/`prip` in 526 sites, 94% of them in `host/compiler.c`, get renamed (X-L0); the 6 mnemonics all five ISAs share do not. **Statements**: the x86 barewords stay as source aliases over a neutral system-op group (M13) — rv64 already lowers them, four arms do not, and the real wart is `PUSHFD` parking a slot the frame does not track. **Drops**: recorded since the registry landed, but the one gate wired to the record could never print a row — X0 fixes and pins it (15 in the hc-repl unit). **`asm{}`**: `IC_RAW_RV` is this port's OWN ISA-ism; 72 of its 984 words are privileged, and per BLOCK (which is what convertibility is a property of) 63 of 100 blocks / 590 of 899 lines could be HolyC — 91% of that in `Kernel/KUtilsRV.HC` (X2a). The residue is M5. |
+| **x86-isms in the compiler** | Four layers, measured in §3u and planned in §3v — and §3u's own first counts were grep artefacts, corrected there. **Names**: 9 x86-only IC names (a regex found 7; reading all 132 found `IC_RBP` and `IC_INT`) plus `rip`/`prip` in 526 sites, 94% of them in `host/compiler.c`, get renamed (X-L0); the 6 mnemonics all five ISAs share do not. **Statements**: the x86 barewords stay as source aliases over a neutral system-op group (M13) — rv64 already lowers them, four arms do not, and the real wart is `PUSHFD` parking a slot the frame does not track. **Drops**: recorded since the registry landed, but the one gate wired to the record could never print a row — X0 fixes and pins it (15 in the hc-repl unit). **`asm{}`**: `IC_RAW_RV` is this port's OWN ISA-ism; 72 of its 984 words are privileged, and per BLOCK (which is what convertibility is a property of) 63 of 100 blocks / 590 of 899 lines could be HolyC — 91% of that in `Kernel/Arch/riscv/ArchUtils.HC` (X2a). The residue is M5. |
 | **Guest runtime** | HolyC only (§2); host `holyc-riscv` stays as bootstrap AOT, not a C OS API layer |
 | **ISAs not in §3** | Admitted by the §3a axis rule, not by being named. An ISA adding no new axis is a floor-cost port; one adding an axis waits for that axis's milestone. |
 
@@ -6150,7 +6150,7 @@ selection (counts refreshed 2026-11-15):
    construction, which is the one property a lock cannot do without.
    So the address became a per-target field, `stmt_lock_addr`. Gap 4 → 2.
 7. **The 680 is not a backend's debt.** It is the mirror image of the x86-isms
-   this plan started from, concentrated in `KUtilsRV.HC` — **32** `asm{}`
+   this plan started from, concentrated in `Arch/riscv/ArchUtils.HC` — **32** `asm{}`
    blocks today, down from **64** when this item was written (`d94f5b6a`,
    2026-11-12), which is X2a's thirty-two. The other three files this item used to
    name have NOT moved: `RVExplore.HC`, `StrA_RV.HC` and `RVDisasm.HC` hold
@@ -6184,7 +6184,7 @@ selection (counts refreshed 2026-11-15):
    There are **96** `asm{}` blocks in
    `Kernel/`, `Compiler/`, `Adam/` and `Demo/` (lines matching
    `^[[:space:]]*asm[[:space:]]*\{`; the embedded form is unused) — 32 in
-   `Kernel/KUtilsRV.HC`, 6 in `StrA_RV.HC`, 4 in `RVWinSerial.HC`, 3 each in
+   `Kernel/Arch/riscv/ArchUtils.HC`, 6 in `StrA_RV.HC`, 4 in `RVWinSerial.HC`, 3 each in
    `Drv/RVSmp.HC` and `Drv/RVPlicAplic.HC`, and a long tail of ones and twos
    that includes roughly thirty STOCK x86 blocks — `Adam/Opt/Boot/*`,
    `Adam/Gr/GrAsm.HC`, `Kernel/KStart16/32/64.HC`, `Kernel/PCIBIOS.HC`,
@@ -6226,7 +6226,7 @@ selection (counts refreshed 2026-11-15):
    `0005b503`, `00a5b423` and `0015051b` — all three RV64-only — appear
    verbatim at offsets 24, 28 and 32 of the rv32 blob. On an RV32 machine
    they are illegal instructions. There are 25 such mnemonics
-   (`ld`/`sd`/`addiw`/…) in `KUtilsRV.HC` and 12 in `StrA_RV.HC`. Whether
+   (`ld`/`sd`/`addiw`/…) in `Arch/riscv/ArchUtils.HC` and 12 in `StrA_RV.HC`. Whether
    any rv32 build includes those files is **not yet established** and is the
    first thing to check — but the compiler will not be the thing that tells
    you. Any per-ISA scheme has to make "which target is this block for"
@@ -6265,7 +6265,7 @@ selection (counts refreshed 2026-11-15):
      failing.
    - **Sibling selection — OPEN, and `tgt->arch ==` is not available for it
      either.** Nothing today picks one source file over another per target.
-     Whatever chooses a `_M68K` sibling over `KUtilsRV.HC` is a build or
+     Whatever chooses a `_M68K` sibling over `Arch/riscv/ArchUtils.HC` is a build or
      include decision, or a vtable field; it is not a branch in neutral
      code, and `arch-neutral-check` will say so.
    - **Syntax and corpus — OPEN, and it decides how much of stock TempleOS

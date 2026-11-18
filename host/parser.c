@@ -5360,7 +5360,7 @@ static bool TryAssembleRiscV(Compiler *cc) {
     else if (!strcmp(m,"fcvtdl"))     word = 0xD2000053u | (I->rd<<7)  | ((U32)I->rm<<12) | (I->rs1<<15) | (2u<<20);
     // RISC-V FP pseudo-instructions: fabs.d rd,rs IS fsgnjx.d rd,rs,rs (sign-inject XOR with
     // itself clears the sign bit), fneg.d IS fsgnjn.d rd,rs,rs, fmv.d IS fsgnj.d rd,rs,rs. There
-    // is no fabs.d opcode. Kernel/KUtilsRV.HC's own Abs:: block wrote `fabsd`, so the WHOLE BLOCK
+    // is no fabs.d opcode. Kernel/Arch/riscv/ArchUtils.HC's own Abs:: block wrote `fabsd`, so the WHOLE BLOCK
     // was rejected and dropped, while Floor and Trunc — written the same way immediately below it —
     // assembled. What that cost is measurable and was measured: `Abs` left the blob entirely and
     // became an UNRESOLVED HOST-IMPORT in the HOFYIMP1 trailer, which every harness linking

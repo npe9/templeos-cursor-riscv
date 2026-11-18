@@ -1,7 +1,7 @@
 // The kernel's own MemCmp, StrCat, MinI64 and (since 3as) MemSet, MemCpy, StrLen, MemSetI64.
 //
 // WHAT THIS CASE WAS WHEN IT WAS WRITTEN: MemCmp/StrCat/MinI64 were native RISC-V assembly in
-// Kernel/KUtilsRV.HC, beside nine others — MemSet MemCpy StrLen StrCpy StrCmp StrNCmp StrICmp
+// Kernel/Arch/riscv/ArchUtils.HC, beside nine others — MemSet MemCpy StrLen StrCpy StrCmp StrNCmp StrICmp
 // StrMatch StrIMatch — all translated off the x86 in Kernel/KUtils.HC. By 2026-11-13 every one of
 // those twelve is portable HolyC in Kernel/KUtilsPortable.HC (MULTIARCH 3ap/3ar/3as) and not one
 // `asm{}` block among them survives, so the sentence this header used to carry — "are the port's

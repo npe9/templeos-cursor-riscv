@@ -783,7 +783,7 @@ Compiler *CompilerNewBuf(const char *source, size_t size, const char *filename);
 /* Record a dropped x86 construct. The ONLY place that touches asm_blocks_skipped. */
 /* `line` is where the construct STARTS. Passing 0 means "use the current lexer line", which is
  * only right for a single-line construct: after skipping an asm{} block the lexer sits on the
- * CLOSING BRACE, and reporting that line made Kernel/KUtilsRV.HC's failing Abs:: block look
+ * CLOSING BRACE, and reporting that line made Kernel/Arch/riscv/ArchUtils.HC's failing Abs:: block look
  * like the Floor:: block below it. */
 void HolyAsmSkipNote(Compiler *cc, I64 line, const char *what, const char *label);
 void LexPushStringPending(Compiler *cc, const char *text);

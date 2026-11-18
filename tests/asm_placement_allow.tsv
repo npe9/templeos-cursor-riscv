@@ -1,0 +1,30 @@
+# asm{} blocks still OUTSIDE Kernel/Arch/<isa>/ -- a ratchet; see tests/scripts/check_asm_placement.sh.
+# <blocks> <path>. Lower a row when a block moves into the ASP; never raise one.
+1 Kernel/Drv/RVFwCfgYes.HC
+3 Kernel/Drv/RVPlicAplic.HC
+3 Kernel/Drv/RVSmp.HC
+1 Kernel/Drv/VirtioPci.HC
+1 Kernel/KCmpStubsRV.HC
+1 Kernel/KEnd.HC
+1 Kernel/KExcept.HC
+1 Kernel/KHashA.HC
+1 Kernel/KInts.HC
+1 Kernel/KMain.HC
+1 Kernel/KMathA.HC
+1 Kernel/KStart16.HC
+1 Kernel/KStart32.HC
+1 Kernel/KStart64.HC
+2 Kernel/KTask.HC
+1 Kernel/KUtils.HC
+1 Kernel/Mem/MAllocFree.HC
+1 Kernel/Mem/PageTables.HC
+2 Kernel/MultiProc.HC
+1 Kernel/PCIBIOS.HC
+1 Kernel/RVClkUi.HC
+1 Kernel/RVDisasm.HC
+1 Kernel/RVExplore.HC
+4 Kernel/RVWinSerial.HC
+1 Kernel/Sched.HC
+1 Kernel/SerialDev/Keyboard.HC
+6 Kernel/StrA_RV.HC
+1 Kernel/StrA.HC

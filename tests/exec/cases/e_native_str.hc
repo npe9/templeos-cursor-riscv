@@ -1,4 +1,4 @@
-// Verifies the native RISC-V string primitives in Kernel/KUtilsRV.HC compute correctly (StrCpy,
+// Verifies the native RISC-V string primitives in Kernel/Arch/riscv/ArchUtils.HC compute correctly (StrCpy,
 // StrLen, StrCmp, StrNCmp) — these run as the kernel's own RISC-V asm, not the C runtime override.
 #include "/Kernel/Kernel_RV.PRJ"
 I64 main()

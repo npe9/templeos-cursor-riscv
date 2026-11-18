@@ -1,4 +1,4 @@
-// Verifies native RISC-V Sqrt/Floor/Trunc/Round (RV64D) in KUtilsRV.HC. Negatives & halfway values
+// Verifies native RISC-V Sqrt/Floor/Trunc/Round (RV64D) in Arch/riscv/ArchUtils.HC. Negatives & halfway values
 // are the discriminating cases: Floor(-2.5)=-3, Trunc(-2.5)=-2, Round(-2.5)=-3 (ties away from 0).
 #include "/Kernel/Kernel_RV.PRJ"
 I64 main()

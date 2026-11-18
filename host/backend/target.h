@@ -120,6 +120,13 @@ typedef struct holyc_target {
    * with no exchange and no retry passes every row x_lock.hc can write.  The encoder
    * catalogs pin the chosen instruction's bytes on arm32/arm64/m68k; x86 has no catalog. */
   uint64_t    stmt_lock_addr;
+  /* The ASP directory under Kernel/Arch/ that `#include "…/Arch/Target/…"` resolves to
+   * (host/lexer.c). Per-ARCH whole-file selection keys on the compiler's own --target, never on a
+   * Kconfig header: cross-exec-oracle compiles one tree for every arm with --target alone, and a
+   * generated header can name only one of them (docs/SELF_HOST_PER_ISA.md S0.1). rv64 and rv32
+   * share "riscv". A target with no ASP yet still names its directory; an include that reaches a
+   * missing file fails like any other missing include. */
+  const char *arch_dir;
 
   /* Op hooks for forms that are irreducibly different per target (register-pair
    * wide-I64 on ILP32, etc.) land at RV32 P1 — NULL on rv64. Declared later so

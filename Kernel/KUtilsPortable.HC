@@ -1,4 +1,4 @@
-// Portable HolyC for primitives Kernel/KUtilsRV.HC used to write in RISC-V assembly.
+// Portable HolyC for primitives Kernel/Arch/riscv/ArchUtils.HC used to write in RISC-V assembly.
 //
 // WHY THIS FILE EXISTS. `asm{}` plants IC_RAW_RV — native RISC-V instruction words — in the
 // neutral IC stream, and no backend can emit another ISA's opcodes, so every one of those blocks
@@ -22,7 +22,7 @@
 // (`holyc-riscv --fmt --stdout` is a no-op on it), so widening the pattern costs nothing.
 //
 // U8 *StrCat(U8 *dst, U8 *src); appends src at dst's NUL and returns dst.
-// Replaces KUtilsRV.HC's `StrCat::` (13 words: walk dst to its terminator, then copy src THROUGH
+// Replaces Arch/riscv/ArchUtils.HC's `StrCat::` (13 words: walk dst to its terminator, then copy src THROUGH
 // its NUL so the result stays terminated). This port has no stock `_STRCAT::` to match — x86
 // TempleOS does not define one — so the NULL guards follow bootstrap/seed/str.hc, which is a
 // superset of the assembly's behaviour for every input the assembly survives.
@@ -45,7 +45,7 @@ U8 *StrCat(U8 *dst, U8 *src)
   return o;
 }
 // ── THE `_extern` STRING GROUP ────────────────────────────────────────────────────────────────
-// Six more blocks out of KUtilsRV.HC's assembly. All six are declared `_extern _NAME` in
+// Six more blocks out of Arch/riscv/ArchUtils.HC's assembly. All six are declared `_extern _NAME` in
 // Kernel/StrA.HC:308-320, and two of those declarations disagree with both the assembly and the
 // HolyC below:
 //
@@ -55,7 +55,7 @@ U8 *StrCat(U8 *dst, U8 *src)
 // MEASURED rather than worked around (unit H, tests/scratch/decl_probes/x_h_decl_mismatch.hc ->
 // 0x7): a HolyC body overrides its declaration's RETURN TYPE and its ARITY, and both the 2- and
 // 3-argument call forms work. So StrA.HC is left exactly as it is, as 3ap already established for
-// the declaration KIND. Nothing here needs an edit outside this file and KUtilsRV.HC.
+// the declaration KIND. Nothing here needs an edit outside this file and Arch/riscv/ArchUtils.HC.
 //
 // The bodies are bootstrap/seed/str.hc's, which already carry the NULL guards the assembly does
 // not have -- the asm faults on NULL, so a guard is a superset for every input it survives.
@@ -204,7 +204,7 @@ U8 *StrIMatch(U8 *needle, U8 *hay, I64 flags = 0)
   return 0;
 }
 // ── THE MEMORY GROUP ──────────────────────────────────────────────────────────────────────────
-// Five more blocks out of KUtilsRV.HC's assembly: MemSet, MemCpy, MemCmp, StrLen, MemSetI64.
+// Five more blocks out of Arch/riscv/ArchUtils.HC's assembly: MemSet, MemCpy, MemCmp, StrLen, MemSetI64.
 // These are the hottest primitives in the image -- every heap init, every DolDoc redraw, every
 // token the REPL lexes goes through them -- so this increment is a PURE CONVERSION: each body
 // returns exactly what the asm block it replaces returned, pinned as a number before anything
@@ -591,7 +591,7 @@ U0 BFieldOrU32(U8 *bit_field, I64 bit, U64 pattern)
 // ── THE QUE GROUP (MULTIARCH 3ax) ──────────────────────────────────────────────────────────
 //
 // QueInit/QueIns/QueInsRev/QueRem on a doubly-linked CIRCULAR queue. Four asm{} blocks in
-// Kernel/KUtilsRV.HC until 3ax; pure pointer work, so unlike 3aw's bit-field pair there is no
+// Kernel/Arch/riscv/ArchUtils.HC until 3ax; pure pointer work, so unlike 3aw's bit-field pair there is no
 // endian question here -- nothing about these encodes a word order.
 //
 // WHY `I64 *` AND SLOTS [0]/[1] RATHER THAN A CLASS. The layout is CQue {next@0, last@8}
@@ -685,7 +685,7 @@ U0 QueRem(I64 *entry)
 }
 // ── THE PORT / MMIO ACCESSORS ─────────────────────────────────────────────────────────────
 //
-// Nine asm{} blocks in KUtilsRV.HC, every one opening the same dispatch:
+// Nine asm{} blocks in Arch/riscv/ArchUtils.HC, every one opening the same dispatch:
 //
 //     li t0,1 ; slli t0,t0,16 ; bltu a0,t0,<skip>
 //

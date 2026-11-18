@@ -1,7 +1,7 @@
 // Minimal virtio-9p Tversion probe — MemCpy descriptor publish (RAM-visible).
 #include "/Kernel/RVAutoConf.HH"
 #include "/Kernel/Drv/RVVirtioSelected.HH"
-#include "/Kernel/KUtilsRV.HC"
+#include "/Kernel/Arch/Target/ArchUtils.HC"
 #define MEM_UART 0x10000000
 #define VMR_QUEUE_SEL     0x30
 #define VMR_QUEUE_NUM     0x38

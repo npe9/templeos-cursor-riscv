@@ -1,4 +1,4 @@
-// The scalar integer group out of Kernel/KUtilsRV.HC's assembly (MULTIARCH 3au), starting with
+// The scalar integer group out of Kernel/Arch/riscv/ArchUtils.HC's assembly (MULTIARCH 3au), starting with
 // ModU64 -- the one with a portability question the other seven do not have. It needs UNSIGNED
 // 64-bit divide AND remainder, and two of the five arms this case runs on are 32-bit.
 //

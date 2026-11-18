@@ -1,4 +1,4 @@
-// Verifies the native RISC-V FPU float library in KUtilsRV.HC: Exp/Ln (hand-written FPU asm) and the
+// Verifies the native RISC-V FPU float library in Arch/riscv/ArchUtils.HC: Exp/Ln (hand-written FPU asm) and the
 // Log2/Log10/Pow10/Pow compositions. Tolerance checks (transcendentals are ~1 ULP, FMA-dependent).
 #include "/Kernel/Kernel_RV.PRJ"
 I64 main()

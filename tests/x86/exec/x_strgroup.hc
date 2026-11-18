@@ -1,5 +1,5 @@
 // THE X2a PAYOFF FOR THE `_extern` STRING GROUP: StrCpy, StrCmp, StrNCmp, StrICmp, StrMatch and
-// StrIMatch, all six of which were RISC-V assembly in Kernel/KUtilsRV.HC until 2026-11-13 and so
+// StrIMatch, all six of which were RISC-V assembly in Kernel/Arch/riscv/ArchUtils.HC until 2026-11-13 and so
 // REFUSED on x86-64, arm64, arm32 and m68k. As with x_strcat.hc this includes the kernel's own
 // file rather than a copy, so what runs on five arms is what the kernel compiles.
 //

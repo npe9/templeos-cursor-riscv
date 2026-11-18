@@ -3,7 +3,7 @@
  *
  * x86-64 is the only arm with a second address space, so there these six become a real
  * `in`/`out`. RISC-V, arm64, arm32 and m68k have no port space at all, and they lower the
- * same six ICs to the answer the assembly in Kernel/KUtilsRV.HC already gives below its
+ * same six ICs to the answer the assembly in Kernel/Arch/riscv/ArchUtils.HC already gives below its
  * `1 << 16` threshold: a read of ZERO, a write DROPPED. The difference is stated per arm in
  * tests/exec_oracle_differs.tsv, which compares x86's value exactly -- it is not a waiver.
  *

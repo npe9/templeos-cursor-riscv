@@ -1,10 +1,10 @@
 // THE X2a PAYOFF, AS A GATE: this case #includes the kernel's own portable primitive file and
 // runs it on all five arms. The function it exercises, StrCat, was 13 words of RISC-V assembly
-// in Kernel/KUtilsRV.HC until 2026-11-13 — and as assembly it REFUSED on x86-64, arm64, arm32
+// in Kernel/Arch/riscv/ArchUtils.HC until 2026-11-13 — and as assembly it REFUSED on x86-64, arm64, arm32
 // and m68k, because no backend can emit another ISA's instruction words (IC_RAW_RV). The file
 // under test is the real one the kernel compiles, not a copy: a copy would gate the fixture.
 //
-// Semantics are KUtilsRV.HC's (walk dst to its NUL, copy src THROUGH its NUL, return dst) plus
+// Semantics are Arch/riscv/ArchUtils.HC's (walk dst to its NUL, copy src THROUGH its NUL, return dst) plus
 // bootstrap/seed/str.hc's NULL guards, which are a superset for every input the assembly
 // survived — this port has no stock x86 `_STRCAT::` to match against.
 //

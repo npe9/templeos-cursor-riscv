@@ -1357,7 +1357,7 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
      * `PortInU8`..`PortOutU32` are `_intern IC_PORT_*` names the HolyC accessors call only
      * BELOW `1 << 16` (docs/MULTIARCH.md 3ay). Only x86-64 has a second address space to
      * reach, and it emits a real `in`/`out`; here the answer is the one the assembly in
-     * Kernel/KUtilsRV.HC already gives on that branch: a read of ZERO, a write DROPPED.
+     * Kernel/Arch/riscv/ArchUtils.HC already gives on that branch: a read of ZERO, a write DROPPED.
      *
      * THE CONTRACT IS IC_CALL'S, because the frontend emitted this in a call's place -- the
      * arguments are on the eval stack, arg0 deepest, and the IC must leave the accumulator

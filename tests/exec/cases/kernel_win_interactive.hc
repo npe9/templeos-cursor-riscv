@@ -331,7 +331,7 @@ I64 main()
     bmps[16] = &char_bmp_non_eol[0];
     RVAotLibSync(Fs, Gs);
     RVCmpWireCharBmps(bmps);
-    // Guest IC_SIN/COS/TAN/ATAN/POWER call these Kernel F64 wrappers (KUtilsRV).
+    // Guest IC_SIN/COS/TAN/ATAN/POWER call these Kernel F64 wrappers (ArchUtils).
     
     {
       I64 f64rt[8], zi;

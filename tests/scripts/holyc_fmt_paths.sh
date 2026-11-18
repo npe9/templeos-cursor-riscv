@@ -6,7 +6,7 @@
 #   bootstrap/seed/
 #   bootstrap/hc_repl/   (*.hc)
 #   bootstrap/bootloader/ (*.hc)
-#   Kernel/**/*RV* + Kernel/Drv/
+#   Kernel/**/*RV* + Kernel/Drv/ + Kernel/Arch/ (the ASP: its file names carry no RV)
 #   Compiler/**/*RV*
 #   Adam/*RV*            (HolyC only; not *.PRJ)
 #   tests/exec/cases/
@@ -70,6 +70,7 @@ emit_find() {
   emit_find bootstrap/bootloader \( -name '*.hc' -o -name '*.HC' -o -name '*.HH' -o -name '*.hh' \)
   emit_find Kernel \( \( -name '*RV*' -o -name '*Rv*' \) \( -name '*.hc' -o -name '*.HC' -o -name '*.HH' -o -name '*.hh' \) \)
   emit_find Kernel/Drv \( -name '*.hc' -o -name '*.HC' -o -name '*.HH' -o -name '*.hh' \)
+  emit_find Kernel/Arch \( -name '*.hc' -o -name '*.HC' -o -name '*.HH' -o -name '*.hh' \)
   emit_find Compiler \( \( -name '*RV*' -o -name '*Rv*' \) \( -name '*.hc' -o -name '*.HC' -o -name '*.HH' -o -name '*.hh' \) \)
   # Adam RV HolyC at top level (MakeAdam_RV_Core.HC, StartOS_RV.HC, …)
   if [[ -d Adam ]]; then

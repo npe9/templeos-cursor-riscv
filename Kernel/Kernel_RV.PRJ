@@ -28,7 +28,7 @@ kernel_cfg = KCfgNew;
 // x86: #include "KUtils"  — assembler rejects whole, and KUtils is 471 of 472 the same way. So
 //   both contributed NOTHING: removing each leaves the exec-case blob BYTE-IDENTICAL (measured,
 //   one at a time, 2,668,832 bytes either way — tests/exec/cases/e_kernel_fabs.hc). Their symbols come from HolyC twins —
-//   KMathA_RV.HC (D3NormSqr, Sqr, Abs, Floor, Trunc, Round) and KUtilsRV.HC — and the `_extern`
+//   Arch/riscv/ArchMath.HC (D3NormSqr, Sqr, Abs, Floor, Trunc, Round) and Arch/riscv/ArchUtils.HC — and the `_extern`
 //   declarations in KernelB.HH that used to aim at the x86 labels now resolve there.
 #exe {Option(OPTf_KEEP_PRIVATE,ON);};
 #include "/Compiler/CompilerA.HH"
@@ -147,7 +147,7 @@ kernel_cfg = KCfgNew;
 #ifndef RV_THIN_LOADER
 #include "KMain"
 #endif
-#include "KUtilsRV"   // native RISC-V ports of KUtils.HC low-level primitives (MemSet/MemCpy)
+#include "Arch/Target/ArchUtils"   // ASP (Kernel/Arch/<target>/): native RISC-V ports of KUtils.HC low-level primitives (MemSet/MemCpy)
 #include "KUtilsPortable"   // the same primitives in PORTABLE HolyC, one block at a time (X2a):
 //   every block that moves here compiles on all five arms instead of refusing on four.
 // The asm-CALLABLE print helpers (PUT_CHARS/PUT_STR/PUT_HEX_*), which Kernel/StrA.HC writes in
@@ -158,7 +158,7 @@ kernel_cfg = KCfgNew;
 #include "KThinMapFatStubs" // TimeCal/Pow/QueVect/Fifo/D3/Rand/ScanFlags/PutExcept/Endian
 #endif
 #ifndef RV_THIN_LOADER
-#include "KMathA_RV"  // HolyC D3* (KMathA x86 FPU asm skipped) — thin stubs in MapFat
+#include "Arch/Target/ArchMath"  // ASP: HolyC D3* (KMathA x86 FPU asm skipped) — thin stubs in MapFat
 #include "/Adam/AMathODE_RV" // ODENew/RK5 + ODEsUpdate (soft winmgr timing)
 #endif
 #include "KCmpStubsRV" // HashAddAfter/CallExt*/Doc* stubs + SoftCall ENTER wrappers
