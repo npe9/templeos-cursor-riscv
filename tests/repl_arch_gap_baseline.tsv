@@ -16,13 +16,12 @@ m68k       1
 # cannot move until the LAST asm{} block is gone: the X2a migration (docs/MULTIARCH.md 3aq/3ar)
 # would read as zero progress for 49 of its 50 steps. This caps what actually moves. Same rule:
 # it may fall and must never rise.
-occ:IC_RAW_RV  515
+occ:IC_RAW_RV  479
 
 # ATTRIBUTION CAPS (plan step A0, docs/SELF_HOST_PER_ISA.md section 2): the occ:IC_RAW_RV words above,
 # by the file and the exported label (or, for inline asm, the function) that owns them. They must
 # SUM to the occ count -- the gate checks that, and proves it can fail. Same rule: each may fall,
 # none may rise, and a new (file, label) fails.
-raw:Kernel/Drv/RVFwCfgYes.HC:RVFwCfgSw 2
 raw:Kernel/Drv/RVSmp.HC:RVAmoAddI64 2
 raw:Kernel/Drv/RVSmp.HC:RVHartId 2
 raw:Kernel/Drv/RVSmp.HC:RVSmpMsieEnable 3
@@ -94,9 +93,3 @@ raw:Kernel/RVWinSerial.HC:RVWinRegsRestoreOnly 17
 raw:Kernel/RVWinSerial.HC:RVWinRegsSnapOnly 42
 raw:Kernel/RVWinSerial.HC:RVWinSerialBt 4
 raw:Kernel/RVWinSerial.HC:RVWinSerialFaultAsm 2
-raw:Kernel/StrA_RV.HC:PUT_CHARS 5
-raw:Kernel/StrA_RV.HC:PUT_HEX_U16 6
-raw:Kernel/StrA_RV.HC:PUT_HEX_U32 6
-raw:Kernel/StrA_RV.HC:PUT_HEX_U64 6
-raw:Kernel/StrA_RV.HC:PUT_HEX_U8 6
-raw:Kernel/StrA_RV.HC:PUT_STR 5

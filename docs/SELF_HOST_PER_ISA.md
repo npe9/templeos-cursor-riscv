@@ -83,7 +83,7 @@ it on rv64 is shared work, not rv64 polish.**
 
 ## 2. Axis A's real finish line
 
-`IC_RAW_RV` was **598** at A0 (**596** once S0.2 moved `LXchgI64`, **523** once it moved the four `LB*`, **521** with `SysHlt`, **517** with `GetRFlags`/`SetRFlags`, **515** with `InvlPg`), and that is an occurrence count in one image's IC stream — *not* a source
+`IC_RAW_RV` was **598** at A0 (**596** once S0.2 moved `LXchgI64`, **523** once it moved the four `LB*`, **521** with `SysHlt`, **517** with `GetRFlags`/`SetRFlags`, **515** with `InvlPg`, **479** once StrA_RV's six `PUT_*` shims and `RVFwCfgSw` became HolyC), and that is an occurrence count in one image's IC stream — *not* a source
 word count, and **not attributed per file** by any gate today. In `Kernel/` alone the source side
 is **30 RISC-V `asm{}` blocks across 9 files** (40 at A0; S0.2 removed `LXchgI64`, the four `LB*`, `SysHlt`, the flags pair, `InvlPg` and `GetTSC`'s CLINT-less `#else`):
 
@@ -246,9 +246,23 @@ So each sibling body needs one of two things, and choosing is per primitive:
      ISA-specific, whatever the name,
      is the assembly, and the ratchet names it: 22 RISC-V blocks in ten port files remain outside
      `Kernel/Arch/` (StrA_RV's PUT_HEX_*, RVWinSerial's CSR reads, RVSmp/RVPlicAplic/RVFwCfgYes/
-     VirtioPci driver CSR and AMO ops, RVClkUi, RVDisasm, RVExplore, KCmpStubsRV). Those move next.
+     VirtioPci driver CSR and AMO ops, RVClkUi, RVDisasm, RVExplore, KCmpStubsRV). They are
+     triaged, not moved wholesale: a block HolyC can say is CONVERTED (that lowers `IC_RAW_RV`; a
+     move does not), a CSR op moves to the ASP, and `_RV_HC_CALL` waits for the `Call` item.
+     **Converted (2026-11-18):** StrA_RV's six `PUT_*` and RVFwCfgYes's `RVFwCfgSw` (a `U32 *`
+     store, one `sw`; kernel-fwcfg-smoke fails with the store made a no-op). 42 -> 35 blocks
+     outside `Kernel/Arch/`, `IC_RAW_RV` 515 -> 479. `e_kernel_puthex` is the witness: it calls
+     each helper through an `_extern` alias into a capture sink and returns 7 only on the exact
+     text; the old asm crashes it and a 3-digit `PUT_HEX_U16` returns 1.
      Driver blocks cannot go into `ArchUtils`, because `kernel_plat_demo` compiles drivers without
      it; they need their own `Arch/Target/` include.
+     **Found while triaging (2026-11-18), OPEN: an asm `call` cannot return cleanly.** It lowers
+     to IC_CALL, whose tail pushes the result (`addi sp,sp,-8; sd a0,0(sp)`) onto a stack the raw
+     block does not model. StrA_RV's six `PUT_*` shims saved `ra` at `8(sp)` before the call and
+     reloaded it from there after, so each printed its digits and then returned to 0 with sp off
+     by 8 (measured on virt through `_extern` aliases). Nothing in the tree called them, so no
+     gate saw it. They are HolyC now; the lowering itself is unchanged, and it is the reason
+     `Demo/Asm/*` stays untranslated. The fix is an asm-only `call` that emits a bare `jal`.
    * Kconfig's role is only to choose which `--target` a board build passes.
 2. **S0.2 (rewritten): the first pair is NOT `GetTSC`.** Its rv64 body is board-dependent
    (`#ifdef CONFIG_HAS_CLINT`: an MMIO `mtime` read, because `rdtime` traps on SiFive cores),

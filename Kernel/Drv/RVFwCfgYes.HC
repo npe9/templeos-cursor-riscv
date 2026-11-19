@@ -14,13 +14,8 @@
 #define RV_FWCFG_DMA_WRITE  0x10
 // fw_cfg DMA descriptor is global: QEMU writes completion asynchronously.
 U32 rv_fwcfg_dma_desc[4];
-// Size-correct MMIO stores (QEMU fw_cfg hangs on byte/half to some regs).
-asm {
-	RVFwCfgSw::
-	sw	a1,0(a0)
-	ret
-}
-
+// Size-correct MMIO stores (QEMU fw_cfg hangs on byte/half to some regs). A `U32 *` store is
+// one `sw` (the same width check as RVTimerXps), so this needs no asm.
 I64 RVFwCfgBase()
 {
   return CONFIG_FW_CFG_BASE;
@@ -49,7 +44,7 @@ I64 RVFwCfgBe64(I64 d)
 
 U0 RVFwCfgOut32(I64 addr, U32 v)
 {
-  RVFwCfgSw(addr, v);
+  *(U32 *)(addr) = v;
 }
 
 U0 RVFwCfgDma(U32 control, U32 len, U8 *buf)
