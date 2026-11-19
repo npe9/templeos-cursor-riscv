@@ -49,15 +49,7 @@
 #define VPCI_S_DRIVER_OK       4
 #define VPCI_S_FEATURES_OK     8
 #define VPCI_S_FAILED          128
-// mie.MEIE (bit 11). Global mstatus.MIE comes from RVTrapInit. Shared by mmio + PCI IrqInit.
-asm {
-	RvSetMEIE::
-	li	t0,1
-	slli	t0,t0,11
-	csrs	0x304,t0
-	ret
-}
-
+#include "../Arch/Target/ArchIrq" // ASP: RvSetMEIE (mie.MEIE; was here)
 I64 VirtioPciCfgAddr(I64 bus, I64 dev, I64 fn, I64 off)
 {
   return CONFIG_PCI_ECAM_BASE + ((bus & 0xFF) << 20) + ((dev & 31) << 15) + ((fn & 7) << 12) + (off & 0xFFC);

@@ -8,11 +8,7 @@
 // The console's rate. Every board file in this tree opens at 115200 8N1 and the smoke scripts
 // agree, so a divisor read back from the UART is a direct statement about PCLK.
 #define RV_CLK_CONSOLE_BAUD 115200
-asm {
-	RVClkRdMCycle::
-	csrr	a0, 0xB00
-	ret
-}
+// RVClkRdMCycle (csrr mcycle) is in Kernel/Arch/riscv/ArchCsr.HC, the ASP.
 // Core clock from first principles: mcycle counts core clocks, the CLINT's mtime counts rtcclk
 // at CONFIG_TIMEBASE_FREQ (1 MHz on the FU740, and a number the board documents rather than one
 // this port chose). Nothing here depends on the PRCI register map being right.

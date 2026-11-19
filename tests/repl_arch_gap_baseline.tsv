@@ -21,16 +21,16 @@ occ:IC_RAW_RV  232
 # THE GAP CAP. Of the occ: words above, those OUTSIDE Kernel/Arch/. Words inside it are the ASP,
 # one ISA's own bodies, which another arm replaces with its own Kernel/Arch/<isa>/ rather than
 # converts (user decision 2026-11-19: functions with ISA-specific implementations, no new IC).
-gap:IC_RAW_RV  28
+gap:IC_RAW_RV  15
 
 # ATTRIBUTION CAPS (plan step A0, docs/SELF_HOST_PER_ISA.md section 2): the occ:IC_RAW_RV words above,
 # by the file and the exported label (or, for inline asm, the function) that owns them. They must
 # SUM to the occ count -- the gate checks that, and proves it can fail. Same rule: each may fall,
 # none may rise, and a new (file, label) fails.
-raw:Kernel/Drv/RVSmp.HC:RVAmoAddI64 2
-raw:Kernel/Drv/RVSmp.HC:RVHartId 2
-raw:Kernel/Drv/RVSmp.HC:RVSmpMsieEnable 3
-raw:Kernel/Drv/VirtioPci.HC:RvSetMEIE 4
+raw:Kernel/Arch/riscv/ArchSmp.HC:RVAmoAddI64 2
+raw:Kernel/Arch/riscv/ArchSmp.HC:RVHartId 2
+raw:Kernel/Arch/riscv/ArchSmp.HC:RVSmpMsieEnable 3
+raw:Kernel/Arch/riscv/ArchIrq.HC:RvSetMEIE 4
 raw:Kernel/KCmpStubsRV.HC:_RV_HC_CALL 7
 raw:Kernel/KCmpStubsRV.HC:_RV_RET42 2
 raw:Kernel/Arch/riscv/ArchUtils.HC:_GET_MCAUSE 2
@@ -44,7 +44,7 @@ raw:Kernel/Arch/riscv/ArchUtils.HC:Round 5
 raw:Kernel/Arch/riscv/ArchUtils.HC:Sqr 4
 raw:Kernel/Arch/riscv/ArchUtils.HC:Sqrt 4
 raw:Kernel/Arch/riscv/ArchUtils.HC:Trunc 5
-raw:Kernel/RVClkUi.HC:RVClkRdMCycle 2
+raw:Kernel/Arch/riscv/ArchCsr.HC:RVClkRdMCycle 2
 raw:Kernel/RVDisasm.HC:RVBpFence 1
 raw:Kernel/RVExplore.HC:CsrNum 1
 raw:Kernel/Arch/riscv/ArchCsr.HC:RVWinCsrrCycle 2

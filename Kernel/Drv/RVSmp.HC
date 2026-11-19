@@ -15,48 +15,7 @@
 #define RV_SMP_DONE  (CONFIG_SMP_MAILBOX_BASE+0x10)
 #define RV_SMP_ALIVE (CONFIG_SMP_MAILBOX_BASE+0x18)
 #define RV_SMP_MAX_HARTS 8
-// RVHartId -- RVHartId()
-// NAME
-//   RVHartId - read mhartid
-// SYNOPSIS
-//   I64 RVHartId();
-// DESCRIPTION
-//   Hardware thread id (CSR mhartid). Hart 0 is the master (UART REPL / OS);
-//   secondaries park then run Seth-style work via RVSmpWake.
-// SEE ALSO
-//   RVSmpWake  RVSmpAlive  GetMHartId  SMP
-asm {
-	RVHartId::
-	csrr	a0,0xF14
-	ret
-}
-// RVAmoAddI64 -- RVAmoAddI64(dst,inc)
-// NAME
-//   RVAmoAddI64 - atomic *dst += inc (amoadd.d), return old value
-// SYNOPSIS
-//   I64 RVAmoAddI64(I64 *dst,I64 inc);
-// DESCRIPTION
-//   A-extension amoadd.d. Use for shared counters across harts.
-// SEE ALSO
-//   LXchgI64  LBts  lock
-asm {
-	RVAmoAddI64::
-	amoadd.d	a0,a1,(a0)
-	ret
-}
-// RVSmpMsieEnable -- RVSmpMsieEnable()
-// NAME
-//   RVSmpMsieEnable - set mie.MSIE so MSIP can wake WFI
-// SYNOPSIS
-//   U0 RVSmpMsieEnable();
-// DESCRIPTION
-//   crt0_smp enables this on secondaries at park time; call on hart 0 if needed.
-asm {
-	RVSmpMsieEnable::
-	li	t0,8
-	csrs	mie,t0
-	ret
-}
+#include "../Arch/Target/ArchSmp" // ASP: RVHartId, RVAmoAddI64, RVSmpMsieEnable (ISA ops; were here)
 // RVSmpMsip -- RVSmpMsip(hart,v)
 // NAME
 //   RVSmpMsip - write CLINT software-interrupt pending for hart

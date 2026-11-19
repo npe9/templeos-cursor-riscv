@@ -5,7 +5,7 @@ Called by run_repl_arch_gap.sh, which states what this can and cannot see.
 The groups below are the ORDER the work would be done in, not a classification
 for its own sake: each is one coherent piece with one owner in the plan.
 """
-import re, sys
+import os, re, sys
 
 GROUPS = [
     ("floating point (M5: the soft-F64 bridge, or an arm's own FPU)",
@@ -47,6 +47,10 @@ def attribution(path, root):
                 f = f[len(root.rstrip("/")) + 1:]
             elif f.startswith("./"):
                 f = f[2:]
+            # An include written relative to its includer ("../Arch/Target/ArchIrq" from
+            # Kernel/Drv/) reaches here as Kernel/Drv/../Arch/riscv/ArchIrq.HC. Unnormalised, the
+            # Kernel/Arch/ test below calls those words neutral and the row looks new.
+            f = os.path.normpath(f)
             k = (f, m.group(3))
             out[k] = out.get(k, 0) + int(m.group(4))
     return out

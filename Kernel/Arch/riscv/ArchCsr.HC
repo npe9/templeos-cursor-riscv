@@ -151,3 +151,9 @@ asm {
 	unimp
 	ret
 }
+// mcycle for Clk()'s core-clock measurement (Kernel/RVClkUi.HC). Moved verbatim from there.
+asm {
+	RVClkRdMCycle::
+	csrr	a0, 0xB00
+	ret
+}
