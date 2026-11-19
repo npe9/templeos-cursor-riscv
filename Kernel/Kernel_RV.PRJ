@@ -222,6 +222,7 @@ kernel_cfg = KCfgNew;
 #include "/Adam/WinDemo_RV" // Soft SettingsPush/WinMax/PopUpColor/Refresh for Demo/*.HC
 #include "/Adam/ASnd_RV"    // Soft music/Play/SndTaskEndCB for Apps SongTask (Span)
 #include "/Adam/ABlkDev/FileMgr_RV" // FMRebuildDocDrv + soft shims; RVFileMgrOpen in RVWinMgr
+#include "Arch/Target/ArchCsr" // ASP: CSR readers for RVExplore + the `fault` insn (were in RVWinSerial)
 #include "RVWinSerial" // UART TTY + crash mon beside WinMgr (after rv_winmgr glbls)
 #include "RVFsJournal" // FsChanges/FsLog/FsReplay/DumpChanges/Recover — needs FileRead/Find/Del
 #include "RVExplore"   // AsmList/AsmDoc/MemMap/Mstatus/Mcause — RISC-V exploration (needs RVWinCsrr*)

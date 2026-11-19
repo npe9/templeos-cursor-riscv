@@ -135,6 +135,25 @@ consequences:
   `GetRSP`/`GetRBP`/`Call`/`CPUId` cannot be HolyC. Until an arm has a body, its name stays
   UNDEFINED so the import trailer shows it; a stub returning 0 would be a skip.
 
+**Measured 2026-11-19, with an empty `Kernel/Arch/<isa>/ArchUtils.HC` per arm:** x86-64, arm64 and
+arm32 all stop at the first neutral `IC_RAW_RV` word, so the 179 neutral words block every arm
+BEFORE any ASP body is missed: the gap has to fall first. m68k stops even earlier, on its own:
+`IC_ENTER` refuses "a parameter's DECLARED width and the width the body reads it at disagree"
+somewhere in the image (not yet localised). The callee contract each arm emits today, read off
+`--target <arm>` disassembly of a two-argument function and its caller, which is what a hand-written
+body must honour:
+
+| Arm | Args at entry | Result | F64 | Who pops |
+|-----|---------------|--------|-----|----------|
+| x86-64 | rdi, rsi | rax | bits in rdi / rax | caller (args are registers) |
+| arm64 | x0, x1 | x0 | bits in x0 | caller |
+| arm32 | stack, first-pushed highest; [sp] = last arg, (lo, hi) | r0:r1 | (lo, hi) pair | caller (`add sp` after `bl`) |
+| m68k | stack above the return address, (hi, lo) big-endian | d0:d1 (hi:lo) | (hi, lo) pair | caller |
+
+First move under the new metric: the 45 `RVWinCsrr*` CSR readers and `RVWinSerialFaultAsm` (92
+words) go verbatim from `Kernel/RVWinSerial.HC` to `Kernel/Arch/riscv/ArchCsr.HC`, included as
+`Arch/Target/ArchCsr`. The REPL image is BYTE-IDENTICAL before and after; gap 179 -> 87.
+
 **Step A0, before anything claims `IC_RAW_RV` can reach 0:** make the gate attribute the 598 by
 file and label, so the remaining work is visible per file instead of as one number.
 **DONE 2026-11-17.** `HOLYC_RAW_ATTRIB=1` makes the compiler name the owner of every word it
