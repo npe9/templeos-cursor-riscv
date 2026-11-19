@@ -864,16 +864,12 @@ U0 RVWinSerialBt(I64 max = 16)
   if (max > 16)
     max = 16;
   sp = GetRSP();
-  // Capture live ra/s0 before further HolyC calls smash them (same idea as seed Bt).
-  // Scratch under SYS_FIXED_AREA — not a trap snap; dig-down has no GPR freeze.
-  asm {
-	lui	t6, 0x10E00
-	slli	t6, t6, 3
-	sd	ra, 0x200(t6)
-	sd	s0, 0x208(t6)
-  }
-  ra = *(I64 *)0x87000200;
-  fp = *(I64 *)0x87000208;
+  // Our own frame pointer; GetRBP is a leaf, so s0 is still this function's.
+  fp = GetRBP();
+  // Frame #0 is this function, named by its ENTRY address. It was the live ra after the
+  // GetRSP call (a PC a few words in), read through an inline asm block; the entry
+  // address names the same function and needs no ISA words.
+  ra = &RVWinSerialBt;
   Print("bt live fp=0x%X sp=0x%X (code PCs only; no trap snap)\n", fp, sp);
   n = 0;
   cur = ra;
@@ -883,13 +879,13 @@ U0 RVWinSerialBt(I64 max = 16)
   }
   RVWinSerialBtPrint(n, cur);
   seen[n++] = cur;
-  // Advance from our frame to the caller's saved s0 (cur should match saved ra).
+  // Advance from our frame: its saved ra is a PC in the caller, never cur (our entry).
   if (!RVWinSerialBtFrameNext(fp, &ra, &ps0)) {
     Print("  (stopped — no FP chain)\n");
     return;
   }
   if (ra != cur && RVWinSerialInCode(ra)) {
-    // Unusual layout: print the frame-next ra too if distinct.
+    // Our caller (frame #1): this frame's saved ra, unless already printed.
     for (i = 0; i < n; i++)
       if (seen[i] == ra)
         break;
