@@ -10,8 +10,9 @@
 // block), PutChars and PutS are Kernel/KeyDev.HC:21 and :31.
 //
 // They are HolyC, not asm. On RISC-V an asm caller's argument register IS the HolyC calling
-// convention's first argument (a0), so a shim has nothing left to do but forward it, and HolyC
-// does that on every arm. The asm versions were also BROKEN on return, measured 2026-11-18 by
+// convention's first argument (a0), so a shim has nothing left to do but forward it. (Measured on
+// RISC-V only. x86's asm contract is RAX/RSI with every register preserved, which a HolyC
+// function does not give.) The asm versions were also BROKEN on return, measured 2026-11-18 by
 // calling each through an `_extern` alias on virt: the digits printed, then the hart jumped to 0.
 // An asm `call` lowers to IC_CALL, whose tail pushes the result (`addi sp,sp,-8; sd a0,0(sp)`), so
 // the block's own `ld ra,8(sp)` read the wrong slot and returned with sp off by 8. That lowering

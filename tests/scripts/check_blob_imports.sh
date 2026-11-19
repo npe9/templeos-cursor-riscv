@@ -28,6 +28,12 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # compiled into the image the runtime answers and every behavioural case still passes. Since the
 # runtime was corrected to stock semantics in the same increment (3ao), not even the empty-needle
 # row can tell the two apart any more -- only this list can.
+# The `_intern IC_*` primitives (PortInU8.., XchgPrimI64, LB*Prim, Get/SetFlagsPrim, InvlPgPrim):
+# a primitive the parser fails to bind is compiled as an ordinary call to a function nothing
+# defines, i.e. an IMPORT, and every caller jumps through an empty slot. InvlPgPrim was exactly
+# that from 122d6e88 until the fix: Kernel_RV.PRJ includes Compiler/CompilerA.HH, whose
+# `#define IC_INVLPG 0x65` hid the symbol's name. The xchg-atomic suite's probe does not include
+# that header, so it stayed green; this source does.
 MUST_BE_IN_BLOB=(Abs Sqr Floor Trunc Round Sin Cos Tan ATan Ceil MemCmp StrCat MinI64 Call SysHlt
                  StrCpy StrCmp StrNCmp StrICmp StrMatch StrIMatch
                  MemSet MemCpy StrLen MemSetI64
@@ -35,7 +41,9 @@ MUST_BE_IN_BLOB=(Abs Sqr Floor Trunc Round Sin Cos Tan ATan Ceil MemCmp StrCat M
                  Bt Bts Btr BEqu Bsf Bsr BFieldExtU32 BFieldOrU32
                  QueInit QueIns QueInsRev QueRem LXchgI64
                  LBts LBtr LBtc LBEqu GetRFlags SetRFlags InvlPg GetTSC
-                 InU8 InU16 InU32 OutU8 OutU16 OutU32 RepInU16 RepInU32 RepOutU32)
+                 InU8 InU16 InU32 OutU8 OutU16 OutU32 RepInU16 RepInU32 RepOutU32
+                 PortInU8 PortInU16 PortInU32 PortOutU8 PortOutU16 PortOutU32
+                 XchgPrimI64 LBtsPrim LBtrPrim LBtcPrim GetFlagsPrim SetFlagsPrim InvlPgPrim)
 
 SRC="$ROOT/tests/exec/cases/e_kernel_fabs.hc"
 OUT="$ROOT/build/exec/blob_imports_check.bin"

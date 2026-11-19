@@ -7749,8 +7749,22 @@ static bool ParseTopLevelInner(Compiler *cc) {
   // Declaration qualifiers and function attributes. `extern`/`import` mean "defined elsewhere":
   // an undefined extern function becomes a runtime import (resolved by name at load).
   bool is_extern = false;
+  /* The `_intern` symbol as WRITTEN, read from the source before the lexer can expand it.
+   * Kernel_RV.PRJ includes Compiler/CompilerA.HH, whose `#define IC_INVLPG 0x65` (the upstream
+   * opcode number) turned `_intern IC_INVLPG` into `_intern 0x65`: the name was gone, no IC was
+   * bound, and InvlPg called InvlPgPrim through an unresolved import in every kernel image. */
+  char intern_raw[64] = {0};
   for (;;) {
     int t = cc->lex.token;
+    if (t == KW__INTERN && cc->lex.ptr) {
+      const char *q = cc->lex.ptr;
+      size_t n = 0;
+      while (*q == ' ' || *q == '\t') q++;
+      while (n + 1 < sizeof(intern_raw) &&
+             ((*q >= 'A' && *q <= 'Z') || (*q >= 'a' && *q <= 'z') || (*q >= '0' && *q <= '9') || *q == '_'))
+        intern_raw[n++] = *q++;
+      intern_raw[n] = 0;
+    }
     if (t == KW_PUBLIC || t == KW__INTERN || t == KW_INTERRUPT || t == KW_HASERRCODE ||
         t == KW_ARGPOP || t == KW_NOREG || t == KW_REG || t == KW_NO_WARN) { LexNext(cc); continue; }
     if (t == KW_EXTERN || t == KW__EXTERN || t == KW_IMPORT || t == KW__IMPORT) { is_extern = true; LexNext(cc); continue; }
@@ -7782,6 +7796,8 @@ static bool ParseTopLevelInner(Compiler *cc) {
       /* `_intern IC_<NAME>`: remember which IC the symbol names, for the opt-in check after
        * ParseFunction, where the function's own name is finally known (3ay). */
       cc->pending_ic_intrinsic = IcIntrinsicByName(cc->pending_link_symbol);
+      if (!cc->pending_ic_intrinsic && intern_raw[0])
+        cc->pending_ic_intrinsic = IcIntrinsicByName(intern_raw);
       LexNext(cc);
     }
   }

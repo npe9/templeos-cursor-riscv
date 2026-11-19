@@ -85,7 +85,7 @@ it on rv64 is shared work, not rv64 polish.**
 
 `IC_RAW_RV` was **598** at A0 (**596** once S0.2 moved `LXchgI64`, **523** once it moved the four `LB*`, **521** with `SysHlt`, **517** with `GetRFlags`/`SetRFlags`, **515** with `InvlPg`, **479** once StrA_RV's six `PUT_*` shims and `RVFwCfgSw` became HolyC), and that is an occurrence count in one image's IC stream — *not* a source
 word count, and **not attributed per file** by any gate today. In `Kernel/` alone the source side
-is **30 RISC-V `asm{}` blocks across 9 files** (40 at A0; S0.2 removed `LXchgI64`, the four `LB*`, `SysHlt`, the flags pair, `InvlPg` and `GetTSC`'s CLINT-less `#else`):
+was **30 RISC-V `asm{}` blocks across 9 files** before the ASP (now 13 in `Kernel/Arch/riscv/` plus 15 that `asm-placement-check` lists outside it, after a205d062 converted seven) (40 at A0; S0.2 removed `LXchgI64`, the four `LB*`, `SysHlt`, the flags pair, `InvlPg` and `GetTSC`'s CLINT-less `#else`):
 
 | File | Blocks |
 |------|-------:|
@@ -341,6 +341,15 @@ So each sibling body needs one of two things, and choosing is per primitive:
    holds that as its fourth control.
    **`InvlPg` is HolyC over it**, 517 -> 515. There is no pin case: InvlPg is U0, and the only value
    the assembly produced was the address its `ret` left in a0, which no caller can read.
+   **CORRECTION (2026-11-18): in the kernel that body never ran the flush.** Kernel_RV.PRJ
+   includes Compiler/CompilerA.HH, whose `#define IC_INVLPG 0x65` (the upstream opcode number)
+   expanded the `_intern` symbol to a number before the parser could bind it, so `InvlPgPrim`
+   was compiled as an ordinary call to a function nothing defines: an import slot, in every
+   kernel image. The `invlpg` suite stayed green because its probe does not include that header.
+   `portability-seam-check` reported `InvlPgPrim` in the win image, which is how it was found.
+   The parser now reads the `_intern` name from the source before expansion; `InvlPg` compiles
+   to `sfence.vma`. `blob-imports-check` now lists all 13 kernel `*Prim` names, and with the fix
+   reverted it fails on `InvlPgPrim`. `IC_INVLPG` was the only intrinsic name CompilerA.HH defines.
    **`IC_GET_TSC` is lowered on all six arms** (GetTSC's body, through `GetTSCPrim`). The arms read:
    * rv64: `rdtime`, the assembly's own word. It traps on SiFive U cores, which is why the
      kernel's GetTSC is the board timer driver's read (see below), on every board. On RISC-V the
