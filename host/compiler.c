@@ -501,6 +501,13 @@ void AOTWriteDeps(Compiler *cc, const char *dep_path, const char *target) {
   for (I64 i = 0; i < cc->aot_dep_n; i++)
     if (cc->aot_deps[i]) fprintf(f, " \\\n  %s", cc->aot_deps[i]);
   fputc('\n', f);
+  /* An empty rule per included file, as gcc -MP writes. Without it, a moved or deleted include
+   * (KUtilsRV.HC -> Arch/riscv/ArchUtils.HC) leaves every existing build tree failing with
+   * "No rule to make target" until its .d is removed by hand. Every entry gets one, the main
+   * source too: entries are recorded include-first, so there is no fixed index to skip, and an
+   * empty rule for a file that exists changes nothing. */
+  for (I64 i = 0; i < cc->aot_dep_n; i++)
+    if (cc->aot_deps[i]) fprintf(f, "\n%s:\n", cc->aot_deps[i]);
   fclose(f);
 }
 
