@@ -868,7 +868,8 @@ Bool RVPhase3GuestRuntime()
   rv_phase3_runtime_ok = TRUE;
   RVPhase3Uart("RVPhase3: Runtime OK (Cmp→Seed.BIN call+imm→Load→Call=42).\n");
   // ASP include, the shape Kernel_RV.PRJ uses: `#include "Arch/Target/X"` must resolve to the
-  // target's own Arch/riscv/ (Compiler/Lex.HC, CMP_ARCH_DIR). The CALLED VALUE is the witness:
+  // target's own Arch/riscv/ (Compiler/Lex.HC, CMP_ARCH_DIR). RELATIVE, as Kernel_RV.PRJ writes it,
+  // so the join with the PRJ's directory runs before the rewrite. The CALLED VALUE is the witness:
   // a missing include used to compile as an empty source, so "Cmp OK" alone proves nothing.
   // A missing Arch/Target/ include is a LexExcept now, but that refusal is NOT exercised here:
   // ANY compile error in the loaded Compiler.BIN ends in KTRAP instead of reaching
@@ -877,7 +878,7 @@ Bool RVPhase3GuestRuntime()
   DirMk("A:/Runtime/Arch/riscv");
   src = "public I64 RuntimeArchVal()\n" "{\n" "  return 0x5A17;\n" "}\n";
   FileWrite("A:/Runtime/Arch/riscv/ArchProbe.HC", src, StrLen(src));
-  src = "#include \"A:/Runtime/Arch/Target/ArchProbe\"\n" "public I64 RuntimeArchCall()\n" "{\n" "  return RuntimeArchVal;\n" "}\n";
+  src = "#include \"Arch/Target/ArchProbe\"\n" "public I64 RuntimeArchCall()\n" "{\n" "  return RuntimeArchVal;\n" "}\n";
   FileWrite("A:/Runtime/ArchInc.PRJ", src, StrLen(src));
   if (RVPhase3CmpWrite("A:/Runtime/ArchInc.PRJ", "A:/Runtime/ArchInc.BIN", "RVPhase3: ASP include Cmp FAILED.\n")) {
     bfh = Load("A:/Runtime/ArchInc.BIN", LDF_JUST_LOAD | LDF_SILENT);

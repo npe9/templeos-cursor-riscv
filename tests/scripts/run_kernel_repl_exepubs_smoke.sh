@@ -72,6 +72,8 @@ feed() {
      "DisasmAt(FnAddr(\"Dt\"),32);",
      "Bp(FnAddr(\"Dt\"));",
      "BpClr(FnAddr(\"Dt\"));",
+     "#include \"/Arch/Target/NoSuch\"",
+     "20+3;",
      "q",
     );
     select(undef,undef,undef,5);
@@ -114,6 +116,14 @@ need "auipc ra"                    # Disasm: `call` expansion, first word decode
 need "jalr ra"                     # Disasm: `call` expansion, second word decoded
 need "<Dt+"                        # Disasm: call pcrel target resolved to symbol+offset
 need "Bp set at"                   # Bp() ran
+# The guest compiler's ASP include (Compiler/Lex.HC): `Arch/Target/` is rewritten to the
+# target's Arch/riscv/, and a rewritten include that finds no file is REFUSED rather than
+# compiled as an empty source -- and the REPL survives it, so the next line still answers.
+need "#include Arch/Target/: no file A:/Arch/riscv/NoSuch.HC.Z"
+if ! printf '%s\n' "$out" | grep -qx 'ans=23'; then
+  echo "FAIL kernel-repl-exepubs smoke — the REPL did not answer 20+3 after the refused include" >&2
+  fail=1
+fi
 # Every advertised dbg pub must run without trapping. The trap-recover path prints
 # "fault in that line" and returns to the prompt; assert it never appears.
 if printf '%s\n' "$out" | grep -qF "fault in that line"; then

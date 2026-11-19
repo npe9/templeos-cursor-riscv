@@ -241,13 +241,18 @@ So each sibling body needs one of two things, and choosing is per primitive:
      backend's header (`Compiler/RISCVRegs.HH`, "riscv"), so Lex.HC names no ISA. A compiler
      without one refuses the include, and a rewritten include that finds no file is a LexExcept
      instead of the silent empty source every other missing include still gets. Phase3 gates it
-     by value: a guest-compiled PRJ includes `A:/Runtime/Arch/Target/ArchProbe`, which is staged
-     only under `Arch/riscv/`, and calling it must return 0x5A17. Control: with the match
+     by value: a guest-compiled `A:/Runtime/ArchInc.PRJ` includes `"Arch/Target/ArchProbe"`
+     (relative, as Kernel_RV.PRJ writes it), which is staged only under `A:/Runtime/Arch/riscv/`, and calling it must return 0x5A17. Control: with the match
      disabled, the guest finds no file, compiles an empty source and the line is absent (rc=2).
-     **Found doing it, OPEN:** any compile error in the loaded guest Compiler.BIN ends in
-     KTRAP instead of reaching `RVPhase3CmpWrite`'s `catch`; a plain syntax error does it too (the
-     REPL's guest compiler reports errors and continues, so it is this boot-phase path). So the
-     missing-file refusal is not exercised by any gate yet.
+     The refusal is gated at the REPL instead (kernel-repl-exepubs-smoke, under
+     repl-holyc-smoke): `#include "/Arch/Target/NoSuch"` must print
+     `no file A:/Arch/riscv/NoSuch.HC.Z`, and the next line must still answer `ans=23`. Control:
+     with the LexExcept removed, that needle is missing (rc=2).
+     **Found doing it, OPEN:** any compile error in phase3's loaded guest Compiler.BIN ends in
+     KTRAP instead of reaching `RVPhase3CmpWrite`'s `catch`; a plain syntax error does it too.
+     The REPL's guest compiler reports the same errors and continues. Whether the difference is
+     the boot phase ("Still in boot phase", no Adam server) or the Loaded module's throw has not
+     been separated.
      Layers, per the plan this follows: **compiler** (only ops generated code must inline),
      **ASP** (`Kernel/Arch/<isa>/`, by `--target`), **BSP** (the Kconfig-selected `Kernel/Drv/`
      drivers, by board; GetTSC is the first function moved there).
