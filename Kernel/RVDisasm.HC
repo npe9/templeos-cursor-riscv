@@ -1712,14 +1712,7 @@ U0 DisAsmNamesInit()
 I64 rv_bp_addr[RV_BP_MAX];
 I64 rv_bp_orig[RV_BP_MAX];
 I64 rv_bp_n;
-U0 RVBpFence()
-{
-  asm {
-	FENCEI
-  }
-  ;
-}
-
+// RVBpFence (fence.i after planting/restoring an EBREAK) is in Kernel/Arch/riscv/ArchUtils.HC, the ASP.
 I64 RVBpFind(I64 addr)
 {
   I64 i;

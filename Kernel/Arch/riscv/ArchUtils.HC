@@ -188,6 +188,16 @@ asm {
 // Log2/Log10/Pow10/Pow, Sin/Cos/Tan/ATan/Ceil and the RVF64* guest-JIT wrappers moved verbatim to
 // Kernel/KMathPortable.HC, and LtU64 to Kernel/KUtilsPortable.HC: portable HolyC does not
 // belong in an ASP every arm would have to copy.
+// RVBpFence: make the instruction fetch see an EBREAK the breakpoint code (Kernel/RVDisasm.HC) just
+// planted or removed as data. Moved verbatim from there: the fence is this ISA's; another arm's
+// body is its own cache maintenance.
+U0 RVBpFence()
+{
+  asm {
+	FENCEI
+  }
+  ;
+}
 // mcause of the last trap, for the shared CSR decoder (bootstrap/seed/csr_decode.hc). It called a
 // GetMcause() nothing defined, and the stub's 0 was displayed as the cause.
 asm {

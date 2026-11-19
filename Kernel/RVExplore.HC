@@ -1098,39 +1098,7 @@ public I64 ArgOne()
 {
   return 0x1111;
 }
-// ---- reading a CSR by NUMBER ----------------------------------------------------------------
-//
-// A CSR number is an immediate inside the instruction, not an operand, so there is no such
-// thing as `csrr rd, rs`. Every reader in this tree is therefore an if-chain over hand-written
-// stubs, and about four thousand numbers are unreachable.
-//
-// This writes the instruction instead: `csrr a0, num` is 0x2573 with the number in the top
-// twelve bits, followed by `ret`. Two words into a scratch array, a fence.i so the fetch path
-// sees them, and call it.
-//
-// An unimplemented CSR raises an illegal instruction. That is survivable HERE and nowhere else:
-// this REPL recovers from faults and puts you back at the prompt with mcause=2, which is also a
-// perfectly good answer to "does this hart have that register". Do not call it from a trap
-// handler, where the fault would be the second one.
-U32 rv_csr_stub[8];
-public I64 CsrNum(I64 num)
-{
-  I64 (*fn)();
-  if (num < 0 || num > 0xFFF) {
-    Print("CsrNum: 0..0xFFF, not 0x%X\n", num);
-    return 0;
-  }
-  rv_csr_stub[0] = 0x2573 + (num << 20);
-  // csrr a0, num  ==  csrrs a0, num, x0
-  rv_csr_stub[1] = 0x00008067;
-  // ret  ==  jalr x0, 0(ra)
-  asm {
-	fencei
-  }
-  fn = rv_csr_stub;
-  return fn();
-}
-
+// CsrNum (writes `csrr a0,num; ret` and calls it) is in Kernel/Arch/riscv/ArchCsr.HC, the ASP.
 public U0 Uptime()
 {
   //Hart free-running counters (Zicntr): cycle, time (mtime tick), instret.

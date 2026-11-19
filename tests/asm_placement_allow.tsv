@@ -17,8 +17,6 @@
 1 Kernel/Mem/PageTables.HC
 2 Kernel/MultiProc.HC
 1 Kernel/PCIBIOS.HC
-1 Kernel/RVDisasm.HC
-1 Kernel/RVExplore.HC
 1 Kernel/RVWinSerial.HC
 1 Kernel/Sched.HC
 1 Kernel/SerialDev/Keyboard.HC
