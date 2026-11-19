@@ -936,3 +936,73 @@ U0 InvlPg(U8 *a)
 // GetTSC is the board's: Kernel/Drv/RVTimer.HC defines it over the Kconfig-selected timer
 // driver's RVClintMtime (CLINT, Ibex, Xps), so the kernel neither tests CONFIG_HAS_CLINT nor
 // reads a CSR for it (docs/SELF_HOST_PER_ISA.md S0.2, BSP).
+// Exp and Ln in PORTABLE HolyC. They were RV64D asm in Kernel/Arch/riscv/ArchUtils.HC, itself a
+// loop-for-loop port of bootstrap/holy_rt.h's rt_exp/rt_ln; this is the same algorithm with the
+// same operation order, so rv64 keeps the asm's answer: bit-identical on 9,601 inputs (1,601 Exp
+// on a grid over [-790, 790], 4,000 random Exp in [-512, 512), 4,000 random Ln in (0, 4096), and
+// Ln of 0, -3, 1e-300, 1e300). A one-ulp change to ln2 in Ln, or a perturbed k in Exp, makes that
+// comparison fail. The other arms' answers are pinned by tests/x86/exec/x_explog.hc. Order
+// matters: `term *= r / i` (not `term * r / i`), k by truncation of x/ln2 +/- 0.5, and the atanh
+// series in odd steps up to 59.
+// ln2 is written as its bit pattern, the correctly rounded 0.6931471805599453: a decimal F64
+// literal goes through LexNumber, which is not correctly rounded (HOLYC_STRUCT_LIMITS.md #35).
+// Exp(x): range-reduce by ln2, 30-term Taylor, scale by 2^k.
+F64 Exp(F64 x)
+{
+  F64 ln2 = 0x3FE62E42FEFA39EF(F64), b, r, s, term;
+  I64 k, i;
+  if (x > 709.0)
+    return 0x7FF0000000000000(F64);
+  if (x < -745.0)
+    return 0.0;
+  b = x / ln2;
+  if (0.0 <= x)
+    b += 0.5;
+  else
+    b += -0.5;
+  k = ToI64(b);
+  r = x - ToF64(k) * ln2;
+  s = 1.0;
+  term = 1.0;
+  for (i = 1; i < 30; i++) {
+    term *= r / ToF64(i);
+    s += term;
+  }
+  while (k > 0) {
+    s *= 2.0;
+    k--;
+  }
+  while (k < 0) {
+    s *= 0.5;
+    k++;
+  }
+  return s;
+}
+// Ln(x): range-reduce to [1,2) tracking the power of 2, atanh series, + e*ln2.
+F64 Ln(F64 x)
+{
+  F64 ln2 = 0x3FE62E42FEFA39EF(F64), y, y2, s, t;
+  I64 e = 0, i;
+  if (x <= 0.0) {
+    if (x == 0.0)
+      return 0xFFF0000000000000(F64);
+    return 0x7FF8000000000000(F64);
+  }
+  while (2.0 <= x) {
+    x *= 0.5;
+    e++;
+  }
+  while (x < 1.0) {
+    x *= 2.0;
+    e--;
+  }
+  y = (x - 1.0) / (x + 1.0);
+  y2 = y * y;
+  s = 0.0;
+  t = y * 1.0;
+  for (i = 1; i < 60; i += 2) {
+    s += t / ToF64(i);
+    t *= y2;
+  }
+  return s * 2.0 + ToF64(e) * ln2;
+}

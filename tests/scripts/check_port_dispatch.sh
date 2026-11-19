@@ -44,7 +44,9 @@ count() { printf '%s\n' "$SURVEY" | awk -v n="$1" '$2 == n { print $3; found = 1
                                                    END { if (!found) print 0 }'; }
 
 WANT_ULESS=9
-CAP_SIGNED=10
+# 10 from the integer helpers, +3 from Exp/Ln's F64 range tests (2026-11-19), which are signed
+# by nature: a float compare has no unsigned form to drop.
+CAP_SIGNED=13
 fail=0
 
 got="$(count IC_ULESS)"

@@ -183,142 +183,9 @@ asm {
 // takes a genuine load or store. What changed is the LOW branch: it was inert here, and now
 // calls an `_intern IC_PORT_*` intrinsic, which is still inert on RISC-V and is a real
 // `in`/`out` on x86-64.
-// RV64D transcendentals (native FPU, per "use the fpu for the float library"). RISC-V has no hardware
-// ln/exp, so Ln/Exp port rt_ln/rt_exp (holy_rt.h) loop-for-loop on the FPU; 64-bit F64 constants come
-// from the lifp macro. Exp(x): range-reduce by ln2, 30-term Taylor, scale by 2^k. (was x87 in TempleOS)
-asm {
-	Exp::
-	fmvdx	ft0,a0
-	lifp	t0,0x4086280000000000
-	fmvdx	ft7,t0
-	fltd	t0,ft7,ft0
-	beq	t0,zero,exp_nohi
-	lifp	a0,0x7FF0000000000000
-	ret
-	exp_nohi:
-	lifp	t0,0xC087480000000000
-	fmvdx	ft7,t0
-	fltd	t0,ft0,ft7
-	beq	t0,zero,exp_nolo
-	li	a0,0
-	ret
-	exp_nolo:
-	lifp	t0,0x3FE62E42FEFA39EF
-	fmvdx	ft1,t0
-	lifp	t0,0x4000000000000000
-	fmvdx	ft3,t0
-	li	t0,0
-	fmvdx	ft8,t0
-	lifp	t0,0x3FE0000000000000
-	fmvdx	ft9,t0
-	fdivd	ft4,ft0,ft1
-	fled	t2,ft8,ft0
-	beq	t2,zero,exp_negb
-	faddd	ft4,ft4,ft9
-	j	exp_bdone
-	exp_negb:
-	lifp	t2,0xBFE0000000000000
-	fmvdx	ft7,t2
-	faddd	ft4,ft4,ft7
-	exp_bdone:
-	fcvtld_rtz	t0,ft4
-	fcvtdl	ft5,t0
-	fmuld	ft5,ft5,ft1
-	fsubd	ft4,ft0,ft5
-	lifp	t2,0x3FF0000000000000
-	fmvdx	ft5,t2
-	fmvdx	ft6,t2
-	li	t1,1
-	exp_loop:
-	li	t2,30
-	bge	t1,t2,exp_scale
-	fcvtdl	ft7,t1
-	fdivd	ft7,ft4,ft7
-	fmuld	ft6,ft6,ft7
-	faddd	ft5,ft5,ft6
-	addi	t1,t1,1
-	j	exp_loop
-	exp_scale:
-	exp_up:
-	bge	zero,t0,exp_updone
-	fmuld	ft5,ft5,ft3
-	addi	t0,t0,-1
-	j	exp_up
-	exp_updone:
-	exp_dn:
-	bge	t0,zero,exp_dndone
-	fmuld	ft5,ft5,ft9
-	addi	t0,t0,1
-	j	exp_dn
-	exp_dndone:
-	fmvxd	a0,ft5
-	ret
-}
-// Ln(x): range-reduce to [1,2) tracking the power of 2, atanh series (60 terms), + e*ln2. Ports rt_ln.
-asm {
-	Ln::
-	fmvdx	ft0,a0
-	li	t0,0
-	fmvdx	ft9,t0
-	fled	t0,ft0,ft9
-	beq	t0,zero,ln_pos
-	feqd	t0,ft0,ft9
-	beq	t0,zero,ln_nan
-	lifp	a0,0xFFF0000000000000
-	ret
-	ln_nan:
-	lifp	a0,0x7FF8000000000000
-	ret
-	ln_pos:
-	lifp	t0,0x3FF0000000000000
-	fmvdx	ft1,t0
-	lifp	t0,0x4000000000000000
-	fmvdx	ft2,t0
-	lifp	t0,0x3FE0000000000000
-	fmvdx	ft3,t0
-	lifp	t0,0x3FE62E42FEFA39EF
-	fmvdx	ft4,t0
-	li	t0,0
-	ln_up:
-	fled	t2,ft2,ft0
-	beq	t2,zero,ln_updone
-	fmuld	ft0,ft0,ft3
-	addi	t0,t0,1
-	j	ln_up
-	ln_updone:
-	ln_dn:
-	fltd	t2,ft0,ft1
-	beq	t2,zero,ln_dndone
-	fmuld	ft0,ft0,ft2
-	addi	t0,t0,-1
-	j	ln_dn
-	ln_dndone:
-	fsubd	ft5,ft0,ft1
-	faddd	ft9,ft0,ft1
-	fdivd	ft5,ft5,ft9
-	fmuld	ft6,ft5,ft5
-	li	t2,0
-	fmvdx	ft7,t2
-	fmuld	ft8,ft5,ft1
-	li	t1,1
-	ln_loop:
-	li	t2,60
-	bge	t1,t2,ln_sdone
-	fcvtdl	ft9,t1
-	fdivd	ft10,ft8,ft9
-	faddd	ft7,ft7,ft10
-	fmuld	ft8,ft8,ft6
-	addi	t1,t1,2
-	j	ln_loop
-	ln_sdone:
-	fmuld	ft7,ft7,ft2
-	fcvtdl	ft9,t0
-	fmuld	ft9,ft9,ft4
-	faddd	ft7,ft7,ft9
-	fmvxd	a0,ft7
-	ret
-}
-// Float-library compositions over the native FPU Ln/Exp (these compile to native RISC-V fmul/fdiv).
+// Exp and Ln moved to Kernel/KUtilsPortable.HC as PORTABLE HolyC, the same algorithm in the same
+// operation order (bit-identical to the asm on 9,601 inputs). Deleted, not orphaned (unit G).
+// Float-library compositions over Ln/Exp (KUtilsPortable.HC, through the KernelB.HH _extern).
 F64 Log2(F64 x)
 {
   return Ln(x) / 0.6931471805599453;
@@ -373,7 +240,7 @@ F64 Pow(F64 a, F64 b)
   // nan
   return Exp(b *Ln(a));
 }
-// Trigonometry and Ceil, ported from bootstrap/holy_rt.h loop-for-loop the way Exp and Ln above
+// Trigonometry and Ceil, ported from bootstrap/holy_rt.h loop-for-loop the way Exp and Ln
 // were. Until this landed, Sin/Cos/Tan/ATan/Ceil were UNRESOLVED IMPORTS in every image: nothing in
 // the port defined them, so the C runtime answered — which is why the RVF64* wrappers below, whose
 // whole purpose is to give the guest JIT a callable Sin, were forwarding to C. tests/portability_seam.tsv

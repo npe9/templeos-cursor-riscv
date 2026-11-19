@@ -83,7 +83,7 @@ it on rv64 is shared work, not rv64 polish.**
 
 ## 2. Axis A's real finish line
 
-`IC_RAW_RV` was **598** at A0 (**596** once S0.2 moved `LXchgI64`, **523** once it moved the four `LB*`, **521** with `SysHlt`, **517** with `GetRFlags`/`SetRFlags`, **515** with `InvlPg`, **479** once StrA_RV's six `PUT_*` shims and `RVFwCfgSw` became HolyC), and that is an occurrence count in one image's IC stream — *not* a source
+`IC_RAW_RV` was **598** at A0 (**596** once S0.2 moved `LXchgI64`, **523** once it moved the four `LB*`, **521** with `SysHlt`, **517** with `GetRFlags`/`SetRFlags`, **515** with `InvlPg`, **479** once StrA_RV's six `PUT_*` shims and `RVFwCfgSw` became HolyC, **232** once `Exp`/`Ln` did), and that is an occurrence count in one image's IC stream — *not* a source
 word count, and **not attributed per file** by any gate today. In `Kernel/` alone the source side
 was **30 RISC-V `asm{}` blocks across 9 files** before the ASP (now 13 in `Kernel/Arch/riscv/` plus 15 that `asm-placement-check` lists outside it, after a205d062 converted seven) (40 at A0; S0.2 removed `LXchgI64`, the four `LB*`, `SysHlt`, the flags pair, `InvlPg` and `GetTSC`'s CLINT-less `#else`):
 
@@ -254,6 +254,13 @@ So each sibling body needs one of two things, and choosing is per primitive:
      outside `Kernel/Arch/`, `IC_RAW_RV` 515 -> 479. `e_kernel_puthex` is the witness: it calls
      each helper through an `_extern` alias into a capture sink and returns 7 only on the exact
      text; the old asm crashes it and a 3-digit `PUT_HEX_U16` returns 1.
+     **Converted (2026-11-19):** `Exp` and `Ln`, the two largest blocks in `Arch/riscv/ArchUtils.HC`
+     (135 + 112 words), are portable HolyC in `KUtilsPortable.HC`: the same rt_exp/rt_ln algorithm
+     in the same operation order. An A/B probe against the asm agreed bit for bit on 9,601 inputs
+     (Exp on a grid over [-790, 790] and 4,000 random points, Ln on 4,000 random points plus 0,
+     negative, 1e-300 and 1e300). Both controls made the probe fail: a one-ulp `ln2` in Ln,
+     and a perturbed `k` in Exp. `IC_RAW_RV` 479 -> 232. blob-imports-check now lists both;
+     with the body renamed it fails.
      Driver blocks cannot go into `ArchUtils`, because `kernel_plat_demo` compiles drivers without
      it; they need their own `Arch/Target/` include.
      **Found while triaging (2026-11-18), OPEN: an asm `call` cannot return cleanly.** It lowers

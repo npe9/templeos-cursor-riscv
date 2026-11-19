@@ -173,6 +173,7 @@ tests/x86/exec/x_memgroup.hc	000000003fffffff
 # (0 with *q untouched; stock x86 FAULTS and the guest RV lowering gives all-ones) -- plus the
 # signedness, overflow and aliasing rows the group's edges need.
 tests/x86/exec/x_scalargroup.hc	0000000fffffffff
+tests/x86/exec/x_explog.hc	491f4bebc8bfa3a1
 tests/x86/exec/x_bitgroup.hc	000000003fffffff
 tests/x86/exec/x_quegroup.hc	000000000fffffff
 tests/x86/exec/x_portio.hc	000000000002abff

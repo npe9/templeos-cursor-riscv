@@ -28,13 +28,15 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # compiled into the image the runtime answers and every behavioural case still passes. Since the
 # runtime was corrected to stock semantics in the same increment (3ao), not even the empty-needle
 # row can tell the two apart any more -- only this list can.
+# Exp/Ln: RV64D asm until 2026-11-19, now portable HolyC in KUtilsPortable.HC. The C runtime
+# defines both (rt_exp/rt_ln, the same algorithm), so if the body drops out nothing else notices.
 # The `_intern IC_*` primitives (PortInU8.., XchgPrimI64, LB*Prim, Get/SetFlagsPrim, InvlPgPrim):
 # a primitive the parser fails to bind is compiled as an ordinary call to a function nothing
 # defines, i.e. an IMPORT, and every caller jumps through an empty slot. InvlPgPrim was exactly
 # that from 122d6e88 until the fix: Kernel_RV.PRJ includes Compiler/CompilerA.HH, whose
 # `#define IC_INVLPG 0x65` hid the symbol's name. The xchg-atomic suite's probe does not include
 # that header, so it stayed green; this source does.
-MUST_BE_IN_BLOB=(Abs Sqr Floor Trunc Round Sin Cos Tan ATan Ceil MemCmp StrCat MinI64 Call SysHlt
+MUST_BE_IN_BLOB=(Abs Sqr Floor Trunc Round Sin Cos Tan ATan Ceil Exp Ln MemCmp StrCat MinI64 Call SysHlt
                  StrCpy StrCmp StrNCmp StrICmp StrMatch StrIMatch
                  MemSet MemCpy StrLen MemSetI64
                  ToUpper AbsI64 MaxI64 ClampI64 SqrI64 SwapI64 ModU64
