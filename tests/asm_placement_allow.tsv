@@ -22,7 +22,7 @@
 1 Kernel/RVClkUi.HC
 1 Kernel/RVDisasm.HC
 1 Kernel/RVExplore.HC
-3 Kernel/RVWinSerial.HC
+1 Kernel/RVWinSerial.HC
 1 Kernel/Sched.HC
 1 Kernel/SerialDev/Keyboard.HC
 1 Kernel/StrA.HC
