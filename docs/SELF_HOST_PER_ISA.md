@@ -85,7 +85,7 @@ it on rv64 is shared work, not rv64 polish.**
 
 `IC_RAW_RV` was **598** at A0 (**596** once S0.2 moved `LXchgI64`, **523** once it moved the four `LB*`, **521** with `SysHlt`, **517** with `GetRFlags`/`SetRFlags`, **515** with `InvlPg`, **479** once StrA_RV's six `PUT_*` shims and `RVFwCfgSw` became HolyC, **232** once `Exp`/`Ln` did), and that is an occurrence count in one image's IC stream — *not* a source
 word count, and **not attributed per file** by any gate today. In `Kernel/` alone the source side
-was **30 RISC-V `asm{}` blocks across 9 files** before the ASP (now 13 in `Kernel/Arch/riscv/` plus 15 that `asm-placement-check` lists outside it, after a205d062 converted seven) (40 at A0; S0.2 removed `LXchgI64`, the four `LB*`, `SysHlt`, the flags pair, `InvlPg` and `GetTSC`'s CLINT-less `#else`):
+was **30 RISC-V `asm{}` blocks across 9 files** before the ASP (now 11 in `Kernel/Arch/riscv/` plus 15 that `asm-placement-check` lists outside it, after a205d062 converted seven and 73927466 Exp/Ln) (40 at A0; S0.2 removed `LXchgI64`, the four `LB*`, `SysHlt`, the flags pair, `InvlPg` and `GetTSC`'s CLINT-less `#else`):
 
 | File | Blocks |
 |------|-------:|

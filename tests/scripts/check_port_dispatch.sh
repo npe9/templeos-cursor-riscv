@@ -44,8 +44,9 @@ count() { printf '%s\n' "$SURVEY" | awk -v n="$1" '$2 == n { print $3; found = 1
                                                    END { if (!found) print 0 }'; }
 
 WANT_ULESS=9
-# 10 from the integer helpers, +3 from Exp/Ln's F64 range tests (2026-11-19), which are signed
-# by nature: a float compare has no unsigned form to drop.
+# 10 from the integer helpers, +3 from Exp/Ln (2026-11-19): their I64 loop conditions `i < 30`,
+# `i < 60` and `k < 0`, signed on purpose (k is a signed exponent). Measured by surveying the two
+# bodies alone; their F64 compares are IC_FLESS*/IC_FGREATER, not fused branches.
 CAP_SIGNED=13
 fail=0
 
