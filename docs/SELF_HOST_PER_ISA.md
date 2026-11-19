@@ -154,6 +154,26 @@ First move under the new metric: the 45 `RVWinCsrr*` CSR readers and `RVWinSeria
 words) go verbatim from `Kernel/RVWinSerial.HC` to `Kernel/Arch/riscv/ArchCsr.HC`, included as
 `Arch/Target/ArchCsr`. The REPL image is BYTE-IDENTICAL before and after; gap 179 -> 87.
 
+**The gap reached 0 on 2026-11-19.** Each step had its own battery:
+
+| Step | Gap | What moved |
+|------|----:|------------|
+| ArchCsr | 179 -> 87 | the RVWinSerial CSR readers |
+| ArchRegs | 87 -> 28 | the debugger's register snapshot and restore |
+| ArchSmp, ArchIrq, mcycle | 28 -> 15 | hart id, AMO add, MSIE/MEIE, mcycle |
+| fence.i, CsrNum | 15 -> 13 | moved to ArchUtils / ArchCsr |
+| ArchCmp | 13 -> 4 | the guest compiler's `_RV_HC_CALL` veneer and `_RV_RET42` |
+| `RVWinSerialBt` | 4 -> 0 | its inline ra/s0 capture became `GetRBP()` and `&RVWinSerialBt` |
+
+Every move except the last was verbatim and byte-identical, or changed only an import slot. The
+last one is a behaviour change: frame #0 of the live `bt` is now the function's entry address
+instead of a PC 0x78 bytes in.
+
+All 228 raw-rv words in the REPL image are now in `Kernel/Arch/riscv/`. This does NOT mean
+another arm builds: each arm now needs its own bodies for the names those files define. The
+next blocker is the per-arm body mechanism (section 2), with GetRSP the first label across all
+four arms. The m68k `IC_ENTER` refusal comes first on that arm.
+
 **Step A0, before anything claims `IC_RAW_RV` can reach 0:** make the gate attribute the 598 by
 file and label, so the remaining work is visible per file instead of as one number.
 **DONE 2026-11-17.** `HOLYC_RAW_ATTRIB=1` makes the compiler name the owner of every word it
