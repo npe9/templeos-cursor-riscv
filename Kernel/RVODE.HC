@@ -1,5 +1,5 @@
 // RVODE — demoted. Stock Demo/Games/MassSpring.HC is the product path
-// (AMathODE_RV + ArchMath D3* + WinDemo/Menu/PopUp shims + GetMsg/ms).
+// (AMathODE_RV + KMathD3 D3* + WinDemo/Menu/PopUp shims + GetMsg/ms).
 // Decorative hanging-chain / PlaceMass clone removed; keep this file only as a
 // pointer so old #includes do not break. Prefer:
 //   #define RV_NO_DEMO_AUTORUN

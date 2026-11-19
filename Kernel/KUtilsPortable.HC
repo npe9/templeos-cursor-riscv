@@ -1006,3 +1006,11 @@ F64 Ln(F64 x)
   }
   return s * 2.0 + ToF64(e) * ln2;
 }
+// Unsigned compare without trusting the typing of a U64 return: flipping the sign bit of both
+// operands turns unsigned order into signed order. The asm stepper's bltu/bgeu decisions used a
+// ToU64() that had no body anywhere in the tree -- the C runtime's stub returned 0 for both sides,
+// so bltu was never taken and bgeu always was (found by the HiFive Unmatched import audit).
+Bool LtU64(I64 a, I64 b)
+{
+  return (a ^ 0x8000000000000000) < (b ^ 0x8000000000000000);
+}
