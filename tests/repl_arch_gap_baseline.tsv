@@ -18,6 +18,11 @@ m68k       1
 # it may fall and must never rise.
 occ:IC_RAW_RV  232
 
+# THE GAP CAP. Of the occ: words above, those OUTSIDE Kernel/Arch/. Words inside it are the ASP,
+# one ISA's own bodies, which another arm replaces with its own Kernel/Arch/<isa>/ rather than
+# converts (user decision 2026-11-19: functions with ISA-specific implementations, no new IC).
+gap:IC_RAW_RV  179
+
 # ATTRIBUTION CAPS (plan step A0, docs/SELF_HOST_PER_ISA.md section 2): the occ:IC_RAW_RV words above,
 # by the file and the exported label (or, for inline asm, the function) that owns them. They must
 # SUM to the occ count -- the gate checks that, and proves it can fail. Same rule: each may fall,

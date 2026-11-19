@@ -118,6 +118,23 @@ They fall into three groups, and only one is a conversion:
    conversion and `Trunc` is plausible; the other six cannot move without **adopting a different
    answer than the assembly gives**, which is a user decision, not an increment.
 
+**DECISION 2026-11-19 (the user): no new IC for any of these.** "we shouldn't make ics for
+these things, it's fine to have functions and isa specific implementations." So `Sqrt`, `Floor`,
+`Trunc`, `Round`, `Abs`, `GetRSP`/`GetRBP`, `Call` and `CPUId` stay ordinary functions with one
+body per ISA in `Kernel/Arch/<isa>/`; the "per-backend intrinsic" bucket is dropped. Two
+consequences:
+
+* **The metric changed.** asm words inside `Kernel/Arch/<isa>/` are that ISA's own bodies, and
+  another arm's image includes its own `Kernel/Arch/<isa>/` instead, so they are not gap.
+  `repl-arch-gap` now caps `gap:IC_RAW_RV` = the words **outside** `Kernel/Arch/` (179 at the
+  decision: `RVWinSerial.HC` 155, `KCmpStubsRV.HC` 9, `RVSmp.HC` 7, `VirtioPci.HC` 4, three files
+  with 1-2), with a control that relabels one ASP block as neutral and must fail. The ASP's 53
+  words are reported, not capped as gap. Converting working riscv asm to move a number is no
+  longer progress.
+* **A non-RISC-V arm needs a way to write its bodies.** The host assembles only RISC-V, and
+  `GetRSP`/`GetRBP`/`Call`/`CPUId` cannot be HolyC. Until an arm has a body, its name stays
+  UNDEFINED so the import trailer shows it; a stub returning 0 would be a skip.
+
 **Step A0, before anything claims `IC_RAW_RV` can reach 0:** make the gate attribute the 598 by
 file and label, so the remaining work is visible per file instead of as one number.
 **DONE 2026-11-17.** `HOLYC_RAW_ATTRIB=1` makes the compiler name the owner of every word it

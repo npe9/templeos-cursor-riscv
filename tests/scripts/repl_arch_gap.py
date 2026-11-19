@@ -123,8 +123,14 @@ def main():
         if k.startswith("raw:"):
             f, _, lab = k[4:].rpartition(":")
             raw_caps[(f, lab)] = v
+    # THE GAP CAP ("gap:IC_RAW_RV n"). asm{} words in Kernel/Arch/<isa>/ are that ISA's OWN
+    # implementation of an ASP function, and another arm's image includes its own Arch/<isa>/
+    # instead, so they are not gap (the user, 2026-11-19: "it's fine to have functions and isa
+    # specific implementations"). The words OUTSIDE Kernel/Arch/ are in every arm's image, and
+    # those are what this caps. Same rule: may fall, must never rise.
+    gap_cap = base.get("gap:IC_RAW_RV")
     for k in list(base):
-        if k.startswith("occ:") or k.startswith("raw:"):
+        if k.startswith("occ:") or k.startswith("raw:") or k.startswith("gap:"):
             del base[k]
 
     fail = 0
@@ -193,6 +199,21 @@ def main():
         print("  IC_RAW_RV by file (%d word(s), %d label(s)):" % (got_total, len(attr)))
         for f, n in sorted(byfile.items(), key=lambda x: (-x[1], x[0])):
             print("      %5d  %s" % (n, f))
+        asp = sum(n for f, n in byfile.items() if f.startswith("Kernel/Arch/"))
+        gap = got_total - asp
+        print("  of which %d word(s) are in Kernel/Arch/ (the ASP: this ISA's own bodies, not gap)"
+              " and %d outside it (in every arm's image: the gap)" % (asp, gap))
+        if gap_cap is None:
+            print("repl-arch-gap: no gap:IC_RAW_RV row -- add 'gap:IC_RAW_RV %d' to %s" % (gap, basefile))
+            fail = 1
+        elif gap > gap_cap:
+            print("repl-arch-gap: IC_RAW_RV outside Kernel/Arch/ is %d, cap %d -- the gap GREW" % (gap, gap_cap))
+            fail = 1
+        elif gap < gap_cap:
+            print("repl-arch-gap: IC_RAW_RV outside Kernel/Arch/ is %d, cap %d -- lower it in %s"
+                  % (gap, gap_cap, basefile))
+        else:
+            print("repl-arch-gap: IC_RAW_RV outside Kernel/Arch/ is %d, at its cap" % gap)
         for k in sorted(set(attr) | set(raw_caps)):
             got, cap = attr.get(k, 0), raw_caps.get(k)
             name = "%s:%s" % k

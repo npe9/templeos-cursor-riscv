@@ -80,4 +80,20 @@ if grep -qE '^ +0x[0-9a-f]+ +IC_RAW_RV ' "$SURVEY"; then
   rm -f "$DROP"
 fi
 
+# NEGATIVE CONTROL for the gap cap: relabel ONE Kernel/Arch/ block as a neutral file. The total
+# and the sum are unchanged, so only the inside/outside split can catch it -- and must.
+if grep -qE '^raw-rv: .*Kernel/Arch/' "$SURVEY"; then
+  MOVE="$(mktemp "${TMPDIR:-/tmp}/replgapm.XXXXXX")" || exit 1
+  awk '/^raw-rv: .*Kernel\/Arch\// && !d {d=1; sub(/Kernel\/Arch\/[^:]*:/, "Kernel/NotArch.HC:")} {print}' \
+    "$SURVEY" > "$MOVE"
+  if python3 -I "$SCRIPT_DIR/repl_arch_gap.py" "$MOVE" "$BASE" "$UNIT" "$ROOT" 2>&1 \
+       | grep -q 'outside Kernel/Arch/ is .* the gap GREW'; then
+    echo "repl-arch-gap: gap control OK -- one ASP block relabelled neutral is caught"
+  else
+    echo "repl-arch-gap: gap control FAILED -- a neutral block went unseen" >&2
+    rm -f "$MOVE"; exit 1
+  fi
+  rm -f "$MOVE"
+fi
+
 python3 -I "$SCRIPT_DIR/repl_arch_gap.py" "$SURVEY" "$BASE" "$UNIT" "$ROOT"
