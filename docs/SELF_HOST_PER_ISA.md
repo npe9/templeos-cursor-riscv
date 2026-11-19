@@ -236,6 +236,18 @@ So each sibling body needs one of two things, and choosing is per primitive:
      host-built Kernel.BIN and guest-compiles only the `MakeAdam_RV_Lite` units, so no gate has
      the guest compile `Kernel_RV.PRJ` (`Adam/MakeAdam_RV.PRJ` includes it); a guest build of it
      would fail on the include. That must be closed before self-hosting compiles the kernel.
+     **Closed (2026-11-19):** `Compiler/Lex.HC` rewrites `Arch/Target/` to `Arch/<CMP_ARCH_DIR>/`
+     where it joins the include path, as host/lexer.c does. `CMP_ARCH_DIR` is defined in the
+     backend's header (`Compiler/RISCVRegs.HH`, "riscv"), so Lex.HC names no ISA. A compiler
+     without one refuses the include, and a rewritten include that finds no file is a LexExcept
+     instead of the silent empty source every other missing include still gets. Phase3 gates it
+     by value: a guest-compiled PRJ includes `A:/Runtime/Arch/Target/ArchProbe`, which is staged
+     only under `Arch/riscv/`, and calling it must return 0x5A17. Control: with the match
+     disabled, the guest finds no file, compiles an empty source and the line is absent (rc=2).
+     **Found doing it, OPEN:** any compile error in the loaded guest Compiler.BIN ends in
+     KTRAP instead of reaching `RVPhase3CmpWrite`'s `catch`; a plain syntax error does it too (the
+     REPL's guest compiler reports errors and continues, so it is this boot-phase path). So the
+     missing-file refusal is not exercised by any gate yet.
      Layers, per the plan this follows: **compiler** (only ops generated code must inline),
      **ASP** (`Kernel/Arch/<isa>/`, by `--target`), **BSP** (the Kconfig-selected `Kernel/Drv/`
      drivers, by board; GetTSC is the first function moved there).

@@ -518,6 +518,8 @@ I64 Lex(CCmpCtrl *cc)
   Bool str_done,in_str,neg_e;
   U8 *fbuf,*buf2,*buf3,buf[STR_LEN];
   U8 *inc_src; // RV: keep out of mid-case blocks (host AOT corrupts locals there)
+  U8 *arch_at; // own declaration: a later comma declarator gets pointee 8 (limit #32)
+  Bool arch_inc;
   cc->last_line_num=cc->lex_include_stk->line_num;
   while (TRUE) {
 lex_cont:
@@ -794,12 +796,31 @@ lex_float_start:
 	      }
 	      Free(buf3);
 	    }
+	    // `Arch/Target/` names the target's ASP directory, Kernel/Arch/<isa>/, exactly as
+	    // host/lexer.c rewrites it. The name comes from the backend's own header
+	    // (CMP_ARCH_DIR, Compiler/RISCVRegs.HH), so this file never says which ISA it is.
+	    arch_inc=FALSE;
+	    if (arch_at=StrFind("Arch/Target/",fbuf)) {
+#ifdef CMP_ARCH_DIR
+	      *arch_at=0;
+	      buf2=MStrPrint("%sArch/%s/%s",fbuf,CMP_ARCH_DIR,arch_at+12);
+	      Free(fbuf);
+	      fbuf=buf2;
+	      arch_inc=TRUE;
+#else
+	      LexExcept(cc,"#include Arch/Target/: this compiler has no ASP directory ");
+#endif
+	    }
 	    buf2=FileNameAbs(fbuf);
 	    Free(fbuf);
 	    // RV: never LexIncludeStr(NULL) — CurBufPtr walks hang. FileRead already
 	    // tries ToggleZorNotZ (.HC <-> .HC.Z). Empty file → CAlloc(1).
 	    // Locals must stay function-scoped (host AOT mid-case corruption).
 	    inc_src=FileRead(buf2);
+	    // A missing file is an empty source below, silently. For an ASP include that would
+	    // compile a kernel with none of its arch primitives, so it is an error, as on the host.
+	    if (!inc_src && arch_inc)
+	      LexExcept(cc,MStrPrint("#include Arch/Target/: no file %s ",buf2));
 	    if (!inc_src)
 	      inc_src=CAlloc(1);
 	    if (Bt(&sys_run_level,RLf_DOC)) {

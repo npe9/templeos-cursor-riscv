@@ -5,6 +5,10 @@
 #ifndef RISCV_REGS_HH
 #define RISCV_REGS_HH
 
+// The ASP directory (Kernel/Arch/<CMP_ARCH_DIR>/) that `#include "Arch/Target/..."` names in
+// Compiler/Lex.HC. The host's equivalent is holyc_target.arch_dir.
+#define CMP_ARCH_DIR "riscv"
+
 #ifndef RV_REG_ZERO
 #define RV_REG_ZERO  0
 #define RV_REG_RA    1

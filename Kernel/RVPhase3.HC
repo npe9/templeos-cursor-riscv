@@ -867,6 +867,30 @@ Bool RVPhase3GuestRuntime()
   FileWrite("A:/Runtime/SEED.OK", "OK", 2);
   rv_phase3_runtime_ok = TRUE;
   RVPhase3Uart("RVPhase3: Runtime OK (Cmp→Seed.BIN call+imm→Load→Call=42).\n");
+  // ASP include, the shape Kernel_RV.PRJ uses: `#include "Arch/Target/X"` must resolve to the
+  // target's own Arch/riscv/ (Compiler/Lex.HC, CMP_ARCH_DIR). The CALLED VALUE is the witness:
+  // a missing include used to compile as an empty source, so "Cmp OK" alone proves nothing.
+  // A missing Arch/Target/ include is a LexExcept now, but that refusal is NOT exercised here:
+  // ANY compile error in the loaded Compiler.BIN ends in KTRAP instead of reaching
+  // RVPhase3CmpWrite's catch (measured 2026-11-19 with a plain syntax error too). OPEN.
+  DirMk("A:/Runtime/Arch");
+  DirMk("A:/Runtime/Arch/riscv");
+  src = "public I64 RuntimeArchVal()\n" "{\n" "  return 0x5A17;\n" "}\n";
+  FileWrite("A:/Runtime/Arch/riscv/ArchProbe.HC", src, StrLen(src));
+  src = "#include \"A:/Runtime/Arch/Target/ArchProbe\"\n" "public I64 RuntimeArchCall()\n" "{\n" "  return RuntimeArchVal;\n" "}\n";
+  FileWrite("A:/Runtime/ArchInc.PRJ", src, StrLen(src));
+  if (RVPhase3CmpWrite("A:/Runtime/ArchInc.PRJ", "A:/Runtime/ArchInc.BIN", "RVPhase3: ASP include Cmp FAILED.\n")) {
+    bfh = Load("A:/Runtime/ArchInc.BIN", LDF_JUST_LOAD | LDF_SILENT);
+    if (!bfh || bfh->bin_signature != BIN_SIGNATURE_VAL)
+      RVPhase3Uart("RVPhase3: ASP include Load FAILED.\n");
+    else {
+      val = RVPhase3CallExport("RuntimeArchCall");
+      if (val == 0x5A17)
+        RVPhase3Uart("RVPhase3: ASP include OK (Arch/Target/ArchProbe -> Arch/riscv, r=0x5A17).\n");
+      else
+        RVPhase3UartI64("RVPhase3: ASP include wrong value r=", val);
+    }
+  }
   // Svc.BIN — second guest module StartOS Loads (Seed-shaped multi-fun + #include).
   RVPhase3Uart("RVPhase3: Runtime staging A:/Runtime/Svc...\n");
   src = "public I64 RuntimeSvcVal()\n" "{\n" "  return 42;\n" "}\n";

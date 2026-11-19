@@ -84,6 +84,10 @@ EXPECT_DOLDOC_DEFINES_SEED="RVPhase3: DolDocDefines RedSea seed (KernelA DOCT_*/
 EXPECT_LITE_DOCED_SEED="RVPhase3: LiteDocEd RedSea seed (no ELF FileWrite)."
 EXPECT_MAKEOS="RVPhase3: MakeOS OK"
 EXPECT_RUNTIME="RVPhase3: Runtime OK"
+# The guest compiler resolves `#include "Arch/Target/X"` to the ASP directory (Compiler/Lex.HC)
+# -- by the CALLED VALUE, since a missing include used to compile as an empty source. (Its
+# refusal of a missing file is not tested: a guest compile error KTRAPs, see RVPhase3.HC.)
+EXPECT_ASP_INC="RVPhase3: ASP include OK (Arch/Target/ArchProbe -> Arch/riscv, r=0x5A17)."
 EXPECT_ADAMCORE="RVPhase3: StartOS Load AdamCore.BIN OK (guest Cmp FileWrite STR_CONST)."
 EXPECT_STARTOS_BIN="RVPhase3: StartOS Load StartOS.BIN OK"
 EXPECT_SEED="RVPhase3: StartOS Load Seed.BIN OK"
@@ -522,6 +526,7 @@ if printf '%s\n' "$out" | grep -qF "$EXPECT" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_RELOC" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_MAKEOS" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_RUNTIME" && \
+   printf '%s\n' "$out" | grep -qF "$EXPECT_ASP_INC" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_ADAMCORE" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_STARTOS_BIN" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_SEED" && \
