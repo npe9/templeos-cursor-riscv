@@ -222,6 +222,24 @@ So the next order is: the split of RV-only callers (it shrinks the 94 on three a
 contract bodies per arm (GetRSP first). M12 sits beside that for m68k, the scalar/array part
 first.
 
+**The RV-only caller split, measured (895bb314, 9d5f6fe4).** Fifteen functions called the 49
+RISC-V primitives, not whole files. The four tools' RISC-V halves moved verbatim into
+`Kernel/Arch/riscv/` as ArchDbg, ArchExplore, ArchBp and ArchClk, included in place, and the rv64
+image is byte-identical apart from import slots. The names neutral files call are now a written
+contract: `Kernel/Arch/ArchDbg.HH`, `ArchExplore.HH`, `ArchBp.HH`, `ArchClk.HH` and `ArchCsr.HH`,
+21 externs that every arm's image includes. On x86-64, **with every Arch/Target file empty** (no
+probe externs and no defines any more), the image compiles with **65** unresolved imports, down
+from 94, and none of them is a RISC-V primitive:
+
+| Group | Names |
+|-------|-------|
+| tool contract (per-arm bodies, or absent) | Csr Mcause Mstatus Pg PgAt Plic Pmp Pt PtDemo PtWalk Uptime, RVWinMcauseName RVWinSerialRegs RVWinSerialCsrs Reg RVWinSerialFault, RVBp RVBpClr RVBpSymPrint RVBpRestoreAll, RVClkMeasureCoreHz, CsrNum |
+| language contract | Abs CPUId Call Floor GetRBP GetRSP Round Sqr Sqrt Trunc |
+| still RV-shaped | RvSetMEIE (9 virtio drivers enable external interrupts: a neutral IRQ name), GetMcause (only `bootstrap/seed/csr_decode.hc:317`, which RVExplore includes: it belongs with ArchExplore) |
+| as on rv64 | the 31 rv64 leaves too (trap, timer, UART IRQ, task switch, the Doc* and FarCall32 names) |
+
+The RV prefixes on contract names are the names as moved. Renaming them is a separate step.
+
 **Step A0, before anything claims `IC_RAW_RV` can reach 0:** make the gate attribute the 598 by
 file and label, so the remaining work is visible per file instead of as one number.
 **DONE 2026-11-17.** `HOLYC_RAW_ATTRIB=1` makes the compiler name the owner of every word it
