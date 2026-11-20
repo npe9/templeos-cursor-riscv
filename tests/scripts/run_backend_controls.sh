@@ -268,6 +268,14 @@ run fire "a64-arg9-wrong-source"    arm64 call_args12 "x_call_args12\.hc"
 mut "$B" '                                                : "call beyond +-128 MiB", ic->ic_code); }
       if (g_a64_drop) A64AddSubImm(b, p, r, A_SP, A_SP, g_a64_drop, 0);' '                                                : "call beyond +-128 MiB", ic->ic_code); }'
 run fire "a64-arg9-block-not-dropped" arm64 call_args12 "x_call_args12\.hc"
+# arm64's far PC-relative form (A64AdrFar). Its high half and its sign extension are zero
+# and irrelevant in every case a few KiB long; x_far_data.hc puts a global past 1 MiB and
+# takes a function address backwards, so each half of the form carries a row.
+mut "$B" '  A64W(b, p, r, 0xF2A00000u | ((U32)((d >> 16) & 0xFFFF) << 5) | (U32)A_X16);  /* movk lsl16 */
+' ''
+run fire "a64-adrfar-no-high-half" arm64 far_data "x_far_data\.hc"
+mut "$B" '  A64W(b, p, r, 0x8B20C000u | ((U32)A_X16 << 16) | ((U32)rd << 5) | (U32)rd);  /* add sxtw   */' '  A64W(b, p, r, 0x8B204000u | ((U32)A_X16 << 16) | ((U32)rd << 5) | (U32)rd);  /* add uxtw   */'
+run fire "a64-adrfar-zero-extends" arm64 far_data "x_far_data\.hc"
 
 # ── F64 as a raw 64-bit pattern: the constant and the sign flip ─────────────────────────────
 #

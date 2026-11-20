@@ -450,12 +450,13 @@ static int A64Extend(U8 *b, U8 **p, I64 *r, int rd, int rn, int bits, int sgn) {
  * there, which is worse: a store through null. Both become refusals here, which is the
  * direction a new arm should fail in.
  *
- * Returns 0 ok, 1 out of ADR's range on the final pass, 2 no addressable global. */
+ * Returns 0 ok, 1 out of range on the final pass, 2 no addressable global. */
 static int A64Adr(U8 *b, U8 **p, I64 *r, int rd, I64 target);
+static int A64AdrFar(U8 *b, U8 **p, I64 *r, int rd, I64 target);
 static int A64GlblAddr(U8 *b, U8 **p, I64 *r, Compiler *cc, int rd, CHashGlblVar *g, I64 data_base) {
   I64 goff = 0;
   if (!g || !HolyAotGlobalBlobOff(cc, (I64)g->data_addr, data_base, &goff)) return 2;
-  return (A64Adr(b, p, r, rd, goff) && b) ? 1 : 0;
+  return (A64AdrFar(b, p, r, rd, goff) && b) ? 1 : 0;
 }
 
 /* adr Xd, target — PC-relative, +-1 MiB, byte granular. */
@@ -463,6 +464,33 @@ static int A64Adr(U8 *b, U8 **p, I64 *r, int rd, I64 target) {
   I64 d = target - *r;
   int bad = (d < -(1 << 20) || d > (1 << 20) - 1) ? 1 : 0;   /* report, do not refuse: see A64Branch */
   A64W(b, p, r, 0x10000000u | ((U32)(d & 3) << 29) | ((U32)((d >> 2) & 0x7FFFF) << 5) | (U32)rd);
+  return bad;
+}
+
+/* rd = the blob offset `target`, PC-relative at up to +-2 GiB:
+ *   adr rd, . ; movz x16, #lo ; movk x16, #hi, lsl #16 ; add rd, rd, w16, sxtw
+ *
+ * WHY NOT `adr`: it reaches +-1 MiB, and the kernel REPL image is 3.5 MB, so its first global
+ * past 1 MiB refused the whole image ("global is further than ADR's +-1 MiB").
+ *
+ * WHY NOT `adrp; add`: adrp counts 4 KiB PAGES of the address the code RUNS at, so the page
+ * delta computed here from blob offsets is right only if the blob loads on a 4 KiB boundary.
+ * Nothing in this tree guarantees that for every loader, and the failure would be silent.
+ * This form assumes nothing about the load address: `adr rd, .` reads the PC, and the delta
+ * from that word to the target is a compile-time constant.
+ *
+ * ALWAYS FOUR WORDS, whatever the distance. The sizing pass places labels at sentinel
+ * addresses (the lesson of m68k's PC reach), so a form whose LENGTH depended on the distance
+ * would size one way and emit another. x16 is AAPCS64's IP0, which no other lowering here uses.
+ *
+ * Returns 1 if the delta does not fit in 32 signed bits (report, do not refuse: see A64Branch). */
+static int A64AdrFar(U8 *b, U8 **p, I64 *r, int rd, I64 target) {
+  I64 d = target - *r;                       /* from word 0, the adr */
+  int bad = (d < -((I64)1 << 31) || d > ((I64)1 << 31) - 1) ? 1 : 0;
+  A64W(b, p, r, 0x10000000u | (U32)rd);                                        /* adr rd, .  */
+  A64W(b, p, r, 0xD2800000u | ((U32)(d & 0xFFFF) << 5) | (U32)A_X16);          /* movz       */
+  A64W(b, p, r, 0xF2A00000u | ((U32)((d >> 16) & 0xFFFF) << 5) | (U32)A_X16);  /* movk lsl16 */
+  A64W(b, p, r, 0x8B20C000u | ((U32)A_X16 << 16) | ((U32)rd << 5) | (U32)rd);  /* add sxtw   */
   return bad;
 }
 
@@ -822,8 +850,8 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       I64 goff = 0;
       if (ic->ic_flags == ICF_GLBL_ADDR &&
           HolyAotGlobalBlobOff(cc, ic->ic_data, data_base, &goff)) {
-        if (A64Adr(b, p, r, A_ACC, goff) && b)
-          return A64Refuse("global is further than ADR's +-1 MiB from the reference", ic->ic_code);
+        if (A64AdrFar(b, p, r, A_ACC, goff) && b)
+          return A64Refuse("global is further than +-2 GiB from the reference", ic->ic_code);
       } else {
         A64MovImm(b, p, r, A_ACC, ic->ic_data);
       }
@@ -1041,8 +1069,8 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
        * position-independent. `sl->offset` is already a blob offset. */
       StringLiteral *sl = (StringLiteral *)ic->ic_data;
       if (!sl) return A64Refuse("string constant with no literal", ic->ic_code);
-      if (A64Adr(b, p, r, A_ACC, sl->offset) && b)
-        return A64Refuse("string literal beyond ADR's +-1 MiB", ic->ic_code);
+      if (A64AdrFar(b, p, r, A_ACC, sl->offset) && b)
+        return A64Refuse("string literal beyond +-2 GiB", ic->ic_code);
       A64Push(b, p, r, psd, A_ACC);
       break;
     }
@@ -1052,8 +1080,8 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
        * two-pass convergence fills in, so the range check waits for the final pass. */
       CLabel *lb = (CLabel *)ic->ic_data;
       if (!lb) return A64Refuse("function address with no label", ic->ic_code);
-      if (A64Adr(b, p, r, A_ACC, lb->addr) && b)
-        return A64Refuse("function beyond ADR's +-1 MiB", ic->ic_code);
+      if (A64AdrFar(b, p, r, A_ACC, lb->addr) && b)
+        return A64Refuse("function beyond +-2 GiB", ic->ic_code);
       A64Push(b, p, r, psd, A_ACC);
       break;
     }
@@ -1414,14 +1442,14 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       if (!cc->try_top_var) return A64Refuse("try with no __try_top global", ic->ic_code);
       A64MovReg(b, p, r, A_SCR2, A_ACC);                      /* scr2 = ctx (out of ACC)    */
       if (A64GlblAddr(b, p, r, cc, A_SCR1, cc->try_top_var, data_base))
-        return A64Refuse("__try_top is further than ADR's +-1 MiB from the reference", ic->ic_code);
+        return A64Refuse("__try_top is further than +-2 GiB from the reference", ic->ic_code);
       if (A64MemImm(b, p, r, A_SCR0, A_SCR1, 0, 1)) return A64Refuse("__try_top load (enter)", ic->ic_code);
       if (A64MemImm(b, p, r, A_SCR0, A_SCR2, 0, 0)) return A64Refuse("ctx->prev store", ic->ic_code);
       A64AddSubImm(b, p, r, A_SCR0, A_SP, 0, 0);               /* scr0 = sp, NOT a mov       */
       if (A64MemImm(b, p, r, A_SCR0, A_SCR2, 8, 0)) return A64Refuse("ctx->sp store", ic->ic_code);
       if (A64MemImm(b, p, r, A_FP, A_SCR2, 16, 0))  return A64Refuse("ctx->fp store", ic->ic_code);
-      if (A64Adr(b, p, r, A_SCR0, lb->addr) && b)
-        return A64Refuse("catch target beyond ADR's +-1 MiB", ic->ic_code);
+      if (A64AdrFar(b, p, r, A_SCR0, lb->addr) && b)
+        return A64Refuse("catch target beyond +-2 GiB", ic->ic_code);
       if (A64MemImm(b, p, r, A_SCR0, A_SCR2, 24, 0)) return A64Refuse("ctx->pc store", ic->ic_code);
       if (A64MemImm(b, p, r, A_SCR2, A_SCR1, 0, 0))  return A64Refuse("__try_top store (enter)", ic->ic_code);
       break;
@@ -1430,7 +1458,7 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     case IC_TRY_LEAVE: {
       if (!cc->try_top_var) return A64Refuse("try-leave with no __try_top global", ic->ic_code);
       if (A64GlblAddr(b, p, r, cc, A_SCR1, cc->try_top_var, data_base))
-        return A64Refuse("__try_top is further than ADR's +-1 MiB from the reference", ic->ic_code);
+        return A64Refuse("__try_top is further than +-2 GiB from the reference", ic->ic_code);
       if (A64MemImm(b, p, r, A_SCR2, A_SCR1, 0, 1)) return A64Refuse("__try_top load (leave)", ic->ic_code);
       if (A64MemImm(b, p, r, A_SCR0, A_SCR2, 0, 1)) return A64Refuse("ctx->prev load (leave)", ic->ic_code);
       if (A64MemImm(b, p, r, A_SCR0, A_SCR1, 0, 0)) return A64Refuse("__try_top store (leave)", ic->ic_code);
@@ -1444,7 +1472,7 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
        * pops only when the depth is non-zero. */
       if (*psd > 0) A64Pop(b, p, r, psd, A_ACC);
       if (A64GlblAddr(b, p, r, cc, A_SCR1, cc->except_ch_var, data_base))
-        return A64Refuse("__task is further than ADR's +-1 MiB from the reference", ic->ic_code);
+        return A64Refuse("__task is further than +-2 GiB from the reference", ic->ic_code);
       if (A64MemImm(b, p, r, A_ACC, A_SCR1, 0, 0)) return A64Refuse("except_ch store", ic->ic_code);
       /* AND THE CELL EVERY HolyC CATCHER ACTUALLY READS, Fs->except_ch. Kernel-free that is
        * the SAME cell as above (except_ch is __task's first field and the entry chunk sets
@@ -1459,7 +1487,7 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
             if (mm->str && strcmp(mm->str, "except_ch") == 0) { m = mm; break; }
         if (m && cc->fs_var && m->offset >= 0 && m->offset < 2048) {
           if (A64GlblAddr(b, p, r, cc, A_SCR1, cc->fs_var, data_base))
-            return A64Refuse("Fs is further than ADR's +-1 MiB from the reference", ic->ic_code);
+            return A64Refuse("Fs is further than +-2 GiB from the reference", ic->ic_code);
           if (A64MemImm(b, p, r, A_SCR1, A_SCR1, 0, 1)) return A64Refuse("Fs load", ic->ic_code);
           A64CmpImm(b, p, r, A_SCR1, 0);
           if (A64BCond(b, p, r, A64_EQ, *r + 8) && b)
@@ -1470,7 +1498,7 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       }
       /* The unwind. __try_top empty is a program error: trap, do not jump through null. */
       if (A64GlblAddr(b, p, r, cc, A_SCR1, cc->try_top_var, data_base))
-        return A64Refuse("__try_top is further than ADR's +-1 MiB from the reference", ic->ic_code);
+        return A64Refuse("__try_top is further than +-2 GiB from the reference", ic->ic_code);
       if (A64MemImm(b, p, r, A_SCR2, A_SCR1, 0, 1)) return A64Refuse("__try_top load (throw)", ic->ic_code);
       A64CmpImm(b, p, r, A_SCR2, 0);
       if (A64BCond(b, p, r, A64_NE, *r + 8) && b)
@@ -1716,6 +1744,12 @@ static int A64Catalog(void) {
   CatBegin(); rc |= CatEnd("bl . - 8",   A64Branch(CB, -8, 1));
   CatBegin(); A64Blr(CB, A_SCR0);        rc |= CatEnd("blr x10", 0);
   CatBegin(); rc |= CatEnd("adr x9, . + 1029", A64Adr(CB, A_ACC, 1029));
+  /* the far form, both signs: the low half's sign bit set (sxtw must not see it) and a
+   * negative delta (sxtw must) */
+  CatBegin(); rc |= CatEnd("adr x9, .; movz x16, #0x8004; movk x16, #0x12, lsl #16; "
+                           "add x9, x9, w16, sxtw", A64AdrFar(CB, A_ACC, 0x128004));
+  CatBegin(); rc |= CatEnd("adr x10, .; movz x16, #0xfff8; movk x16, #0xffff, lsl #16; "
+                           "add x10, x10, w16, sxtw", A64AdrFar(CB, A_SCR0, -8));
   CatBegin(); A64Ret(CB);                rc |= CatEnd("ret", 0);
   /* the system-op group. DAIF is a MASK, so `daifset` is CLI and `daifclr` is STI; the #0x2
    * is the I bit on its own. `yield` and `wfi` are both in the hint space and differ by one
