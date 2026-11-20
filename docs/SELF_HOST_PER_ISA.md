@@ -187,6 +187,41 @@ another arm builds.
 So the order is: stack arguments 9 and up on four backends, then the split of RV-only callers,
 then per-arm bodies for the contract names (GetRSP first).
 
+**Measured after the stack-argument work (2026-11-20).** I took the same probe again (six
+`Arch/Target` files empty per arm, plus the three RV-only declarations above), after each fix:
+
+| Arm | Image | Unresolved imports | What it took past `GrLine3` |
+|-----|-------|-------------------:|------------------------------|
+| rv64 | compiles | 31 | (reference) |
+| rv32 | compiles, 9.9 MB | 31, the same names | nothing new. Its ASP is rv64's `Kernel/Arch/riscv/`, whose asm{} is written for rv64, so "compiles" does not mean correct |
+| x86-64 | compiles, 3.5 MB | 94 | 8d64e569: >8 arguments (X86FpOff past the return address and SysV's 7th and 8th) |
+| arm64 | compiles, 5.7 MB | 94, the same | b548b02c: >8 arguments (packed at the frontend's 8-byte stride); 24979ba7: `adr` reached only 1 MiB, now a fixed four-word PC-relative form |
+| arm32 | compiles, 8.9 MB | 94, the same | a2597bf5: arguments 9 and up read in place; 62dd203b: the halfword/signed-byte forms reach only 255 (ICToRISCV had a U16 at fp-448) |
+| m68k | **refused at data** | -- | a2597bf5 as arm32; 5345e5da: IC_ENTER carried the LAST definition's parameter types (the image defines `ICAdd` twice) |
+
+The 94 are three groups: contract bodies (Abs, CPUId, Call, Floor, GetRAX, GetRBP, GetRSP, Round,
+Sqr, Sqrt, Trunc, SaveExceptRegs, TaskEndNow, Yield, GetMcause); RV-only callers (RVWinCsrr*,
+RVTrap*, RVJiffies*, RVUartIrq*, RVBpFence, CsrNum, ...); and the seven names unresolved on rv64
+too (DocDataFmt, DocDataScan, DocFormBwd/Fwd, DocInsDoc, FarCall32, PopUpPickLst).
+
+**m68k compiles every function** (the M12 check runs after the final code pass, and with it
+bypassed in a probe the image is rc=0), and stops at M12: 60 globals with a non-zero initialiser,
+which a big-endian target cannot byte-swap without each field's width. 43 of them are scalars or
+arrays of one intrinsic width (18 U32 arrays, 16 I64 scalars, ...), 7 record a class: six instances
+(`intermediate_code_table`, the two `CBGR48` palettes, `music`, `internal_types_table`, `cnts`)
+that need per-field widths, and `the_heap`, which is 8 bytes and so a pointer, an I64 swap. 10 record no class. Some of those are U8 tables such as `num_lock_map`, which
+need no swap at all and are refused only because the check counts bytes, not elements.
+
+Two of these limits were invisible to every case until the image hit them, because every case
+was a few KiB with a small frame. `x_far_data.hc` (a global past 1 MiB) and `x_big_frame.hc`
+(narrow locals between 255 and 2048 bytes from fp) now hold them. The frontend fuses a
+frame-slot access only within rv64's own ±2048 and leaves farther ones as address-and-store,
+which is why that window and not "any big frame" is the one that matters.
+
+So the next order is: the split of RV-only callers (it shrinks the 94 on three arms at once), then
+contract bodies per arm (GetRSP first). M12 sits beside that for m68k, the scalar/array part
+first.
+
 **Step A0, before anything claims `IC_RAW_RV` can reach 0:** make the gate attribute the 598 by
 file and label, so the remaining work is visible per file instead of as one number.
 **DONE 2026-11-17.** `HOLYC_RAW_ATTRIB=1` makes the compiler name the owner of every word it
