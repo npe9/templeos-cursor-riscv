@@ -909,6 +909,15 @@ static int A32DivMod(U8 *b, U8 **p, I64 *r, I64 *psd, int want_rem, int is_signe
   return 0;
 }
 
+/* ARGUMENTS 9 AND UP ARE READ WHERE THE CALLER LEFT THEM. The frontend addresses parameter
+ * 8+j at fp + j*8, POSITIVE offsets, the layout rv64's caller builds. This arm's caller pushes
+ * every argument on the eval stack, argument 0 first, so argument i is at fp + (n-1-i)*8 (bl
+ * pushes nothing; see IC_ENTER) and argument 8+j is at fp + (n-9)*8 - j*8: the same slots,
+ * counted from the other end. Every frame-offset access goes through here; a negative offset
+ * is a frame slot and passes through. n is the current function's, set at its IC_ENTER. */
+static I64 g_a32_nparam;
+static I64 A32FpOff(I64 off) { return off >= 0 ? (g_a32_nparam - 9) * 8 - off : off; }
+
 static I64 A32Frame(CIntermediateCode *ic, I64 *n_out) {
   I64 n = ic->ic_data & 0xffffffff, l = ic->ic_data >> 32;
   I64 rp = n > 8 ? 8 : n;
@@ -1074,10 +1083,10 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
        * big-endian arm that address holds the MOST significant byte, so m68k's prologue has to
        * know each parameter's width. Same milestone, two different prologues, for a reason
        * stated in both. */
-      if (n > 8)
-        return A32Refuse("more than 8 parameters: argument 9 and beyond need the second "
-                         "block the frontend lays at positive fp offsets (M8 does n<=8)",
-                         ic->ic_code);
+      /* Parameters 0-7 are copied into frame slots below; 8 and up stay in the caller's block
+       * and A32FpOff maps the frontend's positive offsets onto it. A plain copy would be
+       * correct too on this little-endian arm, but leaving them costs nothing. */
+      g_a32_nparam = n;
       /* A FRAME SIZE IS NOT AN IMMEDIATE QUESTION, and on THIS arm the refusal was not even
        * a range -- it was a HOLE. An A32 data-processing immediate is an 8-bit value rotated
        * right by an even amount, so whether a frame fits depends on its bit pattern and not
@@ -1106,7 +1115,7 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
        * still hold the incoming arguments this loop is spilling. */
       if (n > 0) {
         A32FrameAdj(b, p, r, M_SCR2, M_FP, -(f - 16), 0);   /* r12, which AAPCS lends us  */
-        for (I64 i = 0; i < n; i++) {
+        for (I64 i = 0; i < n && i < 8; i++) {
           I64 src = (n - 1 - i) * 8;           /* caller's block, DELTA 0 on this arm    */
           if (A32MemImm(b, p, r, M_SCR0, M_FP,   src + 0, 1) ||
               A32MemImm(b, p, r, M_SCR1, M_FP,   src + 4, 1) ||
@@ -1159,7 +1168,7 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
         return A32Refuse("ICF_ASSIGN_ZERO is set by the RISC-V backend only", ic->ic_code);
       if (ic->ic_flags & ICF_FRAME_SLOT) {
         if (*psd) A32PopPair(b, p, r, psd, M_ACC, M_ACCHI);
-        if (A32TypedStore(b, p, r, M_ACC, M_ACCHI, M_FP, ic->ic_data, pty))
+        if (A32TypedStore(b, p, r, M_ACC, M_ACCHI, M_FP, A32FpOff(ic->ic_data), pty))
           return A32Refuse("frame-slot store width or offset is not lowered", ic->ic_code);
       } else {
         if (*psd < 2) return A32Refuse("assignment without [address, value] on the eval stack", ic->ic_code);
@@ -1174,7 +1183,7 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     case IC_MOV:
       if (ic->ic_flags & ICF_REG_LOCAL)
         return A32Refuse("promoted register local: lowers_reg_local is 0 for this arm", ic->ic_code);
-      if (A32TypedLoad(b, p, r, M_ACC, M_ACCHI, M_FP, ic->ic_data, pty))
+      if (A32TypedLoad(b, p, r, M_ACC, M_ACCHI, M_FP, A32FpOff(ic->ic_data), pty))
         return A32Refuse("local's load width or frame offset is not lowered", ic->ic_code);
       A32PushPair(b, p, r, psd, M_ACC, M_ACCHI);
       break;
@@ -1839,7 +1848,7 @@ static int A32EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
        * every pointer comparison and the pair add that implements `ptr + n` reads garbage.
        * That is the shape of bug this arm exists to expose, so it is written out rather than
        * left to the next lowering to discover. */
-      A32FrameAdj(b, p, r, M_ACC, M_FP, ic->ic_data, 0);
+      A32FrameAdj(b, p, r, M_ACC, M_FP, A32FpOff(ic->ic_data), 0);
       A32MovImm(b, p, r, M_ACCHI, 0);
       break;
 

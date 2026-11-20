@@ -1208,6 +1208,13 @@ static int KDivMod(U8 *b, U8 **p, I64 *r, I64 *psd, int want_rem, int is_signed)
   return 0;
 }
 
+/* ARGUMENTS 9 AND UP ARE READ WHERE THE CALLER LEFT THEM, as on arm32, plus jsr's 4 bytes of
+ * return address: argument i is at fp + 4 + (n-1-i)*8, so the frontend's parameter 8+j at
+ * fp + j*8 is at fp + 4 + (n-9)*8 - j*8. A negative offset is a frame slot and passes
+ * through. n is the current function's, set at its IC_ENTER. */
+static I64 g_k_nparam;
+static I64 KFpOff(I64 off) { return off >= 0 ? 4 + (g_k_nparam - 9) * 8 - off : off; }
+
 static I64 KFrame(CIntermediateCode *ic, I64 *n_out) {
   I64 n = ic->ic_data & 0xffffffff, l = ic->ic_data >> 32;
   I64 rp = n > 8 ? 8 : n;
@@ -1382,9 +1389,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
        * arm rather than shared, because a shared DELTA hides which arm it belongs to.
        * The eval stack pushes argument 0 first and grows down, so argument i is the (n-1-i)th
        * slot up. */
-      if (n > 8)
-        return KRefuse("more than 8 parameters: argument 9 and beyond need the second block "
-                       "the frontend lays at positive fp offsets (M8 does n<=8)", ic->ic_code);
+      g_k_nparam = n;
       if (M68LeaDisp(b, p, r, K_A7, K_A7, -fa))
         return KRefuse("frame larger than a 16-bit displacement", ic->ic_code);
       /* No return address to save -- jsr pushed it. Only the caller's frame pointer, at the
@@ -1395,7 +1400,13 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
         return KRefuse("frame larger than a 16-bit displacement", ic->ic_code);
       for (I64 i = 0; i < n; i++) {
         I64 src = 4 + (n - 1 - i) * 8;         /* DELTA 4: jsr pushed the return address */
-        I64 dst = -(f - 16 - i * 8);           /* the frontend's own parameter offset    */
+        /* The frontend's own parameter offset: a frame slot for 0-7, the caller's block for
+         * 8 and up. Those are CONVERTED IN PLACE -- the 8-byte slot is loaded and its narrow
+         * value stored back at the slot's own address, where the body reads it (big-endian:
+         * the slot's top bytes, not its low ones). `fo` is what the body's ICs say, so it is
+         * the offset the width scan looks for; `dst` is where the bytes really go. */
+        I64 fo = i < 8 ? -(f - 16 - i * 8) : (i - 8) * 8;
+        I64 dst = KFpOff(fo);
         /* TWO DERIVATIONS, AND THEY MUST AGREE WHERE BOTH SPEAK. The declared type comes
          * from the parser's symbol table through `CHashFun`; the scan comes from
          * `arg1_type_pointed_to` on each access IC. The parser sets both, so they are not
@@ -1403,7 +1414,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
          * a route that corrupts a width is what this catches. Compared on byte COUNT:
          * signedness does not change the store. */
         U8 wd = KParamDeclaredWidth(ic, i);
-        U8 ws = KParamWidth(ic, dst);
+        U8 ws = KParamWidth(ic, fo);
         U8 w;
         if (ws == K_PW_UNREF) ws = (wd != K_PW_UNKNOWN) ? K_PW_UNKNOWN : RT_I64;
         if (ws == K_PW_CONFLICT)
@@ -1479,7 +1490,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
        * KTypedStore, along with the five narrow widths. */
       if (ic->ic_flags & ICF_FRAME_SLOT) {
         if (*psd) KPopPair(b, p, r, psd, K_ACCHI, K_ACCLO);
-        if (KTypedStore(b, p, r, K_ACCLO, K_ACCHI, K_FP, ic->ic_data, pty))
+        if (KTypedStore(b, p, r, K_ACCLO, K_ACCHI, K_FP, KFpOff(ic->ic_data), pty))
           return KRefuse("frame-slot store width or offset is not lowered", ic->ic_code);
       } else {
         if (*psd < 2) return KRefuse("assignment without [address, value] on the eval stack", ic->ic_code);
@@ -1495,7 +1506,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
     case IC_MOV:
       if (ic->ic_flags & ICF_REG_LOCAL)
         return KRefuse("promoted register local: lowers_reg_local is 0 for this arm", ic->ic_code);
-      if (KTypedLoad(b, p, r, K_ACCLO, K_ACCHI, K_FP, ic->ic_data, pty))
+      if (KTypedLoad(b, p, r, K_ACCLO, K_ACCHI, K_FP, KFpOff(ic->ic_data), pty))
         return KRefuse("local's load width or frame offset is not lowered", ic->ic_code);
       KPushPair(b, p, r, psd, K_ACCHI, K_ACCLO);
       break;
@@ -2228,7 +2239,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
        * form -- then moved across to the data pair, because the eval stack is data. M15 is
        * unavoidable in this IC: the two register classes are not interchangeable and the move
        * between them is a third opcode again (`move.l %a0,%d1`, not `movea.l`). */
-      if (M68LeaDisp(b, p, r, K_A0, K_FP, ic->ic_data))
+      if (M68LeaDisp(b, p, r, K_A0, K_FP, KFpOff(ic->ic_data)))
         return KRefuse("a local's frame offset beyond a 16-bit displacement", ic->ic_code);
       M68MoveAToD(b, p, r, K_ACCLO, K_A0);
       M68MoveImmToD(b, p, r, K_ACCHI, 0);

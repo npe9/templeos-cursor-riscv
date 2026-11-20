@@ -276,6 +276,16 @@ mut "$B" '  A64W(b, p, r, 0xF2A00000u | ((U32)((d >> 16) & 0xFFFF) << 5) | (U32)
 run fire "a64-adrfar-no-high-half" arm64 far_data "x_far_data\.hc"
 mut "$B" '  A64W(b, p, r, 0x8B20C000u | ((U32)A_X16 << 16) | ((U32)rd << 5) | (U32)rd);  /* add sxtw   */' '  A64W(b, p, r, 0x8B204000u | ((U32)A_X16 << 16) | ((U32)rd << 5) | (U32)rd);  /* add uxtw   */'
 run fire "a64-adrfar-zero-extends" arm64 far_data "x_far_data\.hc"
+# arm32 and m68k read arguments 9 and up in the caller's block, which their callers push
+# argument 0 first -- the REVERSE of the frontend's fp+0, fp+8, ... -- and m68k's starts past
+# jsr's 4-byte return address. m68k is big-endian, so a narrow stack parameter is converted in
+# place or the body reads the slot's top byte: that control loses exactly the two narrow rows.
+mut "$A" 'static I64 A32FpOff(I64 off) { return off >= 0 ? (g_a32_nparam - 9) * 8 - off : off; }' 'static I64 A32FpOff(I64 off) { return off; }'
+run fire "a32-arg9-rv64-order"       arm32 call_args12 "x_call_args12\.hc"
+mut "$K" 'static I64 KFpOff(I64 off) { return off >= 0 ? 4 + (g_k_nparam - 9) * 8 - off : off; }' 'static I64 KFpOff(I64 off) { return off >= 0 ? (g_k_nparam - 9) * 8 - off : off; }'
+run fire "k-arg9-skips-retaddr"      m68k call_args12 "x_call_args12\.hc"
+mut "$K" '        w = (wd != K_PW_UNKNOWN) ? wd : ws;' '        w = i >= 8 ? RT_I64 : (wd != K_PW_UNKNOWN) ? wd : ws;'
+run fire "k-arg9-narrow-unconverted" m68k call_args12 "x_call_args12\.hc"
 
 # ── F64 as a raw 64-bit pattern: the constant and the sign flip ─────────────────────────────
 #
