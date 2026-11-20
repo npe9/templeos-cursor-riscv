@@ -221,6 +221,10 @@ run fire "k-blind-8-byte-copy"   m68k  params "x_params\.hc"
 mut "$K" 'static U8 KLeaConsumerWidth(CIntermediateCode *lea) {' 'static U8 KLeaConsumerWidth(CIntermediateCode *lea) {
   if (lea) return RT_I64;'
 run fire "k-lea-width-always-i64" m68k params "x_params\.hc"
+# An UNREFERENCED narrow parameter: "nothing read it" is not a width, so the declared one must
+# answer it. Restoring the old RT_I64 default makes x_params.hc's unused-U8 rows refuse again.
+mut "$K" '  return any ? seen : K_PW_UNREF;' '  return any ? seen : RT_I64;'
+run fire "k-unref-param-as-i64"  m68k  params "x_params\.hc"
 # The DECLARED width, which answers the three shapes the scan above cannot. x_params_addr.hc
 # is the file made of exactly those shapes, so it is the one that must go red.
 mut "$K" '  if (!f || !f->param_typed || i < 0 || i >= 16) return K_PW_UNKNOWN;' '  if (!f || !f->param_typed || i < 0 || i >= 16) return K_PW_UNKNOWN;
