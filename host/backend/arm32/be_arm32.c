@@ -785,8 +785,30 @@ static void A32MovImm64(U8 *b, U8 **p, I64 *r, int lo, int hi, I64 v) {
  *
  * A STORE WRITES THE LOW HALF ONLY, and that is not a shortcut — assigning an I64 to an I32
  * object truncates, which is the same thing. */
+/* A FRAME OFFSET OUT OF ITS FORM'S REACH IS AN ADDRESS, NOT A REFUSAL. ldr/str/ldrb/strb take
+ * +-4095 and the halfword/signed-byte class only +-255 (A32MemHalf), so a big frame -- the
+ * REPL image's ICToRISCV is the first -- refused its far narrow locals while the near ones
+ * compiled. Past the reach, the address goes into r12 (fp + off, which A32FrameAdj forms
+ * whatever the value) and the access is at 0. The offset is a frame constant, the same in
+ * both passes, so the choice cannot change an instruction's size between them. The pair form
+ * also reads off+4, so its reach is 4091. r12 is free here: the callers pass the value in
+ * ACC/ACCHI and nothing else live is in it. */
+static int A32FarBase(U8 *b, U8 **p, I64 *r, int *rn, I64 *off, U8 pty) {
+  I64 a = *off < 0 ? -*off : *off, reach;
+  switch (pty) {
+    case RT_I8: case RT_I16: case RT_U16: reach = 0xFF;      break;  /* the split-nibble class */
+    case RT_U8: case RT_I32: case RT_U32: reach = 0xFFF;     break;
+    default:                              reach = 0xFFF - 4; break;  /* two words: off, off+4 */
+  }
+  if (a <= reach) return 0;
+  A32FrameAdj(b, p, r, M_SCR2, *rn, *off, 0);
+  *rn = M_SCR2; *off = 0;
+  return 1;
+}
+
 static int A32TypedLoad(U8 *b, U8 **p, I64 *r, int lo, int hi, int rn, I64 off, U8 pty) {
   int rc, sgn;
+  A32FarBase(b, p, r, &rn, &off, pty);
   switch (pty) {
     /* RT_F64 is EIGHT BYTES and nothing else: F64 travels as its raw pattern in integer
      * registers here, so an F64 slot is an I64 slot. x86-64 reaches the same answer through
@@ -808,6 +830,7 @@ static int A32TypedLoad(U8 *b, U8 **p, I64 *r, int lo, int hi, int rn, I64 off, 
   return 0;
 }
 static int A32TypedStore(U8 *b, U8 **p, I64 *r, int lo, int hi, int rn, I64 off, U8 pty) {
+  A32FarBase(b, p, r, &rn, &off, pty);
   switch (pty) {
     case 0: case RT_I64: case RT_U64: case RT_F64:  /* see the load above */
       return A32MemImm(b, p, r, lo, rn, off, 0) || A32MemImm(b, p, r, hi, rn, off + 4, 0);

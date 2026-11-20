@@ -297,6 +297,14 @@ mut "$P" '    enter_ic->ic_fun = snap;' '    enter_ic->ic_fun = func_hash;'
 run fire "parse-enter-shares-entry"  m68k redef_params "x_redef_params\.hc"
 mut "$K" '        if (!pushed) return K_PW_UNKNOWN;' ''
 run fire "k-lea-value-as-address"    m68k redef_params "x_redef_params\.hc"
+# arm32 frame offsets past a form's reach (A32FarBase): the halfword class reaches only 255,
+# and a far base with its sign flipped is invisible to every by-name row -- loads and stores
+# agree with each other in the caller's frame -- so only x_big_frame.hc's &-crossing rows
+# (0x400, 0x800) carry it.
+mut "$A" '    case RT_I8: case RT_I16: case RT_U16: reach = 0xFF;      break;  /* the split-nibble class */' '    case RT_I8: case RT_I16: case RT_U16: reach = 0xFFF;     break;  /* the split-nibble class */'
+run fire "a32-half-reach-as-word"    arm32 big_frame "x_big_frame\.hc"
+mut "$A" '  A32FrameAdj(b, p, r, M_SCR2, *rn, *off, 0);' '  A32FrameAdj(b, p, r, M_SCR2, *rn, *off, 1);'
+run fire "a32-far-base-sign-flipped" arm32 big_frame "x_big_frame\.hc"
 
 # ── F64 as a raw 64-bit pattern: the constant and the sign flip ─────────────────────────────
 #
