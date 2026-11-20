@@ -2245,6 +2245,52 @@ static void IcOptimize(Compiler *cc) {
  *
  * Both walks must call it: the sizing pass and the emit pass must agree instruction for
  * instruction, and x86's `lea` and `add imm` are different lengths. */
+#ifndef BARE_METAL
+/* A backend refusal names the IC, never the FUNCTION, and in a whole-kernel image that is
+ * useless (four arms each refused IC_ENTER somewhere in 3600 functions). Name the owner: the
+ * last function entry label at or before the refused IC. Runs only on failure. */
+typedef struct { const void *lab; const char *name; } RefuseFnEnt;
+static int RefuseFnCmp(const void *a, const void *b) {
+  const char *x = (const char *)((const RefuseFnEnt *)a)->lab;
+  const char *y = (const char *)((const RefuseFnEnt *)b)->lab;
+  return x < y ? -1 : x > y;
+}
+static void RefuseNameOwner(Compiler *cc, CIntermediateCode *stop) {
+  if (!cc->hash_table) return;
+  I64 n = 0, cap = 256;
+  RefuseFnEnt *v = malloc((size_t)cap * sizeof *v);
+  if (!v) return;
+  for (I64 i = 0; i <= cc->hash_table->mask; i++)
+    for (CHashEntry *e = cc->hash_table->body[i]; e; e = e->next) {
+      if (!(e->type & HTT_FUN)) continue;
+      CHashFun *f = (CHashFun *)e;
+      if (!f->entry_label) continue;
+      if (n == cap) {
+        RefuseFnEnt *w = realloc(v, (size_t)(cap *= 2) * sizeof *v);
+        if (!w) { free(v); return; }
+        v = w;
+      }
+      v[n].lab = f->entry_label;
+      v[n].name = f->str ? f->str : "?";
+      n++;
+    }
+  qsort(v, (size_t)n, sizeof *v, RefuseFnCmp);
+  const char *owner = NULL;
+  for (CIntermediateCode *ic = cc->ic_head; ic; ic = ic->next) {
+    if (ic->ic_code == IC_LABEL) {
+      RefuseFnEnt key = { (const void *)(intptr_t)ic->ic_data, NULL };
+      RefuseFnEnt *hit = bsearch(&key, v, (size_t)n, sizeof *v, RefuseFnCmp);
+      if (hit) owner = hit->name;
+    }
+    if (ic == stop) break;
+  }
+  fprintf(stderr, "holyc: ... refused inside function '%s'\n", owner ? owner : "(top level)");
+  free(v);
+}
+#else
+static void RefuseNameOwner(Compiler *cc, CIntermediateCode *stop) { (void)cc; (void)stop; }
+#endif
+
 static void FlagParkGuard(CIntermediateCode *ic, I64 *pcf) {
   if (ic->ic_code == IC_ENTER && FnParksFlags(ic)) *pcf = -1;
 }
@@ -3130,7 +3176,7 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
       // since addresses are not placed yet). EmitOneIC sets label addrs for IC_LABEL.
       if (getenv("HOLYC_IC_TRACE")) IcTrace("size", ic, stack_depth_pass, cur_frame);
       if (cc->be->emit_one_ic(cc, ic, pass_buf, &pass_ptr, &rip, &stack_depth_pass, &cur_frame, 0, is_function, has_call))
-        return NULL;   // backend refused this IC; it printed the reason. No buffer yet.
+      { RefuseNameOwner(cc, ic); return NULL; }   // backend refused this IC; it printed the reason. No buffer yet.
       FlagParkGuard(ic, &cur_frame);
 
     ic = ic->next;
@@ -3223,6 +3269,7 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
 #ifndef BARE_METAL
         free(buffer);
 #endif
+        RefuseNameOwner(cc, ic);
         return NULL;   // backend refused this IC; it printed the reason
       }
       FlagParkGuard(ic, &cur_frame);
