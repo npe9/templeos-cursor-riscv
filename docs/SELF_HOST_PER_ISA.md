@@ -170,9 +170,22 @@ last one is a behaviour change: frame #0 of the live `bt` is now the function's 
 instead of a PC 0x78 bytes in.
 
 All 228 raw-rv words in the REPL image are now in `Kernel/Arch/riscv/`. This does NOT mean
-another arm builds: each arm now needs its own bodies for the names those files define. The
-next blocker is the per-arm body mechanism (section 2), with GetRSP the first label across all
-four arms. The m68k `IC_ENTER` refusal comes first on that arm.
+another arm builds.
+
+**Measured right after (f4c6e38d names the refused function).** I compiled the REPL image with
+`--target` x86-64, arm64, arm32 and m68k, with the six `Arch/Target` files empty for each arm.
+
+1. The first errors on all four arms were RV-ONLY features with no prototype outside the ASP:
+   `RVWinRegsSnapOnly`, `RVBpFence` and the `MEM_REGS_SNAP` define. These are not contract names,
+   so their callers (RVDisasm, RVWinSerial) must be kept out of other arms' images; another arm
+   should not get a body under an RV name.
+2. With those declared, the first refusal on every arm is in the BACKEND, not the ASP. m68k first
+   refused an unused narrow parameter (`MPInt(U8 num, ...)`), which 97275f00 fixes. After that,
+   all four refuse `GrLine3` (Adam/Gr/GrPrimatives.HC:770): more than 8 parameters, which no
+   non-rv64 arm lowers yet.
+
+So the order is: stack arguments 9 and up on four backends, then the split of RV-only callers,
+then per-arm bodies for the contract names (GetRSP first).
 
 **Step A0, before anything claims `IC_RAW_RV` can reach 0:** make the gate attribute the 598 by
 file and label, so the remaining work is visible per file instead of as one number.
