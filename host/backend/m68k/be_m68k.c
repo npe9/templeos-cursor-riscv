@@ -1014,15 +1014,18 @@ static int KTypedStore(U8 *b, U8 **p, I64 *r, int lo, int hi, int an, I64 d, U8 
  * The fix for both is to match the consumer by EVAL-STACK DEPTH rather than by pattern, which
  * needs the per-IC stack effect the emit switch knows and a standalone scan does not. */
 static U8 KLeaConsumerWidth(CIntermediateCode *lea) {
+  int pushed = 0;                          /* has anything been pushed ABOVE our address? */
   for (CIntermediateCode *s = lea->next; s; s = s->next) {
     switch (s->ic_code) {
       case IC_NOP1: case IC_PUSH_ARG:
         continue;
       case IC_IMM_I64:
         if (s->ic_flags == ICF_GLBL_ADDR) return K_PW_UNKNOWN;
+        pushed = 1;
         continue;
       case IC_MOV:
         if (s->next && s->next->ic_code == IC_DEREF) s = s->next;
+        pushed = 1;
         continue;
       /* The accesses that consume an address AND carry the width they consume it at. */
       case IC_DEREF:
@@ -1036,6 +1039,12 @@ static U8 KLeaConsumerWidth(CIntermediateCode *lea) {
         /* A store THROUGH the address carries its width; a frame-slot store does not consume
          * an address at all, so reaching one means ours was stored -- `q = &v`, an escape. */
         if (s->ic_flags & ICF_FRAME_SLOT) return K_PW_UNKNOWN;
+        /* A store pops its VALUE first and its address second, and the address is pushed
+         * first. So with nothing pushed since our address, OUR ADDRESS IS THE VALUE being
+         * stored (`*qq = &b`), not the place stored to. That is an escape, as above, and the
+         * store's width is the POINTER's: reading it as the parameter's refused a U8
+         * parameter, or agreed with a wrong declared width and stored it at 8 bytes. */
+        if (!pushed) return K_PW_UNKNOWN;
         return s->arg1_type_pointed_to ? s->arg1_type_pointed_to : RT_I64;
       default:
         return K_PW_UNKNOWN;

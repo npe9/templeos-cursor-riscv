@@ -50,12 +50,15 @@ A=host/backend/arm32/be_arm32.c
 K=host/backend/m68k/be_m68k.c
 X=host/backend/x86/be_x86.c
 B=host/backend/arm64/be_arm64.c
-# host/compiler.c IS SNAPSHOTTED, unlike parser.c. The neutral IC walk now carries one thing
+# host/compiler.c IS SNAPSHOTTED. The neutral IC walk now carries one thing
 # every backend depends on and no backend can see -- FlagParkGuard, which withdraws the frame
 # size for a function that parks interrupt flags. Leaving it outside this file would have left
 # the single most load-bearing line of the system-op group with no control at all.
 C=host/compiler.c
-FILES="$A $K $X $B $C"
+# host/parser.c is too, for ONE line: the IC_ENTER snapshot of a function's parameter types,
+# which only the big-endian prologue reads and only a function defined twice can get wrong.
+P=host/parser.c
+FILES="$A $K $X $B $C $P"
 SNAP="$(mktemp -d "${TMPDIR:-/tmp}/bectl.XXXXXX")" || exit 1
 restore() { local f; for f in $FILES; do cp "$SNAP/$(basename "$f")" "$f"; done; }
 cleanup() { restore; rm -rf "$SNAP"; make -s >/dev/null 2>&1; }
@@ -131,7 +134,7 @@ import sys, os
 root = sys.argv[1]
 files = {'A': 'host/backend/arm32/be_arm32.c', 'K': 'host/backend/m68k/be_m68k.c',
          'X': 'host/backend/x86/be_x86.c',     'B': 'host/backend/arm64/be_arm64.c',
-         'C': 'host/compiler.c'}
+         'C': 'host/compiler.c',               'P': 'host/parser.c'}
 text = {k: open(os.path.join(root, v)).read() for k, v in files.items()}
 src = open(os.path.join(root, 'tests/scripts/run_backend_controls.sh')).read()
 
@@ -286,6 +289,14 @@ mut "$K" 'static I64 KFpOff(I64 off) { return off >= 0 ? 4 + (g_k_nparam - 9) * 
 run fire "k-arg9-skips-retaddr"      m68k call_args12 "x_call_args12\.hc"
 mut "$K" '        w = (wd != K_PW_UNKNOWN) ? wd : ws;' '        w = i >= 8 ? RT_I64 : (wd != K_PW_UNKNOWN) ? wd : ws;'
 run fire "k-arg9-narrow-unconverted" m68k call_args12 "x_call_args12\.hc"
+# A function defined twice: IC_ENTER must carry THIS definition's parameter types, not the
+# shared hash entry the second definition rewrote. And a parameter whose address is the VALUE
+# of a store (`*qq = &b`) must not take the store's pointer width as its own; that control
+# refuses the case, which is the false refusal the fix removed.
+mut "$P" '    enter_ic->ic_fun = snap;' '    enter_ic->ic_fun = func_hash;'
+run fire "parse-enter-shares-entry"  m68k redef_params "x_redef_params\.hc"
+mut "$K" '        if (!pushed) return K_PW_UNKNOWN;' ''
+run fire "k-lea-value-as-address"    m68k redef_params "x_redef_params\.hc"
 
 # ── F64 as a raw 64-bit pattern: the constant and the sign flip ─────────────────────────────
 #

@@ -7358,7 +7358,29 @@ bool ParseFunction(Compiler *cc) {
   // For now, just mark the position
   CIntermediateCode *enter_ic = ICNew(cc, IC_ENTER);
   enter_ic->ic_data = param_count;  // Will be updated after parsing body
-  enter_ic->ic_fun = func_hash;     // so a backend can read param_raw_type[] (hash_table.h)
+  /* A COPY OF THE ENTRY AS THIS DEFINITION LEFT IT, so a backend can read param_raw_type[]
+   * (hash_table.h) -- NOT the hash entry itself. A name can be defined twice in one unit (the
+   * REPL image compiles Compiler/PrsLib.HC's 5-parameter ICAdd and BackA_RV.HC's 11-parameter
+   * one), and every definition or prototype rewrites the ONE entry's parameter types above.
+   * The unit is emitted after all of it is parsed, so by then the entry describes the last
+   * definition, and m68k's prologue stored the first ICAdd's parameters at the second's
+   * widths. It refused there; with a parameter only reached through a stored address it was
+   * SILENT (tests/x86/exec/x_redef_params.hc read a U8 parameter as 0). */
+  {
+#ifdef BARE_METAL
+    extern void *parse_calloc(size_t n, size_t sz);
+    CHashFun *snap = parse_calloc(1, sizeof(CHashFun));
+#else
+    CHashFun *snap = calloc(1, sizeof(CHashFun));
+#endif
+    if (!snap) {
+      Error(cc, "out of memory recording a function's parameter types");
+      free(name);
+      { SymTablePopTo(cc, fn_scope); return false; }
+    }
+    *snap = *func_hash;
+    enter_ic->ic_fun = snap;
+  }
   
   // Manual linking (ICNew doesn't auto-link in TempleOS)
   if (!cc->ic_head) cc->ic_head = enter_ic;
