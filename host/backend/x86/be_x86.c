@@ -805,14 +805,35 @@ static I64 X86Frame(CIntermediateCode *ic, I64 *n_out) {
  * if the count is beyond what this lowering covers. */
 static I64 X86CallArgs(U8 *b, U8 **p, I64 *r, I64 *psd, I64 argc) {
   I64 nstack = argc > X86_NARG ? argc - X86_NARG : 0, nreg = argc - nstack, j;
-  if (argc > 8) return -1;
+  if (argc > 64) return -1;
   if (argc == 1) { PopVal(b, p, r, psd, X_DI); return 0; }
   if (argc < 2) return 0;
   for (j = 0; j < nreg; j++)
     LoadMem(b, p, r, kArg[j], X_SP, (argc - 1 - j) * 8, RT_I64);
-  for (j = 0; j < nstack; j++) {
-    LoadMem(b, p, r, X_SCR0, X_SP, (argc - 1 - (nreg + j)) * 8, RT_I64);
-    StoreMem(b, p, r, X_SP, nreg * 8 + j * 8, X_SCR0, RT_I64);
+  if (nstack <= nreg) {
+    /* The windows [0, nstack) and [nreg, nreg + nstack) are disjoint up to twelve arguments,
+     * so each stack argument is copied straight to its place. */
+    for (j = 0; j < nstack; j++) {
+      LoadMem(b, p, r, X_SCR0, X_SP, (argc - 1 - (nreg + j)) * 8, RT_I64);
+      StoreMem(b, p, r, X_SP, nreg * 8 + j * 8, X_SCR0, RT_I64);
+    }
+  } else {
+    /* THIRTEEN OR MORE: THE WINDOWS OVERLAP, so a direct copy would overwrite a source before
+     * it is read (at fourteen, slot 6 is both argument 8's destination and argument 9's
+     * source). Reverse the stack block in place first -- argument 7 to the lowest slot, as
+     * SysV wants -- then raise it nreg slots, copying from the TOP down so every slot is read
+     * before anything lands on it. ACC is free here: every argument is still on the eval
+     * stack, and the call's result comes back in it. */
+    for (j = 0; j < nstack / 2; j++) {
+      LoadMem(b, p, r, X_SCR0, X_SP, j * 8, RT_I64);
+      LoadMem(b, p, r, X_ACC, X_SP, (nstack - 1 - j) * 8, RT_I64);
+      StoreMem(b, p, r, X_SP, j * 8, X_ACC, RT_I64);
+      StoreMem(b, p, r, X_SP, (nstack - 1 - j) * 8, X_SCR0, RT_I64);
+    }
+    for (j = nstack - 1; j >= 0; j--) {
+      LoadMem(b, p, r, X_SCR0, X_SP, j * 8, RT_I64);
+      StoreMem(b, p, r, X_SP, (nreg + j) * 8, X_SCR0, RT_I64);
+    }
   }
   /* THE SLOTS FREED ARE THE REGISTER ARGUMENTS' OWN, `nreg` OF THEM -- not six. Writing the
    * constant here was right for every call of six arguments or more and dropped the wrong
@@ -822,6 +843,16 @@ static I64 X86CallArgs(U8 *b, U8 **p, I64 *r, I64 *psd, I64 argc) {
   *psd -= argc;                                  /* ... and the stack ones are the callee's */
   return nstack;
 }
+
+/* THE SECOND PARAMETER BLOCK. The frontend gives parameters 0-7 one frame slot each and
+ * addresses parameter 9 onward at POSITIVE fp offsets: fp+0 is argument 9, fp+8 argument 10,
+ * which on rv64 is exactly where its caller left them (s0 is the entry sp). Here rbp is the
+ * entry rsp too, but it points AT the return address, and SysV's caller put arguments 7 and 8
+ * above that, at [rbp+8] and [rbp+16] -- so argument 9 is at [rbp+24]. A positive offset is
+ * an index into that block, not an address, and this is the one place it becomes one. Every
+ * frame-slot access below (IC_LEA, IC_MOV, the frame-slot IC_ASSIGN) goes through it; a local
+ * (negative offset) is unchanged. */
+static I64 X86FpOff(I64 off) { return off >= 0 ? off + 8 + 2 * 8 : off; }
 
 static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
                         I64 *prip, I64 *psd, I64 *pcf, I64 data_base,
@@ -849,14 +880,12 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     /* ── frame ──────────────────────────────────────────────────────────────────────── */
     case IC_ENTER: {
       I64 n = 0, f = X86Frame(ic, &n);
-      if (n > 8)
-        return X86Refuse(ic, "more than 8 parameters: argument 9 and beyond live at POSITIVE "
-                             "fp offsets in the frontend's layout, and on this arm fp points "
-                             "at the return address, so that window is not this one");
       AddRegImm(b, p, r, X_SP, f, 1);                       /* sub rsp, f                  */
       StoreMem(b, p, r, X_SP, 8, X_BP, RT_I64);             /* mov [rsp+8], rbp            */
       LeaReg(b, p, r, X_BP, X_SP, f);                       /* lea rbp, [rsp+f]            */
-      for (I64 i = 0; i < n; i++) {
+      /* Parameters 9 and up get no frame slot: the frontend addresses them at fp+0, +8, ...,
+       * which X86FpOff maps to where the caller left them. Only 7 and 8 are copied. */
+      for (I64 i = 0; i < n && i < 8; i++) {
         if (i < X86_NARG) {
           StoreMem(b, p, r, X_SP, 16 + i * 8, kArg[i], RT_I64);
           continue;
@@ -961,13 +990,13 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
 
     case IC_LEA:
       /* acc = FP + offset. Deliberately does NOT push -- IC_PUSH_ARG or IC_DEREF does. */
-      LeaReg(b, p, r, X_ACC, X_BP, ic->ic_data);
+      LeaReg(b, p, r, X_ACC, X_BP, X86FpOff(ic->ic_data));
       break;
 
     case IC_MOV:
       if (ic->ic_flags & ICF_REG_LOCAL)
         return X86Refuse(ic, "promoted register local (an rv64 O1 optimisation) has no x86 map");
-      LoadMem(b, p, r, X_ACC, X_BP, ic->ic_data, pty);
+      LoadMem(b, p, r, X_ACC, X_BP, X86FpOff(ic->ic_data), pty);
       PushVal(b, p, r, psd, X_ACC);
       break;
 
@@ -986,7 +1015,7 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
         /* Direct store to a local's frame slot: pop the value, store it at FP+off, and leave
          * it pushed -- assignment is an expression. Mirrors EmitIC_ASSIGN. */
         if (*psd) PopVal(b, p, r, psd, X_ACC);
-        StoreMem(b, p, r, X_BP, ic->ic_data, X_ACC, pty);
+        StoreMem(b, p, r, X_BP, X86FpOff(ic->ic_data), X_ACC, pty);
         PushVal(b, p, r, psd, X_ACC);
         break;
       }
@@ -1318,8 +1347,6 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       CLabel *lb = (CLabel *)ic->ic_data;
       I64 argc = ic->ic_flags;
       if (!lb) return X86Refuse(ic, "call target is an import or indirect; not wired yet");
-      if (argc > 8)
-        return X86Refuse(ic, "call passes more than 8 arguments");
       if (0) {
         /* POP IT INTO THE ARGUMENT REGISTER. The RISC-V backend drops the slot and passes
          * nothing, and its comment ("arg is already in a0") is true THERE only because a0 is
@@ -1333,7 +1360,7 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
         PopVal(b, p, r, psd, X_DI);
       }
       { I64 nstack = X86CallArgs(b, p, r, psd, argc);
-        if (nstack < 0) return X86Refuse(ic, "call passes more than 8 arguments");
+        if (nstack < 0) return X86Refuse(ic, "call passes more than 64 arguments");
         Call32(b, p, r, lb->addr);
         if (nstack > 0) AddRegImm(b, p, r, X_SP, nstack * 8, 0); }
       /* PUBLISH THE RESULT ON THE EVAL STACK. RISC-V's EmitCallArgsAndInvoke ends with an
@@ -1358,15 +1385,13 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
        * up the arguments destroys the target. SCR0 is R10: caller-saved, not an argument
        * register, and not RDX, so nothing below has to spill it. */
       I64 argc = ic->ic_flags;
-      if (argc > 8)
-        return X86Refuse(ic, "indirect call passes more than 8 arguments");
       if (*psd < 1) return X86Refuse(ic, "indirect call with no target on the eval stack");
       PopVal(b, p, r, psd, X_SCR0);
       /* THE TARGET MOVES OUT OF SCR0 WHEN THERE ARE STACK ARGUMENTS, because X86CallArgs uses
        * SCR0 to carry each one. SCR1 is caller-saved and not an argument register either. */
       if (argc > X86_NARG) MovRegReg(b, p, r, X_SCR1, X_SCR0);
       { I64 nstack = X86CallArgs(b, p, r, psd, argc);
-        if (nstack < 0) return X86Refuse(ic, "indirect call passes more than 8 arguments");
+        if (nstack < 0) return X86Refuse(ic, "indirect call passes more than 64 arguments");
         CallReg(b, p, r, argc > X86_NARG ? X_SCR1 : X_SCR0);
         if (nstack > 0) AddRegImm(b, p, r, X_SP, nstack * 8, 0); }
       PushVal(b, p, r, psd, X_ACC);     /* same convention as IC_CALL -- a call is a value */
@@ -1401,14 +1426,13 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     case IC_CALL_INDIRECT2: {
       CHashGlblVar *g = (CHashGlblVar *)ic->ic_class;
       I64 argc = ic->ic_flags;
-      if (argc > 8) return X86Refuse(ic, "import call passes more than 8 arguments");
       if (!g) return X86Refuse(ic, "call through exe_addr, not an import slot");
       if (X86GlblAddr(b, p, r, cc, X_SCR0, g, data_base))
         return X86Refuse(ic, "import slot is not an addressable global");
       LoadMem(b, p, r, X_SCR0, X_SCR0, 0, RT_I64);       /* scr0 = *slot, the code address   */
       if (argc > X86_NARG) MovRegReg(b, p, r, X_SCR1, X_SCR0);
       { I64 nstack = X86CallArgs(b, p, r, psd, argc);
-        if (nstack < 0) return X86Refuse(ic, "import call passes more than 8 arguments");
+        if (nstack < 0) return X86Refuse(ic, "import call passes more than 64 arguments");
         /* Spelled out rather than copied from IC_CALL_INDIRECT above, and deliberately:
          * that line is the exact anchor text of the x86-indirect-tgt-clobber control, and
          * the control harness matches anchors as SUBSTRINGS. A verbatim copy here made that

@@ -249,6 +249,15 @@ mut "$X" 'CallReg(b, p, r, argc > X86_NARG ? X_SCR1 : X_SCR0);' 'CallReg(b, p, r
 run fire "x86-indirect-tgt-clobber" x86-64 call_args8 "x_call_args8\.hc"
 mut "$X" '  I64 rp = n > 8 ? 8 : n;' '  I64 rp = n > X86_NARG ? X86_NARG : n;'
 run fire "x86-frame-sized-for-six" x86-64 call_args8 "x_call_args8\.hc"
+# Arguments 9 and up (x_call_args12.hc). The callee reads them past the return address AND
+# past arguments 7 and 8; the caller, at thirteen or more, must reverse the block before
+# raising it, and raise it from the top down.
+mut "$X" 'static I64 X86FpOff(I64 off) { return off >= 0 ? off + 8 + 2 * 8 : off; }' 'static I64 X86FpOff(I64 off) { return off >= 0 ? off + 2 * 8 : off; }'
+run fire "x86-arg9-skips-retaddr"  x86-64 call_args12 "x_call_args12\.hc"
+mut "$X" '    for (j = 0; j < nstack / 2; j++) {' '    for (j = 0; j < 0; j++) {'
+run fire "x86-arg13-not-reversed"  x86-64 call_args12 "x_call_args12\.hc"
+mut "$X" '    for (j = nstack - 1; j >= 0; j--) {' '    for (j = 0; j < nstack; j++) {'
+run fire "x86-arg13-raised-upward" x86-64 call_args12 "x_call_args12\.hc"
 
 # ── F64 as a raw 64-bit pattern: the constant and the sign flip ─────────────────────────────
 #
@@ -788,8 +797,8 @@ run fire "a64-imp-no-slot-load" arm64 import_call "x_import_call\.hc"
 # cross the boundary are the ones that carry it.
 mut "$X" '      if (argc > X86_NARG) MovRegReg(b, p, r, X_SCR1, X_SCR0);
       { I64 nstack = X86CallArgs(b, p, r, psd, argc);
-        if (nstack < 0) return X86Refuse(ic, "import call passes more than 8 arguments");' '      { I64 nstack = X86CallArgs(b, p, r, psd, argc);
-        if (nstack < 0) return X86Refuse(ic, "import call passes more than 8 arguments");'
+        if (nstack < 0) return X86Refuse(ic, "import call passes more than 64 arguments");' '      { I64 nstack = X86CallArgs(b, p, r, psd, argc);
+        if (nstack < 0) return X86Refuse(ic, "import call passes more than 64 arguments");'
 run fire "x86-imp-target-clobbered" x86-64 import_call "x_import_call\.hc"
 
 # THE EVAL-STACK DEPTH. Nothing is pushed for the target, so *psd must not be decremented for
