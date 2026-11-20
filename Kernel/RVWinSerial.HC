@@ -401,6 +401,62 @@ U0 RVWinSerialCsrs()
   me = RVWinCsrrMepc();
   RVWinMcausePrint(mc, me);
 }
+
+public I64 Reg(U8 *name)
+{
+  I64 v, gi;
+  if (!name)
+    return -1;
+  gi = RVWinRegGprIndex(name);
+  if (gi >= 0) {
+    RVWinRegsSnapOnly;
+    v = *(I64 *)(MEM_REGS_SNAP + gi * 8);
+    Print("Reg(\"%s\")=0x%X\n", name, v);
+    return v;
+  }
+  if (!StrICmp(name, "mstatus")) {
+    v = RVWinCsrrMstatus();
+    Print("Reg(\"%s\")=0x%X\n", name, v);
+    return v;
+  }
+  if (!StrICmp(name, "mie")) {
+    v = RVWinCsrrMie();
+    Print("Reg(\"%s\")=0x%X\n", name, v);
+    return v;
+  }
+  if (!StrICmp(name, "mip")) {
+    v = RVWinCsrrMip();
+    Print("Reg(\"%s\")=0x%X\n", name, v);
+    return v;
+  }
+  if (!StrICmp(name, "mepc")) {
+    v = RVWinCsrrMepc();
+    Print("Reg(\"%s\")=0x%X\n", name, v);
+    return v;
+  }
+  if (!StrICmp(name, "mcause")) {
+    v = RVWinCsrrMcause();
+    Print("Reg(\"%s\")=0x%X\n", name, v);
+    return v;
+  }
+  if (!StrICmp(name, "mtval")) {
+    v = RVWinCsrrMtval();
+    Print("Reg(\"%s\")=0x%X\n", name, v);
+    return v;
+  }
+  Print("Reg(\"%s\"): unknown (try a0/sp/ra/xN or mstatus/mie/mip/mepc/mcause/mtval)\n", name);
+  return -1;
+}
+
+U0 RVWinSerialFault()
+{
+  // Soft RX must not drain HW FIFO during fault Print — host CrashMon reads
+  // LSR/RBR directly (go/q would land in the soft ring and be invisible).
+  RVUartSoftOn(0);
+  Print("RVWinSerial: deliberate fault → UART crash>\n");
+  RVWinSerialFaultAsm();
+  RVUartSoftOn(1);
+}
 // HolyC ExePutS symbols (seed/csr.hc not linked into Kernel+Compiler_RV images).
 public U0 Regs()
 {
@@ -731,52 +787,6 @@ public U0 RVWinSoftMan(U8 *name)
   }
   Print("Man(\"%s\"): soft stub — symbol docs live on repl-holyc Man/seed\n", name);
 }
-
-public I64 Reg(U8 *name)
-{
-  I64 v, gi;
-  if (!name)
-    return -1;
-  gi = RVWinRegGprIndex(name);
-  if (gi >= 0) {
-    RVWinRegsSnapOnly;
-    v = *(I64 *)(MEM_REGS_SNAP + gi * 8);
-    Print("Reg(\"%s\")=0x%X\n", name, v);
-    return v;
-  }
-  if (!StrICmp(name, "mstatus")) {
-    v = RVWinCsrrMstatus();
-    Print("Reg(\"%s\")=0x%X\n", name, v);
-    return v;
-  }
-  if (!StrICmp(name, "mie")) {
-    v = RVWinCsrrMie();
-    Print("Reg(\"%s\")=0x%X\n", name, v);
-    return v;
-  }
-  if (!StrICmp(name, "mip")) {
-    v = RVWinCsrrMip();
-    Print("Reg(\"%s\")=0x%X\n", name, v);
-    return v;
-  }
-  if (!StrICmp(name, "mepc")) {
-    v = RVWinCsrrMepc();
-    Print("Reg(\"%s\")=0x%X\n", name, v);
-    return v;
-  }
-  if (!StrICmp(name, "mcause")) {
-    v = RVWinCsrrMcause();
-    Print("Reg(\"%s\")=0x%X\n", name, v);
-    return v;
-  }
-  if (!StrICmp(name, "mtval")) {
-    v = RVWinCsrrMtval();
-    Print("Reg(\"%s\")=0x%X\n", name, v);
-    return v;
-  }
-  Print("Reg(\"%s\"): unknown (try a0/sp/ra/xN or mstatus/mie/mip/mepc/mcause/mtval)\n", name);
-  return -1;
-}
 // Next frame from s0: prefer gcc/expr (ra@s0-8, s0@s0-16), else HolyC ENTER
 // (ra@s0-N, s0@s0-N+8 for N=16..512). Returns 1 and fills *ra_out/*s0_out.
 I64 RVWinSerialBtFrameNext(I64 s0, I64 *ra_out, I64 *s0_out)
@@ -947,16 +957,6 @@ U0 RVWinSerialMw(I64 addr, I64 val)
   }
   *(I64 *)addr = val;
   Print("mw *0x%X = 0x%X\n", addr, val);
-}
-
-U0 RVWinSerialFault()
-{
-  // Soft RX must not drain HW FIFO during fault Print — host CrashMon reads
-  // LSR/RBR directly (go/q would land in the soft ring and be invisible).
-  RVUartSoftOn(0);
-  Print("RVWinSerial: deliberate fault → UART crash>\n");
-  RVWinSerialFaultAsm();
-  RVUartSoftOn(1);
 }
 
 U0 RVWinSerialPrompt()

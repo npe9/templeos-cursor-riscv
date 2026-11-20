@@ -1081,6 +1081,12 @@ public I64 PtWalk()
   Print("walking the demonstration table at 0x%X for virtual 0x40403024\n", root);
   return PgAt(root, 0x40403024, 3);
 }
+// CsrNum (writes `csrr a0,num; ret` and calls it) is in Kernel/Arch/riscv/ArchCsr.HC, the ASP.
+public U0 Uptime()
+{
+  //Hart free-running counters (Zicntr): cycle, time (mtime tick), instret.
+  Print("cycle=%d  time=%d  instret=%d\n", RVWinCsrrCycle(), RVWinCsrrTime(), RVWinCsrrInstret());
+}
 // ArgEcho -- ArgEcho(a, b, c)
 // NAME
 //   ArgEcho - say what arrived, to tell an argument bug from a call bug
@@ -1097,10 +1103,4 @@ public U0 ArgEcho(I64 a, I64 b, I64 c)
 public I64 ArgOne()
 {
   return 0x1111;
-}
-// CsrNum (writes `csrr a0,num; ret` and calls it) is in Kernel/Arch/riscv/ArchCsr.HC, the ASP.
-public U0 Uptime()
-{
-  //Hart free-running counters (Zicntr): cycle, time (mtime tick), instret.
-  Print("cycle=%d  time=%d  instret=%d\n", RVWinCsrrCycle(), RVWinCsrrTime(), RVWinCsrrInstret());
 }
