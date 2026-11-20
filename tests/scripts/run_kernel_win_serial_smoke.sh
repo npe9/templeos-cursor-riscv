@@ -124,6 +124,12 @@ if printf '%s\n' "$out" | grep -qF 'GPR soft snap not in kernel'; then
   echo "FAIL kernel-win-serial — Reg still CSR-only stub" >&2
   fail=1
 fi
+# Dig-down bt frame #0 is RVWinSerialBt itself (its entry address), named EXACTLY: the
+# EXPECT_BT_SYM needle above also matches RVWinSerialDispatch/Poll/Regs and an echoed command.
+if ! printf '%s\n' "$out" | grep -qE '^  #0 0x80[0-9A-F]+ RVWinSerialBt$'; then
+  echo "FAIL kernel-win-serial — dig-down bt #0 is not 'RVWinSerialBt' at a code PC" >&2
+  fail=1
+fi
 # Dig-down / crash bt must not print stack addrs as frames (old SP-scan bug).
 if printf '%s\n' "$out" | grep -E '^\s+#[0-9]+ 0x87E' >/dev/null; then
   echo "FAIL kernel-win-serial — bt printed stack addr as frame (0x87E…)" >&2
