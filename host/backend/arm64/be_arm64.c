@@ -702,6 +702,39 @@ static I64 A64Frame(CIntermediateCode *ic, I64 *n_out) {
   return 16 + rp * 8 + l;
 }
 
+/* ── A CALL'S ARGUMENTS: x0-x7, THEN THE SECOND BLOCK ─────────────────────────────────────
+ *
+ * The eval stack holds argument 0 at the HIGHEST slot and argument argc-1 at sp, one per
+ * 16-byte slot. The first eight load into x0-x7. Arguments 9 and up must be where the
+ * callee's frontend offsets point: fp+0, fp+8, ... with fp = the sp AT THE CALL -- an 8-BYTE
+ * stride, not this arm's 16-byte eval slot, because the offsets are the frontend's.
+ *
+ * So the block is PACKED: B = (argc-8)*8 bytes, rounded up to 16 so sp stays aligned
+ * (SCTLR.SA). It is built at the TOP of the region the eval slots occupy, so sp only rises:
+ * new sp = sp + argc*16 - B, and argument 9+j goes to new sp + j*8. Every source is a slot
+ * at or below (argc-9)*16 + 8 and every destination is at or above argc*16 - B, so they are
+ * disjoint while B < 144 -- up to 24 arguments, past which this refuses rather than copying
+ * over a slot it has not read.
+ *
+ * Returns the bytes the CALLER drops after the branch (B, or 0), or -1. */
+static I64 g_a64_drop;
+static I64 A64CallArgs(U8 *b, U8 **p, I64 *r, I64 *psd, I64 argc) {
+  I64 nstk = argc > 8 ? argc - 8 : 0, blk = ((nstk * 8) + 15) & ~(I64)15;
+  if (argc == 1) { A64Pop(b, p, r, psd, A_X0); return 0; }
+  if (argc < 2) return 0;
+  if (argc > 24) return -1;
+  if (nstk && g_slot != 16) return -1;   /* the disjointness above assumes 16-byte slots */
+  for (I64 k = 0; k < argc && k < 8; k++)
+    if (A64MemImm(b, p, r, (int)k, A_SP, (argc - 1 - k) * g_slot, 1)) return -1;
+  for (I64 j = 0; j < nstk; j++) {
+    if (A64MemImm(b, p, r, A_SCR1, A_SP, (argc - 9 - j) * g_slot, 1)) return -1;
+    if (A64MemImm(b, p, r, A_SCR1, A_SP, argc * g_slot - blk + j * 8, 0)) return -1;
+  }
+  A64AddSubImm(b, p, r, A_SP, A_SP, argc * g_slot - blk, 0);
+  *psd -= argc;
+  return blk;
+}
+
 static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I64 *prip,
                         I64 *psd, I64 *pcf, I64 data_base, Bool is_function, Bool has_call) {
   U8 *b = buf; U8 **p = pptr; I64 *r = prip;
@@ -724,8 +757,9 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     case IC_ENTER: {
       I64 n = 0, f = A64Frame(ic, &n);
       I64 fa = (f + 15) & ~(I64)15;           /* sp must stay 16-aligned; f need not be */
-      if (n > 8) return A64Refuse("more than 8 register arguments (AAPCS64 has 8); the "
-                                  "stack-argument layout is not decided here yet", ic->ic_code);
+      /* ARGUMENTS 9 AND UP NEED NOTHING HERE. fp is the caller's sp, exactly as on rv64, and
+       * the caller (A64CallArgs) left argument 9 at that sp, so the frontend's fp+0, fp+8, ...
+       * already name them. Only x0-x7 are spilled. */
       /* A FRAME SIZE IS NOT AN IMMEDIATE QUESTION, and this refused as though it were.
        * A64AddSubImm takes `add/sub #imm12` and the `LSL #12` form, so it covers 0..4095 and
        * then only multiples of 4096 -- and its own closing comment already says what to do
@@ -760,7 +794,7 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       if (n > 0) {
         if (A64FrameAdj(b, p, r, A_SCR1, A_FP, -(f - 16), 0))
           return A64Refuse("frame larger than 16 MiB", ic->ic_code);
-        for (I64 i = 0; i < n; i++)
+        for (I64 i = 0; i < n && i < 8; i++)
           if (A64MemImm(b, p, r, (int)i, A_SCR1, i * 8, 0))
             return A64Refuse("argument spill offset out of range even from the frame base",
                              ic->ic_code);
@@ -1038,22 +1072,17 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       CLabel *lb = (CLabel *)ic->ic_data;
       I64 argc = ic->ic_flags;
       if (!lb) return A64Refuse("call target is an import or indirect; not wired yet", ic->ic_code);
-      if (argc > 8) return A64Refuse("call passes more than 8 register arguments", ic->ic_code);
-      if (argc == 1) {
-        /* POP INTO x0. RISC-V passes nothing here because a0 is accumulator and ARG0 at once;
-         * on this arm ACC is x9 and ARG0 is x0, so the duplicate on the eval stack is the
-         * only trustworthy source -- the same correction x86-64 needed (§3j). */
-        A64Pop(b, p, r, psd, A_X0);
-      } else if (argc >= 2) {
-        for (I64 k = 0; k < argc; k++)
-          if (A64MemImm(b, p, r, (int)k, A_SP, (argc - 1 - k) * g_slot, 1))
-            return A64Refuse("argument load offset out of range", ic->ic_code);
-        A64AddSubImm(b, p, r, A_SP, A_SP, argc * g_slot, 0);
-        *psd -= argc;
-      }
+      /* argc == 1 POPS INTO x0 (A64CallArgs). RISC-V passes nothing there because a0 is
+       * accumulator and ARG0 at once; on this arm ACC is x9 and ARG0 is x0, so the duplicate
+       * on the eval stack is the only trustworthy source -- the same correction x86-64
+       * needed (§3j). */
+      { I64 drop = A64CallArgs(b, p, r, psd, argc);
+        if (drop < 0) return A64Refuse("call argument set-up out of range", ic->ic_code);
+        g_a64_drop = drop; }
       { int rcb = A64Branch(b, p, r, lb->addr, 1);
         if (b && rcb) return A64Refuse(rcb == 2 ? "call target is not 4-byte aligned"
                                                 : "call beyond +-128 MiB", ic->ic_code); }
+      if (g_a64_drop) A64AddSubImm(b, p, r, A_SP, A_SP, g_a64_drop, 0);
       /* THE RESULT ARRIVES IN x0 AND THE EVAL STACK WANTS IT IN ACC. x86 and RV both get this
        * for free (ACC == RET0 there); here it is a move, and leaving it out would publish
        * whatever x9 held before the call. */
@@ -1158,19 +1187,13 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
        * SCR0 rather than ACC: on this arm ACC is x9 and the argument registers are x0-x7, so
        * a target left in either would be destroyed while the arguments are set up. */
       I64 argc = ic->ic_flags;
-      if (argc > 8) return A64Refuse("indirect call passes more than 8 register arguments", ic->ic_code);
       if (*psd < 1) return A64Refuse("indirect call with no target on the eval stack", ic->ic_code);
       A64Pop(b, p, r, psd, A_SCR0);
-      if (argc == 1) {
-        A64Pop(b, p, r, psd, A_X0);
-      } else if (argc >= 2) {
-        for (I64 k = 0; k < argc; k++)
-          if (A64MemImm(b, p, r, (int)k, A_SP, (argc - 1 - k) * g_slot, 1))
-            return A64Refuse("argument load offset out of range", ic->ic_code);
-        A64AddSubImm(b, p, r, A_SP, A_SP, argc * g_slot, 0);
-        *psd -= argc;
-      }
+      { I64 drop = A64CallArgs(b, p, r, psd, argc);
+        if (drop < 0) return A64Refuse("call argument set-up out of range", ic->ic_code);
+        g_a64_drop = drop; }
       A64Blr(b, p, r, A_SCR0);
+      if (g_a64_drop) A64AddSubImm(b, p, r, A_SP, A_SP, g_a64_drop, 0);
       A64MovReg(b, p, r, A_ACC, A_X0);
       A64Push(b, p, r, psd, A_ACC);
       break;
@@ -1204,22 +1227,16 @@ static int A64EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
     case IC_CALL_INDIRECT2: {
       CHashGlblVar *g = (CHashGlblVar *)ic->ic_class;
       I64 argc = ic->ic_flags;
-      if (argc > 8) return A64Refuse("import call passes more than 8 register arguments", ic->ic_code);
       if (!g) return A64Refuse("call through exe_addr, not an import slot", ic->ic_code);
       if (A64GlblAddr(b, p, r, cc, A_SCR0, g, data_base))
         return A64Refuse("import slot is not an addressable global", ic->ic_code);
       if (A64MemImm(b, p, r, A_SCR0, A_SCR0, 0, 1))      /* scr0 = *slot, the code address   */
         return A64Refuse("import slot load", ic->ic_code);
-      if (argc == 1) {
-        A64Pop(b, p, r, psd, A_X0);
-      } else if (argc >= 2) {
-        for (I64 k = 0; k < argc; k++)
-          if (A64MemImm(b, p, r, (int)k, A_SP, (argc - 1 - k) * g_slot, 1))
-            return A64Refuse("argument load offset out of range", ic->ic_code);
-        A64AddSubImm(b, p, r, A_SP, A_SP, argc * g_slot, 0);
-        *psd -= argc;
-      }
+      { I64 drop = A64CallArgs(b, p, r, psd, argc);
+        if (drop < 0) return A64Refuse("call argument set-up out of range", ic->ic_code);
+        g_a64_drop = drop; }
       A64Blr(b, p, r, A_SCR0);
+      if (g_a64_drop) A64AddSubImm(b, p, r, A_SP, A_SP, g_a64_drop, 0);
       A64MovReg(b, p, r, A_ACC, A_X0);
       A64Push(b, p, r, psd, A_ACC);
       break;

@@ -258,6 +258,16 @@ mut "$X" '    for (j = 0; j < nstack / 2; j++) {' '    for (j = 0; j < 0; j++) {
 run fire "x86-arg13-not-reversed"  x86-64 call_args12 "x_call_args12\.hc"
 mut "$X" '    for (j = nstack - 1; j >= 0; j--) {' '    for (j = 0; j < nstack; j++) {'
 run fire "x86-arg13-raised-upward" x86-64 call_args12 "x_call_args12\.hc"
+# arm64 passes arguments 9 and up PACKED at an 8-byte stride (the frontend's offsets), not at
+# its 16-byte eval slot, read from the right slot, and dropped after the call. The last is the
+# one no value row sees: only row 0x1000's sp check after 64 calls carries it.
+mut "$B" '    if (A64MemImm(b, p, r, A_SCR1, A_SP, argc * g_slot - blk + j * 8, 0)) return -1;' '    if (A64MemImm(b, p, r, A_SCR1, A_SP, argc * g_slot - blk + j * g_slot, 0)) return -1;'
+run fire "a64-arg9-unpacked-stride" arm64 call_args12 "x_call_args12\.hc"
+mut "$B" '    if (A64MemImm(b, p, r, A_SCR1, A_SP, (argc - 9 - j) * g_slot, 1)) return -1;' '    if (A64MemImm(b, p, r, A_SCR1, A_SP, (argc - 8 - j) * g_slot, 1)) return -1;'
+run fire "a64-arg9-wrong-source"    arm64 call_args12 "x_call_args12\.hc"
+mut "$B" '                                                : "call beyond +-128 MiB", ic->ic_code); }
+      if (g_a64_drop) A64AddSubImm(b, p, r, A_SP, A_SP, g_a64_drop, 0);' '                                                : "call beyond +-128 MiB", ic->ic_code); }'
+run fire "a64-arg9-block-not-dropped" arm64 call_args12 "x_call_args12\.hc"
 
 # ── F64 as a raw 64-bit pattern: the constant and the sign flip ─────────────────────────────
 #
