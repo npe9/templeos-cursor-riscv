@@ -33,6 +33,8 @@ I64 SetU8(U8 v);
 I64 Mix(U8 a, I64 b, I16 c);
 I64 TruncU8(U8 v);
 I64 CountDown(U8 n);
+I64 SkipU8(U8 unused, I64 v);
+U0 EmptyU8(U8 n, I64 c = 1);
 
 I64 main()
 {
@@ -67,6 +69,13 @@ I64 main()
   // Post-decrement of a narrow parameter as a loop condition: it runs three times and the
   // last decrement wraps 0 to 255 at the parameter's own width
   r = r + (CountDown(3) == 3) * 0x1000;
+
+  // A narrow parameter the body NEVER READS. The scan has no access to measure, so only the
+  // declaration speaks; m68k used to compare its "nothing read it, copy 8" default against
+  // the declared U8 as if the body had read it at 8 bytes, and refuse the unit (the kernel's
+  // empty `MPInt(U8 num, ...)`). The live parameter after it must still arrive intact.
+  EmptyU8(0x5A);
+  r = r + (SkipU8(0x5A, 0x77) == 0x77) * 0x2000;
 
   return r;
 }
@@ -148,4 +157,13 @@ I64 CountDown(U8 n)
   while (n--)
     t++;
   return t;
+}
+
+I64 SkipU8(U8 unused, I64 v)
+{
+  return v;
+}
+
+U0 EmptyU8(U8 n, I64 c = 1)
+{
 }

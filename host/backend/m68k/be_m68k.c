@@ -966,7 +966,8 @@ static int KTypedStore(U8 *b, U8 **p, I64 *r, int lo, int hi, int an, I64 d, U8 
  *     no IC here carries: correct for an 8-byte parameter, silently wrong for a narrow one,
  *     and nothing here can tell which.
  *   - two accesses disagree about the width.
- * A parameter NOTHING references gets the 8-byte copy, which is right because nothing reads it. */
+ * A parameter NOTHING references gets its declared width, or without one the 8-byte copy, which
+ * is right because nothing reads it (K_PW_UNREF below). */
 #define K_PW_UNKNOWN 0xFF
 /* DISTINCT FROM UNKNOWN, AND IT MUST STAY DISTINCT. "Nothing in the body says" is answered by
  * the declared width; "two accesses say DIFFERENT things" is not, and not because the scan is
@@ -976,6 +977,12 @@ static int KTypedStore(U8 *b, U8 **p, I64 *r, int lo, int hi, int an, I64 d, U8 
  * into UNKNOWN let the declared width silently win a question it does not answer, which also
  * silently retired the control that proves the scan is load-bearing. */
 #define K_PW_CONFLICT 0xFE
+/* "NOTHING IN THE BODY REFERENCES THIS SLOT", also distinct from UNKNOWN. It is not a width and
+ * must not be compared against one: the declared width answers it when there is one, and only
+ * then does the 8-byte copy stand, which is right because nothing reads it. Returning RT_I64
+ * here made every UNUSED narrow parameter "disagree" with its declaration -- an empty
+ * `U0 MPInt(U8 num, ...)` refused the whole kernel image. */
+#define K_PW_UNREF 0xFD
 
 /* THE WIDTH OF THE ACCESS THAT CONSUMES AN IC_LEA'S ADDRESS.
  *
@@ -1101,7 +1108,7 @@ static U8 KParamWidth(CIntermediateCode *enter, I64 d) {
       if (any && KWidthBytes(ty) != KWidthBytes(seen)) return K_PW_CONFLICT;
       seen = ty; any = 1; }
   }
-  return any ? seen : RT_I64;
+  return any ? seen : K_PW_UNREF;
 }
 
 /* ── 64-BIT DIVISION: THE SAME ALGEBRA AS arm32, FROM A DIFFERENT FLAG ────────────────────
@@ -1398,6 +1405,7 @@ static int KEmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr, I
         U8 wd = KParamDeclaredWidth(ic, i);
         U8 ws = KParamWidth(ic, dst);
         U8 w;
+        if (ws == K_PW_UNREF) ws = (wd != K_PW_UNKNOWN) ? K_PW_UNKNOWN : RT_I64;
         if (ws == K_PW_CONFLICT)
           return KRefuse("a parameter the body reads at two DIFFERENT widths: on a big-endian "
                          "arm the narrow read and the wide read want the same address to hold "
