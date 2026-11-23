@@ -311,6 +311,23 @@ callee's I64 result as that arm's result and returns 0 for NULL without calling.
   results, that the callee ran exactly once, that NULL calls nothing, and a nested Call from a
   callee with a frame.
 * **Controls:** one wrong body per arm, rv32's included. Floors 54 -> 55.
+* The case calls with KernelB.HH's own prototype in scope (`_extern _CALL I64 Call(U8 *)`),
+  as the image does, so the argument arrives where the kernel's calls put it.
+* **Measured:** the image's imports went **63 -> 62** on x86-64, arm64 and arm32.
+
+**`make arch-imports-check` holds that number now** (tests/scripts/check_arch_imports.py).
+* It compiles the REPL image for rv32, x86-64, arm64 and arm32 and pins each import list name by
+  name in `tests/arch_imports/<arm>.txt`. A new name is red, and so is a name that left without
+  its line being deleted. m68k joins after M12.
+* The missing ASP files are empty files in a **temporary overlay root**, so nothing is written
+  into the worktree. `Kernel/` there is real directories of per-file symlinks, because a relative
+  `../Arch/Target/` include through a symlinked directory resolves into the real tree.
+* Pinned 2026-11-23: rv32 31, x86-64 62, arm64 62, arm32 62.
+
+**What the raw-byte gates cannot see:** a branch whose ENCODING is right but whose TARGET is
+wrong (`cbz x0, .+32` instead of `.+36` assembles fine and still returns 0 on the NULL path).
+raw-bytes-check proves the bytes match the line, not that the line is the right one. Only the
+exec rows judge the target.
 * **A gate assumption this broke.** `repl-arch-gap`'s self-check surveyed every oracle case
   with `--target rv64` and required each IC to have a `case` in all four backends. That rests
   on "every arm runs the same IC stream", which a case including `Arch/Target/` violates by

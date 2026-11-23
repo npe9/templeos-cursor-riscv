@@ -1,0 +1,34 @@
+# Names the rv32 REPL image still imports (tests/scripts/check_arch_imports.py).
+# A per-ISA body is DONE when its name leaves this list: delete the line then. A NEW name
+# fails the gate. Regenerate a view with: check_arch_imports.py --print
+DocDataFmt
+DocDataScan
+DocFormBwd
+DocFormFwd
+DocInsDoc
+FarCall32
+GetRAX
+PopUpPickLst
+RVCrashMon
+RVCrashMonInit
+RVJiffies
+RVJiffiesInit
+RVPreemptReal
+RVSetDbgHook
+RVSifiveGemRd
+RVTaskSwitch
+RVTrapInit
+RVTrapRecoverArm
+RVTrapRecoverCause
+RVTrapRecoverDisarm
+RVTrapRecoverEpc
+RVTrapRecoverRa
+RVTrapRecoverTval
+RVUartGetBuffered
+RVUartIrqInit
+RVUartIrqOff
+RVVirtioPciIsrReg
+RVYieldInit
+SaveExceptRegs
+TaskEndNow
+Yield

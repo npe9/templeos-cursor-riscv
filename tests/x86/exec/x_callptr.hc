@@ -13,10 +13,13 @@
 // case writes, and QEMU models no caches.
 //
 // A fully passing run returns 0x7F.
+// The kernel's own prototype, in scope BEFORE the body as it is in the image (KernelB.HH comes
+// first in Kernel_RV.PRJ): the calls below are then made with a typed U8* argument, the shape
+// KLoad/KTask use. Without it this case called Call untyped, which proves nothing about where the
+// image's argument arrives.
+_extern _CALL I64 Call(U8 *machine_code);
 #include "/Kernel/Arch/Target/ArchCall"
-
 I64 g_hits;
-
 I64 Wide()
 {
   g_hits = g_hits + 1;

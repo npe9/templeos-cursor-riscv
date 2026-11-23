@@ -118,7 +118,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check raw-bytes-check backend-controls repl-arch-gap fixture-literals-check
+.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check raw-bytes-check arch-imports-check backend-controls repl-arch-gap fixture-literals-check
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -230,6 +230,12 @@ encoder-check:
 raw-bytes-check:
 	@python3 -I tests/scripts/check_raw_bytes.py
 	@python3 -I tests/scripts/check_raw_bytes.py --self-test
+
+# What each non-rv64 arm's REPL image still imports, pinned NAME BY NAME in tests/arch_imports/:
+# a per-ISA body is done when its name leaves the list. Compiles from a temporary overlay root
+# (nothing written into the worktree). Slow -- it builds four whole images -- so not in `ci`.
+arch-imports-check:
+	@python3 -I tests/scripts/check_arch_imports.py
 
 # Every decimal F64 literal in a gated exec fixture must be one the lexer reproduces exactly.
 # See the script's header: an operand that is off by an ULP is invisible to the oracle, because
@@ -1781,6 +1787,7 @@ help:
 	@echo "  arm-harness-check - the arm64/arm32/m68k harnesses carry a hand-assembled blob end to end (run by cross-exec-oracle)"
 	@echo "  encoder-check   - every arm's encoders byte-for-byte against that ISA's own GNU as (run by cross-exec-oracle)"
 	@echo "  raw-bytes-check - every BYTES; body in Kernel/Arch/<isa>/ against that ISA's GNU as (run by cross-exec-oracle)"
+	@echo "  arch-imports-check - each arm's REPL-image imports, pinned name by name (tests/arch_imports/)"
 	@echo "  x86-exec-oracle - the x86 arm of cross-exec-oracle, alone (the fast form for an x86 control)"
 	@echo "  arch-neutral-check - neutral code must not branch on WHICH ISA it compiles for (a field or a hook, never tgt->arch ==)"
 	@echo "  asm-placement-check - Kernel asm{} lives under Kernel/Arch/<isa>/ or on tests/asm_placement_allow.tsv (a ratchet)"
