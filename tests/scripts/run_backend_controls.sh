@@ -65,7 +65,14 @@ G=Kernel/Arch/x86_64/ArchStack.HC
 H=Kernel/Arch/arm64/ArchStack.HC
 I=Kernel/Arch/arm32/ArchStack.HC
 J=Kernel/Arch/m68k/ArchStack.HC
-FILES="$A $K $X $B $C $P $G $H $I $J"
+L=Kernel/Arch/x86_64/ArchCall.HC
+M=Kernel/Arch/arm64/ArchCall.HC
+N=Kernel/Arch/arm32/ArchCall.HC
+O=Kernel/Arch/m68k/ArchCall.HC
+# rv32's own bodies (Kernel/Arch/riscv32/): RISC-V assembly, but a pair arm.
+Q=Kernel/Arch/riscv32/ArchStack.HC
+R=Kernel/Arch/riscv32/ArchCall.HC
+FILES="$A $K $X $B $C $P $G $H $I $J $L $M $N $O $Q $R"
 SNAP="$(mktemp -d "${TMPDIR:-/tmp}/bectl.XXXXXX")" || exit 1
 snapname() { printf '%s' "$1" | tr / _; }
 restore() { local f; for f in $FILES; do cp "$SNAP/$(snapname "$f")" "$f"; done; }
@@ -144,7 +151,10 @@ files = {'A': 'host/backend/arm32/be_arm32.c', 'K': 'host/backend/m68k/be_m68k.c
          'X': 'host/backend/x86/be_x86.c',     'B': 'host/backend/arm64/be_arm64.c',
          'C': 'host/compiler.c',               'P': 'host/parser.c',
          'G': 'Kernel/Arch/x86_64/ArchStack.HC', 'H': 'Kernel/Arch/arm64/ArchStack.HC',
-         'I': 'Kernel/Arch/arm32/ArchStack.HC',  'J': 'Kernel/Arch/m68k/ArchStack.HC'}
+         'I': 'Kernel/Arch/arm32/ArchStack.HC',  'J': 'Kernel/Arch/m68k/ArchStack.HC',
+         'L': 'Kernel/Arch/x86_64/ArchCall.HC',  'M': 'Kernel/Arch/arm64/ArchCall.HC',
+         'N': 'Kernel/Arch/arm32/ArchCall.HC',   'O': 'Kernel/Arch/m68k/ArchCall.HC',
+         'Q': 'Kernel/Arch/riscv32/ArchStack.HC', 'R': 'Kernel/Arch/riscv32/ArchCall.HC'}
 text = {k: open(os.path.join(root, v), encoding='latin-1').read() for k, v in files.items()}
 src = open(os.path.join(root, 'tests/scripts/run_backend_controls.sh')).read()
 
@@ -1151,6 +1161,28 @@ mut "$I" 'DU8	0x00, 0x10, 0xA0, 0xE3;	// mov r1, #0  --' 'DU8	0x01, 0x10, 0xA0, 
 run fire "rawbytes-a32-high-half-set" arm32 getrsp "x_getrsp\.hc"
 mut "$J" 'DU8	0x22, 0x0E;' 'DU8	0x22, 0x0F;'
 run fire "rawbytes-k-fp-is-sp"       m68k getrsp "x_getrsp\.hc"
+# An UNSET high half on each pair arm -- the defect rv32's shared rv64 body really had. Only a
+# read made directly after a call returning -1 can see it (x_getrsp.hc's SpAfterOnes).
+mut "$I" 'DU8	0x00, 0x10, 0xA0, 0xE3;	// mov r1, #0  --' 'DU8	0x00, 0x00, 0xA0, 0xE1;	// mov r0, r0  --'
+run fire "rawbytes-a32-high-half-unset" arm32 getrsp "x_getrsp\.hc"
+mut "$J" 'DU8	0x70, 0x00;		// moveq #0,d0  --' 'DU8	0x4E, 0x71;		// nop  --'
+run fire "rawbytes-k-high-half-unset" m68k getrsp "x_getrsp\.hc"
+mut "$Q" '	mv	a0,sp
+	li	a1,0
+' '	mv	a0,sp
+'
+run fire "rv32-asp-high-half-unset"  rv32 getrsp "x_getrsp\.hc"
+# Call, one wrong body per arm (x_callptr.hc).
+mut "$L" 'DU8	0xFF, 0xD7;' 'DU8	0x90, 0x90;'
+run fire "rawbytes-x86-call-skipped" x86-64 callptr "x_callptr\.hc"
+mut "$M" 'DU8	0x00, 0x00, 0x3F, 0xD6;' 'DU8	0x1F, 0x20, 0x03, 0xD5;'
+run fire "rawbytes-a64-call-skipped" arm64 callptr "x_callptr\.hc"
+mut "$N" 'DU8	0x00, 0x20, 0x9D, 0xE5;' 'DU8	0x04, 0x20, 0x9D, 0xE5;'
+run fire "rawbytes-a32-reads-high-word" arm32 callptr "x_callptr\.hc"
+mut "$O" 'DU8	0x22, 0x2F, 0x00, 0x08;' 'DU8	0x22, 0x2F, 0x00, 0x04;'
+run fire "rawbytes-k-reads-high-word" m68k callptr "x_callptr\.hc"
+mut "$R" '	lw	ra,12(sp)' '	lw	ra,8(sp)'
+run fire "rv32-asp-call-wrong-ra"    rv32 callptr "x_callptr\.hc"
 # The neutral copy itself: bytes emitted in the wrong order within an 8-byte chunk.
 mut "$C" '    if (buf) *(*pptr)++ = (U8)(((U64)ic->ic_data >> (8 * k)) & 0xFF);' '    if (buf) *(*pptr)++ = (U8)(((U64)ic->ic_data >> (8 * (n - 1 - k))) & 0xFF);'
 run fire "rawbytes-copy-reversed"    x86-64 getrsp "x_getrsp\.hc"

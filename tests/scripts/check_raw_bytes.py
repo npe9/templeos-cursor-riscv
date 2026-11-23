@@ -19,7 +19,8 @@ RED, never vacuous, when:
   * zero lines were checked, or a `BYTES;` block exists outside Kernel/Arch/<isa>/.
 --self-test flips one byte of one line in memory and must see the run go red.
 
-Text after ` -- ` or a `(` in the comment is commentary, not part of the instruction.
+Text after ` -- ` in the comment is commentary, not part of the instruction (not a `(`, which
+m68k addressing modes use: `move.l 8(sp),d1`).
 """
 import os, re, subprocess, sys, tempfile
 
@@ -50,7 +51,7 @@ def blocks(text):
             vals = [int(v, 0) for v in re.findall(r'0[xX][0-9A-Fa-f]+|\d+', code[code.index('DU8') + 3:])]
             cm = ln.split('//', 1)[1] if '//' in ln else None
             if cm is not None:
-                cm = re.split(r' -- |\(', cm)[0].strip() or None
+                cm = cm.split(' -- ')[0].strip() or None
             out.append((n, vals, cm))
     return out
 

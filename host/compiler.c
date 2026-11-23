@@ -138,7 +138,10 @@ const holyc_target holyc_target_rv32 = {
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/2, /*sd_funct3*/2,
   /*lowers_reg_local*/0,   /* s1-s8 hold 32 bits; a promoted I64 local needs two */
   /*stmt_lock_addr*/HOLYC_STMT_LOCK_ADDR,   /* same RAM map, same word as rv64 */
-  /*arch_dir*/"riscv", /*insn_align*/4,
+  /* Its OWN ASP directory, not rv64's: an I64 is a register PAIR here (a0:a1 result, (a<i>,
+   * s<i+1>) arguments) and `sd`/`ld` do not exist, so an rv64 body is wrong or illegal. Files
+   * with no rv32 body yet are one-line includes of Kernel/Arch/riscv/ (see that directory). */
+  /*arch_dir*/"riscv32", /*insn_align*/4,
 };
 /* x86-64. Widths equal rv64's on purpose (see backend/target.h): the frontend's two
  * `xlen == 32` guards then take their existing rv64 side, so adding this target changes

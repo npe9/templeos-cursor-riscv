@@ -9,32 +9,7 @@
 // so the runtime was corrected rather than the body. Deleted rather than left beside the body: a
 // surviving asm block still emits IC_RAW_RV, so the four non-RISC-V arms keep refusing while rv64
 // silently uses the HolyC (3ap unit G).
-// I64 Call(U8 *machine_code=a0); jump to freshly written code and return what it returns.
-// Tier 1 of the platform seam (docs/ASM_PORTABILITY.md): this was HolyCall in bootstrap/holy_rt.h,
-// so every image took it from the C runtime. It is load-bearing — Kernel/KLoad.HC:183 calls it to
-// enter a freshly loaded module, KTask.HC:356 and KCmpStubsRV.HC:214 to run just-compiled code.
-//
-// The fence.i is the whole point: the caller has just WRITTEN these bytes as data, and RISC-V does
-// not guarantee the instruction fetch sees them without one. The C could not write the mnemonic —
-// -march=rv64imafdc leaves Zifencei out, so it emitted `.word 0x0000100f` by hand — but this
-// assembler has `fencei` (host/parser.c:4787, same encoding).
-//
-// A real call, not a tail `jr`: `jalr a0` sets ra, so the callee returns HERE and the frame
-// behaves exactly as the C version's indirect call did. Its result is already in a0.
-asm {
-	Call::
-	beq	a0,zero,call_null
-	addi	sp,sp,-16
-	sd	ra,8(sp)
-	fencei
-	jalr	a0
-	ld	ra,8(sp)
-	addi	sp,sp,16
-	ret
-	call_null:
-	li	a0,0
-	ret
-}
+// Call moved to Arch/riscv/ArchCall.HC, one file per ISA (Kernel_RV.PRJ).
 // SysHlt moved to Kernel/KUtilsPortable.HC as `HLT;` (docs/SELF_HOST_PER_ISA.md S0.2). Deleted, not
 // orphaned (unit G).
 // MemCmp moved to Kernel/KUtilsPortable.HC as portable HolyC (3as). It keeps the asm's UNSIGNED

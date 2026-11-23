@@ -149,6 +149,7 @@ body must honour:
 | arm64 | x0, x1 | x0 | bits in x0 | caller |
 | arm32 | stack, first-pushed highest; [sp] = last arg, (lo, hi) | r0:r1 | (lo, hi) pair | caller (`add sp` after `bl`) |
 | m68k | stack above the return address, (hi, lo) big-endian | d0:d1 (hi:lo) | (hi, lo) pair | caller |
+| rv32 | I64 argument *i* = (a*i* low, s*i+1* high); measured 2026-11-23 | a0:a1 (lo:hi) | (lo, hi) pair | caller |
 
 First move under the new metric: the 45 `RVWinCsrr*` CSR readers and `RVWinSerialFaultAsm` (92
 words) go verbatim from `Kernel/RVWinSerial.HC` to `Kernel/Arch/riscv/ArchCsr.HC`, included as
@@ -278,6 +279,38 @@ arm writes its bodies as **raw bytes**, because the host assembles only RISC-V:
   is still below every local.
 * **Measured.** The probe image's unresolved imports went **65 -> 63** on x86-64, arm64 and
   arm32. GetRSP and GetRBP left all three lists.
+* **CORRECTION (2026-11-23, after 779817de).** That commit said "the pair arms zero the high
+  half", and it was false for rv32. rv32 then shared rv64's directory, and rv64's `mv a0,sp; ret`
+  left a1, the high half of rv32's a0:a1 result, unset. x_getrsp.hc passed only because a1
+  happened to hold 0. It held 0 because rv32's caller materialises a store address with
+  `li a1,0` before the call, so even a read placed after a call returning -1 could not see it.
+  The case now reads straight after such a call (`SpAfterOnes`). It catches that body on rv32,
+  and an omitted zeroing on arm32 and m68k (measured, now `*-high-half-unset` controls).
+
+**rv32 gets its own ASP directory, `Kernel/Arch/riscv32/` (2026-11-23).** rv32's `arch_dir` is
+now `riscv32`. Its `ArchStack` and `ArchCall` are its own RISC-V bodies: the pair result, and
+`sw` for ra. rv64's Call trapped there with mcause 2 at `Call+8`, on `sd ra,8(sp)`. The other ten
+files are one-line `#include "../riscv/<File>"` forwards, so rv32 still compiles rv64's bodies
+for them. Its REPL image keeps the same 31 imports as rv64, and its GetRSP/GetRBP/Call
+disassemble to the words written. Rewriting the raw-word path to narrow `sd`/`ld` was rejected.
+That would fix `sd ra` but silently half-write a data store such as CPUId's `sd t0,N(a1)`,
+turning a trap into a wrong value. **rv32's remaining debt:** 59 rv64-only words (`sd` 39, `ld` 21,
+one `amoadd.d`, less rv64's own Call) in the files it forwards: ArchRegs 52, ArchUtils 4,
+ArchCmp 2, ArchSmp 1.
+
+**`Call` on every arm (2026-11-23).** `Kernel/Arch/<isa>/ArchCall.HC`. riscv's is ArchUtils'
+block moved verbatim, and the four others are raw bytes. Each body takes the pointer where that
+arm's contract puts it (rdi, x0, arm32 `[sp]`, m68k the low word at `8(sp)`). Each leaves the
+callee's I64 result as that arm's result and returns 0 for NULL without calling.
+* **Cache sync per arm:** arm64 `dsb ish; ic iallu; dsb ish; isb`, arm32 ICIALLU + `dsb; isb`,
+  and nothing on x86 (coherent fetch) or m68k.
+* **OPEN on arm64 and arm32:** the data side is not cleaned to the point of unification, since
+  `dc cvau` needs a length Call does not have. On m68k a 68020+ I-cache is not flushed. QEMU
+  models no caches, so no gate here can show either.
+* **Gate:** `tests/x86/exec/x_callptr.hc` (0x7F on all five arms). It checks wide and negative
+  results, that the callee ran exactly once, that NULL calls nothing, and a nested Call from a
+  callee with a frame.
+* **Controls:** one wrong body per arm, rv32's included. Floors 54 -> 55.
 * **A gate assumption this broke.** `repl-arch-gap`'s self-check surveyed every oracle case
   with `--target rv64` and required each IC to have a `case` in all four backends. That rests
   on "every arm runs the same IC stream", which a case including `Arch/Target/` violates by
@@ -389,7 +422,7 @@ So each sibling body needs one of two things, and choosing is per primitive:
      the compiler holds, e.g. a per-target include directory, so `arch-neutral-check` stays
      green. It must not be `#if`, which is a no-op in this compiler.
      **BUILT 2026-11-18, as the ASP (architecture support package).** `holyc_target` has an
-     `arch_dir` field ("riscv" for rv64 and rv32; x86_64, arm64, arm32, m68k), and host/lexer.c
+     `arch_dir` field ("riscv" for rv64, "riscv32" for rv32 since 2026-11-23; x86_64, arm64, arm32, m68k), and host/lexer.c
      resolves `Arch/Target/` in an include path to `Kernel/Arch/<arch_dir>/`. KUtilsRV.HC and
      KMathA_RV.HC moved there as `Kernel/Arch/riscv/ArchUtils.HC` and `ArchMath.HC` by `git mv`.
      Four kernel blobs (e_kernel_fabs, e_native_tsc, kernel_timer_demo, kernel_virtio_9p_probe)
