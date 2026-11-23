@@ -65,17 +65,30 @@ def group_of(name):
     return len(GROUPS) - 1
 
 
-def self_check(unionfile):
-    """Every IC the oracle corpus demands must be FOUND in every backend, because every arm
-    runs every case. A miss is a defect in the `case` regex, not in a backend."""
-    rows = demand(unionfile)
-    if not rows:
-        print("repl-arch-gap self-check: the union survey listed no ICs -- it measured nothing",
-              file=sys.stderr)
-        return 1
-    names = sorted({n for n, _ in rows})
+# ICs the NEUTRAL emit loop handles before any backend sees them (host/compiler.c). A backend
+# has no `case` for these and must not, so their absence from a switch is not a regex defect.
+NEUTRAL = {"IC_RAW_BYTES"}
+
+
+def self_check(pairs):
+    """Every IC an arm's own oracle demand holds must be FOUND in that arm's backend, because
+    that arm compiled and RAN every case. A miss is a defect in the `case` regex, not in a
+    backend. `pairs` are arm=survey-file, each surveyed with that arm's --target."""
+    files = dict(p.split("=", 1) for p in pairs)
     bad = 0
+    total = set()
     for arm, src in BACKENDS:
+        if arm not in files:
+            print("repl-arch-gap self-check: no survey for %s -- it measured nothing" % arm,
+                  file=sys.stderr)
+            return 1
+        rows = demand(files[arm])
+        if not rows:
+            print("repl-arch-gap self-check: the %s survey listed no ICs -- it measured nothing" % arm,
+                  file=sys.stderr)
+            return 1
+        names = sorted({n for n, _ in rows} - NEUTRAL)
+        total |= set(names)
         have = handled(src)
         miss = [n for n in names if n not in have]
         if miss:
@@ -86,14 +99,14 @@ def self_check(unionfile):
         print("repl-arch-gap self-check: FAILED -- every gap number below would over-count",
               file=sys.stderr)
         return 1
-    print("repl-arch-gap self-check: OK -- the `case` regex finds all %d IC(s) the oracle "
-          "corpus proves all four arms lower" % len(names))
+    print("repl-arch-gap self-check: OK -- the `case` regex finds every IC each arm's own oracle "
+          "corpus proves it lowers (%d distinct)" % len(total))
     return 0
 
 
 def main():
     if sys.argv[1] == "--self-check":
-        return self_check(sys.argv[2])
+        return self_check(sys.argv[2:])
     survey, basefile, unit = sys.argv[1], sys.argv[2], sys.argv[3]
     root = sys.argv[4] if len(sys.argv) > 4 else ""
     rows = demand(survey)

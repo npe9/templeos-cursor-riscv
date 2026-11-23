@@ -56,13 +56,20 @@ grep -q 'IC survey:' "$SURVEY" || {
 # than argued about.
 CASES="$ROOT/tests/x86/exec"
 if [ -d "$CASES" ]; then
-  UNION="$(mktemp "${TMPDIR:-/tmp}/replgapu.XXXXXX")" || exit 1
-  trap 'rm -f "$SURVEY" "$UNION"' EXIT INT TERM
-  for c in "$CASES"/*.hc; do
-    HOLYC_IC_SURVEY=1 HOLYC_INCLUDE_ROOT="$ROOT" "$COMPILER" "$c" --target rv64 -o /dev/null \
-      >/dev/null 2>>"$UNION"
+  # Surveyed with EACH ARM'S OWN --target, not rv64's: a case that includes `Arch/Target/`
+  # (x_getrsp.hc) is a different IC stream per arm by design -- rv64 gets its ASP's IC_RAW_RV
+  # words, the others their own IC_RAW_BYTES -- so rv64's demand is not what another arm ran.
+  UDIR="$(mktemp -d "${TMPDIR:-/tmp}/replgapu.XXXXXX")" || exit 1
+  trap 'rm -f "$SURVEY"; rm -rf "$UDIR"' EXIT INT TERM
+  UARGS=""
+  for arm in x86-64 arm64 arm32 m68k; do
+    for c in "$CASES"/*.hc; do
+      HOLYC_IC_SURVEY=1 HOLYC_INCLUDE_ROOT="$ROOT" "$COMPILER" "$c" --target "$arm" -o /dev/null \
+        >/dev/null 2>>"$UDIR/$arm"
+    done
+    UARGS="$UARGS $arm=$UDIR/$arm"
   done
-  python3 -I "$SCRIPT_DIR/repl_arch_gap.py" --self-check "$UNION" || exit 1
+  python3 -I "$SCRIPT_DIR/repl_arch_gap.py" --self-check $UARGS || exit 1
 fi
 
 # NEGATIVE CONTROL for the attribution sum (plan step A0): the same survey with ONE raw-rv line

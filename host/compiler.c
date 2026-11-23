@@ -131,14 +131,14 @@ const holyc_target holyc_target_rv64 = {
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/3, /*sd_funct3*/3,
   /*lowers_reg_local*/1,   /* the s1-s8 promotion map IS this arm's registers */
   /*stmt_lock_addr*/HOLYC_STMT_LOCK_ADDR,   /* == bootstrap/holy_rt.h's HolyLock word */
-  /*arch_dir*/"riscv",
+  /*arch_dir*/"riscv", /*insn_align*/4,
 };
 const holyc_target holyc_target_rv32 = {
   HOLYC_ARCH_RV32, "rv32", /*xlen*/32, /*ptr_width*/4, /*slot_size*/8,
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/2, /*sd_funct3*/2,
   /*lowers_reg_local*/0,   /* s1-s8 hold 32 bits; a promoted I64 local needs two */
   /*stmt_lock_addr*/HOLYC_STMT_LOCK_ADDR,   /* same RAM map, same word as rv64 */
-  /*arch_dir*/"riscv",
+  /*arch_dir*/"riscv", /*insn_align*/4,
 };
 /* x86-64. Widths equal rv64's on purpose (see backend/target.h): the frontend's two
  * `xlen == 32` guards then take their existing rv64 side, so adding this target changes
@@ -149,7 +149,7 @@ const holyc_target holyc_target_x86_64 = {
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,   /* only rbx and r12-r15 survive a call once rbp is the FP */
   /*stmt_lock_addr*/0x00C00000ULL,   /* blob 0x00800000 + 4 MiB; -m 256, identity-mapped */
-  /*arch_dir*/"x86_64",
+  /*arch_dir*/"x86_64", /*insn_align*/1,
 };
 /* arm64 (AArch64, AAPCS64). slot_size is 16, not 8: SCTLR_EL1.SA faults a load or store
  * based on an `sp` that is not 16-byte aligned, so the 8-byte eval-stack push the other arms
@@ -160,7 +160,7 @@ const holyc_target holyc_target_arm64 = {
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,
   /*stmt_lock_addr*/0x40C00000ULL,   /* blob 0x40800000 + 4 MiB; GiB 1-3 are the harness's NORMAL memory */
-  /*arch_dir*/"arm64",
+  /*arch_dir*/"arm64", /*insn_align*/4,
 };
 /* arm32 (ARM A32, AAPCS). ILP32 like rv32; stack_align is 8, not 16 — AAPCS requires 8-byte
  * alignment at a public interface, and claiming 16 would be inventing a constraint. The arm
@@ -170,7 +170,7 @@ const holyc_target holyc_target_arm32 = {
   /*stack_align*/8, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,
   /*stmt_lock_addr*/0x40C00000ULL,   /* blob 0x40800000 + 4 MiB; same virt RAM base as arm64 */
-  /*arch_dir*/"arm32",
+  /*arch_dir*/"arm32", /*insn_align*/4,
 };
 
 /* m68k (Motorola 68000) — a PROBE, not a scheduled arm. The only registered target with
@@ -184,7 +184,7 @@ const holyc_target holyc_target_m68k = {
   /*stack_align*/2, /*little_endian*/0, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,
   /*stmt_lock_addr*/0x00480000ULL,   /* blob 0x00080000 + 4 MiB; RAM is 0..0x07FFFFFF */
-  /*arch_dir*/"m68k",
+  /*arch_dir*/"m68k", /*insn_align*/2,
 };
 
 /* ── The target TABLE: the one place a target name, a descriptor and a backend meet ───────
@@ -2245,6 +2245,19 @@ static void IcOptimize(Compiler *cc) {
  *
  * Both walks must call it: the sizing pass and the emit pass must agree instruction for
  * instruction, and x86's `lea` and `add imm` are different lengths. */
+/* IC_RAW_BYTES: an ISA's own machine code, written as bytes in a `BYTES;` asm{} block
+ * (host/parser.c) and copied here, in the NEUTRAL loop, on every target. No backend has a case
+ * for it and none may: the bytes are already that ISA's instructions, so there is nothing to
+ * lower, and a backend that saw them could only get them wrong. ic_data holds up to eight bytes,
+ * lowest first; ic_flags is how many. pass_buf is NULL in the sizing pass, which only counts. */
+static void EmitRawBytes(CIntermediateCode *ic, U8 *buf, U8 **pptr, I64 *prip) {
+  I64 n = ic->ic_flags;
+  for (I64 k = 0; k < n; k++) {
+    if (buf) *(*pptr)++ = (U8)(((U64)ic->ic_data >> (8 * k)) & 0xFF);
+    (*prip)++;
+  }
+}
+
 #ifndef BARE_METAL
 /* A backend refusal names the IC, never the FUNCTION, and in a whole-kernel image that is
  * useless (four arms each refused IC_ENTER somewhere in 3600 functions). Name the owner: the
@@ -3175,6 +3188,7 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
       // Lower this IC (sizing/relaxation pass: pass_buf==NULL counts bytes; data_base=0
       // since addresses are not placed yet). EmitOneIC sets label addrs for IC_LABEL.
       if (getenv("HOLYC_IC_TRACE")) IcTrace("size", ic, stack_depth_pass, cur_frame);
+      if (ic->ic_code == IC_RAW_BYTES) { EmitRawBytes(ic, pass_buf, &pass_ptr, &rip); ic = ic->next; continue; }
       if (cc->be->emit_one_ic(cc, ic, pass_buf, &pass_ptr, &rip, &stack_depth_pass, &cur_frame, 0, is_function, has_call))
       { RefuseNameOwner(cc, ic); return NULL; }   // backend refused this IC; it printed the reason. No buffer yet.
       FlagParkGuard(ic, &cur_frame);
@@ -3265,6 +3279,7 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
       // Lower this IC (final emit pass: pass_buf=buffer, real data_base). Same EmitOneIC
       // as the sizing loop above — one body, no duplicated switch.
       if (getenv("HOLYC_IC_TRACE")) IcTrace("emit", ic, stack_depth_final, cur_frame);
+      if (ic->ic_code == IC_RAW_BYTES) { EmitRawBytes(ic, pass_buf, &pass_ptr, &rip); ic = ic->next; continue; }
       if (cc->be->emit_one_ic(cc, ic, pass_buf, &pass_ptr, &rip, &stack_depth_final, &cur_frame, data_base, is_function, has_call)) {
 #ifndef BARE_METAL
         free(buffer);

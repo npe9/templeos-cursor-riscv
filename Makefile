@@ -118,7 +118,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check backend-controls repl-arch-gap fixture-literals-check
+.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check raw-bytes-check backend-controls repl-arch-gap fixture-literals-check
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -180,6 +180,9 @@ cross-exec-oracle:
 	# wrong opcode bit and a wrong lowering are indistinguishable in a blob that prints
 	# nothing.
 	@$(MAKE) encoder-check
+	# And the per-ISA bodies written as raw bytes (`BYTES;`): no backend reads them, so the
+	# only thing that knows a wrong byte is that ISA's own assembler.
+	@$(MAKE) raw-bytes-check
 	# AND THE FIXTURES' OWN OPERANDS BEFORE THE LOWERINGS, which is the same argument a third
 	# time. A decimal F64 literal that the lexer rounds wrong (limit #35) makes a case assert
 	# something other than what it reads as, and because the defect is in the SHARED frontend
@@ -221,6 +224,12 @@ arm-harness-check:
 encoder-check:
 	@chmod +x tests/scripts/check_encoder_catalog.sh
 	@tests/scripts/check_encoder_catalog.sh
+
+# Every DU8 line of a `BYTES;` asm{} block under Kernel/Arch/<isa>/ against that ISA's GNU as,
+# then the self-test (one flipped byte must go red). Needs the four cross assemblers.
+raw-bytes-check:
+	@python3 -I tests/scripts/check_raw_bytes.py
+	@python3 -I tests/scripts/check_raw_bytes.py --self-test
 
 # Every decimal F64 literal in a gated exec fixture must be one the lexer reproduces exactly.
 # See the script's header: an operand that is off by an ULP is invisible to the oracle, because
@@ -1771,6 +1780,7 @@ help:
 	@echo "  repl-arch-gap     - what each arm still lacks to compile the REPL image, by IC group (ratchet)""
 	@echo "  arm-harness-check - the arm64/arm32/m68k harnesses carry a hand-assembled blob end to end (run by cross-exec-oracle)"
 	@echo "  encoder-check   - every arm's encoders byte-for-byte against that ISA's own GNU as (run by cross-exec-oracle)"
+	@echo "  raw-bytes-check - every BYTES; body in Kernel/Arch/<isa>/ against that ISA's GNU as (run by cross-exec-oracle)"
 	@echo "  x86-exec-oracle - the x86 arm of cross-exec-oracle, alone (the fast form for an x86 control)"
 	@echo "  arch-neutral-check - neutral code must not branch on WHICH ISA it compiles for (a field or a hook, never tgt->arch ==)"
 	@echo "  asm-placement-check - Kernel asm{} lives under Kernel/Arch/<isa>/ or on tests/asm_placement_allow.tsv (a ratchet)"

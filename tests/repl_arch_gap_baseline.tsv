@@ -38,8 +38,8 @@ raw:Kernel/Arch/riscv/ArchUtils.HC:Abs 4
 raw:Kernel/Arch/riscv/ArchUtils.HC:Call 10
 raw:Kernel/Arch/riscv/ArchUtils.HC:CPUId 10
 raw:Kernel/Arch/riscv/ArchUtils.HC:Floor 5
-raw:Kernel/Arch/riscv/ArchUtils.HC:GetRBP 2
-raw:Kernel/Arch/riscv/ArchUtils.HC:GetRSP 2
+raw:Kernel/Arch/riscv/ArchStack.HC:GetRBP 2
+raw:Kernel/Arch/riscv/ArchStack.HC:GetRSP 2
 raw:Kernel/Arch/riscv/ArchUtils.HC:Round 5
 raw:Kernel/Arch/riscv/ArchUtils.HC:Sqr 4
 raw:Kernel/Arch/riscv/ArchUtils.HC:Sqrt 4

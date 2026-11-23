@@ -84,19 +84,7 @@ asm {
 // the same answer. Third argument is a bit COUNT / a PATTERN, never a high bit index --
 // KernelB.HH says so, Compress.HC depends on it, and the C runtime gets it wrong.
 // Deleted, not orphaned (unit G).
-// GetRSP/GetRBP: return the current stack / frame pointer. On RISC-V these are sp / fp(s0)
-// directly (no x86 register file); used by KTask/KExcept to capture task context.
-asm {
-	GetRSP::
-	mv	a0,sp
-	ret
-}
-
-asm {
-	GetRBP::
-	mv	a0,fp
-	ret
-}
+// GetRSP/GetRBP moved to Arch/riscv/ArchStack.HC, one file per ISA (Kernel_RV.PRJ).
 // LXchgI64 moved to Kernel/KUtilsPortable.HC over the `_intern IC_XCHG_I64` intrinsic (S0.2).
 // StrMatch / StrIMatch moved to Kernel/KUtilsPortable.HC as portable HolyC (docs/MULTIARCH.md 3ar).
 // Deleted rather than left beside the body: a surviving asm block still emits IC_RAW_RV, so the

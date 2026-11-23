@@ -4760,6 +4760,110 @@ static void RawAttribFlush(const char *file, int line, const char *name, int wor
   if (words > 0) fprintf(stderr, "raw-rv: %s:%d %s %d\n", file ? file : "?", line, name, words);
 }
 
+/* A RAW-BYTE asm{} block: one ISA's own machine code, for the per-ISA functions the user decided
+ * stay functions (GetRSP, GetRBP, Call, CPUId, ...; docs/SELF_HOST_PER_ISA.md, DECISION
+ * 2026-11-19) on an arm whose instructions the host cannot assemble.
+ *
+ *     asm {
+ *     GetRSP::
+ *         BYTES;
+ *         DU8  0x48,0x8D,0x44,0x24,0x08, 0xC3;   // lea rax,[rsp+8]; ret
+ *     }
+ *
+ * The `BYTES;` marker is what makes it one, so no existing block changes meaning (Kernel/SerialDev/
+ * Keyboard.HC's `Name:: DU8` tables do not have it). Labelled only: bytes in the middle of a
+ * function would be invisible to the backend's stack depth and peephole state. Every byte must
+ * be a literal 0..255 and the total a multiple of the target's insn_align. The bytes become
+ * IC_RAW_BYTES, which the NEUTRAL emit loop copies on every target (host/compiler.c).
+ *
+ * Returns 0 if the block is not of this form (lexer untouched), 1 when it was compiled, -1 on a
+ * malformed one -- an ERROR, never a fall-through, or a typo would drop to the RISC-V assembler,
+ * be skipped, and come back as an import. Lexer sits just after `{` on entry, on `}` after 1. */
+static int TryRawBytesBlock(Compiler *cc) {
+  if (cc->lex.token != TK_IDENT) return 0;
+  char label[128];
+  LexPush(cc);
+  { const char *_s = cc->lex.token_str; int _i = 0;
+    for (; _s[_i] && _i < 127; _i++) label[_i] = _s[_i]; label[_i] = 0; }
+  LexNext(cc);
+  int is_raw = 0;
+  if (cc->lex.token == TK_DBL_COLON) {
+    LexNext(cc);
+    is_raw = cc->lex.token == TK_IDENT && cc->lex.token_str && !strcmp(cc->lex.token_str, "BYTES");
+  }
+  if (!is_raw) { LexPopRestore(cc); return 0; }
+  LexPopNoRestore(cc);
+  LexNext(cc);   // past BYTES
+  if (cc->lex.token != ';') { Error(cc, "asm{} BYTES: expected ';' after BYTES"); return -1; }
+  LexNext(cc);
+  enum { RAW_MAX = 4096 };
+  U8 *bytes = malloc(RAW_MAX); I64 n = 0;
+  if (!bytes) return -1;
+  while (cc->lex.token != '}') {
+    if (cc->lex.token == ';') { LexNext(cc); continue; }
+    if (cc->lex.token != TK_IDENT || !cc->lex.token_str || strcmp(cc->lex.token_str, "DU8")) {
+      Error(cc, "asm{} BYTES: only `DU8 <byte>, ...;` lines may follow BYTES");
+      free(bytes); return -1;
+    }
+    LexNext(cc);
+    for (;;) {
+      if (cc->lex.token != TK_I64 || cc->lex.token_i64 < 0 || cc->lex.token_i64 > 255) {
+        Error(cc, "asm{} BYTES: each DU8 item must be a literal 0..255");
+        free(bytes); return -1;
+      }
+      if (n >= RAW_MAX) { Error(cc, "asm{} BYTES: block over 4096 bytes"); free(bytes); return -1; }
+      bytes[n++] = (U8)cc->lex.token_i64;
+      LexNext(cc);
+      if (cc->lex.token == ',') { LexNext(cc); continue; }
+      if (cc->lex.token == ';') { LexNext(cc); break; }
+      Error(cc, "asm{} BYTES: expected ',' or ';' in DU8 line");
+      free(bytes); return -1;
+    }
+  }
+  I64 al = cc->tgt && cc->tgt->insn_align ? cc->tgt->insn_align : 1;
+  if (n == 0 || n % al) {
+    char msg[200];
+    snprintf(msg, sizeof msg, "asm{} BYTES: %s is %lld byte(s); %s code must be a non-empty "
+             "multiple of %lld", label, (long long)n, cc->tgt ? cc->tgt->name : "?", (long long)al);
+    Error(cc, msg); free(bytes); return -1;
+  }
+
+  CHashEntry *e = cc->hash_table ? HashFind(label, cc->hash_table, HTT_FUN) : NULL;
+  CHashFun *fn;
+  if (e && (e->type & HTT_FUN)) fn = (CHashFun *)e;
+  else { fn = calloc(1, sizeof(CHashFun)); fn->str = strdup(label); fn->type = HTT_FUN; fn->raw_type = RT_I64;
+         if (cc->hash_table) HashAdd((CHashEntry *)fn, cc->hash_table); }
+  CLabel *entry = LabelNew(cc, label);
+  fn->entry_label = entry; fn->entry_label_defined = 1;
+  fn->is_extern = FALSE;
+  RewriteForwardImportCalls(cc, fn);
+  CIntermediateCode *prev_head = cc->ic_head, *prev_tail = cc->ic_tail;
+  cc->ic_head = cc->ic_tail = NULL;
+  ICAdd(cc, IC_LABEL, (I64)entry, RT_I64); entry->defined = true;
+  for (I64 k = 0; k < n; k += 8) {
+    I64 w = 0, c = n - k < 8 ? n - k : 8;
+    for (I64 j = 0; j < c; j++) w |= (I64)((U64)bytes[k + j] << (8 * j));
+    ICAdd(cc, IC_RAW_BYTES, w, RT_I64);
+    if (cc->ic_tail) cc->ic_tail->ic_flags = c;
+  }
+  free(bytes);
+  if (cc->defer_aot_compile) {
+    AOTFnICChunk *chunk = calloc(1, sizeof(AOTFnICChunk));
+    chunk->head = cc->ic_head; chunk->tail = cc->ic_tail; chunk->fun = fn; chunk->next = NULL;
+    if (!cc->aot_fn_ic_tail) cc->aot_fn_ic_head = cc->aot_fn_ic_tail = chunk;
+    else { cc->aot_fn_ic_tail->next = chunk; cc->aot_fn_ic_tail = chunk; }
+  } else {
+    extern U8 *CompileAOT(Compiler *cc, I64 *size_out);
+    I64 sz = 0;
+    U8 *code = CompileAOT(cc, &sz);
+    if (code) { fn->exe_addr = (I64)code; fn->size = sz; cc->code_buffer = code; cc->code_size = sz; }
+  }
+  cc->ic_head = prev_head; cc->ic_tail = prev_tail;
+  cc->asm_funcs_translated++;
+  cc->last_compiled_func = fn;
+  return 1;
+}
+
 static bool TryAssembleRiscV(Compiler *cc) {
   g_rv_try_label[0] = 0; g_rv_try_mn[0] = 0; g_rv_try_reg[0] = 0; g_rv_try_unres[0] = 0;
   // Two forms:
@@ -5990,6 +6094,14 @@ bool ParseStatement(Compiler *cc) {
       // Try to assemble RISC-V. Labeled x86-only blocks still skip (runtime override by name).
       // Host AOT must soft-skip TempleOS x86 asm (Kernel CallExtStr / PCIBIOS / etc.).
       // Bare-metal REPL: unlabeled inline that fails hard-errors — silent skip was "s2 unchanged".
+      { int rb = TryRawBytesBlock(cc);
+        if (rb < 0) {   // resync past the block, so recovery does not re-read its DU8 lines
+          while (cc->lex.token != '}' && cc->lex.token != TK_EOF) LexNext(cc);
+          if (cc->lex.token == '}') LexNext(cc);
+          return false;
+        }
+        if (rb > 0) { LexNext(cc); cc->last_expr_type = RT_I0; if (cc->lex.token != ',') return true; continue; }
+      }
       CIntermediateCode *asm_saved_tail = cc->ic_tail;
       bool asm_translated = TryAssembleRiscV(cc) && cc->lex.token == (char)0x7d;
       if (!asm_translated) {

@@ -58,17 +58,25 @@ C=host/compiler.c
 # host/parser.c is too, for ONE line: the IC_ENTER snapshot of a function's parameter types,
 # which only the big-endian prologue reads and only a function defined twice can get wrong.
 P=host/parser.c
-FILES="$A $K $X $B $C $P"
+# The per-ISA GetRSP/GetRBP bodies (Kernel/Arch/<isa>/ArchStack.HC): raw bytes no backend reads,
+# so a wrong one is invisible to every control above. Four files share one BASENAME, which is
+# why the snapshot below is keyed by the whole path.
+G=Kernel/Arch/x86_64/ArchStack.HC
+H=Kernel/Arch/arm64/ArchStack.HC
+I=Kernel/Arch/arm32/ArchStack.HC
+J=Kernel/Arch/m68k/ArchStack.HC
+FILES="$A $K $X $B $C $P $G $H $I $J"
 SNAP="$(mktemp -d "${TMPDIR:-/tmp}/bectl.XXXXXX")" || exit 1
-restore() { local f; for f in $FILES; do cp "$SNAP/$(basename "$f")" "$f"; done; }
+snapname() { printf '%s' "$1" | tr / _; }
+restore() { local f; for f in $FILES; do cp "$SNAP/$(snapname "$f")" "$f"; done; }
 cleanup() { restore; rm -rf "$SNAP"; make -s >/dev/null 2>&1; }
 trap cleanup EXIT INT TERM
-for f in $FILES; do cp "$f" "$SNAP/$(basename "$f")"; done
+for f in $FILES; do cp "$f" "$SNAP/$(snapname "$f")"; done
 
 SEL="${1:-}"
 fail=0; ran=0; skipped=0
 changed() { local f n=0; for f in $FILES; do
-    n=$((n + $(diff "$SNAP/$(basename "$f")" "$f" | grep -c '^[<>]'))); done; echo "$n"; }
+    n=$((n + $(diff "$SNAP/$(snapname "$f")" "$f" | grep -c '^[<>]'))); done; echo "$n"; }
 
 # run <want: pass|fire> <name> <arm> <case-glob> <case-file>
 run() {
@@ -134,8 +142,10 @@ import sys, os
 root = sys.argv[1]
 files = {'A': 'host/backend/arm32/be_arm32.c', 'K': 'host/backend/m68k/be_m68k.c',
          'X': 'host/backend/x86/be_x86.c',     'B': 'host/backend/arm64/be_arm64.c',
-         'C': 'host/compiler.c',               'P': 'host/parser.c'}
-text = {k: open(os.path.join(root, v)).read() for k, v in files.items()}
+         'C': 'host/compiler.c',               'P': 'host/parser.c',
+         'G': 'Kernel/Arch/x86_64/ArchStack.HC', 'H': 'Kernel/Arch/arm64/ArchStack.HC',
+         'I': 'Kernel/Arch/arm32/ArchStack.HC',  'J': 'Kernel/Arch/m68k/ArchStack.HC'}
+text = {k: open(os.path.join(root, v), encoding='latin-1').read() for k, v in files.items()}
 src = open(os.path.join(root, 'tests/scripts/run_backend_controls.sh')).read()
 
 def read_sq(s, i):            # s[i] is the opening quote; shell spells an inner quote '\''
@@ -1128,6 +1138,22 @@ run fire "a64-port-write-arity" arm64 portio "x_portio\.hc"
 # it with that arm'"'"'s blindness to the reference.
 mut "$C" '        EmitLoadImm64(buf, pptr, prip, RV_A0, 0);' '        ;   /* control: the reference leaves the port number in a0 */'
 run fire "c-port-in-nonzero" arm64 portio "x_portio\.hc"
+
+# ── RAW-BYTE BODIES (`BYTES;`, Kernel/Arch/<isa>/ArchStack.HC) ─────────────────────────────
+# Each arm's GetRSP/GetRBP is that ISA's machine code, copied by the NEUTRAL loop and read by no
+# backend. raw-bytes-check pins every byte against GNU as; these show x_getrsp.hc's RELATIONS
+# also catch a wrong body when it RUNS, one arm and one row group at a time.
+mut "$G" 'DU8	0x48, 0x8D, 0x44, 0x24, 0x08;' 'DU8	0x48, 0x89, 0xE8, 0x90, 0x90;'
+run fire "rawbytes-x86-rsp-is-rbp"   x86-64 getrsp "x_getrsp\.hc"
+mut "$H" 'DU8	0xE0, 0x03, 0x00, 0x91;' 'DU8	0xE0, 0x03, 0x1D, 0xAA;'
+run fire "rawbytes-a64-sp-is-fp"     arm64 getrsp "x_getrsp\.hc"
+mut "$I" 'DU8	0x00, 0x10, 0xA0, 0xE3;	// mov r1, #0  --' 'DU8	0x01, 0x10, 0xA0, 0xE3;	// mov r1, #0  --'
+run fire "rawbytes-a32-high-half-set" arm32 getrsp "x_getrsp\.hc"
+mut "$J" 'DU8	0x22, 0x0E;' 'DU8	0x22, 0x0F;'
+run fire "rawbytes-k-fp-is-sp"       m68k getrsp "x_getrsp\.hc"
+# The neutral copy itself: bytes emitted in the wrong order within an 8-byte chunk.
+mut "$C" '    if (buf) *(*pptr)++ = (U8)(((U64)ic->ic_data >> (8 * k)) & 0xFF);' '    if (buf) *(*pptr)++ = (U8)(((U64)ic->ic_data >> (8 * (n - 1 - k))) & 0xFF);'
+run fire "rawbytes-copy-reversed"    x86-64 getrsp "x_getrsp\.hc"
 
 echo "backend-controls: $ran control(s) ran"
 if [ -n "$SEL" ]; then

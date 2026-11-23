@@ -127,6 +127,10 @@ typedef struct holyc_target {
    * share "riscv". A target with no ASP yet still names its directory; an include that reaches a
    * missing file fails like any other missing include. */
   const char *arch_dir;
+  /* CODE alignment in bytes: what a raw-byte asm{} block (`BYTES;`, host/parser.c) must be a
+   * multiple of, so the code after it stays on an instruction boundary. 1 on x86-64, 2 on m68k,
+   * 4 on rv64/rv32 (no compressed forms are emitted), arm64 and arm32. */
+  uint8_t     insn_align;
 
   /* Op hooks for forms that are irreducibly different per target (register-pair
    * wide-I64 on ILP32, etc.) land at RV32 P1 — NULL on rv64. Declared later so

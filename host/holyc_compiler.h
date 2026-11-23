@@ -159,6 +159,7 @@ typedef bool      Bool;
 #define IC_PC            0xB5   // `$$` in code: the current address (auipc)
 #define IC_FN_ADDR       0xB6   // ic_data = CLabel*: a function's address as a value (auipc/addi)
 #define IC_BLOCK_COPY    0xBB   // struct copy: eval stack [dst,src] (src top), ic_data = byte count; copies then leaves dst
+#define IC_RAW_BYTES     0xCE   // ic_data = up to 8 raw code bytes (lowest first), ic_flags = count: an ISA's own machine code from a `BYTES;` asm{} block, copied by the neutral emit loop, never lowered
 #define IC_RAW_RV        0xBC   // emit ic_data as one raw 32-bit RISC-V instruction word (x86-asm translation)
 #define IC_REGS_SNAP     0xBD   // RESERVED, never emitted: see host/parser.c's inline asm{} tail.
                                 // Kept so the 0xBE/0xBF opcodes and ic_names.inc do not shift.

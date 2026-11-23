@@ -240,6 +240,51 @@ from 94, and none of them is a RISC-V primitive:
 
 The RV prefixes on contract names are the names as moved. Renaming them is a separate step.
 
+**The first per-arm bodies: `GetRSP` and `GetRBP` on every arm (2026-11-23).** A non-RISC-V
+arm writes its bodies as **raw bytes**, because the host assembles only RISC-V:
+
+    asm {
+    GetRBP::
+        BYTES;
+        DU8  0x48, 0x89, 0xE8;   // mov rax,rbp
+        DU8  0xC3;               // ret
+    }
+
+* **The compiler.** `BYTES;` after a block's label marks it (host/parser.c,
+  `TryRawBytesBlock`), so no existing block changes meaning. Kernel/SerialDev/Keyboard.HC's
+  `Name:: DU8` tables do not have the marker. The form is labelled-only, literal bytes only, and
+  the size must be a multiple of the target's new `insn_align` (1 x86-64, 2 m68k, 4 otherwise).
+  A malformed block is an **error**, never a fall-through to the RISC-V assembler. The bytes
+  become `IC_RAW_BYTES`, which the **neutral** emit loop copies on every target. No backend has
+  a case for it.
+* **The files.** `Kernel/Arch/<isa>/ArchStack.HC` on all five ISA directories, included by
+  Kernel_RV.PRJ as `Arch/Target/ArchStack`. riscv's is ArchUtils' two blocks moved verbatim.
+  These are the first tracked files in `Kernel/Arch/x86_64`, `arm64`, `arm32` and `m68k`. The
+  other nine names there stay absent, so a probe image still needs empty stand-ins for them.
+* **Contract.** GetRSP is the caller's sp at the call: x86-64 is `lea rax,[rsp+8]` and m68k
+  adds 4, to step past the pushed return address. GetRBP is the caller's frame pointer. The
+  32-bit pair arms set the high half to 0.
+* **Gates.**
+  * `make raw-bytes-check` (run by cross-exec-oracle) assembles every DU8 line's comment with
+    that ISA's GNU `as` and requires equal bytes. It is red on a missing comment, a relocation,
+    zero lines checked, or a `BYTES;` block outside `Kernel/Arch/<isa>/`. Its self-test flips
+    one byte.
+  * `tests/x86/exec/x_getrsp.hc` runs each arm's own body. Its rows are relations between two
+    frames, so a constant cannot pass: 0x3F on all five arms, floors 53 -> 54.
+  * backend-controls has five `rawbytes-*` controls, one wrong body per arm plus a reversed
+    neutral copy, and each goes red. Its snapshot is now keyed by path, because four of those
+    files share a basename.
+* **What the case cannot see**, and raw-bytes-check pins instead: a GetRSP one slot off that
+  is still below every local.
+* **Measured.** The probe image's unresolved imports went **65 -> 63** on x86-64, arm64 and
+  arm32. GetRSP and GetRBP left all three lists.
+* **A gate assumption this broke.** `repl-arch-gap`'s self-check surveyed every oracle case
+  with `--target rv64` and required each IC to have a `case` in all four backends. That rests
+  on "every arm runs the same IC stream", which a case including `Arch/Target/` violates by
+  design (rv64 sees `IC_RAW_RV`, the others `IC_RAW_BYTES`). It now surveys each case with each
+  arm's own `--target`, and treats `IC_RAW_BYTES` as neutral. Shown red with an injected miss
+  and with a missing arm.
+
 **Step A0, before anything claims `IC_RAW_RV` can reach 0:** make the gate attribute the 598 by
 file and label, so the remaining work is visible per file instead of as one number.
 **DONE 2026-11-17.** `HOLYC_RAW_ATTRIB=1` makes the compiler name the owner of every word it
