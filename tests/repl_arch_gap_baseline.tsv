@@ -35,6 +35,9 @@ raw:Kernel/Arch/riscv/ArchCmp.HC:_RV_HC_CALL 7
 raw:Kernel/Arch/riscv/ArchCmp.HC:_RV_RET42 2
 raw:Kernel/Arch/riscv/ArchUtils.HC:_GET_MCAUSE 2
 raw:Kernel/Arch/riscv/ArchCall.HC:Call 10
+raw:Kernel/Arch/riscv/ArchF64.HC:Abs 4
+raw:Kernel/Arch/riscv/ArchF64.HC:Sqr 4
+raw:Kernel/Arch/riscv/ArchF64.HC:Sqrt 4
 raw:Kernel/Arch/riscv/ArchUtils.HC:CPUId 10
 raw:Kernel/Arch/riscv/ArchUtils.HC:Floor 5
 raw:Kernel/Arch/riscv/ArchStack.HC:GetRBP 2
