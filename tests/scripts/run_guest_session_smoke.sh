@@ -6,7 +6,8 @@
 #   * `1+2;` answers ans=3, and a definition then a call answers ans=144;
 #   * a null-pointer load in a function runs the trap debugger (mcause 5, mtval 0x10), which returns to the
 #     prompt by itself after its 2 s key wait ("fault in that line"), inside the same `send`;
-#   * the prompt still answers afterwards (the session survives a fault);
+#   * the prompt still answers afterwards (the session survives a fault), including after the
+#     debugger is answered with `q`, which must not leak into the next line;
 #   * `sym AsmStep` equals the guest's own FnAddr("AsmStep") (the map is the image's);
 #   * NEGATIVE: after `stop`, `send` must FAIL -- a driver that "answers" a dead guest is the
 #     vacuous shape this gate exists to rule out.
@@ -35,6 +36,9 @@ printf '%s\n' "$out" | grep -qE 'mtval( *=|  +)0*10\b|mtval=10\b' || { bad "faul
 printf '%s\n' "$out" | grep -q 'fault in that line' || bad "fault: no 'fault in that line'"
 printf '%s\n' "$out" | grep -q 'trap debugger ran' || bad "fault: hc did not report the debugger"
 out="$(HC send '40+2;')"; [ "$out" = "ans=42" ] || bad "after the fault, 40+2; answered [$out]"
+# The debugger's `q` must be CONSUMED: it used to be re-enqueued, and the next line read `q40+2;`.
+HC send --dbg q 'Bad;' >/dev/null 2>&1
+out="$(HC send '40+2;')"; [ "$out" = "ans=42" ] || bad "after a fault answered with q, 40+2; answered [$out] (q leaked into the REPL?)"
 
 want="$(HC sym AsmStep | sed -n 's/^AsmStep = 0x//p')"
 got="$(HC send 'FnAddr("AsmStep");' | sed -n 's/^ans=//p')"

@@ -538,6 +538,11 @@ I64 DbgTrapHook(I64 cause, I64 epc, I64 tval)
       Cls;
       return *(I64 *)(DBGV_SNAP + 19 * 8);
     }
+    if (ch == 'q')
+      break;
+    // q is the advertised way back to the prompt, so it is CONSUMED. It used to fall into the
+    // branch below like any foreign key and was re-enqueued, so the next REPL line arrived with
+    // a stray `q` in front of it (measured 2026-11-23: `40+2;` was read as `q40+2;`).
     if (ch != 'r') {
       // Not ours: hand the byte back through the soft RX ring so the REPL still sees the line
       // the operator was typing. Swallowing it made a fed line arrive one character short,

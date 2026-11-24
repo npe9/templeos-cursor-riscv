@@ -431,8 +431,9 @@ def main():
     p.add_argument('lines', nargs='+')
     p.add_argument('--timeout', type=float, default=30)
     p.add_argument('--pace', type=float, default=0.01)
-    p.add_argument('--dbg', choices=['g', 'p'], help='answer the trap debugger: g = continue past the '
-                   'faulting instruction, p = continue at _PC. Default: no key (back to the prompt).')
+    p.add_argument('--dbg', choices=['g', 'p', 'q'], help='answer the trap debugger: g = continue past the '
+                   'faulting instruction, p = continue at _PC, q = back to the prompt now. Default: no key '
+                   '(back to the prompt after its 2 s wait).')
     p.set_defaults(fn=cmd_send)
     p = sp.add_parser('key')
     p.add_argument('keys')

@@ -59,9 +59,10 @@ claude plugin install templeos@templeos-riscv --scope project
 * References are word matches across the tree, not resolved scopes. Definitions list every
   definer (per-ISA bodies, seeds, prototypes); which one an image gets is decided by its `.PRJ`.
 * In `build/repl-cmp.elf`, `U`, `Bt`, `StkRep` and `Funs` are undefined, and `Man` is a stub.
-* Two open guest bugs, both found with these tools:
-  * the trap debugger's `q` reaches the REPL as typed text (Kernel/RVDbgView.HC);
-  * a top-level pointer global with an initialiser faults in the guest compiler
+* Guest bugs found with these tools:
+  * the trap debugger's `q` reached the REPL as typed text (Kernel/RVDbgView.HC). **FIXED**;
+    guest-session-smoke has a row for it, red on the pre-fix image;
+  * OPEN: a top-level pointer global with an initialiser faults in the guest compiler
     (`PrsVarInit+0x4B4`).
 * omp's DAP slot (`dapAdapters`) is not used yet. A debug adapter over the trap debugger and
   GdbStub is the next step for a debugger UI; until then, debugging goes through `guest_*`.
