@@ -482,6 +482,12 @@ no nested functions:
   is re-added under a unique key, so it stays in the table and therefore stays resolvable by
   address, laid out and initialised, while the bare name goes back to whatever it displaced.
 
+**A regression this fix shipped, found and fixed 2026-11-24:** both halves also ran for a
+FILE-SCOPE `static I64 secret = 7;` (the same `is_static` branch parses it), so the next function
+definition retired it to `secret$fnstatic1` and `main` reported `Undefined variable 'secret'`.
+Compliance c090/p033 were red from that commit on for seven weeks. The bookkeeping now runs only
+when `cc->symtab->parent` is set, i.e. inside a function body.
+
 `tests/exec/cases/e_static_local_scope.hc` pins it: the same static name in three functions, two
 statics each, one of them through the `static I64 a, b;` comma path, one with an initialiser that
 must run once, and a file-scope `n`/`m` pair that must still read 500/600 afterwards. Its expected

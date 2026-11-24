@@ -5858,9 +5858,14 @@ bool ParseStatement(Compiler *cc) {
       // For static variables, treat as globals scoped to function -- see
       // RenamePriorFunctionStatic above for what makes that scoping real rather than nominal.
       if (is_static) {
-        CHashEntry *disp = StashForFunctionStatic(cc, var_name);
+        // Only a static LOCAL is scoped and retired. A FILE-SCOPE `static I64 secret=7;` also
+        // arrives here; recording it made the next function's RetireFunctionStatics rename it to
+        // `secret$fnstatic1`, so `main` could not find its own unit's global (compliance c090/p033,
+        // red since f159427a). Only the root scope has no parent: every function body pushes one.
+        bool fn_local = cc->symtab && cc->symtab->parent;
+        CHashEntry *disp = fn_local ? StashForFunctionStatic(cc, var_name) : NULL;
         bool result = ParseGlobalVariable(cc, type, var_name);
-        RecordFunctionStatic(cc, var_name, disp);
+        if (fn_local) RecordFunctionStatic(cc, var_name, disp);
         free(var_name);
         if (!result) return false;
         while (cc->lex.token == ',') {   // `static I64 a=0,b=0;`
@@ -5869,9 +5874,9 @@ bool ParseStatement(Compiler *cc) {
           if (cc->lex.token != TK_IDENT) { Error(cc, "Expected variable name"); return false; }
           char *nm2 = strdup(cc->lex.token_str);
           LexNext(cc);
-          CHashEntry *d2 = StashForFunctionStatic(cc, nm2);
+          CHashEntry *d2 = fn_local ? StashForFunctionStatic(cc, nm2) : NULL;
           bool r2 = ParseGlobalVariable(cc, type, nm2);
-          RecordFunctionStatic(cc, nm2, d2);
+          if (fn_local) RecordFunctionStatic(cc, nm2, d2);
           free(nm2);
           if (!r2) return false;
         }
