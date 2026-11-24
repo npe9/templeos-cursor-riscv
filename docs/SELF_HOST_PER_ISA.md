@@ -1193,7 +1193,22 @@ not take (check 4 of `asm-catalog-check`, generalised). RISC-V migrates onto the
   `arch-neutral-check` passes on the neutral files.
 * Control: break riscv's `ArchAsmCtx` register list, and the UI smoke goes red.
 
-**T1 — the ISA table + docs catalog (per port, ~1 day each; needs only the host).**
+**T1 — the ISA table + docs catalog (per port, ~1 day each; needs only the host).** **DONE for
+arm64, arm32 and m68k, 2026-11-24** (`make isa-table-check`, also run before cross-exec-oracle):
+* `tests/isa/<isa>.tsv` holds `doc` rows (one per mnemonic, with `also` spellings) and `enc`
+  rows (bytes plus GNU `as` text): arm64 70/113, arm32 64/113, m68k 55/111.
+* Every enc row is byte-identical to GNU `as`. Every `--encoder-catalog` row is in the table
+  verbatim. Every mnemonic used is documented, and every doc is assembled by some row.
+* `tools/isa_render.py` renders `Kernel/Arch/<isa>/ArchAsmDoc.HC` in RVExplore's record format.
+  The rendering is tracked, and the gate fails if it is stale. It compiles for its own target and
+  passes `asm-catalog-check`.
+* Controls (`--self-test`): a flipped bit, a deleted doc row, a deleted catalog row, a `|` in a
+  summary, and a stale render each go red.
+* **Not yet:** nothing DISPLAYS these docs on a non-RISC-V port, because no kernel there runs a
+  REPL; T3 is the first consumer. The prose (summary, semantics) is written from the manuals and
+  no tool checks it. The table is concrete instances, not encoding templates: T2 decides the
+  template shape, and it is not designed ahead of it.
+
 * Write `tests/isa/<isa>.tsv`, seeded from the existing encoder-catalog rows (~100 each) and grown
   to the forms the port's kernel bodies and REPL users need. Every row is checked by GNU `as`
   (the `raw-bytes-check` machinery generalised).
@@ -1250,16 +1265,17 @@ not take (check 4 of `asm-catalog-check`, generalised). RISC-V migrates onto the
 | Port | T1 docs | T2 host asm | T3 tethered | T4 native | Notes |
 |---|---|---|---|---|---|
 | **rv64** | done (RVExplore) | done | not needed | **done**, in qemu-integration | T0 splits it; T6 migrates it |
-| **rv32** | share riscv.tsv, mark rv64-only rows (`*W`, `ld`/`sd`) | done (shared) | skip, T4 is near | **first**: needs only R4 (`Asm_RV.HC` rv32 subset) and an rv32 `ArchAsmCtx` (4-byte context slots). Boots today, so it is the cheapest win | reuses `ASM_CTX` scheme at XLEN 32 |
+| **rv32** | share riscv.tsv, mark rv64-only rows (`*W`, `ld`/`sd`) | done (shared) | skip, T4 is near | **blocked on R1-R3**: needs R4 (`Asm_RV.HC` rv32 subset) and an rv32 `ArchAsmCtx` (4-byte context slots), AND an rv32 kernel at a prompt. Corrected 2026-11-24: what boots on rv32 today is `rv32-uart-smoke`, a P0 UART hello, not a kernel. This row said "boots today, the cheapest win" | reuses `ASM_CTX` scheme at XLEN 32 |
 | **arm64** | seed from 102 rows | fixed-width, easy; register 31 is XZR/SP by context (arm64-register-form-cannot-name-sp) | the stub inherits `exec_arm64.S`'s MMU-on setup | after A3 | the best non-RISC-V target to do first |
 | **arm32** | seed from 101 rows | ARM mode only; Thumb is out of scope, and an error | needs `vldr`/`vmov` for the F64 pane | after its guest set | condition codes become a pane field |
 | **x86-64** | **needs X1 first** (no encoder catalog) | variable length, the hardest; seed from `x86_tab.inc`/`x86_enc.c` | the context includes RFLAGS | after X4 | the stock TempleOS `Asm.HC`/`UAsm.HC` (x86) are a **reference to read**, not code to reuse blindly |
 | **m68k** | seed from 103 rows | far-form branches from the start (M2) | big-endian context transfer | after M12 plus its guest set | the sanity-check arm; T1-T3 matter more than T4 |
 
 **Overall order:**
-1. T0.
-2. rv32 T4.
-3. T1 for arm64, arm32 and m68k (cheap, host-only, and it makes the docs exist).
+1. T0. **Done** (first cut).
+2. T1 for arm64, arm32 and m68k (cheap, host-only, and it makes the docs exist). **Done.**
+3. rv32 T4, once R1-R3 put an rv32 kernel at a prompt. It was step 2, on the wrong belief that rv32
+   boots a kernel today.
 4. X1 then x86 T1.
 5. T2 on all four (the Kernel/Arch bodies stop being hand-typed bytes).
 6. T3 on all four (an asm REPL on every port).

@@ -1,0 +1,182 @@
+# tests/isa/m68k.tsv -- the m68k instruction table (docs/SELF_HOST_PER_ISA.md section 9, T1).
+# 68040, GNU (percent-register) syntax; m68k-elf-as with .cpu 68040 checks every enc row.
+#
+# Two row kinds, TAB-separated:
+#   doc  <mnemonic>  <also: other spellings sharing this doc, space-separated, or ->
+#        <template>  <class>  <imm range or ->  <summary>  <semantics>
+#   enc  <hex bytes, as GNU as emits them>  <GNU as text; several instructions joined by "; ">
+# Rules (tests/scripts/check_isa_tables.py, `make isa-table-check`):
+#   * every enc row assembles to exactly its bytes;
+#   * every row of `holyc-riscv --encoder-catalog m68k` appears here as an enc row, verbatim;
+#   * every instruction an enc row uses has a doc spelling, and every doc spelling is used by an enc row;
+#   * doc fields hold no | ; $ " or backslash (they are rendered into a HolyC string of |/; records);
+#   * Kernel/Arch/m68k/ArchAsmDoc.HC is generated from this file (tools/isa_render.py) and must match it.
+# The prose (summary, semantics) is written from the architecture manual, NOT checked by any tool.
+
+doc	move.l	move.b move.w	move.<sz> <ea>,<ea>	move	-	move data	dst = src, sets N Z, clears V C
+doc	movea.l	-	movea.l <ea>,An	move	-	move to an address register	An = src, flags unchanged
+doc	moveq	-	moveq #imm8,Dn	move	-128..127	move quick (sign-extended byte)	Dn = sext(imm8)
+doc	movec	-	movec Rn,ctrl or movec ctrl,Rn	system	-	move to/from a control register (supervisor)	ctrl = Rn or Rn = ctrl (e.g. dfc, vbr, cacr)
+doc	lea	-	lea <ea>,An	address	-	load effective address	An = address of <ea> (d16(An), (d32.l,%pc), ...)
+doc	clr.b	-	clr.<sz> <ea>	alu	-	clear	dst = 0, Z set
+doc	add.l	-	add.<sz> <ea>,Dn	alu	-	add	dst = dst + src, sets X N Z V C
+doc	addq.l	-	addq.<sz> #1..8,<ea>	alu	1..8	add quick	dst = dst + imm3
+doc	addx.l	-	addx.<sz> Dy,Dx	alu	-	add with extend (carry chain)	Dx = Dx + Dy + X, Z only cleared, never set
+doc	sub.l	-	sub.<sz> <ea>,Dn	alu	-	subtract	dst = dst - src
+doc	subi.l	-	subi.<sz> #imm,<ea>	alu	-	subtract immediate	dst = dst - imm
+doc	subq.l	-	subq.<sz> #1..8,<ea>	alu	1..8	subtract quick	dst = dst - imm3
+doc	subx.l	-	subx.<sz> Dy,Dx	alu	-	subtract with extend (borrow chain)	Dx = Dx - Dy - X
+doc	neg.l	-	neg.<sz> <ea>	alu	-	negate	dst = 0 - dst
+doc	negx.l	-	negx.<sz> <ea>	alu	-	negate with extend	dst = 0 - dst - X
+doc	not.l	-	not.<sz> <ea>	alu	-	bitwise NOT	dst = ~dst
+doc	and.l	-	and.<sz> <ea>,Dn	alu	-	bitwise AND	dst = dst & src
+doc	andi.l	andi.w	andi.<sz> #imm,<ea> or andi.w #imm,%sr	alu	-	AND immediate (to %sr: supervisor)	dst = dst & imm
+doc	or.l	-	or.<sz> <ea>,Dn	alu	-	bitwise OR	dst = dst OR src
+doc	ori.w	-	ori.<sz> #imm,<ea> or ori.w #imm,%sr	alu	-	OR immediate (to %sr: supervisor)	dst = dst OR imm
+doc	eor.l	-	eor.<sz> Dn,<ea>	alu	-	bitwise exclusive OR	dst = dst ^ Dn
+doc	mulu.l	-	mulu.l <ea>,Dl or mulu.l <ea>,Dh:Dl	mul	-	unsigned 32-bit multiply	Dl = low32(Dl * src), the Dh:Dl form keeps all 64 bits
+doc	ext.w	ext.l	ext.w Dn or ext.l Dn	alu	-	sign-extend byte to word / word to long	Dn = sext(lower half)
+doc	extb.l	-	extb.l Dn	alu	-	sign-extend byte to long	Dn = sext(Dn<7:0>)
+doc	tst.l	-	tst.<sz> <ea>	compare	-	test	set N Z from src, clear V C
+doc	tas	-	tas <ea>	atomic	-	test and set (bus-locked)	set N Z from the byte, then set its bit 7, in one indivisible cycle
+doc	cas.b	-	cas.<sz> Dc,Du,<ea>	atomic	-	compare and swap	if mem == Dc: mem = Du, else Dc = mem, Z = equal
+doc	cas2.l	-	cas2.<sz> Dc1:Dc2,Du1:Du2,(Rn1):(Rn2)	atomic	-	double compare and swap	if both memory operands equal Dc1/Dc2: store Du1/Du2, else load them into Dc1/Dc2
+doc	asr.l	-	asr.<sz> Dx,Dy or #1..8,Dy	shift	1..8 or count in Dx mod 64	arithmetic shift right	Dy = Dy >> count arithmetic, X C = last bit out
+doc	lsl.l	-	lsl.<sz> Dx,Dy or #1..8,Dy	shift	1..8 or count in Dx mod 64	logical shift left	Dy = Dy << count
+doc	lsr.l	-	lsr.<sz> Dx,Dy or #1..8,Dy	shift	1..8 or count in Dx mod 64	logical shift right	Dy = Dy >> count logical
+doc	ror.l	-	ror.<sz> #1..8,Dy	shift	1..8	rotate right	Dy rotated right by count
+doc	roxl.l	-	roxl.<sz> #1..8,Dy	shift	1..8	rotate left through X	X:Dy rotated left by count
+doc	bra.w	bra.l	bra.w label or bra.l label	branch	.w +/-32 KiB, .l +/-2 GiB	branch always	pc = pc + 2 + disp
+doc	bsr.w	bsr.l	bsr.w label or bsr.l label	branch	.w +/-32 KiB, .l +/-2 GiB	branch to subroutine (call)	push return address, pc = pc + 2 + disp
+doc	bne.w	bne.l beq.l blt.w bpl.w	b<cc>.w label or b<cc>.l label	branch	.w +/-32 KiB, .l +/-2 GiB	conditional branch	if cc: pc = pc + 2 + disp
+doc	jmp	-	jmp <ea>	branch	-	jump	pc = address of <ea>
+doc	jsr	-	jsr <ea>	branch	-	jump to subroutine	push return address, pc = address of <ea>
+doc	rts	-	rts	branch	-	return from subroutine	pc = pop()
+doc	seq	sne slt sge scc scs	s<cc> <ea>	compare	-	set byte on condition	dst.b = cc ? 0xFF : 0x00
+doc	nop	-	nop	system	-	no operation (synchronizes the pipeline)	none
+doc	illegal	-	illegal	system	-	illegal instruction	raise the illegal-instruction exception
+doc	stop	-	stop #imm16	system	-	load %sr and stop until an interrupt (supervisor)	sr = imm16, halt until an interrupt above the mask
+doc	pflush	-	pflush (An)	system	-	flush an ATC entry (supervisor)	invalidate the translation for the address in An
+doc	fmove.d	fmove.l	fmove.<fmt> <ea>,FPn or FPn,<ea> or <ea>,%fpcr	fp	-	FP move (converting) / FP control register move	dst = (fmt)src
+doc	fadd.x	-	fadd.x FPm,FPn	fp	-	extended add	FPn = FPn + FPm
+doc	fsub.x	-	fsub.x FPm,FPn	fp	-	extended subtract	FPn = FPn - FPm
+doc	fmul.x	-	fmul.x FPm,FPn	fp	-	extended multiply	FPn = FPn * FPm
+doc	fdiv.x	-	fdiv.x FPm,FPn	fp	-	extended divide	FPn = FPn / FPm
+doc	fabs.x	-	fabs.x FPm,FPn	fp	-	absolute value	FPn = abs(FPm)
+doc	fcmp.x	-	fcmp.x FPm,FPn	fp	-	FP compare	FPCC = compare(FPn, FPm)
+doc	fintrz.x	-	fintrz.x FPm,FPn	fp	-	integer part, toward zero (68881/882 op, the 68040 emulates it)	FPn = trunc(FPm)
+doc	fmod.x	-	fmod.x FPm,FPn	fp	-	modulo, truncating quotient (68881/882 op, the 68040 emulates it)	FPn = FPn - FPm * trunc(FPn / FPm)
+doc	fscale.l	-	fscale.l #imm,FPn	fp	-	scale by a power of two (68881/882 op, the 68040 emulates it)	FPn = FPn * 2^imm
+doc	fsne	fsolt	fs<cc> <ea>	fp	-	set byte on FP condition	dst.b = fcc ? 0xFF : 0x00
+
+enc	4fefffd0	lea -48(%sp),%sp
+enc	4def0030	lea 48(%sp),%a6
+enc	2e80	move.l %d0,(%sp)
+enc	2d41fff8	move.l %d1,-8(%a6)
+enc	2017	move.l (%sp),%d0
+enc	222efff8	move.l -8(%a6),%d1
+enc	203c11223344	move.l #0x11223344,%d0
+enc	207c11223344	movea.l #0x11223344,%a0
+enc	70fe	moveq #-2,%d0
+enc	203c00080000	move.l #0x80000,%d0
+enc	d082	add.l %d2,%d0
+enc	d383	addx.l %d3,%d1
+enc	9082	sub.l %d2,%d0
+enc	9383	subx.l %d3,%d1
+enc	c283	and.l %d3,%d1
+enc	8283	or.l %d3,%d1
+enc	b781	eor.l %d3,%d1
+enc	9182	subx.l %d2,%d0
+enc	5dc1	slt %d1
+enc	5cc1	sge %d1
+enc	55c1	scs %d1
+enc	54c1	scc %d1
+enc	57c1	seq %d1
+enc	56c1	sne %d1
+enc	028100000001	andi.l #1,%d1
+enc	4c031404	mulu.l %d3,%d4:%d1
+enc	4c012000	mulu.l %d1,%d2
+enc	6d00000e	blt.w . + 16
+enc	6600fff6	bne.w . - 8
+enc	6000000e	bra.w . + 16
+enc	6100fff6	bsr.w . - 8
+enc	60ff0000000e	bra.l . + 16
+enc	61fffffffff6	bsr.l . - 8
+enc	67ff00009c3e	beq.l . + 40000
+enc	66ffffff63be	bne.l . - 40000
+enc	4e90	jsr (%a0)
+enc	4ed0	jmp (%a0)
+enc	4ed2	jmp (%a2)
+enc	4afc	illegal
+enc	40c3	move.w %sr,%d3
+enc	46c3	move.w %d3,%sr
+enc	007c0700	ori.w #0x0700,%sr
+enc	027cf8ff	andi.w #0xf8ff,%sr
+enc	4e71	nop
+enc	4e722000	stop #0x2000
+enc	f509	pflush (%a1)
+enc	4e7a2001	movec %dfc,%d2
+enc	4e7b3001	movec %d3,%dfc
+enc	41fb01700000000e	lea (. + 16.l,%pc),%a0
+enc	43fb017000009c3e	lea (. + 40000.l,%pc),%a1
+enc	45fb0170ffff63be	lea (. - 40000.l,%pc),%a2
+enc	4e75	rts
+enc	f2004000	fmove.l %d0,%fp0
+enc	f2006000	fmove.l %fp0,%d0
+enc	f22f54000008	fmove.d (8,%a7),%fp0
+enc	f22f74000008	fmove.d %fp0,(8,%a7)
+enc	f2000422	fadd.x %fp1,%fp0
+enc	f2000423	fmul.x %fp1,%fp0
+enc	f2000420	fdiv.x %fp1,%fp0
+enc	f2000421	fmod.x %fp1,%fp0
+enc	f2000903	fintrz.x %fp2,%fp2
+enc	f2000438	fcmp.x %fp1,%fp0
+enc	f2400004	fsolt %d0
+enc	f241000e	fsne %d1
+enc	f2000428	fsub.x %fp1,%fp0
+enc	f2000018	fabs.x %fp0,%fp0
+enc	f23c402600000020	fscale.l #32,%fp0
+enc	f23c40a6ffffffe0	fscale.l #-32,%fp1
+enc	f23c900000000090	fmove.l #144,%fpcr
+enc	f200b000	fmove.l %fpcr,%d0
+enc	e7a8	lsl.l %d3,%d0
+enc	e4a9	lsr.l %d2,%d1
+enc	e4a0	asr.l %d2,%d0
+enc	ea8a	lsr.l #5,%d2
+enc	e390	roxl.l #1,%d0
+enc	e389	lsl.l #1,%d1
+enc	5281	addq.l #1,%d1
+enc	5387	subq.l #1,%d7
+enc	4a80	tst.l %d0
+enc	6a000006	bpl.w . + 8
+enc	4ad1	tas (%a1)
+enc	4211	clr.b (%a1)
+enc	0efc9080a0c1	cas2.l %d0:%d1,%d2:%d3,(%a1):(%a2)
+enc	0ad10040	cas.b %d0,%d1,(%a1)
+enc	e699	ror.l #3,%d1
+enc	e688	lsr.l #3,%d0
+enc	1011	move.b (%a1),%d0
+enc	4afc	illegal
+enc	048200000020	subi.l #32,%d2
+enc	02830000003f	andi.l #63,%d3
+enc	1210	move.b (%a0),%d1
+enc	322efff8	move.w -8(%a6),%d1
+enc	1081	move.b %d1,(%a0)
+enc	3d41fff8	move.w %d1,-8(%a6)
+enc	3210	move.w (%a0),%d1
+enc	49c1	extb.l %d1
+enc	48c1	ext.l %d1
+enc	4881	ext.w %d1
+enc	2f4e0008	move.l %a6,8(%sp)
+enc	2c6f0008	movea.l 8(%sp),%a6
+enc	2c57	movea.l (%sp),%a6
+enc	2400	move.l %d0,%d2
+enc	2400	move.l %d0,%d2
+enc	2208	move.l %a0,%d1
+enc	2041	movea.l %d1,%a0
+enc	4481	neg.l %d1
+enc	4080	negx.l %d0
+enc	4681	not.l %d1
+enc	4feffff82e802f410004	lea -8(%sp),%sp; move.l %d0,(%sp); move.l %d1,4(%sp)
+enc	2017222f00044fef0008	move.l (%sp),%d0; move.l 4(%sp),%d1; lea 8(%sp),%sp
+enc	203c11223344223c55667788	move.l #0x11223344,%d0; move.l #0x55667788,%d1

@@ -1,0 +1,193 @@
+# tests/isa/arm32.tsv -- the arm32 instruction table (docs/SELF_HOST_PER_ISA.md section 9, T1).
+# ARM mode (A32) only -- Thumb is out of scope; arm-none-eabi-as with .arch armv7-a / .fpu vfpv3-d16 checks every enc row.
+#
+# Two row kinds, TAB-separated:
+#   doc  <mnemonic>  <also: other spellings sharing this doc, space-separated, or ->
+#        <template>  <class>  <imm range or ->  <summary>  <semantics>
+#   enc  <hex bytes, as GNU as emits them>  <GNU as text; several instructions joined by "; ">
+# Rules (tests/scripts/check_isa_tables.py, `make isa-table-check`):
+#   * every enc row assembles to exactly its bytes;
+#   * every row of `holyc-riscv --encoder-catalog arm32` appears here as an enc row, verbatim;
+#   * every instruction an enc row uses has a doc spelling, and every doc spelling is used by an enc row;
+#   * doc fields hold no | ; $ " or backslash (they are rendered into a HolyC string of |/; records);
+#   * Kernel/Arch/arm32/ArchAsmDoc.HC is generated from this file (tools/isa_render.py) and must match it.
+# The prose (summary, semantics) is written from the architecture manual, NOT checked by any tool.
+
+doc	add	adds	add{s} Rd, Rn, Op2	alu	Op2 imm: 8 bits rotated right by an even amount	add	Rd = Rn + Op2
+doc	adc	adcs	adc{s} Rd, Rn, Op2	alu	-	add with carry	Rd = Rn + Op2 + C
+doc	sub	subs	sub{s} Rd, Rn, Op2	alu	Op2 imm: 8 bits rotated right by an even amount	subtract	Rd = Rn - Op2
+doc	sbc	sbcs	sbc{s} Rd, Rn, Op2	alu	-	subtract with carry (borrow = !C)	Rd = Rn - Op2 - !C
+doc	rsb	rsbs	rsb{s} Rd, Rn, Op2	alu	-	reverse subtract	Rd = Op2 - Rn
+doc	rsc	-	rsc Rd, Rn, Op2	alu	-	reverse subtract with carry	Rd = Op2 - Rn - !C
+doc	and	-	and Rd, Rn, Op2	alu	-	bitwise AND	Rd = Rn & Op2
+doc	orr	orrs orrhs	orr{cond}{s} Rd, Rn, Op2	alu	-	bitwise OR	Rd = Rn OR Op2, Op2 may be a shifted register (lsl #n, lsr Rs)
+doc	eor	-	eor Rd, Rn, Op2	alu	-	bitwise exclusive OR	Rd = Rn ^ Op2
+doc	bic	-	bic Rd, Rn, Op2	alu	-	bit clear	Rd = Rn & ~Op2
+doc	mov	moveq movne movge movlt movhs movlo movls movmi	mov{cond} Rd, Op2	alu	Op2 imm: 8 bits rotated right by an even amount	move	Rd = Op2 (if cond holds, otherwise no effect)
+doc	mvn	-	mvn Rd, Op2	alu	-	move NOT	Rd = ~Op2
+doc	movw	-	movw Rd, #imm16	alu	0..65535	move 16-bit immediate, zero top half	Rd = imm16
+doc	movt	-	movt Rd, #imm16	alu	0..65535	move 16-bit immediate into the top half	Rd<31:16> = imm16, low half kept
+doc	lsl	-	lsl Rd, Rm, Rs or #n	shift	0..31	logical shift left (mov with shift)	Rd = Rm << n
+doc	lsr	-	lsr Rd, Rm, Rs or #n	shift	1..32	logical shift right	Rd = Rm >> n logical
+doc	asr	-	asr Rd, Rm, Rs or #n	shift	1..32	arithmetic shift right	Rd = Rm >> n arithmetic
+doc	cmp	-	cmp Rn, Op2	compare	-	compare	NZCV = flags(Rn - Op2)
+doc	mla	-	mla Rd, Rn, Rm, Ra	mul	-	multiply-accumulate	Rd = low32(Rn * Rm) + Ra
+doc	umull	-	umull RdLo, RdHi, Rn, Rm	mul	-	unsigned 32x32 to 64 multiply	RdHi:RdLo = Rn * Rm unsigned
+doc	b	blt bne	b{cond} label	branch	+/-32 MiB	branch	if cond: pc = pc + off
+doc	bl	-	bl label	branch	+/-32 MiB	branch with link (call)	lr = return address, pc = pc + off
+doc	bx	-	bx Rm	branch	-	branch and exchange	pc = Rm (bit 0 selects Thumb, ARM mode only here)
+doc	blx	-	blx Rm	branch	-	branch with link and exchange (indirect call)	lr = return address, pc = Rm
+doc	ldr	-	ldr Rt, [Rn{, #off}]	load	-4095..4095	load word	Rt = mem32[Rn + off]
+doc	ldrb	-	ldrb Rt, [Rn{, #off}]	load	-4095..4095	load byte, zero-extend	Rt = zext(mem8[Rn + off])
+doc	ldrh	-	ldrh Rt, [Rn{, #off}]	load	-255..255	load halfword, zero-extend	Rt = zext(mem16[Rn + off])
+doc	ldrsb	-	ldrsb Rt, [Rn{, #off}]	load	-255..255	load byte, sign-extend	Rt = sext(mem8[Rn + off])
+doc	ldrsh	-	ldrsh Rt, [Rn{, #off}]	load	-255..255	load halfword, sign-extend	Rt = sext(mem16[Rn + off])
+doc	str	-	str Rt, [Rn{, #off}]	store	-4095..4095	store word	mem32[Rn + off] = Rt
+doc	strb	-	strb Rt, [Rn{, #off}]	store	-4095..4095	store byte	mem8[Rn + off] = Rt<7:0>
+doc	strh	-	strh Rt, [Rn{, #off}]	store	-255..255	store halfword	mem16[Rn + off] = Rt<15:0>
+doc	push	-	push {reglist}	load-store-multiple	-	push registers (stmdb sp!)	sp -= 4 * n, store the list, lowest register at the lowest address
+doc	pop	-	pop {reglist}	load-store-multiple	-	pop registers (ldmia sp!)	load the list from sp, lowest register first, sp += 4 * n
+doc	ldrex	-	ldrex Rt, [Rn]	atomic	-	load exclusive word	Rt = mem32[Rn], open an exclusive monitor
+doc	ldrexb	-	ldrexb Rt, [Rn]	atomic	-	load exclusive byte	Rt = zext(mem8[Rn]), open an exclusive monitor
+doc	ldrexd	-	ldrexd Rt, Rt2, [Rn]	atomic	Rt even, Rt2 = Rt + 1	load exclusive doubleword	Rt = mem32[Rn], Rt2 = mem32[Rn + 4], open an exclusive monitor
+doc	strex	-	strex Rd, Rt, [Rn]	atomic	-	store exclusive word	if monitor held: mem32[Rn] = Rt, Rd = 0, else Rd = 1
+doc	strexb	-	strexb Rd, Rt, [Rn]	atomic	-	store exclusive byte	if monitor held: mem8[Rn] = Rt, Rd = 0, else Rd = 1
+doc	strexd	-	strexd Rd, Rt, Rt2, [Rn]	atomic	Rt even, Rt2 = Rt + 1	store exclusive doubleword	if monitor held: store Rt, Rt2 to [Rn], Rd = 0, else Rd = 1
+doc	dmb	-	dmb ish	barrier	-	data memory barrier	order memory accesses before and after, inner shareable
+doc	dsb	-	dsb ish or dsb ishst	barrier	-	data synchronization barrier	wait until prior memory accesses (ishst: stores) complete
+doc	isb	-	isb	barrier	-	instruction synchronization barrier	flush the pipeline
+doc	mrs	-	mrs Rd, CPSR	system	-	read the status register	Rd = CPSR
+doc	msr	-	msr CPSR_fields, Rm	system	-	write status register fields (c = control, f = flags)	CPSR<fields> = Rm<fields>
+doc	cpsid	-	cpsid i	system	-	disable IRQs	CPSR.I = 1
+doc	cpsie	-	cpsie i	system	-	enable IRQs	CPSR.I = 0
+doc	mcr	-	mcr pN, op1, Rt, CRn, CRm, op2	system	-	write a coprocessor register	coproc(pN, op1, CRn, CRm, op2) = Rt (p15 c8: TLB maintenance)
+doc	mrrc	-	mrrc pN, op1, Rt, Rt2, CRm	system	-	read a 64-bit coprocessor register	Rt = low32, Rt2 = high32 (p15 c14: the generic timer count)
+doc	bkpt	-	bkpt #imm16	system	0..65535	breakpoint	raise a prefetch abort (debug event) carrying imm16
+doc	udf	-	udf #imm16	system	0..65535	permanently undefined	raise an undefined-instruction exception
+doc	wfi	-	wfi	system	-	wait for interrupt	idle until an interrupt or wake event
+doc	yield	-	yield	system	-	hint: spin-wait	no architectural effect
+doc	vadd.f64	-	vadd.f64 Dd, Dn, Dm	vfp	-	F64 add	Dd = Dn + Dm
+doc	vsub.f64	-	vsub.f64 Dd, Dn, Dm	vfp	-	F64 subtract	Dd = Dn - Dm
+doc	vmul.f64	-	vmul.f64 Dd, Dn, Dm	vfp	-	F64 multiply	Dd = Dn * Dm
+doc	vdiv.f64	-	vdiv.f64 Dd, Dn, Dm	vfp	-	F64 divide	Dd = Dn / Dm
+doc	vabs.f64	-	vabs.f64 Dd, Dm	vfp	-	F64 absolute value	Dd = abs(Dm)
+doc	vcmp.f64	-	vcmp.f64 Dd, Dm	vfp	-	F64 compare into FPSCR flags	FPSCR.NZCV = compare(Dd, Dm), read them with vmrs
+doc	vmrs	-	vmrs APSR_nzcv, fpscr	vfp	-	copy the FP flags to the CPU flags	APSR.NZCV = FPSCR.NZCV
+doc	vmov	-	vmov Dd, Rt, Rt2 or vmov Rt, Rt2, Dm or vmov Sd, Rt or vmov Rt, Sm	vfp	-	move raw bits between core and VFP registers	bits copied, no conversion
+doc	vcvt.f64.s32	-	vcvt.f64.s32 Dd, Sm	vfp	-	signed 32-bit integer to F64	Dd = (F64)(I32)Sm
+doc	vcvt.f64.u32	-	vcvt.f64.u32 Dd, Sm	vfp	-	unsigned 32-bit integer to F64	Dd = (F64)(U32)Sm
+doc	vcvt.u32.f64	-	vcvt.u32.f64 Sd, Dm	vfp	-	F64 to unsigned 32-bit integer, toward zero	Sd = (U32)trunc(Dm), saturating
+
+enc	30d04de2	sub sp, sp, #48
+enc	30b08de2	add r11, sp, #48
+enc	3fda4de2	sub sp, sp, #258048
+enc	30d08de2	add sp, sp, #48
+enc	074086e0	add r4, r6, r7
+enc	074096e0	adds r4, r6, r7
+enc	0750a6e0	adc r5, r6, r7
+enc	074056e0	subs r4, r6, r7
+enc	0750c6e0	sbc r5, r6, r7
+enc	0640a0e1	mov r4, r6
+enc	ff40a0e3	mov r4, #255
+enc	ff40e0e3	mvn r4, #255
+enc	784605e3344241e3	movw r4, #0x5678; movt r4, #0x1234
+enc	004000e3004044e3	movw r4, #0x0; movt r4, #0x4000
+enc	00e08de5	str lr, [sp]
+enc	04b08de5	str r11, [sp, #4]
+enc	08401be5	ldr r4, [r11, #-8]
+enc	ff4f96e5	ldr r4, [r6, #4095]
+enc	30482de9	push {r4, r5, r11, lr}
+enc	3048bde8	pop {r4, r5, r11, lr}
+enc	020000ea	b . + 16
+enc	16ff2fe1	bx r6
+enc	36ff2fe1	blx r6
+enc	f000f0e7	udf #0
+enc	00600fe1	mrs r6, CPSR
+enc	06f021e1	msr CPSR_c, r6
+enc	06f029e1	msr CPSR_fc, r6
+enc	80000cf1	cpsid i
+enc	800008f1	cpsie i
+enc	01f020e3	yield
+enc	03f020e3	wfi
+enc	700020e1	bkpt #0
+enc	742321e1	bkpt #0x1234
+enc	fcffffeb	bl . - 8
+enc	3cff2fe1	blx r12
+enc	1eff2fe1	bx lr
+enc	784605e3344241e304408fe0	movw r4, #0x5678; movt r4, #0x1234; add r4, pc, r4
+enc	004074e2	rsbs r4, r4, #0
+enc	0050e5e2	rsc r5, r5, #0
+enc	04408fe0	add r4, pc, r4
+enc	0640e0e1	mvn r4, r6
+enc	0000b0e0	adcs r0, r0, r0
+enc	012052e2	subs r2, r2, #1
+enc	021b31ee	vadd.f64 d1, d1, d2
+enc	021b81ee	vdiv.f64 d1, d1, d2
+enc	421bb4ee	vcmp.f64 d1, d2
+enc	10faf1ee	vmrs APSR_nzcv, fpscr
+enc	0100a043	movmi r0, #1
+enc	0100a093	movls r0, #1
+enc	421b31ee	vsub.f64 d1, d1, d2
+enc	031b21ee	vmul.f64 d1, d1, d3
+enc	c11bb0ee	vabs.f64 d1, d1
+enc	104a04ee	vmov s8, r4
+enc	904a04ee	vmov s9, r4
+enc	104a14ee	vmov r4, s8
+enc	114b45ec	vmov d1, r4, r5
+enc	114b55ec	vmov r4, r5, d1
+enc	c41bb8ee	vcvt.f64.s32 d1, s8
+enc	e41bb8ee	vcvt.f64.s32 d1, s9
+enc	442bb8ee	vcvt.f64.u32 d2, s8
+enc	c14bbcee	vcvt.u32.f64 s8, d1
+enc	c14bfcee	vcvt.u32.f64 s9, d1
+enc	000055e3	cmp r5, #0
+enc	0300a021	movhs r0, r3
+enc	01408423	orrhs r4, r4, #1
+enc	07c0d5e0	sbcs r12, r5, r7
+enc	064004e0	and r4, r4, r6
+enc	075085e1	orr r5, r5, r7
+enc	06c024e0	eor r12, r4, r6
+enc	05c094e1	orrs r12, r4, r5
+enc	060054e1	cmp r4, r6
+enc	9f7f96e1	ldrex r7, [r6]
+enc	9c7f86e1	strex r7, r12, [r6]
+enc	5bf07ff5	dmb ish
+enc	736f08ee	mcr p15, 0, r6, c8, c3, 3
+enc	4af07ff5	dsb ishst
+enc	4bf07ff5	dsb ish
+enc	6ff07ff5	isb
+enc	1e4f55ec	mrrc p15, 1, r4, r5, c14
+enc	9f4fbce1	ldrexd r4, r5, [r12]
+enc	963face1	strexd r3, r6, r7, [r12]
+enc	9f4fdce1	ldrexb r4, [r12]
+enc	953fcce1	strexb r3, r5, [r12]
+enc	0750c4e1	bic r5, r4, r7
+enc	873e83e1	orr r3, r3, r7, lsl #29
+enc	0140a003	moveq r4, #1
+enc	0040a013	movne r4, #0
+enc	0140a0b3	movlt r4, #1
+enc	0040a0a3	movge r4, #0
+enc	0140a033	movlo r4, #1
+enc	0040a023	movhs r4, #0
+enc	0050a0e3	mov r5, #0
+enc	94c683e0	umull r12, r3, r4, r6
+enc	943723e0	mla r3, r4, r7, r3
+enc	1536a0e1	lsl r3, r5, r6
+enc	343c83e1	orr r3, r3, r4, lsr r12
+enc	5556a0e1	asr r5, r5, r6
+enc	a6c2a0e1	lsr r12, r6, #5
+enc	3f6006e2	and r6, r6, #63
+enc	20c066e2	rsb r12, r6, #32
+enc	0040d6e5	ldrb r4, [r6]
+enc	08404be5	strb r4, [r11, #-8]
+enc	b040d6e1	ldrh r4, [r6]
+enc	d8405be1	ldrsb r4, [r11, #-8]
+enc	ff4fdbe1	ldrsh r4, [r11, #255]
+enc	b8404be1	strh r4, [r11, #-8]
+enc	c45fa0e1	asr r5, r4, #31
+enc	00400fe3ff4f4fe304408fe0	movw r4, #0xf000; movt r4, #0xffff; add r4, pc, r4
+enc	020000ba	blt . + 16
+enc	fcffff1a	bne . - 8
+enc	08d04de200408de504508de5	sub sp, sp, #8; str r4, [sp]; str r5, [sp, #4]
+enc	00409de504509de508d08de2	ldr r4, [sp]; ldr r5, [sp, #4]; add sp, sp, #8
+enc	884707e3664545e3445303e3225141e3	movw r4, #0x7788; movt r4, #0x5566; movw r5, #0x3344; movt r5, #0x1122

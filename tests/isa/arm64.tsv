@@ -1,0 +1,199 @@
+# tests/isa/arm64.tsv -- the arm64 instruction table (docs/SELF_HOST_PER_ISA.md section 9, T1).
+# AArch64 (A64), GNU as syntax; aarch64-elf-as checks every enc row.
+#
+# Two row kinds, TAB-separated:
+#   doc  <mnemonic>  <also: other spellings sharing this doc, space-separated, or ->
+#        <template>  <class>  <imm range or ->  <summary>  <semantics>
+#   enc  <hex bytes, as GNU as emits them>  <GNU as text; several instructions joined by "; ">
+# Rules (tests/scripts/check_isa_tables.py, `make isa-table-check`):
+#   * every enc row assembles to exactly its bytes;
+#   * every row of `holyc-riscv --encoder-catalog arm64` appears here as an enc row, verbatim;
+#   * every instruction an enc row uses has a doc spelling, and every doc spelling is used by an enc row;
+#   * doc fields hold no | ; $ " or backslash (they are rendered into a HolyC string of |/; records);
+#   * Kernel/Arch/arm64/ArchAsmDoc.HC is generated from this file (tools/isa_render.py) and must match it.
+# The prose (summary, semantics) is written from the architecture manual, NOT checked by any tool.
+
+doc	add	-	add Xd, Xn, Xm or add Xd, Xn, #imm	alu	0..4095 (lsl #12 optional)	add	Xd = Xn + op2, SP allowed as Xd/Xn in the immediate form
+doc	sub	-	sub Xd, Xn, Xm or sub Xd, Xn, #imm	alu	0..4095 (lsl #12 optional)	subtract	Xd = Xn - op2, SP allowed as Xd/Xn in the immediate form
+doc	adr	-	adr Xd, label	pc-rel	+/-1 MiB	PC-relative address	Xd = pc + off
+doc	and	-	and Xd, Xn, Xm	alu	-	bitwise AND	Xd = Xn & Xm
+doc	orr	-	orr Xd, Xn, Xm	alu	-	bitwise OR	Xd = Xn OR Xm
+doc	eor	-	eor Xd, Xn, Xm	alu	-	bitwise exclusive OR	Xd = Xn ^ Xm
+doc	bic	-	bic Xd, Xn, Xm	alu	-	bit clear	Xd = Xn & ~Xm
+doc	mvn	-	mvn Xd, Xm	alu	-	bitwise NOT (orn Xd, xzr, Xm)	Xd = ~Xm
+doc	neg	-	neg Xd, Xm	alu	-	negate (sub Xd, xzr, Xm)	Xd = 0 - Xm
+doc	mov	-	mov Xd, Xm or mov Xd, sp	alu	-	register move (orr with xzr, or add #0 for sp)	Xd = Xm
+doc	movz	-	movz Xd, #imm16{, lsl #sh}	move-wide	0..65535, sh 0/16/32/48	move wide with zero	Xd = imm16 << sh, other bits 0
+doc	movk	-	movk Xd, #imm16, lsl #sh	move-wide	0..65535, sh 0/16/32/48	move wide with keep	Xd<sh+15:sh> = imm16, other bits kept
+doc	movn	-	movn Xd, #imm16{, lsl #sh}	move-wide	0..65535, sh 0/16/32/48	move wide with NOT	Xd = ~(imm16 << sh)
+doc	mul	-	mul Xd, Xn, Xm	mul-div	-	multiply (madd with xzr)	Xd = low64(Xn * Xm)
+doc	msub	-	msub Xd, Xn, Xm, Xa	mul-div	-	multiply-subtract	Xd = Xa - Xn * Xm
+doc	sdiv	-	sdiv Xd, Xn, Xm	mul-div	-	signed divide	Xd = Xn / Xm signed, rounds toward zero, Xm = 0 gives 0, no trap
+doc	udiv	-	udiv Xd, Xn, Xm	mul-div	-	unsigned divide	Xd = Xn / Xm unsigned, Xm = 0 gives 0, no trap
+doc	lsl	-	lsl Xd, Xn, Xm	shift	-	logical shift left (lslv)	Xd = Xn << (Xm & 63)
+doc	lsr	-	lsr Xd, Xn, Xm	shift	-	logical shift right (lsrv)	Xd = Xn >> (Xm & 63) logical
+doc	asr	-	asr Xd, Xn, Xm	shift	-	arithmetic shift right (asrv)	Xd = Xn >> (Xm & 63) arithmetic
+doc	ubfx	-	ubfx Xd, Xn, #lsb, #width	bitfield	lsb+width <= 64	unsigned bitfield extract	Xd = (Xn >> lsb) & ((1 << width) - 1)
+doc	sxtb	-	sxtb Xd, Wn	bitfield	-	sign-extend byte	Xd = sext(Wn<7:0>)
+doc	sxth	-	sxth Xd, Wn	bitfield	-	sign-extend halfword	Xd = sext(Wn<15:0>)
+doc	sxtw	-	sxtw Xd, Wn	bitfield	-	sign-extend word	Xd = sext(Wn<31:0>)
+doc	cmp	-	cmp Xn, Xm or cmp Xn, #imm	compare	0..4095	compare (subs with xzr)	NZCV = flags(Xn - op2)
+doc	cset	-	cset Xd, cond	compare	-	set on condition (csinc Xd, xzr, xzr, !cond)	Xd = cond ? 1 : 0
+doc	b	-	b label	branch	+/-128 MiB	unconditional branch	pc = pc + off
+doc	b.eq	b.ne	b.cond label	branch	+/-1 MiB	conditional branch on NZCV	if cond: pc = pc + off
+doc	bl	-	bl label	branch	+/-128 MiB	branch with link (call)	x30 = pc + 4, pc = pc + off
+doc	br	-	br Xn	branch	-	branch to register	pc = Xn
+doc	blr	-	blr Xn	branch	-	branch with link to register (indirect call)	x30 = pc + 4, pc = Xn
+doc	ret	-	ret {Xn}	branch	-	return (default x30)	pc = Xn
+doc	brk	-	brk #imm16	system	0..65535	breakpoint exception	raise a synchronous Breakpoint exception carrying imm16
+doc	ldr	-	ldr Xt, [Xn{, #off}] or ldr Wt, [Xn{, #off}]	load	unsigned, scaled: 0..32760 (X), 0..16380 (W)	load register	Xt = mem[Xn + off] (8 bytes, 4 zero-extended for Wt)
+doc	ldrb	-	ldrb Wt, [Xn{, #off}]	load	0..4095	load byte, zero-extend	Wt = zext(mem8[Xn + off])
+doc	ldrh	-	ldrh Wt, [Xn{, #off}]	load	0..8190 even	load halfword, zero-extend	Wt = zext(mem16[Xn + off])
+doc	ldrsb	-	ldrsb Xt, [Xn{, #off}]	load	0..4095	load byte, sign-extend to 64	Xt = sext(mem8[Xn + off])
+doc	ldrsh	-	ldrsh Xt, [Xn{, #off}]	load	0..8190 even	load halfword, sign-extend to 64	Xt = sext(mem16[Xn + off])
+doc	ldrsw	-	ldrsw Xt, [Xn{, #off}]	load	0..16380, multiple of 4	load word, sign-extend to 64	Xt = sext(mem32[Xn + off])
+doc	ldur	-	ldur Xt, [Xn, #simm9]	load	-256..255	load register, unscaled offset	Xt = mem[Xn + simm9]
+doc	ldurb	-	ldurb Wt, [Xn, #simm9]	load	-256..255	load byte, unscaled offset	Wt = zext(mem8[Xn + simm9])
+doc	ldursb	-	ldursb Xt, [Xn, #simm9]	load	-256..255	load byte, unscaled, sign-extend	Xt = sext(mem8[Xn + simm9])
+doc	ldursh	-	ldursh Xt, [Xn, #simm9]	load	-256..255	load halfword, unscaled, sign-extend	Xt = sext(mem16[Xn + simm9])
+doc	ldursw	-	ldursw Xt, [Xn, #simm9]	load	-256..255	load word, unscaled, sign-extend	Xt = sext(mem32[Xn + simm9])
+doc	str	-	str Xt, [Xn{, #off}] or str Wt, [Xn{, #off}]	store	unsigned, scaled: 0..32760 (X), 0..16380 (W)	store register	mem[Xn + off] = Xt (8 bytes, 4 for Wt)
+doc	strb	-	strb Wt, [Xn{, #off}]	store	0..4095	store byte	mem8[Xn + off] = Wt<7:0>
+doc	strh	-	strh Wt, [Xn{, #off}]	store	0..8190 even	store halfword	mem16[Xn + off] = Wt<15:0>
+doc	stur	-	stur Xt, [Xn, #simm9]	store	-256..255	store register, unscaled offset	mem[Xn + simm9] = Xt
+doc	sturb	-	sturb Wt, [Xn, #simm9]	store	-256..255	store byte, unscaled offset	mem8[Xn + simm9] = Wt<7:0>
+doc	sturh	-	sturh Wt, [Xn, #simm9]	store	-256..255	store halfword, unscaled offset	mem16[Xn + simm9] = Wt<15:0>
+doc	ldaxr	-	ldaxr Xt, [Xn]	atomic	-	load-acquire exclusive	Xt = mem[Xn], acquire, open an exclusive monitor on the address
+doc	ldaxrb	-	ldaxrb Wt, [Xn]	atomic	-	load-acquire exclusive byte	Wt = zext(mem8[Xn]), acquire, open an exclusive monitor
+doc	stlxr	-	stlxr Ws, Xt, [Xn]	atomic	-	store-release exclusive	if monitor held: mem[Xn] = Xt, release, Ws = 0, else Ws = 1
+doc	stlxrb	-	stlxrb Ws, Wt, [Xn]	atomic	-	store-release exclusive byte	if monitor held: mem8[Xn] = Wt, release, Ws = 0, else Ws = 1
+doc	stlr	-	stlr Xt, [Xn]	atomic	-	store-release	mem[Xn] = Xt with release ordering
+doc	fadd	-	fadd Dd, Dn, Dm	fp	-	F64 add	Dd = Dn + Dm
+doc	fsub	-	fsub Dd, Dn, Dm	fp	-	F64 subtract	Dd = Dn - Dm
+doc	fmul	-	fmul Dd, Dn, Dm	fp	-	F64 multiply	Dd = Dn * Dm
+doc	fdiv	-	fdiv Dd, Dn, Dm	fp	-	F64 divide	Dd = Dn / Dm
+doc	fcmp	-	fcmp Dn, Dm	fp	-	F64 compare into NZCV	NZCV = compare(Dn, Dm), unordered sets C and V
+doc	fmov	-	fmov Dd, Xn or fmov Xd, Dn	fp	-	move raw 64 bits between X and D	bits copied, no conversion
+doc	scvtf	-	scvtf Dd, Xn	fp	-	signed integer to F64	Dd = (F64)Xn, rounded per FPCR
+doc	fcvtzs	-	fcvtzs Xd, Dn	fp	-	F64 to signed integer, toward zero	Xd = trunc(Dn), saturating
+doc	mrs	-	mrs Xt, sysreg	system	-	read system register	Xt = sysreg (e.g. daif, cntvct_el0)
+doc	msr	-	msr sysreg, Xt or msr daifset/daifclr, #imm4	system	0..15	write system register / PSTATE field	sysreg = Xt, daifset/daifclr set/clear interrupt mask bits
+doc	yield	-	yield	system	-	hint: spin-wait	no architectural effect
+doc	wfi	-	wfi	system	-	wait for interrupt	idle until an interrupt or wake event
+doc	isb	-	isb	barrier	-	instruction synchronization barrier	flush the pipeline, later instructions see prior context changes
+doc	dsb	-	dsb ish or dsb ishst	barrier	-	data synchronization barrier	wait until prior memory accesses (ishst: stores) complete, inner shareable
+doc	tlbi	-	tlbi op, Xt	system	-	TLB invalidate	invalidate TLB entries selected by op and Xt (vaae1is: by VA, all ASIDs, EL1, inner shareable)
+
+enc	ffc300d1	sub sp, sp, #48
+enc	fdc30091	add x29, sp, #48
+enc	ff0740d1	sub sp, sp, #4096
+enc	ffc30091	add sp, sp, #48
+enc	e9030091	mov x9, sp
+enc	49010b8b	add x9, x10, x11
+enc	49010bcb	sub x9, x10, x11
+enc	e9030aaa	mov x9, x10
+enc	40011fd6	br x10
+enc	40013fd6	blr x10
+enc	000020d4	brk #0
+enc	2001629e	scvtf d0, x9
+enc	0900789e	fcvtzs x9, d0
+enc	2001679e	fmov d0, x9
+enc	0900669e	fmov x9, d0
+enc	0028611e	fadd d0, d0, d1
+enc	0038611e	fsub d0, d0, d1
+enc	0008611e	fmul d0, d0, d1
+enc	0018611e	fdiv d0, d0, d1
+enc	0020611e	fcmp d0, d1
+enc	894682d2	movz x9, #0x1234
+enc	09f18ed2c9acaaf28968c6f24924e2f2	movz x9, #0x7788; movk x9, #0x5566, lsl #16; movk x9, #0x3344, lsl #32; movk x9, #0x1122, lsl #48
+enc	29008092	movn x9, #1
+enc	090080d2	movz x9, #0
+enc	090080d20910a8f20900c0f20900e0f2	movz x9, #0x0; movk x9, #0x4080, lsl #16; movk x9, #0x0, lsl #32; movk x9, #0x0, lsl #48
+enc	fe0300f9	str x30, [sp]
+enc	fd0700f9	str x29, [sp, #8]
+enc	49fd7ff9	ldr x9, [x10, #32760]
+enc	a9835ff8	ldur x9, [x29, #-8]
+enc	a90310f8	stur x9, [x29, #-256]
+enc	04000014	b . + 16
+enc	feffff97	bl . - 8
+enc	40013fd6	blr x10
+enc	29200030	adr x9, . + 1029
+enc	09000010900090d25002a0f229c1308b	adr x9, .; movz x16, #0x8004; movk x16, #0x12, lsl #16; add x9, x9, w16, sxtw
+enc	0a00001010ff9fd2f0ffbff24ac1308b	adr x10, .; movz x16, #0xfff8; movk x16, #0xffff, lsl #16; add x10, x10, w16, sxtw
+enc	c0035fd6	ret
+enc	2a423bd5	mrs x10, daif
+enc	2a421bd5	msr daif, x10
+enc	df4203d5	msr daifset, #0x2
+enc	ff4203d5	msr daifclr, #0x2
+enc	3f2003d5	yield
+enc	7f2003d5	wfi
+enc	4add4cd3	ubfx x10, x10, #12, #44
+enc	6a8308d5	tlbi vaae1is, x10
+enc	9f3a03d5	dsb ishst
+enc	9f3b03d5	dsb ish
+enc	df3f03d5	isb
+enc	49e03bd5	mrs x9, cntvct_el0
+enc	4bfd5fc8	ldaxr x11, [x10]
+enc	4cfd0bc8	stlxr w11, x12, [x10]
+enc	5ffd9fc8	stlr xzr, [x10]
+enc	49fd5f08	ldaxrb w9, [x10]
+enc	4bfd0d08	stlxrb w13, w11, [x10]
+enc	2b012c8a	bic x11, x9, x12
+enc	49010b8a	and x9, x10, x11
+enc	49010baa	orr x9, x10, x11
+enc	49010bca	eor x9, x10, x11
+enc	e9032aaa	mvn x9, x10
+enc	e9030acb	neg x9, x10
+enc	497d0b9b	mul x9, x10, x11
+enc	490dcb9a	sdiv x9, x10, x11
+enc	4909cb9a	udiv x9, x10, x11
+enc	49b10b9b	msub x9, x10, x11, x12
+enc	4921cb9a	lsl x9, x10, x11
+enc	4925cb9a	lsr x9, x10, x11
+enc	4929cb9a	asr x9, x10, x11
+enc	3f1d00f1	cmp x9, #7
+enc	3f010aeb	cmp x9, x10
+enc	e9179f9a	cset x9, eq
+enc	e9a79f9a	cset x9, lt
+enc	e9279f9a	cset x9, lo
+enc	80000054	b.eq . + 16
+enc	c1ffff54	b.ne . - 8
+enc	491d4093	sxtb x9, w10
+enc	493d4093	sxth x9, w10
+enc	497d4093	sxtw x9, w10
+enc	491d40d3	ubfx x9, x10, #0, #8
+enc	493d40d3	ubfx x9, x10, #0, #16
+enc	497d40d3	ubfx x9, x10, #0, #32
+enc	49010039	strb w9, [x10]
+enc	49050079	strh w9, [x10, #2]
+enc	490500b9	str w9, [x10, #4]
+enc	49014039	ldrb w9, [x10]
+enc	49054079	ldrh w9, [x10, #2]
+enc	490540b9	ldr w9, [x10, #4]
+enc	49018039	ldrsb x9, [x10]
+enc	49058079	ldrsh x9, [x10, #2]
+enc	490580b9	ldrsw x9, [x10, #4]
+enc	a9831f38	sturb w9, [x29, #-8]
+enc	a9835f38	ldurb w9, [x29, #-8]
+enc	a9839f38	ldursb x9, [x29, #-8]
+enc	a9831f78	sturh w9, [x29, #-8]
+enc	a9839f78	ldursh x9, [x29, #-8]
+enc	a9831fb8	stur w9, [x29, #-8]
+enc	a91390b8	ldursw x9, [x29, #-255]
+enc	490140f9	ldr x9, [x10]
+enc	49014039	ldrb w9, [x10]
+enc	49018039	ldrsb x9, [x10]
+enc	49014079	ldrh w9, [x10]
+enc	49018079	ldrsh x9, [x10]
+enc	490140b9	ldr w9, [x10]
+enc	490180b9	ldrsw x9, [x10]
+enc	49010039	strb w9, [x10]
+enc	49010079	strh w9, [x10]
+enc	490100b9	str w9, [x10]
+enc	490100f9	str x9, [x10]
+enc	ff4300d1e90300f9	sub sp, sp, #16; str x9, [sp]
+enc	e90340f9ff430091	ldr x9, [sp]; add sp, sp, #16
+enc	eb0340f9ff430091ea0340f9ff430091490140f929010bcb490100f9ff4300d1e90300f9	ldr x11, [sp]; add sp, sp, #16; ldr x10, [sp]; add sp, sp, #16; ldr x9, [x10]; sub x9, x9, x11; str x9, [x10]; sub sp, sp, #16; str x9, [sp]
+enc	eb0340f9ff430091ea0340f9ff430091490140b92929cb9a490100b9ff4300d1e90300f9	ldr x11, [sp]; add sp, sp, #16; ldr x10, [sp]; add sp, sp, #16; ldr w9, [x10]; asr x9, x9, x11; str w9, [x10]; sub sp, sp, #16; str x9, [sp]
+enc	ea0309aa4b0140b9e9030baa29050091490100b9e9030baaff4300d1e90300f9	mov x10, x9; ldr w11, [x10]; mov x9, x11; add x9, x9, #1; str w9, [x10]; mov x9, x11; sub sp, sp, #16; str x9, [sp]
+enc	ea0309aa4b0140f9e9030baa29410091490100f9ff4300d1e90300f9	mov x10, x9; ldr x11, [x10]; mov x9, x11; add x9, x9, #16; str x9, [x10]; sub sp, sp, #16; str x9, [sp]
