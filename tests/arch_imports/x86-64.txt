@@ -1,7 +1,6 @@
 # Names the x86-64 REPL image still imports (tests/scripts/check_arch_imports.py).
 # A per-ISA body is DONE when its name leaves this list: delete the line then. A NEW name
 # fails the gate. Regenerate a view with: check_arch_imports.py --print
-Abs
 CPUId
 Csr
 CsrNum
@@ -57,8 +56,6 @@ Reg
 Round
 RvSetMEIE
 SaveExceptRegs
-Sqr
-Sqrt
 TaskEndNow
 Trunc
 Uptime

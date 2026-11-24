@@ -1,5 +1,5 @@
 // Call for m68k, as raw bytes (`BYTES;`, host/parser.c). Every DU8 line is checked against
-// `m68k-elf-as -m68000` by tests/scripts/check_raw_bytes.py (make raw-bytes-check).
+// `m68k-elf-as -m68040` by tests/scripts/check_raw_bytes.py (make raw-bytes-check).
 // THE CONTRACT, the same on every ISA (KernelB.HH: I64 Call(U8 *machine_code)):
 //   call machine_code with no arguments and return its I64 result; NULL returns 0 without a
 //   call. The caller has just WRITTEN those bytes as data, so the body makes instruction fetch

@@ -324,6 +324,28 @@ callee's I64 result as that arm's result and returns 0 for NULL without calling.
   `../Arch/Target/` include through a symlinked directory resolves into the real tree.
 * Pinned 2026-11-23: rv32 31, x86-64 62, arm64 62, arm32 62.
 
+**`Sqrt`, `Sqr`, `Abs` on every arm (2026-11-23).** `Kernel/Arch/<isa>/ArchF64.HC`. riscv's
+three blocks are moved verbatim from ArchUtils.
+* **Bodies.** rv32 has its own: no `fmv.d.x` there, and the F64 pair goes through the stack with
+  fld/fsd, as its backend's own F64 code does. The four others are raw bytes on each arm's
+  hardware FP: SSE, arm64 FP, VFP and the 68040 FPU. Every arm's backend already computes F64 in
+  hardware, and each harness enables it.
+* **m68k precision.** m68k rounds once, to double, because the harness sets FPCR to double
+  precision (be_m68k.c `K_FPCR_RN`). Extended precision followed by a second rounding could
+  differ in the last bit. Nothing in this case would see a harness that left FPCR at extended.
+* **The contract** is IEEE: correctly rounded sqrt and multiply, and a bitwise Abs.
+  * A NaN result's PAYLOAD is not part of it. RISC-V returns the canonical 0x7FF8.., x86 the
+    negative "indefinite" 0xFFF8.., so only NaN-ness is checked there.
+  * Abs is bitwise on every arm, so its NaN keeps the payload exactly.
+* **Gate.** `tests/x86/exec/x_f64contract.hc` returns 0xFFF on all six targets. Every expected
+  value is a bit pattern computed outside the tree, and every input is built from bits, because
+  a decimal literal can lex one ULP off (limit #35). So the arms cannot pass by agreeing on a
+  wrong value. Controls: one wrong body per arm. Floors 55 -> 56.
+* **Floor, Trunc and Round stay in riscv/ArchUtils.** Their answer is RISC-V's saturating
+  `fcvt`: `Floor(1e30)` is 2^63, NaN is 2^63-1, and -0 comes back +0. x86's `cvttsd2si` answers
+  differently, so another arm either reproduces those artifacts or rv64 adopts the true answer.
+  That is the decision this plan reserves.
+
 **What the raw-byte gates cannot see:** a branch whose ENCODING is right but whose TARGET is
 wrong (`cbz x0, .+32` instead of `.+36` assembles fine and still returns 0 on the NULL path).
 raw-bytes-check proves the bytes match the line, not that the line is the right one. Only the
@@ -810,3 +832,437 @@ file and the PRJs). An earlier note in this port put it at "~4,500"; that was lo
   (2026-11-16). The risk was real, though. The diagnosis written here was wrong.
 * **The `bootstrap/` count is by mnemonic grep**, not by an assembler: about 29 RISC-V blocks,
   and a block could be misclassified. Nothing in CI tracks that population at all.
+
+---
+
+## 8. Verifying code on the host: fuzzing, a reference interpreter, and proofs
+
+Written 2026-11-23, at the user's request: "we should have a way of verifying code on the host."
+Two earlier plans exist. [VERIFICATION_PLAN.md](VERIFICATION_PLAN.md) (2026-09-19) covers
+properties, fuzzing and WP proofs; [VERIFICATION.md](VERIFICATION.md) covers Frama-C and Dafny
+slices. **Neither was built.** The tree has no sanitizer build, no fuzz harness and no SMT
+query; `make verify-p0` (one encoder helper) is the only machine-checked artifact. Both plans
+also predate the multi-arch work, so they are RISC-V only. This section replaces their
+**order** for this plan. Their content still stands.
+
+### 8.1 Why now: what the current gates cannot see
+
+Everything that checks this compiler today **runs a backend under QEMU and compares it with
+rv64**. That has three structural blind spots, and each one has already cost a real bug:
+
+1. **A shared-frontend defect agrees with itself.** Every arm, rv64 included, gets the same
+   wrong IC, and the oracle reports a pass. Limit #33 (`d=(c+=5)`) and #35 (a decimal literal
+   one ULP high) got through exactly this way. Only a reference **independent of our frontend**
+   can see this class.
+2. **The optimizer is checked only through its output.** No gate compares a unit's meaning
+   before and after `IcOptimize`. That is also why audit item 1, the O(n x elisions) boolean
+   elision costing 93% of an image compile, cannot be fixed with confidence. The only proof
+   available today is "the bytes did not change", and a correct faster rewrite may well change
+   them.
+3. **Case counts are QEMU-bound.** Each case boots an emulator, so 56 cases is the scale.
+   Generated tests want thousands per change.
+
+### 8.2 What is available on this host (measured 2026-11-23)
+
+The host is **arm64 macOS**, the same ISA as one of our arms.
+
+| Tool | Status |
+|------|--------|
+| ASan/UBSan (Apple clang) | **works** |
+| z3 4.15.3 | **installed** (CLI, SMT-LIB2; no Python module) |
+| CBMC 6.11 | **installed** |
+| Dafny 4.11 | **installed** |
+| libFuzzer | **not linkable yet**: Apple clang ships no `libclang_rt.fuzzer_osx.a`; Homebrew LLVM's fails against Apple libc++ (`std::__1::__hash_memory` undefined). Fix: link Homebrew's own libc++ |
+| afl++, Frama-C | absent |
+| Spike | **installed** (on PATH) |
+| Sail RISC-V model (`sail_riscv_sim`) | **absent**. G5 needs it built from source |
+
+### 8.3 The ladder
+
+Each rung has a gate, a deliberately broken input it must turn red on, and a stated blind spot.
+These are the same rules every other gate in this plan follows.
+
+**V0 — sanitizer build of the compiler (an afternoon).**
+* `make host-sanitize` builds `holyc-riscv` with `-fsanitize=address,undefined`. It then
+  compiles everything the suite already compiles: the 56 exec cases on all six targets, the
+  REPL image, the fmt goldens and the kernel-plat units.
+* Gate: zero sanitizer reports.
+* It also checks **determinism**: two compiles give identical bytes. A defect of exactly that
+  kind, an unzeroed emit buffer, was found by hand on 2026-11-16.
+* Control: a seeded out-of-bounds read in a test-only path must be reported.
+* Blind to: wrong code that is memory-safe.
+
+**V1 — fuzz the host compiler (a day).**
+* The properties: no crash, no hang, no sanitizer report, an error rather than an assert, and
+  identical bytes across two runs.
+* A **time budget** per input turns quadratic passes into findings. Audit item 1 is exactly
+  that class.
+* The corpus is the 1,957 tracked `.HC`/`.hc`/`.HH` files.
+* Harness: libFuzzer once it links (8.2). Until then, a seeded, reproducible mutation driver
+  over the V0 binary, run in process batches. That is slower, but it needs nothing installed.
+* Every finding is minimised and added to a fixed corpus that runs in CI.
+* Blind to: semantics, since it never runs the output.
+
+**V2 — an IC reference interpreter, "arm zero" (two to three days). The central piece.**
+* A small C interpreter in `host/` that executes a compiled unit's IC list directly: the same
+  eval-stack, frame and global model the backends implement, but with no machine code. It runs
+  natively and in-process, under V0's sanitizers. It gives three things:
+  1. **Translation validation of the optimizer.** Interpret each unit before and after
+     `IcOptimize`, and per tier-2 pass, and compare. This is the proof the audit-item-1
+     rewrite needs, and it names the pass that changed a meaning.
+  2. **A backend-free referee.** Each exec-oracle case runs in milliseconds, so a disagreement
+     between rv64 and the interpreter is a backend bug, not a reference bug. Today rv64 is both
+     the reference and a subject.
+  3. **The engine for V3's thousands of programs**, without QEMU.
+* Scope: integer, pointer, F64 (host doubles, so IEEE like every arm), calls, frames, globals
+  and try/throw. `IC_RAW_RV`/`IC_RAW_BYTES` and port I/O are out of scope: such a case is
+  marked uninterpretable, never treated as a pass.
+* Gate: every exec case gives the interpreter the same `ORACLE` value as rv64.
+* Control: a deliberately wrong interpreter lowering, one per IC group, must turn red.
+* Blind to: frontend bugs, because the interpreter reads the same ICs. V3 covers those.
+
+**V3 — generated programs against an independent reference (three days).**
+* A seeded generator writes random **well-defined** HolyC, with a C twin computed by the host's
+  `cc -fwrapv`.
+* Everything HolyC and C disagree on is generated **out**, not modelled: every expression fully
+  parenthesised (`<<` binds tighter in HolyC), shift counts masked, division guarded, no
+  compound assignment as a whole RHS (limit #33), and literals built from bit patterns
+  (limit #35).
+* The C side is independent of our frontend, so this is the only rung that catches 8.1's first
+  blind spot.
+* Each program runs:
+  * on the V2 interpreter, every time;
+  * on all six arms under QEMU at a small count;
+  * natively on arm64 (V4) at a large count.
+* A disagreement prints its seed, is minimised, and lands in `tests/x86/exec/` as an ordinary
+  case.
+* Gate: 200 seeds per PR, 10k nightly.
+* Control: inject limit #33's shape and watch it go red.
+* Blind to: whatever the generator does not produce. Its feature table is the stated coverage.
+
+**V4 — native host execution of the arm64 backend (a day; [HOSTED_JIT.md](HOSTED_JIT.md) H0).**
+* The host is arm64, so an arm64 blob runs in-process: `mmap(MAP_JIT)`,
+  `pthread_jit_write_protect_np`, `sys_icache_invalidate`, and a call through a small adapter.
+* This takes QEMU out of V3's large counts. It also exercises a real platform's W^X and cache
+  rules, which no emulator here enforces. Those are the same rules the arm64 `Call` body's OPEN
+  note is about.
+* Gate: every exec case, natively, equals rv64.
+* Blind to: the bare-metal environment (MMU off, EL1), which stays QEMU's job.
+
+**V5 — proofs, only where "all inputs" is cheap to state (a day each).**
+* **Optimizer folds in z3.** For each `IcFoldBinop` operator and each tier-2 rewrite, a
+  64-bit bit-vector query that before equals after for all inputs. The queries are generated
+  from the C table, so they are not a second, hand-copied truth.
+* **The per-arm stack-argument maps in CBMC.** `X86FpOff`, `A32FpOff`, `KFpOff` and arm64's
+  packing (8d64e569..a2597bf5): for every parameter count n <= 24, the slots are distinct,
+  inside the caller's argument block, correctly aligned, and in the frontend's order. Four bugs
+  in that arithmetic were found this month, one case at a time.
+* **The rv32 lifter in z3** (VERIFICATION_PLAN 3.1): each lifted sequence equals its rv64 word
+  over all register values.
+* **Raw-byte bodies.** GNU `as` already pins the encoding. Beyond that, a z3 model of each tiny
+  body against its contract is possible but low value. Bodies of 2-11 instructions are better
+  served by V2/V3 rows; this is skipped unless a body grows.
+* Each proof has a **seeded-wrong twin** that must fail: a proof that cannot fail proves nothing.
+* Dafny stays where VERIFICATION.md put it (memfs journal, trap snap). Those are guest-algorithm
+  models, not compiler work.
+
+### 8.4 Order, and why
+
+**V0 -> V2 -> V3 -> V1 -> V4 -> V5.**
+* V0 makes every later rung run under sanitizers.
+* V2 is next because it unblocks the optimizer fix (audit item 1, an order-of-magnitude
+  faster image build) and gives the oracle a backend-free referee.
+* V3 needs V2 to be cheap, and is the only rung that sees frontend bugs.
+* V1 can run beside them on V0's binary.
+* V4 is the scale multiplier.
+* V5 is last, because a counterexample from V2/V3 is how a wrong model gets debugged.
+
+### 8.5 CI shape
+
+* **Per PR:** V0 over the exec cases, V1 for 60 s from a fixed seed plus its regression corpus,
+  V2 over all exec cases, V3 at 200 seeds, and the V5 proofs (seconds each).
+* **Nightly:** V1 for an hour, and V3 at 10k seeds, natively via V4.
+* Every generator prints its seed, and every finding becomes a fixed case. A flaky property is
+  a bug in the property, fixed or deleted, never retried (VERIFICATION_PLAN 5).
+
+### 8.6 On the guest: formal checking of booted kernels
+
+Added 2026-11-23, at the user's request: "formal should take place on the guest side as well."
+§8.3 verifies the compiler on the host. A booted kernel is a different subject: HolyC that ran,
+on a board or under QEMU, with real heap, task, page-table and driver state. The guest has no
+z3, no CBMC and no sanitizers, so the design has one rule:
+
+> **Specs are written once. The guest checks them cheaply, or gathers the evidence; the host
+> does the expensive reasoning; and where the guest must trust a result without the host, it
+> checks a certificate rather than re-running a solver.**
+
+So the trusted code on the guest stays small, and every guest-side check has a host-side twin
+that is independent of it. A kernel checking itself with its own code is the weakest evidence.
+
+**Measured prerequisites (2026-11-23).**
+* **`#if` on a macro is always true.** `#define CFG_X FALSE` (or `0`) then `#if CFG_X` compiles
+  the body; only a literal `#if 0` / `#if FALSE` is removed. `#ifdef` works. So every guest
+  verification switch is presence-based (`#ifdef CFG_VERIFY`, set from Kconfig), never
+  `#if CFG == TRUE`.
+  * **Where it reaches the kernel (checked, 2026-11-23):** `_CFG_HEAP_DBG FALSE`
+    (KernelA.HH:2785) is used only inside MAllocFree.HC's x86 `asm{}` block, which the RISC-V
+    build drops. So today it has no measured effect on the RV kernel. Any `#if <macro>` that
+    G0 adds WOULD have one. Fixing the preprocessor is its own step, with a codegen-bytediff
+    run and an image `cmp`, before G0.
+* **Contract shape.** An open compiler limit: a macro parameter subscripted inside an `if`
+  fails. A test of `Requires(a[i] > 0, id)` compiles (rc=0), but nothing has run it yet. Until
+  an exec row proves it, contracts are FUNCTIONS whose bodies are `#ifdef CFG_VERIFY`, and the
+  macro form is an optimisation to adopt later.
+* **A guest compile error KTRAPs past the catch** (open). Until it is fixed, no guest-side check
+  can feed the guest compiler a program it must REJECT.
+* **Only RISC-V kernels boot today**: the plat matrix (17 machines in its MACHINES list) and
+  the Unmatched over JTAG. The
+  checks below are HolyC and arch-neutral. Each arm joins as its image boots (m68k after M12).
+
+**G0 — executable contracts in the kernel (runtime verification).**
+* `Requires(cond, id)`, `Ensures(cond, id)` and `Invariant(fn, id)` are HolyC functions (see
+  "Contract shape" above). They are empty without `CFG_VERIFY`, and with it a check that
+  freezes into the
+  debugger with the contract id. `Bt`, `Regs` and `md` then work on the violation as on any
+  trap (DEBUGGER.md).
+* **First targets**, the structures every other check depends on:
+  * the heap: blocks tile the arena, sizes match the headers, and the free list is acyclic and
+    in range;
+  * `CQue` rings: `next->last == self`, so `QueIns`/`QueRem` keep the ring;
+  * the task ring and `Fs` (the `__task` reserve overrun is a known class);
+  * hash tables: every entry reachable from its bucket, no cycles.
+* **Gate:** every board in the plat matrix, plus the REPL and phase3 smokes, run with
+  `CFG_VERIFY` and stay green.
+* **Control:** a seeded corruption, one per structure (a heap header off by 8, a broken back
+  link), must freeze with the right id on QEMU AND on the Unmatched.
+* **Blind to:** anything the contract does not state, and to a bug that also corrupts the
+  checker. That second gap is why G1 exists.
+
+**G1 — snapshot checking: the guest's state, checked by an independent host checker.**
+* At a quiescent point (a trap freeze, a breakpoint, or an explicit `VerifySnap;`), the kernel
+  exports the raw bytes of the structures G0 names, with a small self-describing header (base,
+  size, class layout id). The export goes through the transports that already exist: 9P / file
+  export, the UART dump, and, on a silent board, **JTAG/DMI memory reads**. Those need no kernel
+  cooperation at all, which is what makes them independent.
+* The host side parses that memory using the class layouts the host compiler computed for that
+  image, and checks the **same invariants as G0**, written as one spec rendered twice: HolyC
+  for G0, Python or Dafny for G1.
+* **Prerequisite:** the host compiler emits a per-image layout file (class offsets, sizes,
+  global addresses). Today it emits only the `.map` of symbols.
+* It adds checks the kernel cannot afford to run on itself:
+  * memory protection, **once the kernel uses any**. Checked 2026-11-23: no kernel source
+    writes `satp` or a `pmp*` CSR; only the explorer and disassembler READ them. The kernel
+    runs in M-mode without paging, so this item is empty until that changes. It is the first
+    check to add when it does;
+  * the trap vector and the ASP bodies, whose bytes must equal the image file's (a kernel that
+    overwrote its own code shows here);
+  * the CDIR/RedSea structures on the boot disk.
+* **Gate:** a snapshot per smoke, on QEMU and on the Unmatched, checked green.
+* **Control:** the G0 corruptions, plus one G0 does not check (a writable text page), must fail
+  here.
+* **Agreement check:** G0 and G1 must agree on every snapshot. If one says broken and the other
+  does not, one of the two renderings of the spec is wrong.
+
+**G2 — trace refinement: the running kernel against a formal model.**
+* With `CFG_VERIFY_TRACE`, the kernel appends fixed-size events to a RAM ring: lock acquire and
+  release (with hart), task switch, IRQ enter and leave, MAlloc/Free, preempt enable and
+  disable. The ring is exported as in G1.
+* A formal model of the scheduler, locks and allocator has two uses:
+  * it is **model-checked on its own** over bounded harts and tasks (Dafny, or CBMC on a C
+    rendering): mutual exclusion, no lost wake-up, no switch inside a critical section,
+    alloc/free pairing;
+  * each recorded trace is checked to be a **behaviour of the model**.
+* That is the link between a proof about a model and the kernel that actually booted. SMP
+  (`RVSmp`, the LB* atomics, rv32's one-hart-only atomicity) is where it pays most, because
+  those bugs depend on timing and a one-off smoke rarely sees them.
+* **Gate:** the SMP, preempt and sleep smokes with tracing on, every trace accepted.
+* **Control:** a lock that skips its AMO (the `lock` that the guest RV backend once dropped
+  silently) must produce a trace the model rejects.
+
+**G3 — translation validation of the guest compiler, on the guest's own output.**
+* The guest compiler (phase3's `Compiler.BIN`, the REPL's JIT) compiles code the host never
+  sees, so its output needs its own referee.
+* **Guest/host parity:** for the corpus phase3 already compiles, export the guest's IC stream
+  and output bytes per function.
+* **The two IC sets are NOT one encoding** (measured 2026-11-23). The host defines 146 codes
+  and the guest 186. 86 names are shared, and **13 of those have different values** (the
+  `*_EQU` group, `IC_INVLPG`, `IC_NOBOUND_SWITCH`, ...). 60 codes are host-only. So G3 needs a
+  generated name-keyed translation table, plus interpreter support for guest-only codes,
+  before V2 can run guest ICs. A guest code that is untranslated is reported as
+  uninterpretable, never treated as a pass.
+* **On-device differential:** `CFG_VERIFY_JIT` makes the REPL compile each new function twice,
+  optimised and not, and run both on a few generated argument vectors before installing it.
+  It is cheap, needs no host, and is aimed at the JIT path.
+* **Blocked** for negative programs by the compile-error KTRAP (above).
+
+**G4 — certificates checked on the guest (stretch; only if the guest must not trust the host).**
+* The host proves obligations (V5, plus G2's model) and emits a **checkable certificate**. For
+  bit-vector queries that means bit-blasting to CNF and having a SAT solver emit a DRAT proof;
+  z3 does not emit DRAT for bit-vector queries itself.
+* A **small HolyC checker on the guest** verifies them. It is a few hundred lines, against a
+  solver of a million.
+* The guest also re-decodes its own ASP bodies with its own disassembler (RVDisasm, and a
+  per-ISA decoder as each arm boots) and checks them against the contract table, so the booted
+  image vouches for its bytes without the host.
+* Worth it only once the guest compiles or loads code that never passed through the host. The
+  REPL already does, so this is the end state, not the start.
+
+**G5 — the ISA itself: the board against a formal ISA model.**
+* QEMU is not the hardware: six classes of bug on the Unmatched were board-only
+  (unmatched-jtag-bringup).
+* For RISC-V, run the plat payload and the per-ISA contract cases (`x_getrsp`, `x_callptr`,
+  `x_f64contract`) under the **Sail RISC-V model** (the formal spec) as well as QEMU and the
+  board, and require all three to agree.
+* For the other arms: ARM's ASL-derived models where a runnable one exists. None exists for
+  m68k, so there it stays QEMU plus hardware, and the doc says so rather than counting it.
+
+**Order: G0 -> G1 -> G2 -> G3 -> G5 -> G4**, after the two prerequisites (fix `#if`, which
+changes the kernel; fix the compile-error KTRAP).
+* G0 and G1 together turn "the smoke printed OK" into "the state was well-formed". G1 is the one
+  that reaches a silent board.
+* G2 is the only way timing bugs meet a proof.
+* G3 waits for V2, the interpreter it reuses.
+* G5 and G4 are the expensive end.
+
+The same rules as everywhere in this plan apply: each step has a gate, a seeded failure that
+must turn it red, and a written blind spot.
+
+---
+
+## 9. Assembler, instruction docs and the asm REPL on every port
+
+Written 2026-11-23, at the user's request: "make a plan to get that running on each platform".
+
+### 9.1 What exists, and why it is RISC-V-only (measured 2026-11-23)
+
+| Piece | Where | Size | RISC-V coupling |
+|---|---|---|---|
+| Host `asm{}` assembler | `host/parser.c` `TryAssembleRiscV` | part of parser.c | the whole thing |
+| Guest assembler | `Compiler/Asm_RV.HC` | 2,666 lines | the whole thing (rv64imafdc + RVC + labels) |
+| Instruction docs (`?`, Tab) | `Kernel/RVExplore.HC` | 586 lines | **the data**; the format is neutral (7-field doc records, 5-field examples) |
+| Asm stepper | `Compiler/RVAsmRepl.HC` | 371 lines | register context, prologue/epilogue, `ASM_CTX` addresses |
+| Stepper UI (history, panes) | `Kernel/RVAsmReplUi.HC` | 716 lines | the register-name list, the "carried" register set, pane width |
+| Per-backend encoders | `host/backend/<isa>/`, `--encoder-catalog` | ~100 rows each on arm64/arm32/m68k | already per ISA; **x86 has none** (X1) |
+
+**The stepper is the JIT.** `AsmStep("addi a0,a0,1")` writes the text
+`asm { <load context> <your line> <store context> }`, hands it to `ExePutS`, and the guest
+compiler assembles and runs it. So a native asm REPL on a port needs that port's **guest
+compiler** (axis D1) **with an `asm{}` assembler for its ISA**. On the plan's order that is the
+far end of each port, X4/A3. Waiting for it would leave four ports with no asm tooling for a
+long time. §9.3 therefore adds a **tethered** stepper that needs only axis B plus a trap.
+
+### 9.2 Principle: one instruction table per ISA, checked by GNU `as`, rendered four times
+
+Each ISA gets **one** table (`tests/isa/<isa>.tsv`, generated into C and HolyC). Each row holds:
+mnemonic, operand template, encoding, the GNU `as` spelling, an example, and the doc fields
+RVExplore already has (summary, semantics, note). The table is rendered four times:
+
+1. the **host assembler's** pattern table (`asm{}` in the host compiler);
+2. the **guest assembler's** table (a generated `Asm_<isa>_Tab.HC`);
+3. the **docs** catalog behind `?` and Tab (today's RVExplore format);
+4. the **encoder-catalog** rows checked byte-for-byte against GNU `as`.
+
+**Why one table.** Today RISC-V has three encoders that agree only because tests say so
+(two-rv-assemblers). For four more ISAs that would mean twelve more. With one table, GNU `as`
+checks every rendering at once, and a doc can never describe an instruction the assembler does
+not take (check 4 of `asm-catalog-check`, generalised). RISC-V migrates onto the same table last
+(T6), behind `codegen-bytediff`. Its tables work today, so they are not rewritten first.
+
+### 9.3 The rungs (same for every port)
+
+**T0 — split the neutral half out (shared, once, ~2 days).**
+* Move the ISA-specific parts behind a per-ISA ASP file, `Kernel/Arch/<isa>/ArchAsmCtx.HC`:
+  * the register names and the carried set;
+  * the context layout (offsets, which registers the wrapper must never load);
+  * the wrapper text, i.e. the prologue and epilogue;
+  * the pane width.
+* What stays neutral: the history, line editor, panes, diff printer, completion, the `?` lookup,
+  and the doc-record parser.
+* Gate: rv64's `asm-repl-smoke` and `asm-repl-ui-smoke` stay byte-identical in transcript, and
+  `arch-neutral-check` passes on the neutral files.
+* Control: break riscv's `ArchAsmCtx` register list, and the UI smoke goes red.
+
+**T1 — the ISA table + docs catalog (per port, ~1 day each; needs only the host).**
+* Write `tests/isa/<isa>.tsv`, seeded from the existing encoder-catalog rows (~100 each) and grown
+  to the forms the port's kernel bodies and REPL users need. Every row is checked by GNU `as`
+  (the `raw-bytes-check` machinery generalised).
+* Gate: every row assembles to its listed bytes; zero unchecked rows; the docs rendering passes
+  `asm-catalog-check`.
+* Control: one flipped encoding bit goes red.
+
+**T2 — host `asm{}` assembler for the port (per port, ~2-3 days).**
+* The host compiler assembles `asm{}` blocks for `--target <isa>` from the T1 table: labels,
+  branches (with m68k's reach, §5.5 M2), and `DU8`/`DU32` data.
+* The `BYTES;` bodies in `Kernel/Arch/<isa>/` are rewritten as mnemonics. `raw-bytes-check`
+  becomes a check that the two spellings produce the same bytes, then retires.
+* An unknown mnemonic is an **error** on non-RISC-V targets, never a silent drop (the dropped-block
+  class, asm-block-silent-drop).
+* Gate: the cross-exec oracle stays at floor, and each converted body is byte-identical to its
+  `BYTES;` version.
+* Control: an encoding bug in the table goes red in both T1 and the oracle.
+
+**T3 — tethered asm REPL (per port, ~2 days; needs axis B plus one trap or return path).**
+* A small HolyC or harness-asm **stepper stub** runs on the port. It reads
+  `<context><code bytes>` over the UART, loads the context, runs the bytes, stores the context,
+  and writes it back. The host side assembles each line with the T2 encoder, keeps the history,
+  and renders the panes with the **same neutral UI code** built for the host.
+* This is the first asm REPL on x86-64, arm64, arm32 and m68k, and it is available long before
+  their guest compilers.
+* It is also a second opinion on T2: the same line run tethered and natively (T4) must leave the
+  same registers.
+* Gate: `asm-repl-tether-smoke-<isa>`. A scripted session (load an immediate, add, store/load
+  through memory, branch over one instruction, one deliberate fault) gives the expected
+  register diffs.
+* Control: the stub skips one register on store, and the smoke goes red.
+
+**T4 — native asm REPL (per port; needs D1, the guest compiler for that ISA).**
+* Port the guest assembler from the generated T1 table (`Asm_<isa>_Tab.HC` plus a per-ISA
+  operand parser, which is the only hand-written part). Then the T0 stepper runs unchanged
+  through `ExePutS`.
+* Gate: the same scripted session as T3 gives the **same transcript** natively.
+* Gate: a guest/host assembly parity row; for every T1 row, guest bytes equal host bytes (the
+  G3 shape from §8.6).
+
+**T5 — on boards, not just QEMU.**
+* Each port's T3/T4 smoke runs on every board in its matrix, under the no-skips rule.
+* For RISC-V that is the plat matrix plus the Unmatched over JTAG, which already runs the REPL.
+* The other ports join their board matrices as their kernels boot there (axis C). Until then,
+  their PLATFORM.md rows say WIP with this plan as the fix plan.
+
+**T6 — RISC-V onto the shared table (last, behind codegen-bytediff).**
+* Generate RISC-V's host and guest tables and RVExplore's docs from `tests/isa/riscv.tsv`.
+* Proof: identical host output (codegen-bytediff, 990 outputs), identical guest-assembled
+  bytes for the asm-stress corpus, and an identical `?`/Tab transcript.
+
+### 9.4 Per port, in order
+
+| Port | T1 docs | T2 host asm | T3 tethered | T4 native | Notes |
+|---|---|---|---|---|---|
+| **rv64** | done (RVExplore) | done | not needed | **done**, in qemu-integration | T0 splits it; T6 migrates it |
+| **rv32** | share riscv.tsv, mark rv64-only rows (`*W`, `ld`/`sd`) | done (shared) | skip, T4 is near | **first**: needs only R4 (`Asm_RV.HC` rv32 subset) and an rv32 `ArchAsmCtx` (4-byte context slots). Boots today, so it is the cheapest win | reuses `ASM_CTX` scheme at XLEN 32 |
+| **arm64** | seed from 102 rows | fixed-width, easy; register 31 is XZR/SP by context (arm64-register-form-cannot-name-sp) | the stub inherits `exec_arm64.S`'s MMU-on setup | after A3 | the best non-RISC-V target to do first |
+| **arm32** | seed from 101 rows | ARM mode only; Thumb is out of scope, and an error | needs `vldr`/`vmov` for the F64 pane | after its guest set | condition codes become a pane field |
+| **x86-64** | **needs X1 first** (no encoder catalog) | variable length, the hardest; seed from `x86_tab.inc`/`x86_enc.c` | the context includes RFLAGS | after X4 | the stock TempleOS `Asm.HC`/`UAsm.HC` (x86) are a **reference to read**, not code to reuse blindly |
+| **m68k** | seed from 103 rows | far-form branches from the start (M2) | big-endian context transfer | after M12 plus its guest set | the sanity-check arm; T1-T3 matter more than T4 |
+
+**Overall order:**
+1. T0.
+2. rv32 T4.
+3. T1 for arm64, arm32 and m68k (cheap, host-only, and it makes the docs exist).
+4. X1 then x86 T1.
+5. T2 on all four (the Kernel/Arch bodies stop being hand-typed bytes).
+6. T3 on all four (an asm REPL on every port).
+7. T4 per port as each guest compiler lands.
+8. T5 continuously.
+9. T6 last.
+
+### 9.5 How this plan could be wrong
+
+* **The tethered stub may not be cheap on a port without a trap path yet.** In T3, a fault in
+  stepped code needs a vector that returns to the stub. On ports where axis C has no trap frame,
+  the fault row becomes "reset and report". That is honest, but weaker.
+* **One table may not fit x86.** Prefixes, ModRM and operand-size forms may not reduce to rows,
+  and the table could turn into a program. If so, x86's T1 table drives only the docs and the
+  catalog, and the encoder stays `x86_enc.c`, checked through the catalog.
+* **rv32 T4 assumes R4 is an edit.** If `Asm_RV.HC` encodes XLEN assumptions in its operand
+  checks, it is a sibling, and the estimate doubles.

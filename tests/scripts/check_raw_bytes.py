@@ -28,8 +28,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 ASM = {   # Kernel/Arch/<dir> -> (as argv, objcopy, prelude)
     'x86_64': (['x86_64-elf-as'], 'x86_64-elf-objcopy', '.intel_syntax noprefix\n'),
     'arm64':  (['aarch64-elf-as'], 'aarch64-elf-objcopy', ''),
-    'arm32':  (['arm-none-eabi-as', '-march=armv7-a'], 'arm-none-eabi-objcopy', ''),
-    'm68k':   (['m68k-elf-as', '-m68000', '--register-prefix-optional'], 'm68k-elf-objcopy', ''),
+    'arm32':  (['arm-none-eabi-as', '-march=armv7-a', '-mfpu=vfpv3-d16'], 'arm-none-eabi-objcopy', ''),
+    'm68k':   (['m68k-elf-as', '-m68040', '--register-prefix-optional'], 'm68k-elf-objcopy', ''),
 }
 
 

@@ -1,5 +1,5 @@
 // Call for ARM A32, as raw bytes (`BYTES;`, host/parser.c). Every DU8 line is checked against
-// `arm-none-eabi-as -march=armv7-a` by tests/scripts/check_raw_bytes.py (make raw-bytes-check).
+// `arm-none-eabi-as -march=armv7-a -mfpu=vfpv3-d16` by tests/scripts/check_raw_bytes.py (make raw-bytes-check).
 // THE CONTRACT, the same on every ISA (KernelB.HH: I64 Call(U8 *machine_code)):
 //   call machine_code with no arguments and return its I64 result; NULL returns 0 without a
 //   call. The caller has just WRITTEN those bytes as data, so the body makes instruction fetch

@@ -1,5 +1,9 @@
 # Verification environment (plan + P0)
 
+> **2026-11-23:** the compiler-verification ORDER now lives in
+> [SELF_HOST_PER_ISA.md](SELF_HOST_PER_ISA.md) §8 (ladder V0-V5). This file's Frama-C / Dafny
+> slices (memfs journal, trap snap, bootloader) still stand.
+
 **Status:** roadmap + **P0 closed loop** (optional). Frama-C / Dafny / Low★ are
 *not* required for day-to-day work or `make ci`. Goal: a realistic path for
 *proving or heavily verifying critical slices* of this RISC-V TempleOS / HolyC

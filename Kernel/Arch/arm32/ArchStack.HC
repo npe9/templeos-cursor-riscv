@@ -1,6 +1,6 @@
 // GetRSP/GetRBP for ARM A32, as raw bytes: the host assembles only RISC-V, so each body is the
 // ISA's own machine code (`BYTES;`, host/parser.c). Every DU8 line is checked against
-// `arm-none-eabi-as -march=armv7-a` by tests/scripts/check_raw_bytes.py (make raw-bytes-check).
+// `arm-none-eabi-as -march=armv7-a -mfpu=vfpv3-d16` by tests/scripts/check_raw_bytes.py (make raw-bytes-check).
 // THE CONTRACT, the same on every ISA (declared in KernelB.HH):
 //   GetRSP() -- the CALLER's stack pointer at the call, i.e. sp with this call's own return
 //               address (if the ISA pushes one) already popped.

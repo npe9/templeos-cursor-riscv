@@ -1,5 +1,10 @@
 # Verification: properties, fuzzing, and proofs about the parts that deserve them
 
+> **2026-11-23:** none of this plan was built. Its ORDER is superseded by
+> [SELF_HOST_PER_ISA.md](SELF_HOST_PER_ISA.md) §8 (host verification ladder V0-V5: sanitizers,
+> fuzzing, an IC reference interpreter, generated programs vs a C twin, native arm64, proofs),
+> which covers all six arms and records which tools this host actually has.
+
 A plan for QuickCheck-style property testing, fuzzing, and Hoare-style reasoning (weakest
 precondition / strongest postcondition) in this port. Written 2026-09-19.
 

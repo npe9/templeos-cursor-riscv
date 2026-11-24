@@ -38,7 +38,6 @@
 // MaxI64 had been here since the port began; MinI64 never was, and MinI64 is the one of the four
 // that something actually calls — MaxU64 and MinU64 are declared in KernelB.HH but have no call
 // site anywhere, which is why they never appear in the import trailer.
-
 // StrICmp moved to Kernel/KUtilsPortable.HC as portable HolyC (docs/MULTIARCH.md 3ar).
 // QueInit/QueIns/QueInsRev/QueRem moved to PORTABLE HolyC in Kernel/KUtilsPortable.HC
 // (MULTIARCH 3ax). Pure pointer work on CQue {next@0, last@8}, so there was no endian question
@@ -64,31 +63,10 @@
 // StrMatch / StrIMatch moved to Kernel/KUtilsPortable.HC as portable HolyC (docs/MULTIARCH.md 3ar).
 // Deleted rather than left beside the body: a surviving asm block still emits IC_RAW_RV, so the
 // four non-RISC-V arms keep refusing while rv64 silently uses the HolyC (3ap unit G).
-// RV64D float math (native RISC-V, replacing the x87 FPU asm of original TempleOS). F64 args/returns
-// travel as raw bits in a0, so each moves bits->fa0, computes, moves fa0->a0.
-asm {
-	Sqrt::
-	fmvdx	fa0,a0
-	fsqrtd	fa0,fa0
-	fmvxd	a0,fa0
-	ret
-}
-// Sqr: d*d (replaces KMathA _SQR x87; needed by AMathODE MassFind / state_scale).
-asm {
-	Sqr::
-	fmvdx	fa0,a0
-	fmuld	fa0,fa0,fa0
-	fmvxd	a0,fa0
-	ret
-}
-// Abs: clear sign bit (RV64D fabs.d).
-asm {
-	Abs::
-	fmvdx	fa0,a0
-	fabsd	fa0,fa0
-	fmvxd	a0,fa0
-	ret
-}
+// Sqrt, Sqr and Abs moved to Arch/riscv/ArchF64.HC, one file per ISA (Kernel_RV.PRJ). Floor,
+// Trunc and Round stay here: their answer is RISC-V's saturating fcvt (Floor(1e30) is 2^63, NaN
+// is 2^63-1, -0 comes back +0), and whether another arm must reproduce that is a decision.
+// RV64D: F64 args/returns travel as raw bits in a0, so each moves bits->fa0, computes, fa0->a0.
 // Floor: round toward -inf (fcvt.l.d rdn), then back to double.
 asm {
 	Floor::
@@ -164,7 +142,7 @@ U0 RVBpFence()
 // mcause of the last trap, for the shared CSR decoder (bootstrap/seed/csr_decode.hc). It called a
 // GetMcause() nothing defined, and the stub's 0 was displayed as the cause.
 asm {
-_GET_MCAUSE::
+	_GET_MCAUSE::
 	csrr	a0,mcause
 	ret
 }

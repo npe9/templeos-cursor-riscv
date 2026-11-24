@@ -150,6 +150,7 @@ kernel_cfg = KCfgNew;
 #include "Arch/Target/ArchUtils"   // ASP (Kernel/Arch/<target>/): native RISC-V ports of KUtils.HC low-level primitives (MemSet/MemCpy)
 #include "Arch/Target/ArchStack"   // ASP: GetRSP/GetRBP, one body per ISA
 #include "Arch/Target/ArchCall"    // ASP: Call, one body per ISA
+#include "Arch/Target/ArchF64"     // ASP: Sqrt/Sqr/Abs, one body per ISA
 #include "KUtilsPortable"   // the same primitives in PORTABLE HolyC, one block at a time (X2a):
 //   every block that moves here compiles on all five arms instead of refusing on four.
 // The asm-CALLABLE print helpers (PUT_CHARS/PUT_STR/PUT_HEX_*), which Kernel/StrA.HC writes in

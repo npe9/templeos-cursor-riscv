@@ -72,7 +72,12 @@ O=Kernel/Arch/m68k/ArchCall.HC
 # rv32's own bodies (Kernel/Arch/riscv32/): RISC-V assembly, but a pair arm.
 Q=Kernel/Arch/riscv32/ArchStack.HC
 R=Kernel/Arch/riscv32/ArchCall.HC
-FILES="$A $K $X $B $C $P $G $H $I $J $L $M $N $O $Q $R"
+S=Kernel/Arch/x86_64/ArchF64.HC
+T=Kernel/Arch/arm64/ArchF64.HC
+U=Kernel/Arch/arm32/ArchF64.HC
+V=Kernel/Arch/m68k/ArchF64.HC
+W=Kernel/Arch/riscv32/ArchF64.HC
+FILES="$A $K $X $B $C $P $G $H $I $J $L $M $N $O $Q $R $S $T $U $V $W"
 SNAP="$(mktemp -d "${TMPDIR:-/tmp}/bectl.XXXXXX")" || exit 1
 snapname() { printf '%s' "$1" | tr / _; }
 restore() { local f; for f in $FILES; do cp "$SNAP/$(snapname "$f")" "$f"; done; }
@@ -154,7 +159,10 @@ files = {'A': 'host/backend/arm32/be_arm32.c', 'K': 'host/backend/m68k/be_m68k.c
          'I': 'Kernel/Arch/arm32/ArchStack.HC',  'J': 'Kernel/Arch/m68k/ArchStack.HC',
          'L': 'Kernel/Arch/x86_64/ArchCall.HC',  'M': 'Kernel/Arch/arm64/ArchCall.HC',
          'N': 'Kernel/Arch/arm32/ArchCall.HC',   'O': 'Kernel/Arch/m68k/ArchCall.HC',
-         'Q': 'Kernel/Arch/riscv32/ArchStack.HC', 'R': 'Kernel/Arch/riscv32/ArchCall.HC'}
+         'Q': 'Kernel/Arch/riscv32/ArchStack.HC', 'R': 'Kernel/Arch/riscv32/ArchCall.HC',
+         'S': 'Kernel/Arch/x86_64/ArchF64.HC',   'T': 'Kernel/Arch/arm64/ArchF64.HC',
+         'U': 'Kernel/Arch/arm32/ArchF64.HC',    'V': 'Kernel/Arch/m68k/ArchF64.HC',
+         'W': 'Kernel/Arch/riscv32/ArchF64.HC'}
 text = {k: open(os.path.join(root, v), encoding='latin-1').read() for k, v in files.items()}
 src = open(os.path.join(root, 'tests/scripts/run_backend_controls.sh')).read()
 
@@ -1183,6 +1191,23 @@ mut "$O" 'DU8	0x22, 0x2F, 0x00, 0x08;' 'DU8	0x22, 0x2F, 0x00, 0x04;'
 run fire "rawbytes-k-reads-high-word" m68k callptr "x_callptr\.hc"
 mut "$R" '	lw	ra,12(sp)' '	lw	ra,8(sp)'
 run fire "rv32-asp-call-wrong-ra"    rv32 callptr "x_callptr\.hc"
+# Sqrt/Sqr/Abs, one wrong body per arm (x_f64contract.hc, whose rows are IEEE bit patterns).
+mut "$S" 'DU8	0xF2, 0x0F, 0x51, 0xC0;' 'DU8	0xF2, 0x0F, 0x59, 0xC0;'
+run fire "rawbytes-x86-sqrt-is-mul"  x86-64 f64contract "x_f64contract\.hc"
+mut "$T" 'DU8	0x00, 0xC0, 0x60, 0x1E;' 'DU8	0x00, 0x40, 0x61, 0x1E;'
+run fire "rawbytes-a64-abs-is-neg"   arm64 f64contract "x_f64contract\.hc"
+mut "$U" 'DU8	0xC0, 0x0B, 0xB1, 0xEE;' 'DU8	0x00, 0x0B, 0x20, 0xEE;'
+run fire "rawbytes-a32-sqrt-is-mul"  arm32 f64contract "x_f64contract\.hc"
+mut "$V" 'DU8	0xF2, 0x00, 0x00, 0x04;' 'DU8	0xF2, 0x00, 0x00, 0x23;'
+run fire "rawbytes-k-sqrt-is-mul"    m68k f64contract "x_f64contract\.hc"
+# NOT `sw a1`: a single argument is evaluated into a0:a1 and reloaded as a0:s1, so a1 always
+# equals s1 at the call and that mutation is EQUIVALENT in this backend (measured: it passed).
+mut "$W" '	sw	s1,4(sp)
+	fld	fa0,0(sp)
+	fsqrtd' '	sw	a0,4(sp)
+	fld	fa0,0(sp)
+	fsqrtd'
+run fire "rv32-asp-sqrt-wrong-high"  rv32 f64contract "x_f64contract\.hc"
 # The neutral copy itself: bytes emitted in the wrong order within an 8-byte chunk.
 mut "$C" '    if (buf) *(*pptr)++ = (U8)(((U64)ic->ic_data >> (8 * k)) & 0xFF);' '    if (buf) *(*pptr)++ = (U8)(((U64)ic->ic_data >> (8 * (n - 1 - k))) & 0xFF);'
 run fire "rawbytes-copy-reversed"    x86-64 getrsp "x_getrsp\.hc"
