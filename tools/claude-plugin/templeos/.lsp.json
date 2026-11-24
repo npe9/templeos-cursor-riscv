@@ -1,0 +1,17 @@
+{
+  "holyc": {
+    "command": "sh",
+    "args": [
+      "-c",
+      "exec python3 -I \"$(git rev-parse --show-toplevel)/tools/guest/holyc_lsp.py\""
+    ],
+    "extensionToLanguage": {
+      ".HC": "holyc",
+      ".hc": "holyc",
+      ".HH": "holyc",
+      ".hh": "holyc",
+      ".PRJ": "holyc",
+      ".prj": "holyc"
+    }
+  }
+}

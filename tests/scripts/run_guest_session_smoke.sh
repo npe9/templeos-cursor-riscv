@@ -1,0 +1,48 @@
+#!/bin/bash
+# guest-session-smoke: tools/guest/hc.py, the request/response driver the `templeos` skill and the
+# templeos-guest agent are built on, still works against the product REPL image.
+#
+# Asserts, each on the guest's own words:
+#   * `1+2;` answers ans=3, and a definition then a call answers ans=144;
+#   * a null-pointer load in a function runs the trap debugger (mcause 5, mtval 0x10), which returns to the
+#     prompt by itself after its 2 s key wait ("fault in that line"), inside the same `send`;
+#   * the prompt still answers afterwards (the session survives a fault);
+#   * `sym AsmStep` equals the guest's own FnAddr("AsmStep") (the map is the image's);
+#   * NEGATIVE: after `stop`, `send` must FAIL -- a driver that "answers" a dead guest is the
+#     vacuous shape this gate exists to rule out.
+set -u
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+ELF="${ELF:-$ROOT/build/repl-cmp.elf}"
+[ -f "$ELF" ] || { echo "FAIL guest-session — no $ELF (make kernel-repl-exepubs-smoke)" >&2; exit 1; }
+D="$(mktemp -d)"
+HC() { python3 -I "$ROOT/tools/guest/hc.py" --dir "$D" "$@"; }
+cleanup() { HC stop >/dev/null 2>&1; rm -rf "$D"; }
+trap cleanup EXIT
+fail=0
+bad() { echo "FAIL guest-session — $1" >&2; fail=1; }
+
+HC start --elf "$ELF" --gdb-port 0 --timeout 240 >/dev/null || { bad "no prompt after boot"; HC log --tail 30 >&2; exit 1; }
+
+out="$(HC send '1+2;')"; [ "$out" = "ans=3" ] || bad "1+2; answered [$out]"
+out="$(HC send 'I64 Sq(I64 x){return x*x;}' 'Sq(12);' | tail -1)"; [ "$out" = "ans=144" ] || bad "Sq(12); answered [$out]"
+
+# Inside a function on purpose: at TOP LEVEL `I64 *p=0x10;` faults in the guest compiler itself
+# (PrsVarInit+0x4b4, mtval 0x55; 2026-11-23), which is a different bug from the load this checks.
+out="$(HC send 'I64 Bad(){I64 *p=0x10; return *p;}' 'Bad;' 2>&1)"; rc=$?
+[ "$rc" = 0 ] || bad "a fault did not come back to the prompt (send exit $rc)"
+printf '%s\n' "$out" | grep -q 'mcause  0000000000000005' || bad "fault: no mcause 5"
+printf '%s\n' "$out" | grep -qE 'mtval( *=|  +)0*10\b|mtval=10\b' || { bad "fault: mtval is not 0x10"; printf '%s\n' "$out" | grep -naE 'mtval|mcause' | head -6 >&2; }
+printf '%s\n' "$out" | grep -q 'fault in that line' || bad "fault: no 'fault in that line'"
+printf '%s\n' "$out" | grep -q 'trap debugger ran' || bad "fault: hc did not report the debugger"
+out="$(HC send '40+2;')"; [ "$out" = "ans=42" ] || bad "after the fault, 40+2; answered [$out]"
+
+want="$(HC sym AsmStep | sed -n 's/^AsmStep = 0x//p')"
+got="$(HC send 'FnAddr("AsmStep");' | sed -n 's/^ans=//p')"
+if [ -z "$want" ] || [ -z "$got" ]; then bad "sym/FnAddr gave nothing (sym=[$want] guest=[$got])"
+elif [ "$((16#$want))" != "$got" ]; then bad "sym AsmStep 0x$want != guest FnAddr $got (map is not this image's)"; fi
+
+HC stop >/dev/null
+if HC send '1+1;' >/dev/null 2>&1; then bad "send to a STOPPED session succeeded"; fi
+
+[ "$fail" = 0 ] && echo "guest-session: OK (answer, define+call, fault -> debugger -> prompt, sym == FnAddr, dead session refused)"
+exit $fail

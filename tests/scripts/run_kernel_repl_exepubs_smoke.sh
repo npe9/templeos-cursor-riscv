@@ -56,6 +56,9 @@ cp "$T/kp.elf" "$OUTDIR/repl_exepubs.elf"
 # Product alias: Interactive guest Cmp REPL (not the thin hc_repl Jit bridge).
 mkdir -p "$ROOT/build"
 cp "$T/kp.elf" "$ROOT/build/repl-cmp.elf"
+# Its symbol map, beside it: blob offsets -> HolyC names (tools/guest/hc.py sym). Without it
+# gdb and a fault PC name only `_binary_blob_bin_start+N`.
+cp "$T/blob.map" "$ROOT/build/repl-cmp.map"
 
 # Probe already ran ExePutS(40+2). Delay stdin until after CInit/probe so the
 # UART RX FIFO is not overrun while the guest is still booting (lost lines → hang),

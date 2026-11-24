@@ -27,6 +27,7 @@ HolyC driver language in user-facing text.
 | `make kernels` / `list-kernels` | Multi-kernel: `build/kernels/<machine>/plat.elf` per defconfig |
 | `make kernel-win-rebuild` | Force full win AOT: `rm -rf build/aot/win` + rebuild `win_*.elf` (all units) |
 | `make kernel-win-interactive` / `kernel-win-run` | Incremental AOT: compile changed units only, then link — [OPS.md](docs/OPS.md) § Host AOT |
+| `make guest-session-smoke` / `agent-integration-check` | Claude Code + omp integration ([docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md)): MCP `.mcp.json`, HolyC LSP, skill `templeos`, agent `templeos-guest`; `tools/guest/hc.py` drives a booted guest over UART |
 | `make hc-repl-smoke` | Alias of `repl-holyc-smoke` — **do not grow `jit.hc`** |
 | `make coverage` | Project-mode compile tally (local; not CI) |
 | `make menuconfig` | Platform Kconfig curses UI — [KCONFIG.md](templeos-riscv/KCONFIG.md) |

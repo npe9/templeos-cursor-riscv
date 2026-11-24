@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "templeos": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "exec python3 -I \"$(git rev-parse --show-toplevel)/tools/guest/templeos_mcp.py\""
+      ]
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "templeos",
+  "version": "1.0.0",
+  "description": "TempleOS/HolyC port: a HolyC language server (definition, references, hover, symbols, compile diagnostics). The guest-session MCP server, skill and agent ship with the repo itself (.mcp.json, .claude/).",
+  "lspServers": "./.lsp.json"
+}

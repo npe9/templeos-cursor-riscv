@@ -521,6 +521,21 @@ asm-repl-smoke:
 	@chmod +x tests/scripts/run_asm_repl_smoke.sh
 	@tests/scripts/run_asm_repl_smoke.sh
 
+# tools/guest/hc.py (the `templeos` skill / templeos-guest agent driver) against build/repl-cmp.elf:
+# answer, define+call, fault -> debugger -> prompt, sym == guest FnAddr, and a dead session refused.
+# The MCP server (.mcp.json) and HolyC LSP (.lsp.json, plugin .lsp.json) answer as their configs launch them.
+agent-integration-check:
+	@python3 -I tests/scripts/check_agent_integration.py
+	@python3 -I tests/scripts/check_agent_integration.py --self-test
+
+.PHONY: agent-integration-check
+
+guest-session-smoke:
+	@chmod +x tests/scripts/run_guest_session_smoke.sh
+	@tests/scripts/run_guest_session_smoke.sh
+
+.PHONY: guest-session-smoke
+
 # Debugger register labels: _X0.._X31 / _A0 / _PC as assignable globals on the fault freeze.
 dbg-regs-smoke:
 	@chmod +x tests/scripts/run_dbg_regs_smoke.sh

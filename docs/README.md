@@ -104,6 +104,7 @@ Board-local docs stay under `templeos-riscv/`; this index points by topic.
 | [../tests/README.md](../tests/README.md) | Test matrix (targets ↔ CI jobs) |
 | [../tests/REGRESSION.md](../tests/REGRESSION.md) | REPL honesty gate / regression |
 | [OPS.md](OPS.md) | Operate-through / recovery (SafeMode, export, known-good pins) |
+| [AGENT_INTEGRATION.md](AGENT_INTEGRATION.md) | Claude Code + omp: MCP server, HolyC LSP, skill, guest agent; driving a booted guest over UART |
 | [VERIFICATION.md](VERIFICATION.md) | Formal verification plan (slice proofs; not full OS) |
 | [spec/p0_rv_i.md](spec/p0_rv_i.md) | P0 `RvI` model notes |
 | [../verify/README.md](../verify/README.md) | Verify tree / `make verify-p0` |

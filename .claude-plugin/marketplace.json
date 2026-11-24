@@ -1,0 +1,13 @@
+{
+  "name": "templeos-riscv",
+  "owner": {
+    "name": "templeos-riscv"
+  },
+  "plugins": [
+    {
+      "name": "templeos",
+      "source": "./tools/claude-plugin/templeos",
+      "description": "HolyC language server for this repo"
+    }
+  ]
+}

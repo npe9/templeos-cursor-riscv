@@ -12,6 +12,8 @@
 | `uart_recv_zmodem.py` | ZMODEM receive (`rz` subset) from REPL UART; `--selftest` / `--qemu` (QEMU **PTY**, not PIPE) |
 | `uart_recv_trzsz.py` | Native trzsz receive (`tsz` client) from REPL UART; `--selftest` / `--qemu` (QEMU **PTY**, not PIPE) |
 | `uart_mux.py` | Demux framed multi-channel UART (`frame.hc` / CONSOLE.md); `--selftest` / `-o DIR` / `--vt-split` / `--vt-panes` / `--vt-follow` / `--vt N` / `--vt-status` |
+| `guest/hc.py` | **Live guest session**: boot (QEMU, serial on a unix socket + logfile) or attach a board's serial device; `send` lines and get each answer, `key` for the debugger, `log`, `gdb`/`monitor` on the same machine, `sym` addresses via `build/repl-cmp.map`. Gate: `make guest-session-smoke` |
+| `guest/hcnav.py` | HolyC code navigation (what an LSP would answer): `def` / `refs` / `sig` / `file PATH:LINE`, Latin-1-safe |
 | `uart_gdb_proxy.py` | Guest `GdbStub` RSP over UART: `--selftest` / `--qemu` smoke / `--uart`+`--listen` for gdb |
 
 ### UART binary export

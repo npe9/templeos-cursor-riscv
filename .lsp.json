@@ -1,0 +1,25 @@
+{
+  "servers": {
+    "holyc": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "exec python3 -I \"$(git rev-parse --show-toplevel)/tools/guest/holyc_lsp.py\""
+      ],
+      "fileTypes": [
+        ".HC",
+        ".hc",
+        ".HH",
+        ".hh",
+        ".PRJ",
+        ".prj"
+      ],
+      "rootMarkers": [
+        "Kernel/Kernel_RV.PRJ",
+        "AGENTS.md"
+      ],
+      "languageId": "holyc",
+      "warmupTimeoutMs": 10000
+    }
+  }
+}
