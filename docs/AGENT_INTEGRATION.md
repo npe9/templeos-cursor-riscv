@@ -62,7 +62,8 @@ claude plugin install templeos@templeos-riscv --scope project
 * Guest bugs found with these tools:
   * the trap debugger's `q` reached the REPL as typed text (Kernel/RVDbgView.HC). **FIXED**;
     guest-session-smoke has a row for it, red on the pre-fix image;
-  * OPEN: a top-level pointer global with an initialiser faults in the guest compiler
-    (`PrsVarInit+0x4B4`).
+  * a top-level pointer global with an initialiser faulted in the guest compiler
+    (`PrsVarInit+0x4B4`). **FIXED** in the host compiler (`(p - 1)->m` loaded through `p - 1`);
+    guest-session-smoke has a row for it, and tests/x86/exec/x_arrowparen.hc pins the codegen.
 * omp's DAP slot (`dapAdapters`) is not used yet. A debug adapter over the trap debugger and
   GdbStub is the next step for a debugger UI; until then, debugging goes through `guest_*`.

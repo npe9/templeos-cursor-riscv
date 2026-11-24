@@ -4,6 +4,7 @@
 #
 # Asserts, each on the guest's own words:
 #   * `1+2;` answers ans=3, and a definition then a call answers ans=144;
+#   * a top-level pointer global with an initialiser compiles and holds its value (`g_init+1` = 32);
 #   * a null-pointer load in a function runs the trap debugger (mcause 5, mtval 0x10), which returns to the
 #     prompt by itself after its 2 s key wait ("fault in that line"), inside the same `send`;
 #   * the prompt still answers afterwards (the session survives a fault), including after the
@@ -26,9 +27,14 @@ HC start --elf "$ELF" --gdb-port 0 --timeout 240 >/dev/null || { bad "no prompt 
 
 out="$(HC send '1+2;')"; [ "$out" = "ans=3" ] || bad "1+2; answered [$out]"
 out="$(HC send 'I64 Sq(I64 x){return x*x;}' 'Sq(12);' | tail -1)"; [ "$out" = "ans=144" ] || bad "Sq(12); answered [$out]"
+# A top-level pointer global WITH an initialiser. This faulted inside the guest compiler
+# (PrsVarInit+0x4B4, mtval 0x55): the host compiler that builds it loaded through `(tmpc-1)` once
+# more before `->raw_type` (host/parser.c, the `->` on a parenthesised value). The case
+# tests/x86/exec/x_arrowparen.hc pins the codegen; this row pins the symptom a user sees.
+out="$(HC send 'I64 *g_init=0x18;' 'g_init+1;' 2>&1 | tail -1)"; [ "$out" = "ans=32" ] || bad "I64 *g_init=0x18; g_init+1; answered [$out] (want ans=32: pointer scaling by 8)"
 
-# Inside a function on purpose: at TOP LEVEL `I64 *p=0x10;` faults in the guest compiler itself
-# (PrsVarInit+0x4b4, mtval 0x55; 2026-11-23), which is a different bug from the load this checks.
+# Inside a function so the fault is the user's load, not the compiler's: at top level this line
+# used to fault in the guest compiler itself (PrsVarInit+0x4b4, the row above; fixed 2026-11-24).
 out="$(HC send 'I64 Bad(){I64 *p=0x10; return *p;}' 'Bad;' 2>&1)"; rc=$?
 [ "$rc" = 0 ] || bad "a fault did not come back to the prompt (send exit $rc)"
 printf '%s\n' "$out" | grep -q 'mcause  0000000000000005' || bad "fault: no mcause 5"

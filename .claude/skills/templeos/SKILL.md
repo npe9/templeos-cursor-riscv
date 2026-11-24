@@ -69,10 +69,10 @@ python3 -I tools/guest/hc.py stop
 * **Casts are postfix.** `*(I64*)8;` is a compile error ("Use TempleOS postfix typecasting");
   dereference inside a function: `I64 Bad(){I64 *p=0x10; return *p;}` then `Bad;` gives a load
   access fault with mtval = 0x10. A compile error prints `ERROR: ...` and returns to the prompt.
-* **Open guest bug (2026-11-23):** a top-level POINTER global with an initialiser faults inside
-  the guest compiler (`PrsVarInit+0x4B4`, load fault, mtval 0x55). Any initialiser does it: `0`,
-  `0x10`, `"hi"`, `&g`. An initialised integer global and an uninitialised pointer are fine, so
-  write `I64 *g; g=0x10;`, or keep pointer experiments inside a function.
+* **Fixed 2026-11-24:** a top-level pointer global with an initialiser (`I64 *g=0x10;`) used to
+  fault inside the guest compiler (`PrsVarInit+0x4B4`). The cause was the host compiler, which
+  loaded through `(tmpc-1)` once more in `(tmpc-1)->raw_type`. An image built before the fix
+  still has the bug; rebuild with `make kernel-repl-exepubs-smoke`.
 * Each line answers `ans=<value>`, in DECIMAL (`FnAddr` gives `ans=2159863940`, which is
   0x80BCE884). A definition answers `ans=0`. A print statement is `"x=%d\n", 7;`, and `%X` prints hex.
 * `#if SOME_MACRO` is **always true** unless the literal is `0`/`FALSE`; use `#ifdef`.

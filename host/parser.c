@@ -2351,7 +2351,14 @@ static bool ParsePostfix(Compiler *cc) {
   // its pointee so `*Fn()` can size the deref.
   if (!is_paren_expr && !cc->call_ptr_just_loaded && !cc->str_lit_just_loaded) cc->expr_ptr_depth = 0;   // a literal is a U8 * value too
   cc->expr_elem_size = 0;   // only the parenthesised-base path knows a size
+  // A parenthesised primary has already produced its VALUE: `(p - 1)->m` must not load through
+  // p - 1 again before adding m's offset. The arrow used to decide that from whether the last IC
+  // happened to be an IC_DEREF, which `(p)` satisfies and `(p - 1)` (an IC_SUB) does not -- the
+  // guest compiler's PrsVarInit `(tmpc-1)->raw_type` faulted on exactly that extra load.
+  bool paren_value = is_paren_expr;
   while (true) {
+    bool on_paren_value = paren_value;
+    paren_value = false;
     if (cc->lex.token == '(') {
       // HolyC postfix cast: expr(type) / expr(type *), e.g. "0123456789ABCDEF"(U8 *)[i].
       LexPush(cc);
@@ -2759,8 +2766,9 @@ static bool ParsePostfix(Compiler *cc) {
       
       char *member_name = strdup(cc->lex.token_str);
       
-      // First dereference the pointer — unless the auto-deref already loaded it.
-      if (!(cc->flags & CCF_RAX) && !(cc->ic_tail && cc->ic_tail->ic_code == IC_DEREF)) {
+      // First dereference the pointer — unless the auto-deref already loaded it, or the operand
+      // is a parenthesised expression, whose value IS the pointer.
+      if (!on_paren_value && !(cc->flags & CCF_RAX) && !(cc->ic_tail && cc->ic_tail->ic_code == IC_DEREF)) {
         ICAdd(cc, IC_DEREF, 0, RT_I64);
       }
       

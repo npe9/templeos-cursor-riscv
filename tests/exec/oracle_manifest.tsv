@@ -188,3 +188,9 @@ tests/exec/cases/e_native_rflags.hc	00000000000000ff
 tests/x86/exec/x_invlpg.hc	000000000000001f
 tests/exec/cases/e_native_tsc_clint.hc	000000000000001f
 tests/x86/exec/x_tsc.hc	000000000000001f
+# The fifth, and the first that pins a FRONTEND bug rather than a moved primitive: `(p - 1)->m`
+# loaded through p - 1 once more before adding m's offset (host/parser.c, `->` on a parenthesised
+# value). MEASURED 2026-11-24: under the pre-fix parser rv64 printed 0x33 and all five arms AGREED
+# (cross-exec-oracle OK); this row is what makes that a FAIL. It is the bug that made the guest
+# compiler fault in PrsVarInit on `(tmpc-1)->raw_type` for every top-level `I64 *g = 0;`.
+tests/x86/exec/x_arrowparen.hc	00000000000003ff
