@@ -15,8 +15,9 @@
 #ifndef RV_ASM_REPL_UI_HC
 #define RV_ASM_REPL_UI_HC
 #help_index "Dbg"
-#define ASMUI_CTX 0x87000400
-// the register file: x0..x31, shared with the debugger and the _Xn labels
+#include "/Kernel/RVAsmCtx.HH"
+#define ASMUI_CTX ASM_CTX
+// the register file, shared with the debugger and the _Xn labels (Kernel/RVAsmCtx.HH)
 #define ASMUI_SIDE_COLS 44
 // two 64-bit registers to a row, side by side: 2 x 22
 #define ASMUI_MIN_TEXT 50
@@ -64,7 +65,7 @@ public U0 AsmReplInstallStep(I64 fn)
 // most of the ones it does.
 U8 *AsmUiWords()
 {
-  return "zero ra sp gp tp t0 t1 t2 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 s2 s3 s4 s5 s6 s7 s8 s9 s10 " "s11 t3 t4 t5 t6";
+  return AsmRegWords();
 }
 // One completion, and only when it is unambiguous: a stepper that guesses wrong wastes a step.
 I64 AsmUiComplete(U8 *word, U8 *out, I64 max)
@@ -300,24 +301,17 @@ I64 AsmUiBranchTarget(U8 *text, I64 pc, I64 width)
   "  branch not taken\n";
   return pc + width;
 }
-// Is this register one the stepper carries? Mirrors AsmCtxReg in Compiler/RVAsmRepl.HC, which
-// lives in the other image and cannot be called from here: t0-t2, t3-t6, a0-a7, s1, s2-s11 and
-// sp. ra, gp, tp and s0 belong to the running REPL — s0 is its frame pointer, and an
-// instruction that writes it takes the prompt's own stack frame with it.
+// Is this register one the stepper carries? Asked of AsmCtxReg itself (the ISA's ArchAsmCtx.HC,
+// included through Kernel/RVAsmCtx.HH), so the answer cannot drift from what AsmStep loads. It
+// used to be a hand-kept MIRROR of that list, because the stepper lived only in the other image.
 I64 AsmUiInCtx(I64 n)
 {
-  if (n == 1 || n == 2 || n == 8)
-    return TRUE;
-  if (n >= 5 && n <= 7)
-    return TRUE;
-  if (n >= 28 && n <= 31)
-    return TRUE;
-  if (n >= 10 && n <= 17)
-    return TRUE;
-  if (n == 9)
-    return TRUE;
-  if (n >= 18 && n <= 27)
-    return TRUE;
+  I64 i = 0, r;
+  while ((r = AsmCtxReg(i)) >= 0) {
+    if (r == n)
+      return TRUE;
+    i++;
+  }
   return FALSE;
 }
 // The first operand as text, for saying which register was refused.

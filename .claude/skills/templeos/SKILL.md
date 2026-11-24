@@ -26,7 +26,7 @@ in a variable (`$H send ...` does not word-split); use a shell function or write
 python3 -I tools/guest/hcnav.py def  AsmStep          # function / asm label Name:: / #define / class / global
 python3 -I tools/guest/hcnav.py sig  AsmClr           # signature + the doc block above it
 python3 -I tools/guest/hcnav.py refs AsmCtxReg        # every use; definition lines marked DEF
-python3 -I tools/guest/hcnav.py file Compiler/RVAsmRepl.HC:300   # which function a line is in
+python3 -I tools/guest/hcnav.py file Compiler/RVAsmRepl.HC:120   # which function a line is in
 python3 -I tools/guest/hcnav.py def Sqrt --tos        # include the stock ISO tree tos/
 ```
 

@@ -19,6 +19,7 @@ import json, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SUB = os.path.join(ROOT, 'Kernel', 'Mem')
+DEF_FILE = 'Kernel/Arch/riscv/ArchAsmCtx.HC'
 bad = []
 
 
@@ -33,9 +34,12 @@ def launch(cmd, args):
 
 
 def truth():
-    """Where AsmCtxReg is really defined, read from the file: the oracle the answers must match."""
+    """Where AsmCtxReg is really defined, read from the files: the oracle the answers must match.
+    The USE is in Compiler/RVAsmRepl.HC and the DEFINITION in the ISA file, so this is a
+    cross-file go-to-definition."""
     src = open(os.path.join(ROOT, 'Compiler', 'RVAsmRepl.HC'), encoding='latin-1').read().split('\n')
-    d = [i for i, l in enumerate(src) if re.match(r'^I64 AsmCtxReg\(', l)]
+    isa = open(os.path.join(ROOT, DEF_FILE), encoding='latin-1').read().split('\n')
+    d = [i for i, l in enumerate(isa) if re.match(r'^I64 AsmCtxReg\(', l)]
     use = [i for i, l in enumerate(src) if 'n = AsmCtxReg(i);' in l]
     return d[0], use[0], src[use[0]].index('AsmCtxReg') + 2, sum(l.count('AsmCtxReg') for l in src)
 
@@ -59,7 +63,7 @@ def mcp(spec, expect_line):
     for t in ('guest_start', 'guest_send', 'guest_sym', 'holyc_def', 'holyc_check'):
         need(t in names, 'mcp: tool %s missing from tools/list' % t)
     txt = r.get(3, {}).get('result', {}).get('content', [{}])[0].get('text', '')
-    need('Compiler/RVAsmRepl.HC:%d:' % (expect_line + 1) in txt, 'mcp: holyc_def AsmCtxReg = [%s]' % txt[:120])
+    need('%s:%d:' % (DEF_FILE, expect_line + 1) in txt, 'mcp: holyc_def AsmCtxReg = [%s]' % txt[:120])
     txt = r.get(4, {}).get('result', {}).get('content', [{}])[0].get('text', '')
     need(':3:' in txt and 'error' in txt, 'mcp: holyc_check missed the error on line 3 [%s]' % txt[:120])
 
@@ -107,7 +111,8 @@ def lsp(name, spec, defline, useline, usecol, nrefs_file):
     u = 'file://' + os.path.join(ROOT, 'Compiler', 'RVAsmRepl.HC')
     pos = {'textDocument': {'uri': u}, 'position': {'line': useline, 'character': usecol}}
     d = s.req('textDocument/definition', pos) or []
-    need(any(x['uri'] == u and x['range']['start']['line'] == defline for x in d),
+    du = 'file://' + os.path.join(ROOT, DEF_FILE)
+    need(any(x['uri'] == du and x['range']['start']['line'] == defline for x in d),
          '%s: definition of AsmCtxReg is not line %d: %s' % (name, defline + 1, [(x['uri'][-20:], x['range']['start']['line']) for x in d]))
     r = s.req('textDocument/references', dict(pos, context={'includeDeclaration': True})) or []
     here = [x for x in r if x['uri'] == u]
@@ -115,7 +120,7 @@ def lsp(name, spec, defline, useline, usecol, nrefs_file):
     h = s.req('textDocument/hover', pos) or {}
     need('I64 AsmCtxReg(I64 i)' in h.get('contents', {}).get('value', ''), '%s: hover lacks the signature' % name)
     sy = {x['name'] for x in s.req('textDocument/documentSymbol', {'textDocument': {'uri': u}}) or []}
-    need({'AsmCtxReg', 'AsmStep', 'ASM_CTX'} <= sy, '%s: documentSymbol missing names: %s' % (name, sorted(sy)[:8]))
+    need({'AsmStep', 'AsmClr', 'ASM_STACK_SZ'} <= sy, '%s: documentSymbol missing names: %s' % (name, sorted(sy)[:8]))
     err = os.path.join(ROOT, 'tests', 'scratch', '__agent_check_lsp.hc')
     open(err, 'w').write('I64 F(I64 a)\n{\n  I64 b = a +;\n  return b;\n}\n')
     try:

@@ -1170,7 +1170,18 @@ not take (check 4 of `asm-catalog-check`, generalised). RISC-V migrates onto the
 
 ### 9.3 The rungs (same for every port)
 
-**T0 — split the neutral half out (shared, once, ~2 days).**
+**T0 — split the neutral half out (shared, once, ~2 days).** **First cut DONE 2026-11-24:**
+* `Kernel/RVAsmCtx.HH` (neutral: the context-array addresses, plus the contract) and
+  `Kernel/Arch/<isa>/ArchAsmCtx.HC`, which provides `AsmCtxReg`/`AsmCtxFReg`/`AsmCtxSpReg`, the
+  names, `AsmCtxIo` and `AsmRegWords`.
+* The neutral stepper loops use only those functions (no "32 FP registers", no "sp is x2").
+* The UI's hand-kept mirror of the carried set is gone; it asks `AsmCtxReg`.
+* rv32 forwards to rv64's body (debt, named in its file).
+* arch-imports pins the seven contract names on x86-64/arm64/arm32 (59 -> 66), which is the
+  stepper's measured per-ISA gap.
+* **Still RISC-V in the UI:** its branch evaluation and operand parsing. They move behind the
+  same file before T3.
+
 * Move the ISA-specific parts behind a per-ISA ASP file, `Kernel/Arch/<isa>/ArchAsmCtx.HC`:
   * the register names and the carried set;
   * the context layout (offsets, which registers the wrapper must never load);

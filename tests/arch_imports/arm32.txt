@@ -60,3 +60,12 @@ TaskEndNow
 Trunc
 Uptime
 Yield
+# T0 (docs/SELF_HOST_PER_ISA.md section 9): the asm stepper's ISA half, Kernel/Arch/<isa>/ArchAsmCtx.HC.
+# Not written for this arm yet, so the empty stand-in leaves its seven contract names unresolved.
+AsmCtxFReg
+AsmCtxIo
+AsmCtxReg
+AsmCtxSpReg
+AsmFRegName
+AsmRegName
+AsmRegWords
