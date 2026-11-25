@@ -22,6 +22,19 @@ PATHS = ['Kernel', 'Compiler', 'Adam', 'bootstrap', 'Demo', 'tests']
 GLOBS = ['*.HC', '*.hc', '*.HH', '*.hh', '*.PRJ']
 
 
+# A file under Kernel/Arch/<dir>/ is that ISA's code: its `asm{} ISA <t>;` bodies are an ERROR
+# for any other --target, so a checker that compiled them all for rv64 would flag every one.
+ARCH_TARGET = {'riscv': 'rv64', 'arm64': 'arm64', 'arm32': 'arm32', 'm68k': 'm68k', 'x86_64': 'x86-64'}
+
+
+def file_target(path, default='rv64'):
+    """The --target a source file is compiled for: its Kernel/Arch/<dir>, else `default`."""
+    parts = os.path.relpath(os.path.abspath(path), ROOT).split(os.sep)
+    if len(parts) > 3 and parts[0] == 'Kernel' and parts[1] == 'Arch':
+        return ARCH_TARGET.get(parts[2], default)
+    return default
+
+
 def grep(pat, tos=False):
     paths = PATHS + (['tos'] if tos else [])
     argv = ['git', '-C', ROOT, 'grep', '--untracked', '-a', '-n', '-P', pat, '--'] + \

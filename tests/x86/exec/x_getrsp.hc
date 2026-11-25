@@ -2,8 +2,8 @@
 //
 // The per-ISA functions the user decided stay functions (docs/SELF_HOST_PER_ISA.md, DECISION
 // 2026-11-19) live in Kernel/Arch/<isa>/; this case includes the CURRENT target's file, so every
-// arm runs its own body: RISC-V's assembly, and the other four arms' raw bytes (`BYTES;`), whose
-// encodings make raw-bytes-check holds against each ISA's GNU assembler.
+// arm runs its own body: RISC-V's assembly, and the other four arms' own assembly (`ISA <t>;`),
+// whose host-assembled bytes raw-bytes-check holds against each ISA's GNU assembler.
 //
 // The contract (Kernel/Arch/riscv/ArchStack.HC): GetRSP is the CALLER's sp at the call, GetRBP
 // the caller's frame pointer. A constant return passes nothing here, because every row is a

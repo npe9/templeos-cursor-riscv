@@ -27,7 +27,8 @@ RED, never vacuous, when:
   * the instruction does not assemble, or assembles with a RELOCATION (its bytes are not final);
   * the bytes differ;
   * zero lines were checked, or a `BYTES;` block exists outside Kernel/Arch/<isa>/.
---self-test flips one byte of one line in memory and must see the run go red.
+--self-test flips one byte of one line in memory and must see the run go red, and swaps a
+refusal row for text that assembles and must see that go red too.
 
 REFUSALS. An ISA block the host cannot assemble must FAIL THE COMPILE (asm-block-silent-drop:
 a dropped block once left a function body empty at rc 0). Each REFUSE row below is compiled on
@@ -217,7 +218,15 @@ def main():
         if not any('the line has' in b or 'GNU as ' in b for b in bad):
             print('raw-bytes: SELF-TEST FAILED -- a flipped byte was not caught', file=sys.stderr)
             return 1
-        print('raw-bytes: self-test OK (a flipped byte goes red)')
+        # A refusal row swapped for text that assembles must go red, or the leg passes on anything.
+        saved = REFUSE[0]
+        REFUSE[0] = (ACCEPT[0], ACCEPT[1], ACCEPT[2], saved[3])
+        caught = any('must be an error' in b for b in refusals())
+        REFUSE[0] = saved
+        if not caught:
+            print('raw-bytes: SELF-TEST FAILED -- a refusal row that compiles was not caught', file=sys.stderr)
+            return 1
+        print('raw-bytes: self-test OK (a flipped byte goes red; a refusal row that compiles goes red)')
         return 0
     bad, checked = run()
     bad += refusals()

@@ -172,7 +172,7 @@ def check(uri):
     if MODE == 'off' or (MODE == 'units' and not (f.endswith('.hc') or f.upper().endswith('.PRJ'))):
         return
     try:
-        r = subprocess.run([os.path.join(ROOT, 'holyc-riscv'), f, '--target', 'rv64', '-o', '/dev/null'],
+        r = subprocess.run([os.path.join(ROOT, 'holyc-riscv'), f, '--target', hcnav.file_target(f), '-o', '/dev/null'],
                            capture_output=True, text=True, errors='replace', timeout=300, cwd=ROOT,
                            env=dict(os.environ, HOLYC_INCLUDE_ROOT=ROOT, HOLYC_ALL_ERRORS='1', HOLYC_QUIET='1'))
     except Exception:

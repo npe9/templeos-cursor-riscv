@@ -182,8 +182,8 @@ cross-exec-oracle:
 	# wrong opcode bit and a wrong lowering are indistinguishable in a blob that prints
 	# nothing.
 	@$(MAKE) encoder-check
-	# And the per-ISA bodies written as raw bytes (`BYTES;`): no backend reads them, so the
-	# only thing that knows a wrong byte is that ISA's own assembler.
+	# And the per-ISA bodies (`ISA <t>;` text, any leftover `BYTES;`): the host assembles them,
+	# and that ISA's own assembler must give the same bytes for the same text.
 	@$(MAKE) raw-bytes-check
 	# And each arm's instruction TABLE (tests/isa/<isa>.tsv): every row against GNU as, the
 	# encoder catalog covered by it verbatim, docs both ways, the rendered ArchAsmDoc.HC fresh.
@@ -243,8 +243,8 @@ isa-table-check: holyc-riscv
 	@python3 -I tests/scripts/check_isa_tables.py
 	@python3 -I tests/scripts/check_isa_tables.py --self-test
 
-# Every DU8 line of a `BYTES;` asm{} block under Kernel/Arch/<isa>/ against that ISA's GNU as,
-# then the self-test (one flipped byte must go red). Needs the four cross assemblers.
+# Every asm{} ISA block under Kernel/Arch/<isa>/ (host bytes vs that ISA's GNU as), any BYTES;
+# DU8 line likewise, the refusal rows, then the self-test. Needs the four cross assemblers.
 raw-bytes-check:
 	@python3 -I tests/scripts/check_raw_bytes.py
 	@python3 -I tests/scripts/check_raw_bytes.py --self-test
@@ -1825,7 +1825,7 @@ help:
 	@echo "  arm-harness-check - the arm64/arm32/m68k harnesses carry a hand-assembled blob end to end (run by cross-exec-oracle)"
 	@echo "  encoder-check   - every arm's encoders byte-for-byte against that ISA's own GNU as (run by cross-exec-oracle)"
 	@echo "  isa-table-check - tests/isa/<isa>.tsv: every row vs GNU as, encoder catalog covered, docs both ways, ArchAsmDoc.HC fresh"
-	@echo "  raw-bytes-check - every BYTES; body in Kernel/Arch/<isa>/ against that ISA's GNU as (run by cross-exec-oracle)"
+	@echo "  raw-bytes-check - every ISA/BYTES; body in Kernel/Arch/<isa>/ against that ISA's GNU as (run by cross-exec-oracle)"
 	@echo "  arch-imports-check - each arm's REPL-image imports, pinned name by name (tests/arch_imports/)"
 	@echo "  x86-exec-oracle - the x86 arm of cross-exec-oracle, alone (the fast form for an x86 control)"
 	@echo "  arch-neutral-check - neutral code must not branch on WHICH ISA it compiles for (a field or a hook, never tgt->arch ==)"

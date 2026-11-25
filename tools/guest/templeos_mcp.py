@@ -16,6 +16,8 @@ import json, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HC = [sys.executable, '-I', os.path.join(ROOT, 'tools', 'guest', 'hc.py')]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hcnav  # noqa: E402
 NAV = [sys.executable, '-I', os.path.join(ROOT, 'tools', 'guest', 'hcnav.py')]
 PROTO = '2025-06-18'
 
@@ -83,7 +85,7 @@ TOOLS = {
                      'Limits: a call to an undefined function is NOT an error (it becomes an import), and the file '
                      'is compiled as a whole unit (its #includes resolve against the repo root).',
                      file=string('Path, repo-relative or absolute.'),
-                     target=string('rv64 (default), rv32, x86-64, arm64, arm32, m68k.', True)),
+                     target=string('rv64, rv32, x86-64, arm64, arm32, m68k. Default: the file\'s Kernel/Arch/<isa> target, else rv64.', True)),
 }
 
 
@@ -145,11 +147,12 @@ def call(name, a):
         return out, 0
     if name == 'holyc_check':
         f = a['file'] if os.path.isabs(a['file']) else os.path.join(ROOT, a['file'])
-        out, rc = run([os.path.join(ROOT, 'holyc-riscv'), f, '--target', a.get('target', 'rv64'), '-o', '/dev/null'],
+        tgt = a.get('target') or hcnav.file_target(f)
+        out, rc = run([os.path.join(ROOT, 'holyc-riscv'), f, '--target', tgt, '-o', '/dev/null'],
                       600, env={'HOLYC_INCLUDE_ROOT': ROOT, 'HOLYC_ALL_ERRORS': '1', 'HOLYC_QUIET': '1'})
         errs = sorted(set(l for l in out.split('\n') if re.search(r':\d+:\d+: (error|warning)', l)))
         if rc == 0:
-            return 'compiles clean (%s)' % a.get('target', 'rv64'), 0
+            return 'compiles clean (%s)' % tgt, 0
         return ('\n'.join(errs) or out) + '\n(%d distinct diagnostic line(s))' % len(errs), 0
     raise KeyError(name)
 
