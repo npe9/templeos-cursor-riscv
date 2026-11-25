@@ -805,7 +805,7 @@ each rung lands with a wired gate.
 
 The old A1-A4 below map onto these as A1 = K2, A2 = K3, and A3 = K5 plus T4.
 
-**arm64 status (2026-11-25): K1 and K2 done.**
+**arm64 status (2026-11-25): K1, K2 and K3 done.**
 * `Kernel/KernelCore.PRJ` is the neutral core, moved verbatim out of `Kernel_RV.PRJ` (its lines
   17-167). The rv64 REPL image is byte-identical across the move.
 * `Kernel/Kernel_arm64.PRJ` is the board header `Drv/Arm64VirtConf.HH`, the core,
@@ -827,8 +827,32 @@ names** the HolyC image leaves undefined (measured 2026-11-25 from its import tr
 * the crash monitor, `SaveExceptRegs` and `TaskEndNow`.
 
 A self-hosted arm64 REPL needs those as HolyC plus `ISA arm64;` bodies, not an arm64 C runtime.
-The K2 boot still borrows the exec harness's assembly (MMU on, vectors, a 16 KiB stack), and K3
-gives the kernel its own entry and stack.
+
+**K3 on arm64 (2026-11-25).** The image now carries them itself:
+* `Kernel/Arch/arm64/ArchTrap.HC`: the EL1 vector, built at run time in a 2 KiB-aligned buffer
+  (each slot a copy of one position-independent template, its state found through
+  `TPIDR_EL1`), `RVTrapInit`, and setjmp-style `RVTrapRecoverArm` plus `Disarm`/`Cause`/`Epc`/
+  `Tval`/`Ra` (ESR/ELR/FAR/lr). An unrecovered exception prints `KTRAP vec= esr= elr= far= lr=`.
+* `Kernel/Arch/arm64/ArchTask.HC`: `RVTaskSwitch` (KBootRV's RVSpawn/RVYield) and `RVCtxSw`
+  (the kernel Yield over `CTask.rsp`, in `RVKFixSpawnFrame`'s frame shape, 112 bytes for sp
+  alignment).
+* `Kernel/KRtPort.HC`, ISA-neutral: the jiffy clock over GetTSC, the kernel `Yield` over
+  `Fs->next_task`, `TaskEndNow`, `SaveExceptRegs`, polled `RVUartGetBuffered`, and loud
+  bodies for the x86/RISC-V-only names (FarCall32, RVSifiveGemRd, RVVirtioPciIsrReg).
+* Compiler fix: an `_extern _LABEL Name` read before `_LABEL` is defined used to stay an
+  import even when the image defined `_LABEL` later, so a per-ISA `_YIELD` was compiled and
+  never called. `BindForwardAliases` (host/parser.c) binds it; the rv64 images are
+  byte-identical. Disabling it turns K3 red with `elr=0`.
+* `make arm64-kernel-smoke` runs `tests/arm64/kernel_k3.hc`: brk and a translation fault
+  recover with the right EC and FAR, jiffies tick, RVSpawn/RVYield interleave `ABMabm`, a
+  Spawn'd CTask runs twice under the kernel Yield, and throw/catch lands. Its control leaves
+  the first fault unarmed and must go red with `KTRAP vec=4` from the image's own vector.
+
+**Still open after K3, honestly:** UART input is polled and no interrupt controller (GIC) is
+driven, so Ctrl-C cannot stop an evaluation that never polls, and there is no timer
+preemption (`RVPreemptReal`). The boot stub is the exec harness's GNU assembly (MMU, FPU,
+a 16 KiB stack), the role rv64's `crt0.S` plays. The guest compiler will need a larger stack
+than 16 KiB, which K4 has to provide. `GetRAX` is still an import (KDbg only).
 
 1. **A1** P0 in §4's sense: HolyC itself drives PL011, in a linked image rather than a blob. The
    boot and MMU work is **already in `exec_arm64.S`** — carry it into a boot path, don't redo it.

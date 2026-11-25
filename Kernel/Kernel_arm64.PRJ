@@ -1,4 +1,4 @@
-// AArch64 kernel project (docs/SELF_HOST_PER_ISA.md 5.3, K1/K2). It is laid out like
+// AArch64 kernel project (docs/SELF_HOST_PER_ISA.md 5.3, K1-K3). It is laid out like
 // Kernel_RV.PRJ: the board's configuration header, the neutral core, then this board's drivers.
 // Kernel/Arch/arm64/ is the ASP, selected by `--target arm64` through Arch/Target/.
 // Board: QEMU `-M virt` (Drv/Arm64VirtConf.HH).
@@ -16,3 +16,6 @@ kernel_cfg = KCfgNew;
 #include "Drv/Pl011.HC"   // the board UART, behind KBootRV's console interface
 #include "Drv/Arm64GenTimer.HC" // GetTSC over CNTVCT_EL0
 #include "KBootRV"        // portable boot init: tables, console, MAlloc/Free over the arena
+#include "Arch/arm64/ArchTask" // the context switches (RVTaskSwitch, RVCtxSw)
+#include "Arch/arm64/ArchTrap" // the exception vector and fault recovery
+#include "KRtPort"        // HolyC bodies of the neutral C-runtime names: Yield, jiffies, UART input
