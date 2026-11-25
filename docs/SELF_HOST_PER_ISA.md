@@ -1271,8 +1271,12 @@ also run by cross-exec-oracle):
   after the fault. Then a SWEEP writes a distinct value into every carried GPR, one step each,
   so every slot's load/store offset and REGS position is exercised. Each step asserts the EXACT
   set of changed registers and their values, so `none` asserts something. A host timeout is
-  HANG, distinct from FAULT. Swapping two of arm64's store offsets was checked by hand to go
-  red in the sweep.
+  HANG, distinct from FAULT. A swapped pair of context slots was checked by hand on all four
+  arms, and each went red naming the pair: arm64 `stp x21, x22` reversed, x86-64 rdx/rbp store
+  offsets exchanged, and on arm32 and m68k (whose `stm`/`movem` fix the order) the two saved
+  words exchanged in memory after the store. These are hand checks, not gate rows. The sweep
+  does not cover sp or the flags slot; the earlier steps that move sp and set flags exercise
+  those.
 * Control: the stub rebuilt with `-DCONTROL_SKIP_STORE` drops one register on store (x1, r1, d1,
   rcx, each one the script changes). The gate requires it red AND naming that register, so a
   control that went red for another reason (a build error, a hang) fails the gate.
