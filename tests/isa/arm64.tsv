@@ -78,11 +78,12 @@ doc	scvtf	-	scvtf Dd, Xn	fp	-	signed integer to F64	Dd = (F64)Xn, rounded per FP
 doc	fcvtzs	-	fcvtzs Xd, Dn	fp	-	F64 to signed integer, toward zero	Xd = trunc(Dn), saturating
 doc	fcvtms	-	fcvtms Xd, Dn	fp	-	F64 to signed integer, toward -inf	Xd = floor(Dn), saturating, NaN gives 0
 doc	fcvtas	-	fcvtas Xd, Dn	fp	-	F64 to signed integer, nearest, ties away	Xd = round(Dn), saturating, NaN gives 0
-doc	mrs	-	mrs Xt, sysreg	system	-	read system register	Xt = sysreg (daif, cntvct_el0, midr_el1, mpidr_el1, id_aa64pfr0_el1, id_aa64isar0_el1, cntfrq_el0)
-doc	msr	-	msr sysreg, Xt or msr daifset/daifclr, #imm4	system	0..15	write system register / PSTATE field	sysreg = Xt, daifset/daifclr set/clear interrupt mask bits
+doc	mrs	-	mrs Xt, sysreg	system	-	read system register	Xt = sysreg (daif, cntvct_el0, midr_el1, mpidr_el1, id_aa64pfr0_el1, id_aa64isar0_el1, cntfrq_el0, currentel, spsr_el1, elr_el1, sp_el0, esr_el1, far_el1, vbar_el1, tpidr_el1, sctlr_el1, cntv_tval_el0, cntv_ctl_el0, cntv_cval_el0)
+doc	msr	-	msr sysreg, Xt or msr daifset/daifclr, #imm4	system	0..15	write system register / PSTATE field	sysreg = Xt, daifset/daifclr set/clear interrupt mask bits (writable sysregs: spsr_el1, elr_el1, sp_el0, esr_el1, far_el1, vbar_el1, tpidr_el1, sctlr_el1, cntv_tval_el0, cntv_ctl_el0, cntv_cval_el0, an ID register is a compile error)
 doc	yield	-	yield	system	-	hint: spin-wait	no architectural effect
 doc	wfi	-	wfi	system	-	wait for interrupt	idle until an interrupt or wake event
 doc	isb	-	isb	barrier	-	instruction synchronization barrier	flush the pipeline, later instructions see prior context changes
+doc	eret	-	eret	system	-	exception return	pc = ELR_EL1, PSTATE = SPSR_EL1
 doc	dsb	-	dsb ish or dsb ishst	barrier	-	data synchronization barrier	wait until prior memory accesses (ishst: stores) complete, inner shareable
 doc	tlbi	-	tlbi op, Xt	system	-	TLB invalidate	invalidate TLB entries selected by op and Xt (vaae1is: by VA, all ASIDs, EL1, inner shareable)
 
@@ -142,6 +143,30 @@ enc	a90038d5	mrs x9, mpidr_el1
 enc	090438d5	mrs x9, id_aa64pfr0_el1
 enc	090638d5	mrs x9, id_aa64isar0_el1
 enc	09e03bd5	mrs x9, cntfrq_el0
+enc	494238d5	mrs x9, currentel
+enc	091038d5	mrs x9, sctlr_el1
+enc	0a1018d5	msr sctlr_el1, x10
+enc	094038d5	mrs x9, spsr_el1
+enc	0a4018d5	msr spsr_el1, x10
+enc	294038d5	mrs x9, elr_el1
+enc	2a4018d5	msr elr_el1, x10
+enc	094138d5	mrs x9, sp_el0
+enc	0a4118d5	msr sp_el0, x10
+enc	095238d5	mrs x9, esr_el1
+enc	0a5218d5	msr esr_el1, x10
+enc	096038d5	mrs x9, far_el1
+enc	0a6018d5	msr far_el1, x10
+enc	09c038d5	mrs x9, vbar_el1
+enc	0ac018d5	msr vbar_el1, x10
+enc	89d038d5	mrs x9, tpidr_el1
+enc	8ad018d5	msr tpidr_el1, x10
+enc	09e33bd5	mrs x9, cntv_tval_el0
+enc	0ae31bd5	msr cntv_tval_el0, x10
+enc	29e33bd5	mrs x9, cntv_ctl_el0
+enc	2ae31bd5	msr cntv_ctl_el0, x10
+enc	49e33bd5	mrs x9, cntv_cval_el0
+enc	4ae31bd5	msr cntv_cval_el0, x10
+enc	e0039fd6	eret
 enc	4bfd5fc8	ldaxr x11, [x10]
 enc	4cfd0bc8	stlxr w11, x12, [x10]
 enc	5ffd9fc8	stlr xzr, [x10]
@@ -215,6 +240,7 @@ enc	69a9dfa9	ldp x9, x10, [x11, #504]!
 enc	200100b4	cbz x0, . + 36
 enc	c9ffffb5	cbnz x9, . - 8
 enc	1f7508d5	ic iallu
+enc	207b0bd5	dc cvau, x0
 enc	49c12b8b	add x9, x10, w11, sxtw
 enc	00c0611e	fsqrt d0, d0
 enc	20c0601e	fabs d0, d1
@@ -226,6 +252,7 @@ doc	stp	-	stp Xt1, Xt2, [Xn, #off]! or stp Xt1, Xt2, [Xn], #off	store	-512..504,
 doc	ldp	-	ldp Xt1, Xt2, [Xn, #off]! or ldp Xt1, Xt2, [Xn], #off	load	-512..504, multiple of 8	load a register pair with writeback	Xt1 = mem[addr], Xt2 = mem[addr+8], Xn updated
 doc	cbz	cbnz	cbz Xt, label or cbnz Xt, label	branch	+/-1 MiB	compare with zero and branch	if Xt == 0 (cbnz: != 0): pc = label. Flags unchanged
 doc	ic	-	ic iallu	cache	-	invalidate all instruction caches to the point of unification	needed before running code that was just written
+doc	dc	-	dc cvau, Xt	cache	-	clean data cache line to the point of unification	write back the line holding [Xt], before ic iallu, when code was written as data
 doc	fsqrt	-	fsqrt Dd, Dn	fp	-	F64 square root	Dd = sqrt(Dn), correctly rounded
 doc	fabs	-	fabs Dd, Dn	fp	-	F64 absolute value	Dd = Dn with the sign bit cleared
 doc	fneg	-	fneg Dd, Dn	fp	-	F64 negate	Dd = Dn with the sign bit flipped

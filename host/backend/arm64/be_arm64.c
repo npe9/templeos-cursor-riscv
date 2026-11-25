@@ -307,26 +307,47 @@ static void A64TlbiVaae1is(U8 *b, U8 **p, I64 *r, int rt) { A64W(b, p, r, 0xD508
 /* mrs xt, cntvct_el0: the generic timer's virtual count, readable at EL1 (and EL0 when
  * CNTKCTL allows). IC_GET_TSC's read. */
 static void A64MrsCntvct(U8 *b, U8 **p, I64 *r, int rt) { A64W(b, p, r, 0xD53BE040u | (U32)(rt & 31)); }
-/* mrs xt, <named system register>: the read-only registers the ASP and BSP bodies read --
- * CPUId's identification registers (Kernel/Arch/arm64/ArchUtils.HC) and the generic timer's
- * frequency (Kernel/Drv/Arm64GenTimer.HC). Each entry is the whole MRS word minus Rt. A NAME
- * table rather than an S3_x_Cy_Cz_w parser, so a register the port never reads cannot be
+/* mrs xt, <sysreg> / msr <sysreg>, xt: the system registers the ASP and BSP bodies touch --
+ * CPUId's identification registers (Kernel/Arch/arm64/ArchUtils.HC), the generic timer
+ * (Kernel/Drv/Arm64GenTimer.HC), and the EL1 exception state the trap vector and its
+ * recovery read and write (Kernel/Arch/arm64/ArchTrap.HC). Each entry is the whole MRS word
+ * minus Rt; MSR is the same word with the L bit (21) clear. `rw` 0 = read-only, so `msr` to an
+ * ID register is a compile error rather than an UNDEFINED instruction at run time. A NAME
+ * table rather than an S3_x_Cy_Cz_w parser, so a register the port never uses cannot be
  * spelled by accident. */
-static const struct { const char *name; U32 enc; } kA64IdReg[] = {
-  { "midr_el1",         0xD5380000u },
-  { "mpidr_el1",        0xD53800A0u },
-  { "id_aa64pfr0_el1",  0xD5380400u },
-  { "id_aa64isar0_el1", 0xD5380600u },
-  { "cntfrq_el0",       0xD53BE000u },
+static const struct { const char *name; U32 enc; int rw; } kA64IdReg[] = {
+  { "midr_el1",         0xD5380000u, 0 },
+  { "mpidr_el1",        0xD53800A0u, 0 },
+  { "id_aa64pfr0_el1",  0xD5380400u, 0 },
+  { "id_aa64isar0_el1", 0xD5380600u, 0 },
+  { "cntfrq_el0",       0xD53BE000u, 0 },
+  { "currentel",        0xD5384240u, 0 },
+  { "sctlr_el1",        0xD5381000u, 1 },
+  { "spsr_el1",         0xD5384000u, 1 },
+  { "elr_el1",          0xD5384020u, 1 },
+  { "sp_el0",           0xD5384100u, 1 },
+  { "esr_el1",          0xD5385200u, 1 },
+  { "far_el1",          0xD5386000u, 1 },
+  { "vbar_el1",         0xD538C000u, 1 },
+  { "tpidr_el1",        0xD538D080u, 1 },
+  { "cntv_tval_el0",    0xD53BE300u, 1 },
+  { "cntv_ctl_el0",     0xD53BE320u, 1 },
+  { "cntv_cval_el0",    0xD53BE340u, 1 },
 };
+#define A64_SYSREG_N ((int)(sizeof kA64IdReg / sizeof kA64IdReg[0]))
 static int A64IdRegFind(const char *name) {
-  for (int i = 0; i < (int)(sizeof kA64IdReg / sizeof kA64IdReg[0]); i++)
+  for (int i = 0; i < A64_SYSREG_N; i++)
     if (AsmTextEq(name, kA64IdReg[i].name)) return i;
   return -1;
 }
 static void A64MrsId(U8 *b, U8 **p, I64 *r, int rt, int which) {
   A64W(b, p, r, kA64IdReg[which].enc | (U32)(rt & 31));
 }
+static void A64MsrSys(U8 *b, U8 **p, I64 *r, int which, int rt) {
+  A64W(b, p, r, (kA64IdReg[which].enc & ~0x00200000u) | (U32)(rt & 31));
+}
+/* eret: return from the exception -- pc = ELR_EL1, PSTATE = SPSR_EL1. */
+static void A64Eret(U8 *b, U8 **p, I64 *r) { A64W(b, p, r, 0xD69F03E0u); }
 static void A64DsbIshst(U8 *b, U8 **p, I64 *r) { A64W(b, p, r, 0xD5033A9Fu); }
 static void A64DsbIsh(U8 *b, U8 **p, I64 *r)   { A64W(b, p, r, 0xD5033B9Fu); }
 static void A64Isb(U8 *b, U8 **p, I64 *r)      { A64W(b, p, r, 0xD5033FDFu); }
@@ -382,6 +403,11 @@ static int A64Cbz(U8 *b, U8 **p, I64 *r, int rt, I64 target, int nz) {
   return bad;
 }
 static void A64IcIallu(U8 *b, U8 **p, I64 *r) { A64W(b, p, r, 0xD508751Fu); }
+/* dc cvau, xt: clean the data-cache line holding [xt] to the point of unification -- the step
+ * BEFORE `ic iallu` when code was written through the D-cache (the arm64 trap vector is copied
+ * into place at run time, Kernel/Arch/arm64/ArchTrap.HC). QEMU's caches are coherent, so only a
+ * board shows a missing one. */
+static void A64DcCvau(U8 *b, U8 **p, I64 *r, int rt) { A64W(b, p, r, 0xD50B7B20u | (U32)(rt & 31)); }
 
 enum { A64_AND = 0x8A000000u, A64_ORR = 0xAA000000u, A64_EOR = 0xCA000000u, A64_ORN = 0xAA200000u,
        A64_BIC = 0x8A200000u };
@@ -1794,6 +1820,7 @@ static int A64Catalog(void) {
   CatBegin(); rc |= CatEnd("cbz x0, . + 36",            A64Cbz(CB, 0, 36, 0));
   CatBegin(); rc |= CatEnd("cbnz x9, . - 8",            A64Cbz(CB, A_ACC, -8, 1));
   CatBegin(); A64IcIallu(CB);                           rc |= CatEnd("ic iallu", 0);
+  CatBegin(); A64DcCvau(CB, A_X0);                      rc |= CatEnd("dc cvau, x0", 0);
   CatBegin(); A64AddSxtw(CB, A_ACC, A_SCR0, A_SCR1);     rc |= CatEnd("add x9, x10, w11, sxtw", 0);
   CatBegin(); A64FpXfer(CB, A64_FSQRT, A_FD0, A_FD0);     rc |= CatEnd("fsqrt d0, d0", 0);
   CatBegin(); A64FpXfer(CB, A64_FABS,  A_FD0, A_FD1);     rc |= CatEnd("fabs d0, d1", 0);
@@ -1854,6 +1881,17 @@ static int A64Catalog(void) {
   CatBegin(); A64MrsId(CB, A_ACC, 2);     rc |= CatEnd("mrs x9, id_aa64pfr0_el1", 0);
   CatBegin(); A64MrsId(CB, A_ACC, 3);     rc |= CatEnd("mrs x9, id_aa64isar0_el1", 0);
   CatBegin(); A64MrsId(CB, A_ACC, 4);     rc |= CatEnd("mrs x9, cntfrq_el0", 0);
+  /* every remaining table row, both directions where writable: a wrong op1/CRn/CRm/op2 nibble
+   * is a DIFFERENT, equally valid register, so only `as` can catch it. */
+  for (int i = 5; i < A64_SYSREG_N; i++) {
+    char txt[64];
+    snprintf(txt, sizeof txt, "mrs x9, %s", kA64IdReg[i].name);
+    CatBegin(); A64MrsId(CB, A_ACC, i); rc |= CatEnd(txt, 0);
+    if (!kA64IdReg[i].rw) continue;
+    snprintf(txt, sizeof txt, "msr %s, x10", kA64IdReg[i].name);
+    CatBegin(); A64MsrSys(CB, i, A_SCR0); rc |= CatEnd(txt, 0);
+  }
+  CatBegin(); A64Eret(CB);               rc |= CatEnd("eret", 0);
   /* the `lock` statement's exclusive-monitor loop. LDXR/STXR (no acquire, no release) are
    * ONE BIT from these and would run identically on a single hart, so `as` is the only thing
    * that can tell the ordered forms from the unordered ones. STLR names xzr as Rt, which in
@@ -2074,6 +2112,7 @@ static int A64AsmStmt(AsmText *a, char *stmt, U8 *out, char *err, int errcap) {
     if (AsmTextTarget(a, op[0], &t, err, errcap)) return -1;
     rc = A64BCond(B, A64AsmCond(mn + 2), t);
   } else if (IS("ic", 1) && AsmTextEq(op[0], "iallu")) A64IcIallu(B);
+  else if (IS("dc", 2) && AsmTextEq(op[0], "cvau") && (x = A64AsmX(op[1], 0, 0)) >= 0) A64DcCvau(B, x);
   else if ((IS("cbz", 2) || IS("cbnz", 2)) && (d = A64AsmX(op[0], 0, 0)) >= 0) {
     if (AsmTextTarget(a, op[1], &t, err, errcap)) return -1;
     rc = A64Cbz(B, d, t, AsmTextEq(mn, "cbnz"));
@@ -2153,6 +2192,11 @@ static int A64AsmStmt(AsmText *a, char *stmt, U8 *out, char *err, int errcap) {
   else if (IS("mrs", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && A64IdRegFind(op[1]) >= 0)
     A64MrsId(B, d, A64IdRegFind(op[1]));
   else if (IS("msr", 2) && AsmTextEq(op[0], "daif") && (x = A64AsmX(op[1], 0, 0)) >= 0) A64MsrDaif(B, x);
+  else if (IS("msr", 2) && A64IdRegFind(op[0]) >= 0 && (x = A64AsmX(op[1], 0, 0)) >= 0) {
+    if (kA64IdReg[A64IdRegFind(op[0])].rw) A64MsrSys(B, A64IdRegFind(op[0]), x);
+    else A64_ASM_FAIL("msr %s: that system register is read-only", op[0]);
+  }
+  else if (IS("eret", 0)) A64Eret(B);
   else if (IS("msr", 2) && AsmTextEq(op[0], "daifset") && A64AsmImm(op[1], &v) && v >= 0 && v <= 15)
     A64MsrDaifSet(B, (int)v);
   else if (IS("msr", 2) && AsmTextEq(op[0], "daifclr") && A64AsmImm(op[1], &v) && v >= 0 && v <= 15)
