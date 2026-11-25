@@ -1,0 +1,190 @@
+# tests/isa/x86-64.tsv -- the x86-64 instruction table (docs/SELF_HOST_PER_ISA.md section 9, T1).
+# x86-64, Intel syntax; x86_64-elf-as with .intel_syntax noprefix checks every enc row. A row may use
+# GNU as pseudo-prefixes ({disp32}) to force the long form the backend emits.
+#
+# Two row kinds, TAB-separated:
+#   doc  <mnemonic>  <also: other spellings sharing this doc, space-separated, or ->
+#        <template>  <class>  <imm range or ->  <summary>  <semantics>
+#   enc  <hex bytes, as GNU as emits them>  <GNU as text; several instructions joined by "; ">
+# Rules (tests/scripts/check_isa_tables.py, `make isa-table-check`):
+#   * every enc row assembles to exactly its bytes;
+#   * every row of `holyc-riscv --encoder-catalog x86-64` appears here as an enc row, verbatim;
+#   * every instruction an enc row uses has a doc spelling, and every doc spelling is used by an enc row;
+#   * doc fields hold no | ; $ " or backslash (they are rendered into a HolyC string of |/; records);
+#   * Kernel/Arch/x86-64/ArchAsmDoc.HC is generated from this file (tools/isa_render.py) and must match it.
+# The prose (summary, semantics) is written from the architecture manual, NOT checked by any tool.
+
+doc	mov	-	mov dst, src	move	-	move	dst = src. A 32-bit destination zero-extends into the full 64-bit register
+doc	movabs	-	movabs r64, imm64	move	any 64-bit value	move a full 64-bit immediate (REX.W B8+r)	r64 = imm64
+doc	movzx	-	movzx r, r/m8 or r/m16	move	-	move with zero-extension	dst = zext(src)
+doc	movsx	-	movsx r, r/m8 or r/m16	move	-	move with sign-extension	dst = sext(src)
+doc	movsxd	-	movsxd r64, r/m32	move	-	sign-extend a dword to 64 bits	dst = sext(src32)
+doc	lea	-	lea r64, [base+index*scale+disp] or [rip+disp]	address	disp: 32-bit signed	load effective address (no memory access)	dst = computed address. Flags unchanged
+doc	push	-	push r64	stack	-	push	rsp -= 8, [rsp] = src
+doc	pop	-	pop r64	stack	-	pop	dst = [rsp], rsp += 8
+doc	xchg	-	xchg r/m64, r64	atomic	-	exchange. With a memory operand it is locked whether or not it has a lock prefix	swap dst and src atomically
+doc	lock	-	lock <instruction>	prefix	-	bus-lock prefix: makes a read-modify-write on memory atomic	the following instruction executes indivisibly
+doc	add	-	add dst, src	alu	imm: 8 or 32 bits, sign-extended	add	dst = dst + src. Sets OF SF ZF AF CF PF
+doc	sub	-	sub dst, src	alu	imm: 8 or 32 bits, sign-extended	subtract	dst = dst - src
+doc	and	-	and dst, src	alu	imm: 8 or 32 bits, sign-extended	bitwise AND	dst = dst & src. Clears OF CF
+doc	or	-	or dst, src	alu	-	bitwise OR	dst = dst OR src
+doc	xor	-	xor dst, src	alu	-	bitwise exclusive OR	dst = dst ^ src. xor r, r is the idiom for zero
+doc	cmp	-	cmp a, b	compare	imm: 8 or 32 bits, sign-extended	compare	flags = a - b, result discarded
+doc	test	-	test a, b	compare	-	test bits	flags = a & b, result discarded
+doc	imul	-	imul r64, r/m64	mul-div	-	signed multiply, low half	dst = low64(dst * src)
+doc	not	-	not r/m64	alu	-	bitwise NOT	dst = ~dst. Flags unchanged
+doc	neg	-	neg r/m64	alu	-	two-complement negate	dst = 0 - dst
+doc	div	-	div r/m64	mul-div	-	unsigned divide rdx:rax	rax = rdx:rax / src, rdx = remainder. Divide by zero raises #DE
+doc	idiv	-	idiv r/m64	mul-div	-	signed divide rdx:rax	rax = rdx:rax / src, rdx = remainder (cqo first). #DE on zero or overflow
+doc	cqo	-	cqo	mul-div	-	sign-extend rax into rdx:rax	rdx = all copies of rax bit 63
+doc	shl	-	shl r/m64, imm8 or cl	shift	count masked to 0..63	shift left	dst = dst << count
+doc	shr	-	shr r/m64, imm8 or cl	shift	count masked to 0..63	logical shift right	dst = dst >> count, zero fill
+doc	sar	-	sar r/m64, imm8 or cl	shift	count masked to 0..63	arithmetic shift right	dst = dst >> count, sign fill
+doc	sete	setne setl setge setle setg setb setae setbe seta setc	set<cc> r/m8	compare	-	set a byte from a condition	dst8 = cc ? 1 : 0. l/ge/le/g are signed, b/ae/be/a unsigned, c = carry
+doc	jmp	-	jmp rel32 or jmp r64	branch	rel32: +/-2 GiB	jump	rip = target
+doc	jne	je jl jb	j<cc> rel32	branch	rel32: +/-2 GiB	conditional jump	if cc: rip = target
+doc	call	-	call rel32 or call r64	branch	rel32: +/-2 GiB	call	push return address, rip = target
+doc	ret	-	ret	branch	-	return	rip = pop()
+doc	ud2	-	ud2	system	-	guaranteed undefined instruction	raise #UD
+doc	int3	-	int3	system	-	breakpoint	raise #BP
+doc	hlt	-	hlt	system	-	halt until an interrupt (ring 0)	stop executing until an interrupt, NMI or reset
+doc	cli	-	cli	system	-	clear the interrupt flag	RFLAGS.IF = 0
+doc	sti	-	sti	system	-	set the interrupt flag	RFLAGS.IF = 1, taking effect after the next instruction
+doc	pushfq	-	pushfq	system	-	push RFLAGS	rsp -= 8, [rsp] = RFLAGS
+doc	popfq	-	popfq	system	-	pop RFLAGS	RFLAGS = [rsp] (privileged bits as the CPL allows), rsp += 8
+doc	pause	-	pause	system	-	spin-wait hint	no architectural effect
+doc	rdtsc	-	rdtsc	system	-	read the time-stamp counter	edx:eax = TSC
+doc	invlpg	-	invlpg [mem]	system	-	invalidate the TLB entry for an address (ring 0)	flush the translation for the page holding mem
+doc	in	-	in al or ax or eax, dx	io	port 0..65535 in dx	read an I/O port	acc = port[dx]. 8 and 16 bit forms leave the rest of rax unchanged
+doc	out	-	out dx, al or ax or eax	io	port 0..65535 in dx	write an I/O port	port[dx] = acc
+doc	bts	-	bts r/m, r	bit	-	bit test and set	CF = bit, then bit = 1
+doc	btr	-	btr r/m, r	bit	-	bit test and reset	CF = bit, then bit = 0
+doc	btc	-	btc r/m, r	bit	-	bit test and complement	CF = bit, then bit = NOT bit
+doc	movq	-	movq xmm, r64 or movq r64, xmm	sse2	-	move 64 raw bits between a GPR and an XMM register	bits copied, no conversion
+doc	cvtsi2sd	-	cvtsi2sd xmm, r64	sse2	-	signed integer to F64	xmm.low = (F64)src, rounded per MXCSR
+doc	cvttsd2si	-	cvttsd2si r64, xmm	sse2	-	F64 to signed integer, truncating	dst = trunc(xmm.low). Out of range gives 0x8000000000000000
+doc	addsd	-	addsd xmm, xmm	sse2	-	F64 add	dst.low = dst.low + src.low
+doc	subsd	-	subsd xmm, xmm	sse2	-	F64 subtract	dst.low = dst.low - src.low
+doc	mulsd	-	mulsd xmm, xmm	sse2	-	F64 multiply	dst.low = dst.low * src.low
+doc	divsd	-	divsd xmm, xmm	sse2	-	F64 divide	dst.low = dst.low / src.low
+doc	cmpsd	-	cmpsd xmm, xmm, imm8	sse2	0 eq, 1 lt, 2 le, 4 neq (and more)	F64 compare to a mask	dst.low = pred(dst.low, src.low) ? all ones : 0
+
+enc	49ba8877665544332211	movabs r10, 0x1122334455667788
+enc	48b80000000000000000	movabs rax, 0
+enc	48b8ffffffffffffffff	movabs rax, -1
+enc	50	push rax
+enc	4152	push r10
+enc	5a	pop rdx
+enc	415b	pop r11
+enc	4989c2	mov r10, rax
+enc	4889d0	mov rax, rdx
+enc	488d6c2410	lea rbp, [rsp+16]
+enc	488d45f8	lea rax, [rbp-8]
+enc	498d8200100000	lea rax, [r10+0x1000]
+enc	498d4500	lea rax, [r13+0]
+enc	498d442408	lea rax, [r12+8]
+enc	498d02	lea rax, [r10]
+enc	488d0500010000	lea rax, [rip+0x100]
+enc	4c8d15f9feffff	lea r10, [rip-0x107]
+enc	48896c2408	mov [rsp+8], rbp
+enc	4d891a	mov [r10], r11
+enc	418802	mov byte ptr [r10], al
+enc	8845f8	mov byte ptr [rbp-8], al
+enc	668945f8	mov word ptr [rbp-8], ax
+enc	41894204	mov dword ptr [r10+4], eax
+enc	480fbe45f8	movsx rax, byte ptr [rbp-8]
+enc	490fb602	movzx rax, byte ptr [r10]
+enc	480fbf45f8	movsx rax, word ptr [rbp-8]
+enc	490fb74202	movzx rax, word ptr [r10+2]
+enc	486345f8	movsxd rax, dword ptr [rbp-8]
+enc	418b4204	mov eax, dword ptr [r10+4]
+enc	488b8500ffffff	mov rax, [rbp-0x100]
+enc	4c8b1c24	mov r11, [rsp]
+enc	4c01d0	add rax, r10
+enc	4c29d0	sub rax, r10
+enc	4c21d0	and rax, r10
+enc	4809d0	or rax, rdx
+enc	4c31d0	xor rax, r10
+enc	4c39d0	cmp rax, r10
+enc	4d85db	test r11, r11
+enc	490fafc2	imul rax, r10
+enc	4883e001	and rax, 1
+enc	48f7d0	not rax
+enc	48f7d8	neg rax
+enc	49f7f2	div r10
+enc	49f7fb	idiv r11
+enc	4899	cqo
+enc	489949f7fa	cqo; idiv r10
+enc	489949f7fa4889d0	cqo; idiv r10; mov rax, rdx
+enc	4831d249f7f2	xor rdx, rdx; div r10
+enc	48c1e003	shl rax, 3
+enc	49c1ea0c	shr r10, 12
+enc	48c1f83f	sar rax, 63
+enc	48d3e0	shl rax, cl
+enc	48d3e8	shr rax, cl
+enc	49d3fa	sar r10, cl
+enc	4981fa45230100	cmp r10, 0x12345
+enc	4881fabbdcfeff	cmp rdx, -0x12345
+enc	4881ec00100000	sub rsp, 0x1000
+enc	4881c400100000	add rsp, 0x1000
+enc	4981c3ffffff7f	add r11, 0x7fffffff
+enc	0f94c0480fb6c0	sete al; movzx rax, al
+enc	0f95c0480fb6c0	setne al; movzx rax, al
+enc	0f9cc0480fb6c0	setl al; movzx rax, al
+enc	0f9dc0480fb6c0	setge al; movzx rax, al
+enc	0f9ec0480fb6c0	setle al; movzx rax, al
+enc	0f9fc0480fb6c0	setg al; movzx rax, al
+enc	0f92c0480fb6c0	setb al; movzx rax, al
+enc	0f93c0480fb6c0	setae al; movzx rax, al
+enc	0f96c0480fb6c0	setbe al; movzx rax, al
+enc	0f97c0480fb6c0	seta al; movzx rax, al
+enc	e9fb0f0000	jmp . + 0x1000
+enc	e9fbefffff	jmp . - 0x1000
+enc	0f85fa0f0000	jne . + 0x1000
+enc	0f84faefffff	je . - 0x1000
+enc	0f8cfa0f0000	jl . + 0x1000
+enc	0f82faefffff	jb . - 0x1000
+enc	e8fb0f0000	call . + 0x1000
+enc	e8fbefffff	call . - 0x1000
+enc	c3	ret
+enc	ffd0	call rax
+enc	41ffd2	call r10
+enc	41ffe3	jmp r11
+enc	ffe2	jmp rdx
+enc	0f0b	ud2
+enc	66480f6ec0	movq xmm0, rax
+enc	66490f6eca	movq xmm1, r10
+enc	66480f7ec0	movq rax, xmm0
+enc	f2480f2ac0	cvtsi2sd xmm0, rax
+enc	f2480f2cc2	cvttsd2si rax, xmm2
+enc	f20f58c1	addsd xmm0, xmm1
+enc	f20f5cc1	subsd xmm0, xmm1
+enc	f20f59c1	mulsd xmm0, xmm1
+enc	f20f5ed1	divsd xmm2, xmm1
+enc	f2450f58c1	addsd xmm8, xmm9
+enc	f20fc2c100	cmpsd xmm0, xmm1, 0
+enc	f20fc2c101	cmpsd xmm0, xmm1, 1
+enc	f20fc2c102	cmpsd xmm0, xmm1, 2
+enc	f20fc2c104	cmpsd xmm0, xmm1, 4
+enc	9c	pushfq
+enc	9d	popfq
+enc	fa	cli
+enc	fb	sti
+enc	f390	pause
+enc	f4	hlt
+enc	cc	int3
+enc	0f31	rdtsc
+enc	0f0138	invlpg [rax]
+enc	ec0fb6c0	in al, dx; movzx eax, al
+enc	66ed0fb7c0	in ax, dx; movzx eax, ax
+enc	ed	in eax, dx
+enc	ee	out dx, al
+enc	66ef	out dx, ax
+enc	ef	out dx, eax
+enc	488702	xchg [rdx], rax
+enc	f04d871a	lock xchg [r10], r11
+enc	49ba001000000000000049bb0100000000000000f04d871a4d85db0f85e9ffffff	movabs r10, 0x1000; movabs r11, 1; lock xchg [r10], r11; test r11, r11; {disp32} jne . - 17
+enc	49ba001000000000000049bb00000000000000004d891a	movabs r10, 0x1000; movabs r11, 0; mov [r10], r11
+enc	4889c148c1f9034801ca83e00789d183e103c1e10301c84883e2fcf00fab020f92c00fb6c0	mov rcx, rax; sar rcx, 3; add rdx, rcx; and eax, 7; mov ecx, edx; and ecx, 3; shl ecx, 3; add eax, ecx; and rdx, -4; lock bts dword ptr [rdx], eax; setc al; movzx eax, al
+enc	4889c148c1f9034801ca83e00789d183e103c1e10301c84883e2fcf00fb3020f92c00fb6c0	mov rcx, rax; sar rcx, 3; add rdx, rcx; and eax, 7; mov ecx, edx; and ecx, 3; shl ecx, 3; add eax, ecx; and rdx, -4; lock btr dword ptr [rdx], eax; setc al; movzx eax, al
+enc	4889c148c1f9034801ca83e00789d183e103c1e10301c84883e2fcf00fbb020f92c00fb6c0	mov rcx, rax; sar rcx, 3; add rdx, rcx; and eax, 7; mov ecx, edx; and ecx, 3; shl ecx, 3; add eax, ecx; and rdx, -4; lock btc dword ptr [rdx], eax; setc al; movzx eax, al

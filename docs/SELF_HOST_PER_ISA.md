@@ -752,7 +752,7 @@ rv64 first.
 
 0. **X0** Wire `x86-p0-smoke` into an aggregate target and take it off the DEBT baseline. Until
    then x86's only boot gate asserts nothing in CI.
-1. **X1** Build the **x86 encoder catalog**. arm64/arm32/m68k each have ~100 rows checked
+1. **X1** (**DONE 2026-11-24**, 119 rows; see section 9.4) Build the **x86 encoder catalog**. arm64/arm32/m68k each have ~100 rows checked
    byte-for-byte against the ISA's own assembler, and that gate found 3 real bugs on its first
    run; `ARMS="${ARMS:-arm64 arm32 m68k}"` shows x86 has none. Do this before trusting x86 bytes
    in a kernel.
@@ -1194,9 +1194,9 @@ not take (check 4 of `asm-catalog-check`, generalised). RISC-V migrates onto the
 * Control: break riscv's `ArchAsmCtx` register list, and the UI smoke goes red.
 
 **T1 — the ISA table + docs catalog (per port, ~1 day each; needs only the host).** **DONE for
-arm64, arm32 and m68k, 2026-11-24** (`make isa-table-check`, also run before cross-exec-oracle):
+arm64, arm32, m68k and (after X1) x86-64, 2026-11-24** (`make isa-table-check`, also run before cross-exec-oracle):
 * `tests/isa/<isa>.tsv` holds `doc` rows (one per mnemonic, with `also` spellings) and `enc`
-  rows (bytes plus GNU `as` text): arm64 70/113, arm32 64/113, m68k 55/111.
+  rows (bytes plus GNU `as` text): arm64 70/113, arm32 64/113, m68k 55/111, x86-64 54/119.
 * Every enc row is byte-identical to GNU `as`. Every `--encoder-catalog` row is in the table
   verbatim. Every mnemonic used is documented, and every doc is assembled by some row.
 * `tools/isa_render.py` renders `Kernel/Arch/<isa>/ArchAsmDoc.HC` in RVExplore's record format.
@@ -1276,7 +1276,12 @@ arm64, arm32 and m68k, 2026-11-24** (`make isa-table-check`, also run before cro
 2. T1 for arm64, arm32 and m68k (cheap, host-only, and it makes the docs exist). **Done.**
 3. rv32 T4, once R1-R3 put an rv32 kernel at a prompt. It was step 2, on the wrong belief that rv32
    boots a kernel today.
-4. X1 then x86 T1.
+4. X1 then x86 T1. **X1 done 2026-11-24:** `X86Catalog` in `host/backend/x86/be_x86.c`, 119 rows
+   byte-identical to `x86_64-elf-as` in `make encoder-check`, which now covers every byte-writing
+   helper on x86 as on the other three arms. Two controls go red: a wrong byte in Popfq, and
+   Hlt's row deleted. **x86 T1 done the same day:** `tests/isa/x86-64.tsv` (54 doc, 119 enc rows),
+   rendered to `Kernel/Arch/x86_64/ArchAsmDoc.HC`. Intel syntax; a row may carry a GNU `as`
+   pseudo-prefix (`{disp32}`) to force the long form the backend emits.
 5. T2 on all four (the Kernel/Arch bodies stop being hand-typed bytes).
 6. T3 on all four (an asm REPL on every port).
 7. T4 per port as each guest compiler lands.

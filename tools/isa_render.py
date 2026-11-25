@@ -22,7 +22,12 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ISAS = ('arm64', 'arm32', 'm68k')
+ISAS = ('arm64', 'arm32', 'm68k', 'x86-64')
+# The target name and the Kernel/Arch directory differ only on x86 (as in the host's arch_dir).
+ARCH_DIR = {'x86-64': 'x86_64'}
+# Prefixes are their own word AND the instruction after them is also a word: `lock xchg` uses
+# both. `{disp32}`-style tokens are GNU as pseudo-prefixes that select an encoding, not words.
+PREFIXES = ('lock',)
 FORBIDDEN = '|;$"\\'
 EX_MAX = 3
 
@@ -63,7 +68,14 @@ def load(isa, text=None):
 
 def words(text):
     """The mnemonics an enc row's text uses, in order."""
-    return [part.strip().split()[0] for part in text.split(';') if part.strip()]
+    out = []
+    for part in text.split(';'):
+        toks = [t for t in part.split() if not t.startswith('{')]
+        while toks and toks[0] in PREFIXES:
+            out.append(toks.pop(0))
+        if toks:
+            out.append(toks[0].rstrip(','))
+    return out
 
 
 def render(isa, docs, encs):
@@ -71,7 +83,8 @@ def render(isa, docs, encs):
     for hx, tx, _ in encs:
         if ';' in tx or any(c in tx for c in FORBIDDEN):
             continue
-        singles.setdefault(words(tx)[0], []).append(tx)
+        for w in words(tx):
+            singles.setdefault(w, []).append(tx)
     cat, ex = [], []
     for d in docs:
         for sp in d['spellings']:
@@ -94,7 +107,7 @@ def render(isa, docs, encs):
 
 
 def out_path(isa):
-    return os.path.join(ROOT, 'Kernel', 'Arch', isa, 'ArchAsmDoc.HC')
+    return os.path.join(ROOT, 'Kernel', 'Arch', ARCH_DIR.get(isa, isa), 'ArchAsmDoc.HC')
 
 
 def main(argv):

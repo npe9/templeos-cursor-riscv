@@ -2,7 +2,7 @@
 """isa-table-check: tests/isa/<isa>.tsv is true, complete, and rendered.
 
 docs/SELF_HOST_PER_ISA.md section 9, T1. One instruction table per ISA, checked by GNU `as`.
-For each of arm64, arm32 and m68k:
+For each of arm64, arm32, m68k and x86-64:
 
   1. PARSE. Field counts, row kinds, and no | ; $ " or backslash in a doc field
      (tools/isa_render.py refuses them: they split a record or escape a HolyC string).
@@ -39,8 +39,10 @@ import isa_render  # noqa: E402
 
 PREFIX = {'arm64': os.environ.get('ARM64_PREFIX', 'aarch64-elf-'),
           'arm32': os.environ.get('ARM32_PREFIX', 'arm-none-eabi-'),
-          'm68k': os.environ.get('M68K_PREFIX', 'm68k-elf-')}
-HEADER = {'arm64': '', 'arm32': '.arch armv7-a\n.fpu vfpv3-d16\n', 'm68k': '.cpu 68040\n'}
+          'm68k': os.environ.get('M68K_PREFIX', 'm68k-elf-'),
+          'x86-64': os.environ.get('X86_PREFIX', 'x86_64-elf-')}
+HEADER = {'arm64': '', 'arm32': '.arch armv7-a\n.fpu vfpv3-d16\n', 'm68k': '.cpu 68040\n',
+          'x86-64': '.intel_syntax noprefix\n'}
 HOLYC = os.path.join(ROOT, 'holyc-riscv')
 
 
