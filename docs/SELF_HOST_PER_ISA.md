@@ -1196,7 +1196,7 @@ not take (check 4 of `asm-catalog-check`, generalised). RISC-V migrates onto the
 **T1 — the ISA table + docs catalog (per port, ~1 day each; needs only the host).** **DONE for
 arm64, arm32, m68k and (after X1) x86-64, 2026-11-24** (`make isa-table-check`, also run before cross-exec-oracle):
 * `tests/isa/<isa>.tsv` holds `doc` rows (one per mnemonic, with `also` spellings) and `enc`
-  rows (bytes plus GNU `as` text): arm64 70/113, arm32 64/113, m68k 55/111, x86-64 54/119.
+  rows (bytes plus GNU `as` text): arm64 77/127, arm32 66/122, m68k 57/116, x86-64 55/146 after T2.
 * Every enc row is byte-identical to GNU `as`. Every `--encoder-catalog` row is in the table
   verbatim. Every mnemonic used is documented, and every doc is assembled by some row.
 * `tools/isa_render.py` renders `Kernel/Arch/<isa>/ArchAsmDoc.HC` in RVExplore's record format.
@@ -1217,6 +1217,29 @@ arm64, arm32, m68k and (after X1) x86-64, 2026-11-24** (`make isa-table-check`, 
 * Control: one flipped encoding bit goes red.
 
 **T2 — host `asm{}` assembler for the port (per port, ~2-3 days).**
+**DONE for arm64, arm32, m68k and x86-64, 2026-11-24** (cross-exec-oracle 57/57 on all five arms; raw-bytes-check, isa-table-check, encoder-check green):
+* `asm { Name:: ISA <target>; ... }` opts a block in, like `BYTES;`. The body is raw text in the
+  target's GNU `as` syntax. `host/asm_text.c` (neutral) handles lines, `//`, `;`, block-local
+  labels, `.`/`label + N` targets and relaxation; each backend's `asm_stmt` hook encodes one
+  statement ONLY through its `--encoder-catalog` helpers, so the assembler has no byte that
+  encoder-check has not compared with GNU `as`. rv64/rv32 have no hook and refuse the marker.
+* Where GNU `as` chooses among valid encodings, the host chooses the same: x86 imm8 before the
+  rax short form before imm32, rel8 before rel32, and `{disp32}` forces rel32. `x86_enc.c` is
+  not used: it gives different valid bytes from GNU on 45 of 99 single-instruction rows. m68k
+  branches must name a size (`.s`/`.w`/`.l`); an arm32 push/pop of one register is refused.
+* All 24 `Kernel/Arch/{arm64,arm32,m68k,x86_64}` bodies are converted and byte-identical to
+  their `BYTES;` versions. A compiler built at HEAD and the new one give identical output for
+  all 792 exec-case compiles on five targets, so the helper refactors moved no byte.
+* `raw-bytes-check` now assembles each ISA block twice (host and GNU `as`, labels and all) and
+  compiles six refusal rows that must FAIL the compile (unknown mnemonic, missing label, wrong
+  target, unsized m68k branch, bad operand, rv64) plus one that must pass.
+  `isa-table-check` gained leg 5: `holyc-riscv --asm <isa>` gives GNU's bytes for every one of
+  the 511 enc rows, so the host assembler covers the whole table.
+* Controls: one flipped host byte goes red in both checks; a refusal row replaced by valid
+  text goes red; the backend-controls rawbytes mutations are now edits of the mnemonic text.
+* **Not yet:** the `DU8`/`DU32` data forms inside an ISA block, and the `BYTES;` machinery
+  itself (no block uses it now; it stays for a form no host encoder has).
+
 * The host compiler assembles `asm{}` blocks for `--target <isa>` from the T1 table: labels,
   branches (with m68k's reach, §5.5 M2), and `DU8`/`DU32` data.
 * The `BYTES;` bodies in `Kernel/Arch/<isa>/` are rewritten as mnemonics. `raw-bytes-check`
@@ -1266,10 +1289,10 @@ arm64, arm32, m68k and (after X1) x86-64, 2026-11-24** (`make isa-table-check`, 
 |---|---|---|---|---|---|
 | **rv64** | done (RVExplore) | done | not needed | **done**, in qemu-integration | T0 splits it; T6 migrates it |
 | **rv32** | share riscv.tsv, mark rv64-only rows (`*W`, `ld`/`sd`) | done (shared) | skip, T4 is near | **blocked on R1-R3**: needs R4 (`Asm_RV.HC` rv32 subset) and an rv32 `ArchAsmCtx` (4-byte context slots), AND an rv32 kernel at a prompt. Corrected 2026-11-24: what boots on rv32 today is `rv32-uart-smoke`, a P0 UART hello, not a kernel. This row said "boots today, the cheapest win" | reuses `ASM_CTX` scheme at XLEN 32 |
-| **arm64** | seed from 102 rows | fixed-width, easy; register 31 is XZR/SP by context (arm64-register-form-cannot-name-sp) | the stub inherits `exec_arm64.S`'s MMU-on setup | after A3 | the best non-RISC-V target to do first |
-| **arm32** | seed from 101 rows | ARM mode only; Thumb is out of scope, and an error | needs `vldr`/`vmov` for the F64 pane | after its guest set | condition codes become a pane field |
-| **x86-64** | **needs X1 first** (no encoder catalog) | variable length, the hardest; seed from `x86_tab.inc`/`x86_enc.c` | the context includes RFLAGS | after X4 | the stock TempleOS `Asm.HC`/`UAsm.HC` (x86) are a **reference to read**, not code to reuse blindly |
-| **m68k** | seed from 103 rows | far-form branches from the start (M2) | big-endian context transfer | after M12 plus its guest set | the sanity-check arm; T1-T3 matter more than T4 |
+| **arm64** | **done** (77 doc, 127 enc) | **done** (`ISA arm64;`); register 31 is XZR/SP by context (arm64-register-form-cannot-name-sp) | the stub inherits `exec_arm64.S`'s MMU-on setup | after A3 | the best non-RISC-V target to do first |
+| **arm32** | **done** (66 doc, 122 enc) | **done**, ARM mode only; Thumb is out of scope, and an error | needs `vldr`/`vmov` for the F64 pane | after its guest set | condition codes become a pane field |
+| **x86-64** | **done** after X1 (55 doc, 146 enc) | **done**, GNU's encoding choices; `x86_enc.c` NOT used (differs from GNU on 45/99 rows) | the context includes RFLAGS | after X4 | the stock TempleOS `Asm.HC`/`UAsm.HC` (x86) are a **reference to read**, not code to reuse blindly |
+| **m68k** | **done** (57 doc, 116 enc) | **done**; every branch names its size (M2) | big-endian context transfer | after M12 plus its guest set | the sanity-check arm; T1-T3 matter more than T4 |
 
 **Overall order:**
 1. T0. **Done** (first cut).
@@ -1282,7 +1305,7 @@ arm64, arm32, m68k and (after X1) x86-64, 2026-11-24** (`make isa-table-check`, 
    Hlt's row deleted. **x86 T1 done the same day:** `tests/isa/x86-64.tsv` (54 doc, 119 enc rows),
    rendered to `Kernel/Arch/x86_64/ArchAsmDoc.HC`. Intel syntax; a row may carry a GNU `as`
    pseudo-prefix (`{disp32}`) to force the long form the backend emits.
-5. T2 on all four (the Kernel/Arch bodies stop being hand-typed bytes).
+5. T2 on all four (the Kernel/Arch bodies stop being hand-typed bytes). **Done 2026-11-24.**
 6. T3 on all four (an asm REPL on every port).
 7. T4 per port as each guest compiler lands.
 8. T5 continuously.
