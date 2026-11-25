@@ -11,6 +11,7 @@ gates keep it honest.
 | **MCP server** `templeos`: 16 tools. `guest_*` boots or attaches a guest, sends HolyC lines, keys, log, gdb, monitor, sym. `holyc_*` is def / refs / sig / where / check | `.mcp.json` → `tools/guest/templeos_mcp.py` | project `.mcp.json` (approve once) | project `.mcp.json` |
 | **HolyC language server**: definition, references, hover (signature + doc comment), document/workspace symbols, compile diagnostics | `tools/guest/holyc_lsp.py` | plugin `templeos` (`tools/claude-plugin/templeos/.lsp.json`) | project `.lsp.json` |
 | **Skill** `templeos`: procedure, HolyC prompt gotchas, debugger recipes | `.claude/skills/templeos/SKILL.md` | project skill | read from `.claude/skills/` |
+| **Skill** `templeos-asm`: per-ISA asm blocks, `holyc-riscv --asm`, the tethered asm REPL (arm64/arm32/m68k/x86-64) | `.claude/skills/templeos-asm/SKILL.md` | project skill | read from `.claude/skills/` |
 | **Agent** `templeos-guest`: answers questions by experiment on a booted guest | `.claude/agents/templeos-guest.md`, `.omp/agents/templeos-guest.md` | project agent | project agent (skill autoloaded) |
 | CLI underneath, for people | `tools/guest/hc.py`, `tools/guest/hcnav.py` | — | — |
 

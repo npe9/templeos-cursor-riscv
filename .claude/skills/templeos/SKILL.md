@@ -17,6 +17,9 @@ The same operations are MCP tools (`templeos` server in `.mcp.json`: `guest_star
 `templeos` plugin for Claude Code). Use whichever your harness exposes; they share one session
 directory, `build/hc-session`. Overview: docs/AGENT_INTEGRATION.md.
 
+For per-ISA assembly on arm64, arm32, m68k and x86-64 (`ISA <isa>;` asm blocks in Kernel/Arch,
+`holyc-riscv --asm`, the tethered asm REPL), see the **`templeos-asm`** skill.
+
 Run them as `python3 -I tools/guest/<tool> ...` from the repo root. In zsh, don't put the command
 in a variable (`$H send ...` does not word-split); use a shell function or write it out.
 

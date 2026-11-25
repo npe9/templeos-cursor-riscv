@@ -13,6 +13,10 @@ The `templeos` skill is autoloaded (.claude/skills/templeos/SKILL.md). It docume
 `tools/guest/hc.py` (session: start/attach, send, log, gdb, monitor, sym) and
 `tools/guest/hcnav.py` (def/refs/sig/file), plus the HolyC prompt syntax that trips people.
 
+For a question about what an arm64, arm32, m68k or x86-64 instruction does to the registers,
+read `.claude/skills/templeos-asm/SKILL.md` and use the tether (`tools/asm_tether.py <isa>`)
+instead of the RISC-V guest.
+
 Method:
 1. Check for a running session (`python3 -I tools/guest/hc.py status`). If none, `start` one
    (QEMU boot to the prompt takes about a second). For a board, `attach --uart`.
