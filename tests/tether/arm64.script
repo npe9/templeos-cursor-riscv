@@ -1,0 +1,11 @@
+# The T3 scripted session for arm64 (tools/asm_tether.py --script). Each line: the asm, then the
+# EXACT registers it changes. x19 = 0x40900000 (scratch memory) and sp = 0x40a00000 at boot.
+movz x0, #5                => x0=5
+add x1, x0, #3             => x1=8
+str x1, [x19]              => none          // a store changes no register...
+ldr x2, [x19]              => x2=8          // ...and this proves it reached memory
+b . + 8; movz x3, #1       => none          // the branch skips the movz: x3 stays 0
+cmp x0, #5                 => nzcv=60000000 // Z and C: 5 - 5 borrows nothing
+sub sp, sp, #16            => sp=409ffff0   // the line has its own sp
+brk #0                     => FAULT         // the stub survives a fault...
+add x4, x2, x1             => x4=10         // ...and the context from before it is intact

@@ -1251,6 +1251,36 @@ arm64, arm32, m68k and (after X1) x86-64, 2026-11-24** (`make isa-table-check`, 
 * Control: an encoding bug in the table goes red in both T1 and the oracle.
 
 **T3 — tethered asm REPL (per port, ~2 days; needs axis B plus one trap or return path).**
+**First cut DONE for arm64, arm32, m68k and x86-64, 2026-11-25** (`make asm-repl-tether-smoke`,
+also run by cross-exec-oracle):
+* `tests/tether/tether_<isa>.S` is linked as the BLOB of that arm's exec harness, so it reuses
+  the harness's boot (arm64/arm32 MMU on, x86 long mode with the PICs masked, m68k supervisor)
+  and installs its own fault vector. The protocol is text over the UART (QEMU's stdio mux
+  interprets raw bytes): `E<hex>` in, `S <slot>...` out, `F <cause> <pc - CODE>` before it on a
+  fault. The stub prints NUMBERS, so m68k's byte order never reaches the host.
+* A line runs with the whole context in the real registers: every GPR, the line's own sp, and
+  the flags (nzcv, APSR NZCVQ, ccr, rflags). A `b`/`jmp` back is appended, so it runs as it would
+  in a function body. The code buffer is cleaned/invalidated first on arm64, arm32 and m68k:
+  unobservable in QEMU, needed on a board (T5).
+* The register list is the stub's REGS line and nowhere else; the host names slots from it.
+* `tools/asm_tether.py <isa>` is the REPL: it assembles each line with `holyc-riscv --asm <isa>`
+  (T2), sends it, and prints the registers it changed. `--script` checks a session.
+* Gate: `tests/tether/<isa>.script` loads an immediate, adds, stores and loads through scratch
+  memory, branches over one instruction, sets flags, moves sp, faults, and takes one more step
+  after the fault. Each step asserts the EXACT set of changed registers and their values, so
+  `none` asserts something. A host timeout is HANG, distinct from FAULT.
+* Control: the stub rebuilt with `-DCONTROL_SKIP_STORE` drops one register on store (x1, r1, d1,
+  rcx, each one the script changes). The gate requires it red AND naming that register, so a
+  control that went red for another reason (a build error, a hang) fails the gate.
+* **Not the plan's UI, yet.** The plan says the host renders the panes with "the same neutral
+  UI code built for the host". No host build of that HolyC UI exists, so this cut's presenter is
+  `tools/asm_tether.py` (a register diff per line). T0's leftover RISC-V branch evaluation and
+  operand parsing in the UI are untouched: T3 does not use them.
+* **Not yet:** FP registers (arm32's F64 pane needs `vldr`/`vmov`; no arm carries FP state), a
+  fault's own register state (the stub reports the context from BEFORE the line), memory
+  inspection beyond what a load shows, and boards (T5). x86 `mov r64, imm` is not a T2 form yet:
+  the script uses `movabs`.
+
 * A small HolyC or harness-asm **stepper stub** runs on the port. It reads
   `<context><code bytes>` over the UART, loads the context, runs the bytes, stores the context,
   and writes it back. The host side assembles each line with the T2 encoder, keeps the history,
@@ -1289,10 +1319,10 @@ arm64, arm32, m68k and (after X1) x86-64, 2026-11-24** (`make isa-table-check`, 
 |---|---|---|---|---|---|
 | **rv64** | done (RVExplore) | done | not needed | **done**, in qemu-integration | T0 splits it; T6 migrates it |
 | **rv32** | share riscv.tsv, mark rv64-only rows (`*W`, `ld`/`sd`) | done (shared) | skip, T4 is near | **blocked on R1-R3**: needs R4 (`Asm_RV.HC` rv32 subset) and an rv32 `ArchAsmCtx` (4-byte context slots), AND an rv32 kernel at a prompt. Corrected 2026-11-24: what boots on rv32 today is `rv32-uart-smoke`, a P0 UART hello, not a kernel. This row said "boots today, the cheapest win" | reuses `ASM_CTX` scheme at XLEN 32 |
-| **arm64** | **done** (77 doc, 127 enc) | **done** (`ISA arm64;`); register 31 is XZR/SP by context (arm64-register-form-cannot-name-sp) | the stub inherits `exec_arm64.S`'s MMU-on setup | after A3 | the best non-RISC-V target to do first |
-| **arm32** | **done** (66 doc, 122 enc) | **done**, ARM mode only; Thumb is out of scope, and an error | needs `vldr`/`vmov` for the F64 pane | after its guest set | condition codes become a pane field |
-| **x86-64** | **done** after X1 (55 doc, 146 enc) | **done**, GNU's encoding choices; `x86_enc.c` NOT used (differs from GNU on 45/99 rows) | the context includes RFLAGS | after X4 | the stock TempleOS `Asm.HC`/`UAsm.HC` (x86) are a **reference to read**, not code to reuse blindly |
-| **m68k** | **done** (57 doc, 116 enc) | **done**; every branch names its size (M2) | big-endian context transfer | after M12 plus its guest set | the sanity-check arm; T1-T3 matter more than T4 |
+| **arm64** | **done** (77 doc, 127 enc) | **done** (`ISA arm64;`); register 31 is XZR/SP by context (arm64-register-form-cannot-name-sp) | **first cut done**: the stub is `exec_arm64.S`'s blob, MMU on | after A3 | the best non-RISC-V target to do first |
+| **arm32** | **done** (66 doc, 122 enc) | **done**, ARM mode only; Thumb is out of scope, and an error | **first cut done** (integer + APSR); F64 pane still needs `vldr`/`vmov` | after its guest set | condition codes become a pane field |
+| **x86-64** | **done** after X1 (55 doc, 146 enc) | **done**, GNU's encoding choices; `x86_enc.c` NOT used (differs from GNU on 45/99 rows) | **first cut done**; the context includes RFLAGS | after X4 | the stock TempleOS `Asm.HC`/`UAsm.HC` (x86) are a **reference to read**, not code to reuse blindly |
+| **m68k** | **done** (57 doc, 116 enc) | **done**; every branch names its size (M2) | **first cut done**; the stub prints numbers, so byte order never crosses | after M12 plus its guest set | the sanity-check arm; T1-T3 matter more than T4 |
 
 **Overall order:**
 1. T0. **Done** (first cut).
@@ -1306,7 +1336,7 @@ arm64, arm32, m68k and (after X1) x86-64, 2026-11-24** (`make isa-table-check`, 
    rendered to `Kernel/Arch/x86_64/ArchAsmDoc.HC`. Intel syntax; a row may carry a GNU `as`
    pseudo-prefix (`{disp32}`) to force the long form the backend emits.
 5. T2 on all four (the Kernel/Arch bodies stop being hand-typed bytes). **Done 2026-11-24.**
-6. T3 on all four (an asm REPL on every port).
+6. T3 on all four (an asm REPL on every port). **First cut done 2026-11-25.**
 7. T4 per port as each guest compiler lands.
 8. T5 continuously.
 9. T6 last.

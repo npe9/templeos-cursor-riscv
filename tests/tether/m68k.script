@@ -1,0 +1,11 @@
+# The T3 scripted session for m68k (tools/asm_tether.py --script). Each line: the asm, then the
+# EXACT registers it changes. a2 = 0x00120000 (scratch memory) and sp = 0x00140000 at boot.
+moveq #5, %d0              => d0=5
+move.l %d0, %d1            => d1=5
+addq.l #3, %d1             => d1=8
+move.l %d1, (%a2)          => none          // a store changes no register...
+move.l (%a2), %d2          => d2=8          // ...and this proves it reached memory
+bra.s . + 4; moveq #1, %d3 => none          // the branch skips the moveq: d3 stays 0
+subq.l #5, %d0             => d0=0, ccr=4   // Z
+illegal                    => FAULT         // the stub survives a fault...
+move.l (%a2), %d4          => d4=8, ccr=0   // ...and the context from before it is intact (move clears the Z subq set)
