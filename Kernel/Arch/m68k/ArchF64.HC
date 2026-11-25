@@ -1,5 +1,6 @@
-// Sqrt, Sqr, Abs for m68k, as raw bytes (`BYTES;`, host/parser.c). Every DU8 line is checked
-// against `m68k-elf-as -m68040` by tests/scripts/check_raw_bytes.py (make raw-bytes-check).
+// Sqrt, Sqr, Abs for m68k, in the ISA's own assembly (`ISA m68k;`, host/asm_text.c): the host assembles
+// each body with the backend's catalog-checked encoders, and tests/scripts/check_raw_bytes.py
+// (make raw-bytes-check) requires `m68k-elf-as -m68040` to give the same bytes for the same text.
 // THE CONTRACT, the same on every ISA (KernelB.HH; each is an ordinary call, not an intrinsic):
 //   Sqrt(d) -- IEEE square root, correctly rounded to double, round to nearest.
 //   Sqr(d)  -- d*d, one correctly rounded IEEE multiply.
@@ -13,31 +14,31 @@
 // second rounding to double could differ in the last bit.
 asm {
 	Sqrt::
-	BYTES;
-	DU8	0xF2, 0x2F, 0x54, 0x00, 0x00, 0x04;	// fmove.d 4(sp),fp0
-	DU8	0xF2, 0x00, 0x00, 0x04;		// fsqrt.x fp0,fp0
-	DU8	0xF2, 0x27, 0x74, 0x00;		// fmove.d fp0,-(sp)  -- high word lands at (sp)
-	DU8	0x20, 0x1F;			// move.l (sp)+,d0
-	DU8	0x22, 0x1F;			// move.l (sp)+,d1
-	DU8	0x4E, 0x75;			// rts
+	ISA m68k;
+	fmove.d 4(sp),fp0
+	fsqrt.x fp0,fp0
+	fmove.d fp0,-(sp)		// high word lands at (sp)
+	move.l (sp)+,d0
+	move.l (sp)+,d1
+	rts
 }
 
 asm {
 	Sqr::
-	BYTES;
-	DU8	0xF2, 0x2F, 0x54, 0x00, 0x00, 0x04;	// fmove.d 4(sp),fp0
-	DU8	0xF2, 0x00, 0x00, 0x23;		// fmul.x fp0,fp0
-	DU8	0xF2, 0x27, 0x74, 0x00;		// fmove.d fp0,-(sp)
-	DU8	0x20, 0x1F;			// move.l (sp)+,d0
-	DU8	0x22, 0x1F;			// move.l (sp)+,d1
-	DU8	0x4E, 0x75;			// rts
+	ISA m68k;
+	fmove.d 4(sp),fp0
+	fmul.x fp0,fp0
+	fmove.d fp0,-(sp)
+	move.l (sp)+,d0
+	move.l (sp)+,d1
+	rts
 }
 // Abs is bitwise: bit 31 of the high word cleared, the low word unchanged.
 asm {
 	Abs::
-	BYTES;
-	DU8	0x20, 0x2F, 0x00, 0x04;		// move.l 4(sp),d0
-	DU8	0x08, 0x80, 0x00, 0x1F;		// bclr #31,d0
-	DU8	0x22, 0x2F, 0x00, 0x08;		// move.l 8(sp),d1
-	DU8	0x4E, 0x75;			// rts
+	ISA m68k;
+	move.l 4(sp),d0
+	bclr #31,d0
+	move.l 8(sp),d1
+	rts
 }

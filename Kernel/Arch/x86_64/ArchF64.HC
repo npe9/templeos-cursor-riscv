@@ -1,5 +1,6 @@
-// Sqrt, Sqr, Abs for x86-64, as raw bytes (`BYTES;`, host/parser.c). Every DU8 line is checked
-// against `x86_64-elf-as` by tests/scripts/check_raw_bytes.py (make raw-bytes-check).
+// Sqrt, Sqr, Abs for x86-64, in the ISA's own assembly (`ISA x86-64;`, host/asm_text.c): the host assembles
+// each body with the backend's catalog-checked encoders, and tests/scripts/check_raw_bytes.py
+// (make raw-bytes-check) requires `x86_64-elf-as` to give the same bytes for the same text.
 // THE CONTRACT, the same on every ISA (KernelB.HH; each is an ordinary call, not an intrinsic):
 //   Sqrt(d) -- IEEE square root, correctly rounded to double, round to nearest.
 //   Sqr(d)  -- d*d, one correctly rounded IEEE multiply.
@@ -10,26 +11,26 @@
 // The F64 argument is its bit pattern in rdi, the result its bit pattern in rax.
 asm {
 	Sqrt::
-	BYTES;
-	DU8	0x66, 0x48, 0x0F, 0x6E, 0xC7;	// movq xmm0,rdi
-	DU8	0xF2, 0x0F, 0x51, 0xC0;		// sqrtsd xmm0,xmm0
-	DU8	0x66, 0x48, 0x0F, 0x7E, 0xC0;	// movq rax,xmm0
-	DU8	0xC3;				// ret
+	ISA x86-64;
+	movq xmm0,rdi
+	sqrtsd xmm0,xmm0
+	movq rax,xmm0
+	ret
 }
 
 asm {
 	Sqr::
-	BYTES;
-	DU8	0x66, 0x48, 0x0F, 0x6E, 0xC7;	// movq xmm0,rdi
-	DU8	0xF2, 0x0F, 0x59, 0xC0;		// mulsd xmm0,xmm0
-	DU8	0x66, 0x48, 0x0F, 0x7E, 0xC0;	// movq rax,xmm0
-	DU8	0xC3;				// ret
+	ISA x86-64;
+	movq xmm0,rdi
+	mulsd xmm0,xmm0
+	movq rax,xmm0
+	ret
 }
 
 asm {
 	Abs::
-	BYTES;
-	DU8	0x48, 0x89, 0xF8;		// mov rax,rdi
-	DU8	0x48, 0x0F, 0xBA, 0xF0, 0x3F;	// btr rax,63
-	DU8	0xC3;				// ret
+	ISA x86-64;
+	mov rax,rdi
+	btr rax,63
+	ret
 }

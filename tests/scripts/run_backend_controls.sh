@@ -305,7 +305,7 @@ run fire "a64-arg9-block-not-dropped" arm64 call_args12 "x_call_args12\.hc"
 mut "$B" '  A64W(b, p, r, 0xF2A00000u | ((U32)((d >> 16) & 0xFFFF) << 5) | (U32)A_X16);  /* movk lsl16 */
 ' ''
 run fire "a64-adrfar-no-high-half" arm64 far_data "x_far_data\.hc"
-mut "$B" '  A64W(b, p, r, 0x8B20C000u | ((U32)A_X16 << 16) | ((U32)rd << 5) | (U32)rd);  /* add sxtw   */' '  A64W(b, p, r, 0x8B204000u | ((U32)A_X16 << 16) | ((U32)rd << 5) | (U32)rd);  /* add uxtw   */'
+mut "$B" '  A64W(b, p, r, 0x8B20C000u | ((U32)rm << 16) | ((U32)rn << 5) | (U32)rd);' '  A64W(b, p, r, 0x8B204000u | ((U32)rm << 16) | ((U32)rn << 5) | (U32)rd);   /* uxtw */'
 run fire "a64-adrfar-zero-extends" arm64 far_data "x_far_data\.hc"
 # arm32 and m68k read arguments 9 and up in the caller's block, which their callers push
 # argument 0 first -- the REVERSE of the frontend's fp+0, fp+8, ... -- and m68k's starts past
@@ -1157,23 +1157,25 @@ run fire "a64-port-write-arity" arm64 portio "x_portio\.hc"
 mut "$C" '        EmitLoadImm64(buf, pptr, prip, RV_A0, 0);' '        ;   /* control: the reference leaves the port number in a0 */'
 run fire "c-port-in-nonzero" arm64 portio "x_portio\.hc"
 
-# ── RAW-BYTE BODIES (`BYTES;`, Kernel/Arch/<isa>/ArchStack.HC) ─────────────────────────────
-# Each arm's GetRSP/GetRBP is that ISA's machine code, copied by the NEUTRAL loop and read by no
-# backend. raw-bytes-check pins every byte against GNU as; these show x_getrsp.hc's RELATIONS
-# also catch a wrong body when it RUNS, one arm and one row group at a time.
-mut "$G" 'DU8	0x48, 0x8D, 0x44, 0x24, 0x08;' 'DU8	0x48, 0x89, 0xE8, 0x90, 0x90;'
+# ── PER-ISA BODIES (`ISA <isa>;` asm{} text, Kernel/Arch/<isa>/) ───────────────────────────
+# Each arm's GetRSP/GetRBP/Call/Sqrt/Sqr/Abs is that ISA's own assembly, assembled by the host
+# (T2, host/asm_text.c) and copied by the NEUTRAL loop, read by no backend. raw-bytes-check pins
+# the host's bytes against GNU as; these show the exec rows also catch a wrong body when it
+# RUNS, one arm and one row group at a time. (They were `BYTES;` DU8 lines until T2; each
+# mutation is the same instruction change, now spelled as the mnemonic.)
+mut "$G" '	lea rax,[rsp+8]' '	mov rax,rbp'
 run fire "rawbytes-x86-rsp-is-rbp"   x86-64 getrsp "x_getrsp\.hc"
-mut "$H" 'DU8	0xE0, 0x03, 0x00, 0x91;' 'DU8	0xE0, 0x03, 0x1D, 0xAA;'
+mut "$H" '	mov x0, sp' '	mov x0, x29'
 run fire "rawbytes-a64-sp-is-fp"     arm64 getrsp "x_getrsp\.hc"
-mut "$I" 'DU8	0x00, 0x10, 0xA0, 0xE3;	// mov r1, #0  --' 'DU8	0x01, 0x10, 0xA0, 0xE3;	// mov r1, #0  --'
+mut "$I" '	mov r1, #0		// the result' '	mov r1, #1		// the result'
 run fire "rawbytes-a32-high-half-set" arm32 getrsp "x_getrsp\.hc"
-mut "$J" 'DU8	0x22, 0x0E;' 'DU8	0x22, 0x0F;'
+mut "$J" '	move.l a6,d1' '	move.l sp,d1'
 run fire "rawbytes-k-fp-is-sp"       m68k getrsp "x_getrsp\.hc"
 # An UNSET high half on each pair arm -- the defect rv32's shared rv64 body really had. Only a
 # read made directly after a call returning -1 can see it (x_getrsp.hc's SpAfterOnes).
-mut "$I" 'DU8	0x00, 0x10, 0xA0, 0xE3;	// mov r1, #0  --' 'DU8	0x00, 0x00, 0xA0, 0xE1;	// mov r0, r0  --'
+mut "$I" '	mov r1, #0		// the result' '	mov r0, r0		// the result'
 run fire "rawbytes-a32-high-half-unset" arm32 getrsp "x_getrsp\.hc"
-mut "$J" 'DU8	0x70, 0x00;		// moveq #0,d0  --' 'DU8	0x4E, 0x71;		// nop  --'
+mut "$J" '	moveq #0,d0		// the result' '	nop		// the result'
 run fire "rawbytes-k-high-half-unset" m68k getrsp "x_getrsp\.hc"
 mut "$Q" '	mv	a0,sp
 	li	a1,0
@@ -1181,24 +1183,24 @@ mut "$Q" '	mv	a0,sp
 '
 run fire "rv32-asp-high-half-unset"  rv32 getrsp "x_getrsp\.hc"
 # Call, one wrong body per arm (x_callptr.hc).
-mut "$L" 'DU8	0xFF, 0xD7;' 'DU8	0x90, 0x90;'
+mut "$L" '	call rdi' '	test rdi,rdi'
 run fire "rawbytes-x86-call-skipped" x86-64 callptr "x_callptr\.hc"
-mut "$M" 'DU8	0x00, 0x00, 0x3F, 0xD6;' 'DU8	0x1F, 0x20, 0x03, 0xD5;'
+mut "$M" '	blr x0' '	mov x0, x0'
 run fire "rawbytes-a64-call-skipped" arm64 callptr "x_callptr\.hc"
-mut "$N" 'DU8	0x00, 0x20, 0x9D, 0xE5;' 'DU8	0x04, 0x20, 0x9D, 0xE5;'
+mut "$N" '	ldr r2, [sp]' '	ldr r2, [sp, #4]'
 run fire "rawbytes-a32-reads-high-word" arm32 callptr "x_callptr\.hc"
-mut "$O" 'DU8	0x22, 0x2F, 0x00, 0x08;' 'DU8	0x22, 0x2F, 0x00, 0x04;'
+mut "$O" '	move.l 8(sp),d1' '	move.l 4(sp),d1'
 run fire "rawbytes-k-reads-high-word" m68k callptr "x_callptr\.hc"
 mut "$R" '	lw	ra,12(sp)' '	lw	ra,8(sp)'
 run fire "rv32-asp-call-wrong-ra"    rv32 callptr "x_callptr\.hc"
 # Sqrt/Sqr/Abs, one wrong body per arm (x_f64contract.hc, whose rows are IEEE bit patterns).
-mut "$S" 'DU8	0xF2, 0x0F, 0x51, 0xC0;' 'DU8	0xF2, 0x0F, 0x59, 0xC0;'
+mut "$S" '	sqrtsd xmm0,xmm0' '	mulsd xmm0,xmm0'
 run fire "rawbytes-x86-sqrt-is-mul"  x86-64 f64contract "x_f64contract\.hc"
-mut "$T" 'DU8	0x00, 0xC0, 0x60, 0x1E;' 'DU8	0x00, 0x40, 0x61, 0x1E;'
+mut "$T" '	fabs d0, d0' '	fneg d0, d0'
 run fire "rawbytes-a64-abs-is-neg"   arm64 f64contract "x_f64contract\.hc"
-mut "$U" 'DU8	0xC0, 0x0B, 0xB1, 0xEE;' 'DU8	0x00, 0x0B, 0x20, 0xEE;'
+mut "$U" '	vsqrt.f64 d0, d0' '	vmul.f64 d0, d0, d0'
 run fire "rawbytes-a32-sqrt-is-mul"  arm32 f64contract "x_f64contract\.hc"
-mut "$V" 'DU8	0xF2, 0x00, 0x00, 0x04;' 'DU8	0xF2, 0x00, 0x00, 0x23;'
+mut "$V" '	fsqrt.x fp0,fp0' '	fmul.x fp0,fp0'
 run fire "rawbytes-k-sqrt-is-mul"    m68k f64contract "x_f64contract\.hc"
 # NOT `sw a1`: a single argument is evaluated into a0:a1 and reloaded as a0:s1, so a1 always
 # equals s1 at the call and that mutation is EQUIVALENT in this backend (measured: it passed).

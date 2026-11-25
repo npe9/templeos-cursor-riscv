@@ -1,5 +1,6 @@
-// Sqrt, Sqr, Abs for ARM A32, as raw bytes (`BYTES;`, host/parser.c). Every DU8 line is checked
-// against `arm-none-eabi-as -march=armv7-a -mfpu=vfpv3-d16` by tests/scripts/check_raw_bytes.py (make raw-bytes-check).
+// Sqrt, Sqr, Abs for ARM A32, in the ISA's own assembly (`ISA arm32;`, host/asm_text.c): the host assembles
+// each body with the backend's catalog-checked encoders, and tests/scripts/check_raw_bytes.py
+// (make raw-bytes-check) requires `arm-none-eabi-as -march=armv7-a -mfpu=vfpv3-d16` to give the same bytes for the same text.
 // THE CONTRACT, the same on every ISA (KernelB.HH; each is an ordinary call, not an intrinsic):
 //   Sqrt(d) -- IEEE square root, correctly rounded to double, round to nearest.
 //   Sqr(d)  -- d*d, one correctly rounded IEEE multiply.
@@ -11,27 +12,27 @@
 // scratch register under AAPCS-VFP.
 asm {
 	Sqrt::
-	BYTES;
-	DU8	0x00, 0x0B, 0x9D, 0xED;	// vldr d0, [sp]
-	DU8	0xC0, 0x0B, 0xB1, 0xEE;	// vsqrt.f64 d0, d0
-	DU8	0x10, 0x0B, 0x51, 0xEC;	// vmov r0, r1, d0
-	DU8	0x1E, 0xFF, 0x2F, 0xE1;	// bx lr
+	ISA arm32;
+	vldr d0, [sp]
+	vsqrt.f64 d0, d0
+	vmov r0, r1, d0
+	bx lr
 }
 
 asm {
 	Sqr::
-	BYTES;
-	DU8	0x00, 0x0B, 0x9D, 0xED;	// vldr d0, [sp]
-	DU8	0x00, 0x0B, 0x20, 0xEE;	// vmul.f64 d0, d0, d0
-	DU8	0x10, 0x0B, 0x51, 0xEC;	// vmov r0, r1, d0
-	DU8	0x1E, 0xFF, 0x2F, 0xE1;	// bx lr
+	ISA arm32;
+	vldr d0, [sp]
+	vmul.f64 d0, d0, d0
+	vmov r0, r1, d0
+	bx lr
 }
 // Abs is bitwise: the low word unchanged, bit 31 of the high word cleared.
 asm {
 	Abs::
-	BYTES;
-	DU8	0x00, 0x00, 0x9D, 0xE5;	// ldr r0, [sp]
-	DU8	0x04, 0x10, 0x9D, 0xE5;	// ldr r1, [sp, #4]
-	DU8	0x02, 0x11, 0xC1, 0xE3;	// bic r1, r1, #0x80000000
-	DU8	0x1E, 0xFF, 0x2F, 0xE1;	// bx lr
+	ISA arm32;
+	ldr r0, [sp]
+	ldr r1, [sp, #4]
+	bic r1, r1, #0x80000000
+	bx lr
 }
