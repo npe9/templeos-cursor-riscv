@@ -1,4 +1,5 @@
 #ifdef HOLYC_STANDALONE
+#include "asm_text.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -115,10 +116,11 @@ static void usage(const char *argv0) {
           "       %s --fmt [--stdout] <file.hc>...\n"
           "       %s --asm-dump <file.hc>\n"
           "       %s --encoder-catalog <isa>   (bytes vs GNU as; see check_encoder_catalog.sh)\n"
+          "       %s --asm <isa>               (asm{} ISA text on stdin, one block per line)\n"
           "   --target selects the codegen ISA, rv64 by default (also via HOLYC_ARCH): %s\n"
           "   Not all are finished; an unfinished arm refuses each IC it cannot lower, by\n"
           "   name. HOLYC_IC_SURVEY=1 reports what a unit demands without emitting.\n",
-          argv0, argv0, argv0, argv0, argv0, HolyTargetNames());
+          argv0, argv0, argv0, argv0, argv0, argv0, HolyTargetNames());
 }
 
 int main(int argc, char **argv) {
@@ -155,6 +157,28 @@ int main(int argc, char **argv) {
       return 1;
     }
     return e->be->emit_catalog();
+  }
+
+  /* --asm <isa>: assemble the target's own assembly text with the host's asm{} assembler
+   * (host/asm_text.c, T2). Each stdin line is one block -- statements separated by `;`, labels
+   * local to the line -- and prints `<hex>\t<line>` or `ERR <why>\t<line>`. Exit 1 if any line
+   * was refused. tests/scripts/check_isa_tables.py feeds it every row of tests/isa/<isa>.tsv. */
+  if (argc >= 3 && strcmp(argv[1], "--asm") == 0) {
+    const HolyTargetEntry *e = HolyTargetFind(argv[2]);
+    if (!e) { fprintf(stderr, "holyc: unknown target '%s' (have: %s)\n", argv[2], HolyTargetNames()); return 1; }
+    char line[1024];
+    int bad = 0;
+    while (fgets(line, sizeof line, stdin)) {
+      size_t L = strlen(line);
+      while (L && (line[L - 1] == '\n' || line[L - 1] == '\r')) line[--L] = 0;
+      if (!L) continue;
+      U8 *code = NULL; I64 n = 0; char err[320];
+      if (AsmTextBlock(e->be, line, 1, &code, &n, err, sizeof err)) { printf("ERR %s\t%s\n", err, line); bad = 1; continue; }
+      for (I64 i = 0; i < n; i++) printf("%02x", code[i]);
+      printf("\t%s\n", line);
+      free(code);
+    }
+    return bad;
   }
 
   const char *input = NULL;

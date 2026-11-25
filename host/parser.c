@@ -1,5 +1,7 @@
 /* HolyC Parser - Generates Intermediate Code */
 
+#include "asm_text.h"
+#include "backend/target_backend.h"
 #include "holyc_compiler.h"
 static bool EmitFnAddress(Compiler *cc, CHashFun *fn);
 static void SkipRegQualifier(Compiler *cc);
@@ -4787,6 +4789,7 @@ static void RawAttribFlush(const char *file, int line, const char *name, int wor
  * Returns 0 if the block is not of this form (lexer untouched), 1 when it was compiled, -1 on a
  * malformed one -- an ERROR, never a fall-through, or a typo would drop to the RISC-V assembler,
  * be skipped, and come back as an import. Lexer sits just after `{` on entry, on `}` after 1. */
+static int RawCodeFunction(Compiler *cc, const char *label, const U8 *bytes, I64 n);
 static int TryRawBytesBlock(Compiler *cc) {
   if (cc->lex.token != TK_IDENT) return 0;
   char label[128];
@@ -4828,12 +4831,22 @@ static int TryRawBytesBlock(Compiler *cc) {
       free(bytes); return -1;
     }
   }
+  int rc = RawCodeFunction(cc, label, bytes, n);
+  free(bytes);
+  return rc;
+}
+
+/* The function a raw-code block defines: `label` with `n` bytes of the target's machine code as
+ * IC_RAW_BYTES, which the neutral emit loop copies. Shared by `BYTES;` blocks and `ISA <t>;`
+ * blocks (TryIsaTextBlock), so the two spellings of one body cannot be compiled differently.
+ * Does not take ownership of `bytes`. Returns 1, or -1 after an Error. */
+static int RawCodeFunction(Compiler *cc, const char *label, const U8 *bytes, I64 n) {
   I64 al = cc->tgt && cc->tgt->insn_align ? cc->tgt->insn_align : 1;
   if (n == 0 || n % al) {
     char msg[200];
     snprintf(msg, sizeof msg, "asm{} BYTES: %s is %lld byte(s); %s code must be a non-empty "
              "multiple of %lld", label, (long long)n, cc->tgt ? cc->tgt->name : "?", (long long)al);
-    Error(cc, msg); free(bytes); return -1;
+    Error(cc, msg); return -1;
   }
 
   CHashEntry *e = cc->hash_table ? HashFind(label, cc->hash_table, HTT_FUN) : NULL;
@@ -4854,7 +4867,6 @@ static int TryRawBytesBlock(Compiler *cc) {
     ICAdd(cc, IC_RAW_BYTES, w, RT_I64);
     if (cc->ic_tail) cc->ic_tail->ic_flags = c;
   }
-  free(bytes);
   if (cc->defer_aot_compile) {
     AOTFnICChunk *chunk = calloc(1, sizeof(AOTFnICChunk));
     chunk->head = cc->ic_head; chunk->tail = cc->ic_tail; chunk->fun = fn; chunk->next = NULL;
@@ -4870,6 +4882,92 @@ static int TryRawBytesBlock(Compiler *cc) {
   cc->asm_funcs_translated++;
   cc->last_compiled_func = fn;
   return 1;
+}
+
+/* An `ISA <target>;` block: the target's OWN assembly text, assembled by the host
+ * (docs/SELF_HOST_PER_ISA.md section 9, T2; host/asm_text.h has the language).
+ *
+ *     asm {
+ *     GetRSP::
+ *         ISA arm64;
+ *         mov x0, sp
+ *         ret
+ *     }
+ *
+ * Like `BYTES;`, the marker is what makes it one, so no existing block changes meaning. The body
+ * is read as RAW TEXT -- `#4`, `%d0`, `[sp, #4]` are operands of that ISA, not HolyC tokens --
+ * from the marker's line to the line that starts with `}`. The marker must name the target being
+ * compiled (a block of arm64 text compiled for m68k is an error, not a guess), and every line
+ * must assemble: an unknown mnemonic is an ERROR (asm-block-silent-drop).
+ *
+ * Returns 0 if the block is not of this form (lexer untouched), 1 when compiled (lexer on `}`),
+ * -1 after an Error. Lexer sits just after `{` on entry. */
+static int TryIsaTextBlock(Compiler *cc) {
+  if (cc->lex.token != TK_IDENT || !cc->lex.token_str) return 0;
+  char label[128];
+  LexPush(cc);
+  { const char *_s = cc->lex.token_str; int _i = 0;
+    for (; _s[_i] && _i < 127; _i++) label[_i] = _s[_i]; label[_i] = 0; }
+  LexNext(cc);
+  int is_isa = 0;
+  if (cc->lex.token == TK_DBL_COLON) {
+    LexNext(cc);
+    is_isa = cc->lex.token == TK_IDENT && cc->lex.token_str && !strcmp(cc->lex.token_str, "ISA");
+  }
+  if (!is_isa) { LexPopRestore(cc); return 0; }
+  LexPopNoRestore(cc);
+  /* The lexer stands just past `ISA`; from here the text is read directly. */
+  const char *p = cc->lex.ptr;
+  char isa[32]; int k = 0;
+  while (*p == ' ' || *p == '\t') p++;
+  while (*p && *p != ';' && *p != '\n' && *p != ' ' && *p != '\t' && k < 31) isa[k++] = *p++;
+  isa[k] = 0;
+  while (*p == ' ' || *p == '\t') p++;
+  if (*p != ';' || !k) { Error(cc, "asm{} ISA: expected `ISA <target>;`, e.g. `ISA arm64;`"); return -1; }
+  const HolyTargetEntry *te = HolyTargetFind(isa);
+  if (!te) {
+    char msg[200];
+    snprintf(msg, sizeof msg, "asm{} ISA: unknown target '%s' (have: %s)", isa, HolyTargetNames());
+    Error(cc, msg); return -1;
+  }
+  if (!cc->tgt || te->tgt != cc->tgt) {
+    char msg[240];
+    snprintf(msg, sizeof msg, "asm{} ISA: %s is %s code, and this compile is for --target %s",
+             label, isa, cc->tgt ? cc->tgt->name : "?");
+    Error(cc, msg); return -1;
+  }
+  /* body: the rest of the marker line, then whole lines until one starting with `}` */
+  p++;
+  const char *body = p;
+  I64 line0 = cc->lex.line, nl = 0;
+  const char *close = NULL;
+  for (const char *q = p; *q; ) {
+    const char *ls = q;
+    while (*ls == ' ' || *ls == '\t') ls++;
+    if (*ls == '}' && q != body) { close = ls; break; }
+    const char *e = strchr(q, '\n');
+    if (!e) break;
+    q = e + 1; nl++;
+  }
+  if (!close) { Error(cc, "asm{} ISA: no closing `}` on a line of its own"); return -1; }
+  size_t len = (size_t)(close - body);
+  char *text = malloc(len + 1);
+  memcpy(text, body, len); text[len] = 0;
+  U8 *code = NULL; I64 n = 0; char why[400];
+  int arc = AsmTextBlock(te->be, text, line0, &code, &n, why, sizeof why);
+  free(text);
+  /* resume lexing at the `}` either way, so an error does not re-read the asm text as HolyC */
+  cc->lex.ptr = (char *)close;
+  cc->lex.line += (int)nl;
+  LexNext(cc);
+  if (arc) {
+    char msg[520];
+    snprintf(msg, sizeof msg, "asm{} ISA %s: %s: %s", isa, label, why);
+    Error(cc, msg); return -1;
+  }
+  int rc = RawCodeFunction(cc, label, code, n);
+  free(code);
+  return rc;
 }
 
 static bool TryAssembleRiscV(Compiler *cc) {
@@ -6089,6 +6187,16 @@ bool ParseStatement(Compiler *cc) {
       // Expect opening brace
       if (!LexExpect(cc, '{')) return false;
       
+      // An `ISA <target>;` block is read as raw text BEFORE anything tokenises its body.
+      { int ri = TryIsaTextBlock(cc);
+        if (ri < 0) {
+          while (cc->lex.token != '}' && cc->lex.token != TK_EOF) LexNext(cc);
+          if (cc->lex.token == '}') LexNext(cc);
+          return false;
+        }
+        if (ri > 0) { LexNext(cc); cc->last_expr_type = RT_I0; if (cc->lex.token != ',') return true; continue; }
+      }
+
       // Peek: labeled `Name::` (function export) vs unlabeled inline (run in place).
       // TempleOS glbl asm often starts with USE32/ALIGN before the label — scan for any `::`.
       bool want_inline = true;

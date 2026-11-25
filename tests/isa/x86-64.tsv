@@ -188,3 +188,33 @@ enc	49ba001000000000000049bb00000000000000004d891a	movabs r10, 0x1000; movabs r1
 enc	4889c148c1f9034801ca83e00789d183e103c1e10301c84883e2fcf00fab020f92c00fb6c0	mov rcx, rax; sar rcx, 3; add rdx, rcx; and eax, 7; mov ecx, edx; and ecx, 3; shl ecx, 3; add eax, ecx; and rdx, -4; lock bts dword ptr [rdx], eax; setc al; movzx eax, al
 enc	4889c148c1f9034801ca83e00789d183e103c1e10301c84883e2fcf00fb3020f92c00fb6c0	mov rcx, rax; sar rcx, 3; add rdx, rcx; and eax, 7; mov ecx, edx; and ecx, 3; shl ecx, 3; add eax, ecx; and rdx, -4; lock btr dword ptr [rdx], eax; setc al; movzx eax, al
 enc	4889c148c1f9034801ca83e00789d183e103c1e10301c84883e2fcf00fbb020f92c00fb6c0	mov rcx, rax; sar rcx, 3; add rdx, rcx; and eax, 7; mov ecx, edx; and ecx, 3; shl ecx, 3; add eax, ecx; and rdx, -4; lock btc dword ptr [rdx], eax; setc al; movzx eax, al
+
+# T2 (2026-11-24): encoders the asm{} assembler added for the Kernel/Arch bodies, from --encoder-catalog
+enc	89d1	mov ecx, edx
+enc	31c0	xor eax, eax
+enc	4501c8	add r8d, r9d
+enc	4883ec08	sub rsp, 8
+enc	83e007	and eax, 7
+enc	4883e2fc	and rdx, -4
+enc	480500100000	add rax, 0x1000
+enc	3d45230100	cmp eax, 0x12345
+enc	4981fabbdcfeff	cmp r10, -0x12345
+enc	4181f3ffffff7f	xor r11d, 0x7fffffff
+enc	c1e103	shl ecx, 3
+enc	41c1f905	sar r9d, 5
+enc	0f92c0	setb al
+enc	0f94c2	sete dl
+enc	0fb6c0	movzx eax, al
+enc	0fb7c0	movzx eax, ax
+enc	4c0fb6d1	movzx r10, cl
+enc	eb0e	jmp . + 16
+enc	75f6	jne . - 8
+enc	747f	je . + 129
+enc	ec	in al, dx
+enc	66ed	in ax, dx
+enc	f00fab02	lock bts dword ptr [rdx], eax
+enc	f0450fbb0a	lock btc dword ptr [r10], r9d
+enc	480fbaf03f	btr rax, 63
+enc	410fbaeb03	bts r11d, 3
+enc	f20f51c0	sqrtsd xmm0, xmm0
+doc	sqrtsd	-	sqrtsd xmm, xmm	sse2	-	F64 square root	dst.low = sqrt(src.low), rounded per MXCSR

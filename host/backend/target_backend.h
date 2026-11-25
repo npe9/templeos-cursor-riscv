@@ -84,6 +84,7 @@ static inline int regfile_phys(const RegFile *rf, RegRole role) {
 struct Compiler;
 struct CIntermediateCode;
 
+struct AsmText;   /* host/asm_text.h */
 typedef struct TargetBackend {
   const char *name;            /* "rv64"/"rv32" (shared) or "x86-64" — for diagnostics */
 
@@ -148,6 +149,21 @@ typedef struct TargetBackend {
    * address, register 31 meaning `sp`, an offset too large for the scaled form, and (on m68k)
    * a data-register operand against an address-register one. */
   int (*emit_catalog)(void);
+
+  /* THE TARGET'S OWN ASSEMBLY TEXT, ONE STATEMENT, or NULL where a backend has none
+   * (docs/SELF_HOST_PER_ISA.md section 9, T2; the driver is host/asm_text.c).
+   *
+   * `stmt` is one instruction in the syntax the ISA's GNU `as` reads, already stripped of
+   * comments and labels, writable. Write its bytes to `out` (32 bytes of room) and return the
+   * count, or return -1 with a reason in `err`. An unknown mnemonic or an operand form the hook
+   * does not encode is -1, never 0 bytes and never a guess.
+   *
+   * Encode through the SAME helpers the code generator uses, which `emit_catalog` checks against
+   * GNU `as`: the assembler then has no byte the backend lacks, and an encoder bug shows in the
+   * catalog, the ISA table's parity leg, and the exec oracle at once. Branch and address operands
+   * resolve through AsmTextTarget(); the driver repeats passes until labels settle, so the hook
+   * just picks the shortest form that reaches. */
+  int (*asm_stmt)(struct AsmText *a, char *stmt, U8 *out, char *err, int errcap);
 } TargetBackend;
 
 extern const TargetBackend rv_backend;      /* rv64 and rv32 (one lowering, xlen-switched) */

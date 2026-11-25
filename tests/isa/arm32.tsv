@@ -35,7 +35,7 @@ doc	mla	-	mla Rd, Rn, Rm, Ra	mul	-	multiply-accumulate	Rd = low32(Rn * Rm) + Ra
 doc	umull	-	umull RdLo, RdHi, Rn, Rm	mul	-	unsigned 32x32 to 64 multiply	RdHi:RdLo = Rn * Rm unsigned
 doc	b	blt bne	b{cond} label	branch	+/-32 MiB	branch	if cond: pc = pc + off
 doc	bl	-	bl label	branch	+/-32 MiB	branch with link (call)	lr = return address, pc = pc + off
-doc	bx	-	bx Rm	branch	-	branch and exchange	pc = Rm (bit 0 selects Thumb, ARM mode only here)
+doc	bx	bxeq	bx<cc> Rm	branch	-	branch and exchange	pc = Rm (bit 0 selects Thumb, ARM mode only here)
 doc	blx	-	blx Rm	branch	-	branch with link and exchange (indirect call)	lr = return address, pc = Rm
 doc	ldr	-	ldr Rt, [Rn{, #off}]	load	-4095..4095	load word	Rt = mem32[Rn + off]
 doc	ldrb	-	ldrb Rt, [Rn{, #off}]	load	-4095..4095	load byte, zero-extend	Rt = zext(mem8[Rn + off])
@@ -54,7 +54,7 @@ doc	strex	-	strex Rd, Rt, [Rn]	atomic	-	store exclusive word	if monitor held: me
 doc	strexb	-	strexb Rd, Rt, [Rn]	atomic	-	store exclusive byte	if monitor held: mem8[Rn] = Rt, Rd = 0, else Rd = 1
 doc	strexd	-	strexd Rd, Rt, Rt2, [Rn]	atomic	Rt even, Rt2 = Rt + 1	store exclusive doubleword	if monitor held: store Rt, Rt2 to [Rn], Rd = 0, else Rd = 1
 doc	dmb	-	dmb ish	barrier	-	data memory barrier	order memory accesses before and after, inner shareable
-doc	dsb	-	dsb ish or dsb ishst	barrier	-	data synchronization barrier	wait until prior memory accesses (ishst: stores) complete
+doc	dsb	-	dsb or dsb ish or dsb ishst	barrier	-	data synchronization barrier	wait until prior memory accesses (ishst: stores) complete
 doc	isb	-	isb	barrier	-	instruction synchronization barrier	flush the pipeline
 doc	mrs	-	mrs Rd, CPSR	system	-	read the status register	Rd = CPSR
 doc	msr	-	msr CPSR_fields, Rm	system	-	write status register fields (c = control, f = flags)	CPSR<fields> = Rm<fields>
@@ -191,3 +191,16 @@ enc	fcffff1a	bne . - 8
 enc	08d04de200408de504508de5	sub sp, sp, #8; str r4, [sp]; str r5, [sp, #4]
 enc	00409de504509de508d08de2	ldr r4, [sp]; ldr r5, [sp, #4]; add sp, sp, #8
 enc	884707e3664545e3445303e3225141e3	movw r4, #0x7788; movt r4, #0x5566; movw r5, #0x3344; movt r5, #0x1122
+
+# T2 (2026-11-24): encoders the asm{} assembler added for the Kernel/Arch bodies, from --encoder-catalog
+enc	1eff2f01	bxeq lr
+enc	150f07ee	mcr p15, 0, r0, c7, c5, 0
+enc	fe7fefee	mcr p15, 7, r7, c15, c14, 7
+enc	4ff07ff5	dsb
+enc	000b9ded	vldr d0, [sp]
+enc	fffb16ed	vldr d15, [r6, #-1020]
+enc	ffcf0fe3	movw r12, #0xffff
+enc	016048e3	movt r6, #0x8001
+enc	c21bb1ee	vsqrt.f64 d1, d2
+doc	vldr	-	vldr Dd, [Rn{, #off}]	vfp	-1020..1020, multiple of 4	load a double	Dd = mem64[Rn + off]
+doc	vsqrt.f64	-	vsqrt.f64 Dd, Dm	vfp	-	F64 square root	Dd = sqrt(Dm), correctly rounded

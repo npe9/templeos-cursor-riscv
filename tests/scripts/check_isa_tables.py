@@ -15,7 +15,10 @@ For each of arm64, arm32, m68k and x86-64:
   4. DOCUMENTED BOTH WAYS. Every mnemonic an enc row uses has a doc spelling (mnemonic or
      `also`), and every doc spelling is used by some enc row: no instruction goes undocumented,
      and no doc describes an instruction no tool has assembled.
-  5. RENDERED. Kernel/Arch/<isa>/ArchAsmDoc.HC equals a fresh render (it is generated AND
+  5. HOST ASSEMBLER AGREES. Every enc row, fed to `holyc-riscv --asm <isa>` (the asm{} `ISA`
+     block assembler, section 9 T2), gives the same bytes GNU `as` gave: a row the host refuses
+     or encodes differently is a failure, so the assembler covers the whole table.
+  6. RENDERED. Kernel/Arch/<isa>/ArchAsmDoc.HC equals a fresh render (it is generated AND
      tracked, so a hand edit or a forgotten re-render is a failure), it compiles for its own
      target, and check_asm_catalog.py passes on it.
 
@@ -26,7 +29,7 @@ A missing toolchain or an empty table FAILS: an arm nobody checks must not read 
 
 Controls (--self-test, on in-memory copies; nothing on disk changes): one flipped bit in an
 enc row's bytes; a deleted doc row; a deleted enc row the encoder catalog has; a `|` inside a
-summary; and a stale rendering.
+summary; a stale rendering; and one flipped byte in the host assembler's answer.
 """
 import os
 import subprocess
@@ -74,7 +77,18 @@ def encoder_catalog(isa):
     return [tuple(l.split('\t', 1)) for l in r.stdout.split('\n') if l.strip()]
 
 
-def check_isa(isa, text=None, rendered=None, assembled=None, catalog=None):
+def host_assemble(isa, encs):
+    """{row index: hex or 'ERR ...'} from holyc-riscv --asm, one row per stdin line."""
+    r = subprocess.run([HOLYC, '--asm', isa], input=''.join(tx + '\n' for _, tx, _ in encs),
+                       capture_output=True, text=True)
+    lines = [l for l in r.stdout.split('\n') if l]
+    if len(lines) != len(encs):
+        return {i: 'holyc-riscv --asm printed %d lines for %d rows (rc %d): %s'
+                % (len(lines), len(encs), r.returncode, r.stderr.strip()[:120]) for i in range(len(encs))}
+    return {i: l.split('\t', 1)[0] for i, l in enumerate(lines)}
+
+
+def check_isa(isa, text=None, rendered=None, assembled=None, catalog=None, hosted=None):
     """Return a list of findings (empty = clean). Optional args substitute in-memory inputs."""
     bad = []
     try:
@@ -120,7 +134,13 @@ def check_isa(isa, text=None, rendered=None, assembled=None, catalog=None):
     for sp, n in sorted(spell.items(), key=lambda kv: kv[1]):
         if sp not in used:
             bad.append('%s.tsv:%d: %r is documented but no enc row assembles it' % (isa, n, sp))
-    # 5. rendered
+    # 5. host assembler agrees
+    if hosted is None:
+        hosted = host_assemble(isa, encs)
+    for i, (hx, tx, n) in enumerate(encs):
+        if hosted.get(i) != hx:
+            bad.append('%s.tsv:%d: %r -- %sas says %s, holyc-riscv --asm says %s' % (isa, n, tx, PREFIX[isa], hx, hosted.get(i)))
+    # 6. rendered
     fresh = isa_render.render(isa, docs, encs)
     path = isa_render.out_path(isa)
     if rendered is None:
@@ -154,7 +174,8 @@ def self_test():
     with tempfile.TemporaryDirectory() as tmp:
         assembled = assemble_all(isa, encs, tmp)
     rendered = isa_render.render(isa, docs, encs)
-    base = check_isa(isa, text, rendered, assembled, catalog)
+    hosted = host_assemble(isa, encs)
+    base = check_isa(isa, text, rendered, assembled, catalog, hosted)
     if base:
         print('isa-table-check self-test: the UNMUTATED table is not clean:\n  ' + '\n  '.join(base), file=sys.stderr)
         return 1
@@ -179,6 +200,7 @@ def self_test():
         ('a | inside a summary', mut(first_doc, '\t'.join(f if k != 6 else f + ' | x'
                                                         for k, f in enumerate(lines[first_doc].split('\t')))), None),
         ('a stale rendering', text, rendered.replace('add', 'adx', 1)),
+        ('one flipped byte from the host assembler', text, None),
     ]
     rc = 0
     for name, t, r in controls:
@@ -194,7 +216,14 @@ def self_test():
         if r is None and e2 is not None:
             d2, _ = isa_render.load(isa, t)
             r = isa_render.render(isa, d2, e2)
-        found = check_isa(isa, t, r, asm, catalog)
+        h = hosted
+        if name.startswith('one flipped byte from the host'):
+            h = dict(hosted)
+            h[0] = '%02x' % (int(h[0][:2], 16) ^ 1) + h[0][2:]
+        else:
+            h = None if e2 is None else {i: hosted.get(next((j for j, (a, b, _) in enumerate(encs) if (a, b) == (x, y)), -1),
+                                                       'ERR not in base table') for i, (x, y, _) in enumerate(e2)}
+        found = check_isa(isa, t, r, asm, catalog, h)
         if found:
             print('isa-table-check self-test: ok -- %s goes red (%s)' % (name, found[0][:110]))
         else:
@@ -227,7 +256,7 @@ def main(argv):
         else:
             docs, encs = isa_render.load(isa)
             print('isa-table-check: ok %-6s %3d doc rows, %3d enc rows byte-identical to %sas; encoder catalog '
-                  'covered; %s' % (isa, len(docs), len(encs), PREFIX[isa], summary))
+                  'covered; holyc-riscv --asm agrees on every row; %s' % (isa, len(docs), len(encs), PREFIX[isa], summary))
     return rc
 
 

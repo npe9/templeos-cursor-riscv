@@ -44,7 +44,11 @@
 #include "backend/target_backend.h"
 #include "backend/emit.h"
 #include "backend/arm64/regs.h"
+#include "asm_text.h"
 #include <stdio.h>
+#include <ctype.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "ic_names.inc"
 
@@ -138,6 +142,16 @@ static void A64MovAddr(U8 *b, U8 **p, I64 *r, int rd, I64 v) {
  * 4095), else the unscaled signed form STUR/LDUR (-256..255), else refuse: a frame deeper than
  * 256 bytes BELOW the frame pointer is a real case (it is why this is reported and not
  * silently truncated) and needs a materialised offset, which the first IC group does not have. */
+/* ONE move-wide instruction: movz (opc 2), movk (opc 3), movn (opc 0) of a 16-bit half at
+ * hw*16. A64MovImm picks a SEQUENCE for a value; this is the single instruction an asm{} line
+ * names (T2). Returns 1 for a half or shift that does not fit. */
+enum { A64_MOVN = 0, A64_MOVZ = 2, A64_MOVK = 3 };
+static int A64MovWide(U8 *b, U8 **p, I64 *r, int opc, int rd, I64 imm16, int hw) {
+  if (imm16 < 0 || imm16 > 0xFFFF || hw < 0 || hw > 3) return 1;
+  A64W(b, p, r, 0x92800000u | ((U32)opc << 29) | ((U32)hw << 21) | ((U32)imm16 << 5) | (U32)rd);
+  return 0;
+}
+
 static int A64MemImm(U8 *b, U8 **p, I64 *r, int rt, int rn, I64 off, int load) {
   if (off >= 0 && (off & 7) == 0 && (off >> 3) <= 0xFFF) {
     A64W(b, p, r, (load ? 0xF9400000u : 0xF9000000u) | ((U32)(off >> 3) << 10) |
@@ -331,6 +345,24 @@ static void A64Stlr(U8 *b, U8 **p, I64 *r, int rt, int rn) {
 /* The three-register logical ops, plus ORN, which is how `~x` is spelled (`mvn` is ORN with
  * xzr). Register 31 is XZR in all of these -- a data-processing form -- which is the aliasing
  * regs.h refuses to hide in the role map. */
+/* The forms Kernel/Arch/arm64/ArchCall.HC's Call needs and no lowering does (T2): a frame
+ * record push/pop by writeback pair, cbz, and the I-cache invalidate before jumping to code
+ * that was just written. Each has a catalog row. */
+static int A64PairWb(U8 *b, U8 **p, I64 *r, int load, int pre, int rt1, int rt2, int rn, I64 off) {
+  if (off % 8 || off < -512 || off > 504) return 1;
+  U32 base = load ? (pre ? 0xA9C00000u : 0xA8C00000u) : (pre ? 0xA9800000u : 0xA8800000u);
+  A64W(b, p, r, base | ((U32)((off / 8) & 0x7F) << 15) | ((U32)(rt2 & 31) << 10) |
+                ((U32)(rn & 31) << 5) | (U32)(rt1 & 31));
+  return 0;
+}
+static int A64Cbz(U8 *b, U8 **p, I64 *r, int rt, I64 target, int nz) {
+  I64 off = target - *r, d = off >> 2;
+  int bad = (off & 3) ? 2 : (d < -(1 << 18) || d > (1 << 18) - 1) ? 1 : 0;
+  A64W(b, p, r, (nz ? 0xB5000000u : 0xB4000000u) | ((U32)(d & 0x7FFFF) << 5) | (U32)(rt & 31));
+  return bad;
+}
+static void A64IcIallu(U8 *b, U8 **p, I64 *r) { A64W(b, p, r, 0xD508751Fu); }
+
 enum { A64_AND = 0x8A000000u, A64_ORR = 0xAA000000u, A64_EOR = 0xCA000000u, A64_ORN = 0xAA200000u,
        A64_BIC = 0x8A200000u };
 static void A64Logic(U8 *b, U8 **p, I64 *r, U32 op, int rd, int rn, int rm) {
@@ -359,6 +391,11 @@ static void A64Logic(U8 *b, U8 **p, I64 *r, U32 op, int rd, int rn, int rm) {
 #define A64_FSUB     0x1E603800u
 #define A64_FMUL     0x1E600800u
 #define A64_FDIV     0x1E601800u
+/* One-operand FP ops, the A64FpXfer shape (rd, rn). No lowering uses them: Sqrt/Sqr/Abs are
+ * per-ISA functions in Kernel/Arch/arm64/ArchF64.HC, written in this arm's asm (T2). */
+#define A64_FSQRT    0x1E61C000u   /* fsqrt  d<Rd>, d<Rn>                                  */
+#define A64_FABS     0x1E60C000u   /* fabs   d<Rd>, d<Rn>                                  */
+#define A64_FNEG     0x1E614000u   /* fneg   d<Rd>, d<Rn>                                  */
 
 /* FCMP Dn, Dm sets NZCV; UNORDERED gives N=0 Z=0 C=1 V=1. That is why the conditions below are
  * MI and LS rather than the LT and LE a reader expects: LT is `N != V`, which unordered makes
@@ -451,6 +488,10 @@ static int A64Extend(U8 *b, U8 **p, I64 *r, int rd, int rn, int bits, int sgn) {
  * direction a new arm should fail in.
  *
  * Returns 0 ok, 1 out of range on the final pass, 2 no addressable global. */
+/* add xd, xn, wm, sxtw: the extended-register add A64AdrFar ends with, also an asm{} form. */
+static void A64AddSxtw(U8 *b, U8 **p, I64 *r, int rd, int rn, int rm) {
+  A64W(b, p, r, 0x8B20C000u | ((U32)rm << 16) | ((U32)rn << 5) | (U32)rd);
+}
 static int A64Adr(U8 *b, U8 **p, I64 *r, int rd, I64 target);
 static int A64AdrFar(U8 *b, U8 **p, I64 *r, int rd, I64 target);
 static int A64GlblAddr(U8 *b, U8 **p, I64 *r, Compiler *cc, int rd, CHashGlblVar *g, I64 data_base) {
@@ -490,7 +531,7 @@ static int A64AdrFar(U8 *b, U8 **p, I64 *r, int rd, I64 target) {
   A64W(b, p, r, 0x10000000u | (U32)rd);                                        /* adr rd, .  */
   A64W(b, p, r, 0xD2800000u | ((U32)(d & 0xFFFF) << 5) | (U32)A_X16);          /* movz       */
   A64W(b, p, r, 0xF2A00000u | ((U32)((d >> 16) & 0xFFFF) << 5) | (U32)A_X16);  /* movk lsl16 */
-  A64W(b, p, r, 0x8B20C000u | ((U32)A_X16 << 16) | ((U32)rd << 5) | (U32)rd);  /* add sxtw   */
+  A64AddSxtw(b, p, r, rd, rd, A_X16);                                         /* add sxtw   */
   return bad;
 }
 
@@ -1719,6 +1760,22 @@ static int A64Catalog(void) {
   CatBegin(); A64FpBin(CB, A64_FADD, A_FD0, A_FD0, A_FD1); rc |= CatEnd("fadd d0, d0, d1", 0);
   CatBegin(); A64FpBin(CB, A64_FSUB, A_FD0, A_FD0, A_FD1);   rc |= CatEnd("fsub d0, d0, d1", 0);
   CatBegin(); A64FpBin(CB, A64_FMUL, A_FD0, A_FD0, A_FD1);   rc |= CatEnd("fmul d0, d0, d1", 0);
+  /* the one-operand ops Kernel/Arch/arm64/ArchF64.HC uses, through the asm{} assembler (T2) */
+  CatBegin(); rc |= CatEnd("stp x29, x30, [sp, #-16]!", A64PairWb(CB, 0, 1, A_FP, A_LR, A_SP, -16));
+  CatBegin(); rc |= CatEnd("ldp x29, x30, [sp], #16",   A64PairWb(CB, 1, 0, A_FP, A_LR, A_SP, 16));
+  CatBegin(); rc |= CatEnd("stp x9, x10, [x11], #-512", A64PairWb(CB, 0, 0, A_ACC, A_SCR0, A_SCR1, -512));
+  CatBegin(); rc |= CatEnd("ldp x9, x10, [x11, #504]!", A64PairWb(CB, 1, 1, A_ACC, A_SCR0, A_SCR1, 504));
+  CatBegin(); rc |= CatEnd("cbz x0, . + 36",            A64Cbz(CB, 0, 36, 0));
+  CatBegin(); rc |= CatEnd("cbnz x9, . - 8",            A64Cbz(CB, A_ACC, -8, 1));
+  CatBegin(); A64IcIallu(CB);                           rc |= CatEnd("ic iallu", 0);
+  CatBegin(); A64AddSxtw(CB, A_ACC, A_SCR0, A_SCR1);     rc |= CatEnd("add x9, x10, w11, sxtw", 0);
+  CatBegin(); A64FpXfer(CB, A64_FSQRT, A_FD0, A_FD0);     rc |= CatEnd("fsqrt d0, d0", 0);
+  CatBegin(); A64FpXfer(CB, A64_FABS,  A_FD0, A_FD1);     rc |= CatEnd("fabs d0, d1", 0);
+  CatBegin(); A64FpXfer(CB, A64_FNEG,  A_FD2, A_FD0);     rc |= CatEnd("fneg d2, d0", 0);
+  /* one move-wide each, and movk at the top half: the shift field is the easy bit to misplace */
+  CatBegin(); rc |= CatEnd("movz x9, #0xbeef",            A64MovWide(CB, A64_MOVZ, A_ACC, 0xBEEF, 0));
+  CatBegin(); rc |= CatEnd("movk x10, #0x1234, lsl #48",  A64MovWide(CB, A64_MOVK, A_SCR0, 0x1234, 3));
+  CatBegin(); rc |= CatEnd("movn x11, #0x7, lsl #16",     A64MovWide(CB, A64_MOVN, A_SCR1, 7, 1));
   CatBegin(); A64FpBin(CB, A64_FDIV, A_FD0, A_FD0, A_FD1);   rc |= CatEnd("fdiv d0, d0, d1", 0);
   CatBegin(); A64FpCmp(CB, A_FD0, A_FD1);                    rc |= CatEnd("fcmp d0, d1", 0);
   /* immediates: one half, four halves, and the inverted (negative) form */
@@ -1882,6 +1939,234 @@ static int A64Catalog(void) {
   return rc;
 }
 
+/* ── THE asm{} TEXT ASSEMBLER (docs/SELF_HOST_PER_ISA.md section 9, T2) ─────────────────────
+ *
+ * One GNU-syntax statement in, its bytes out, ONLY through the encoders above -- each of which
+ * has catalog rows `make encoder-check` holds against aarch64-elf-as. A form with no encoder
+ * here is refused by name; the fix is an encoder plus a catalog row, never bytes typed here.
+ * `make isa-table-check` runs every row of tests/isa/arm64.tsv through this and requires the
+ * row's bytes. */
+enum { A64K_X, A64K_W, A64K_SP, A64K_XZR, A64K_WZR, A64K_D };
+static int A64AsmReg(const char *s, int *num, int *kind) {
+  char c = (char)tolower((unsigned char)s[0]);
+  if (AsmTextEq(s, "sp"))  { *num = A_XZR_SP; *kind = A64K_SP;  return 1; }
+  if (AsmTextEq(s, "xzr")) { *num = A_XZR_SP; *kind = A64K_XZR; return 1; }
+  if (AsmTextEq(s, "wzr")) { *num = A_XZR_SP; *kind = A64K_WZR; return 1; }
+  if (AsmTextEq(s, "lr"))  { *num = 30; *kind = A64K_X; return 1; }
+  if (AsmTextEq(s, "fp"))  { *num = 29; *kind = A64K_X; return 1; }
+  if ((c == 'x' || c == 'w' || c == 'd') && isdigit((unsigned char)s[1])) {
+    char *e; long n = strtol(s + 1, &e, 10);
+    if (*e || n < 0 || n > (c == 'd' ? 31 : 30)) return 0;
+    *num = (int)n; *kind = c == 'x' ? A64K_X : c == 'w' ? A64K_W : A64K_D;
+    return 1;
+  }
+  return 0;
+}
+/* A 64-bit general register (x0-x30); `sp_ok`/`zr_ok` admit register 31 as that one. */
+static int A64AsmX(const char *s, int sp_ok, int zr_ok) {
+  int n, k;
+  if (!A64AsmReg(s, &n, &k)) return -1;
+  if (k == A64K_X || (k == A64K_SP && sp_ok) || (k == A64K_XZR && zr_ok)) return n;
+  return -1;
+}
+static int A64AsmWr(const char *s, int zr_ok) {
+  int n, k;
+  if (!A64AsmReg(s, &n, &k)) return -1;
+  return (k == A64K_W || (k == A64K_WZR && zr_ok)) ? n : -1;
+}
+static int A64AsmD(const char *s) {
+  int n, k;
+  return A64AsmReg(s, &n, &k) && k == A64K_D ? n : -1;
+}
+static int A64AsmImm(const char *s, I64 *v) { return s[0] == '#' && AsmTextNum(s + 1, v); }
+/* [xN|sp] or [xN|sp, #off]; no pre/post index. */
+static int A64AsmMem(const char *s0, int *rn, I64 *off) {
+  char t[96], *ops[3], *mn;
+  size_t L = strlen(s0);
+  if (L < 3 || s0[0] != '[' || s0[L - 1] != ']' || L >= sizeof t) return 0;
+  t[0] = 'm'; t[1] = ' '; memcpy(t + 2, s0 + 1, L - 2); t[L] = 0;
+  int n = AsmTextSplit(t, &mn, ops, 3);
+  if (n < 1 || n > 2 || (*rn = A64AsmX(ops[0], 1, 0)) < 0) return 0;
+  *off = 0;
+  return n == 1 || A64AsmImm(ops[1], off);
+}
+static int A64AsmCond(const char *s) {
+  static const char *const cc[] = { "eq", "ne", "hs", "lo", "mi", "pl", "vs", "vc",
+                                    "hi", "ls", "ge", "lt", "gt", "le", "al" };
+  for (int i = 0; i < 15; i++) if (AsmTextEq(s, cc[i])) return i;
+  if (AsmTextEq(s, "cs")) return A64_HS;
+  if (AsmTextEq(s, "cc")) return A64_LO;
+  return -1;
+}
+/* The narrow load/store mnemonics: rt, width and signedness from the spelling. ldr/str with a
+ * W register is the 32-bit form; the signed loads take an X destination. */
+static int A64AsmNarrow(const char *mn, const char *rt, int *d, int *bits, int *sgn, int *rc) {
+  static const struct { const char *mn; int bits, sgn, x; } t[] = {
+    { "ldrb", 8, 0, 0 },  { "ldurb", 8, 0, 0 },  { "strb", 8, 0, 0 },  { "sturb", 8, 0, 0 },
+    { "ldrh", 16, 0, 0 }, { "ldurh", 16, 0, 0 }, { "strh", 16, 0, 0 }, { "sturh", 16, 0, 0 },
+    { "ldr", 32, 0, 0 },  { "ldur", 32, 0, 0 },  { "str", 32, 0, 0 },  { "stur", 32, 0, 0 },
+    { "ldrsb", 8, 1, 1 }, { "ldursb", 8, 1, 1 }, { "ldrsh", 16, 1, 1 }, { "ldursh", 16, 1, 1 },
+    { "ldrsw", 32, 1, 1 }, { "ldursw", 32, 1, 1 },
+  };
+  *rc = 0;
+  for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+    if (!AsmTextEq(mn, t[i].mn)) continue;
+    *d = t[i].x ? A64AsmX(rt, 0, 0) : A64AsmWr(rt, mn[0] == 's' || mn[0] == 'S');
+    *bits = t[i].bits; *sgn = t[i].sgn;
+    return *d >= 0;
+  }
+  return 0;
+}
+#define A64_ASM_FAIL(...) do { snprintf(err, errcap, __VA_ARGS__); return -1; } while (0)
+static int A64AsmStmt(AsmText *a, char *stmt, U8 *out, char *err, int errcap) {
+  char *mn, *op[5];
+  int n = AsmTextSplit(stmt, &mn, op, 5);
+  if (n < 0) A64_ASM_FAIL("too many operands");
+  U8 *p = out;
+  I64 r = AsmTextPc(a), v = 0, t = 0;
+  int rc = 0, d, x, y, z;
+#define B out, &p, &r
+#define IS(m, k) (AsmTextEq(mn, m) && n == (k))
+  if (IS("ret", 0)) A64Ret(B);
+  else if (IS("yield", 0)) A64Yield(B);
+  else if (IS("wfi", 0)) A64Wfi(B);
+  else if (IS("isb", 0)) A64Isb(B);
+  else if (IS("dsb", 1) && AsmTextEq(op[0], "ish")) A64DsbIsh(B);
+  else if (IS("dsb", 1) && AsmTextEq(op[0], "ishst")) A64DsbIshst(B);
+  else if (IS("brk", 1) && A64AsmImm(op[0], &v) && v == 0) A64Brk(B);
+  else if ((IS("br", 1) || IS("blr", 1)) && (x = A64AsmX(op[0], 0, 0)) >= 0)
+    { if (AsmTextEq(mn, "br")) A64Br(B, x); else A64Blr(B, x); }
+  else if ((IS("b", 1) || IS("bl", 1))) {
+    if (AsmTextTarget(a, op[0], &t, err, errcap)) return -1;
+    rc = A64Branch(B, t, AsmTextEq(mn, "bl"));
+  } else if (n == 1 && !strncmp(mn, "b.", 2) && A64AsmCond(mn + 2) >= 0) {
+    if (AsmTextTarget(a, op[0], &t, err, errcap)) return -1;
+    rc = A64BCond(B, A64AsmCond(mn + 2), t);
+  } else if (IS("ic", 1) && AsmTextEq(op[0], "iallu")) A64IcIallu(B);
+  else if ((IS("cbz", 2) || IS("cbnz", 2)) && (d = A64AsmX(op[0], 0, 0)) >= 0) {
+    if (AsmTextTarget(a, op[1], &t, err, errcap)) return -1;
+    rc = A64Cbz(B, d, t, AsmTextEq(mn, "cbnz"));
+  } else if ((IS("stp", 3) || IS("ldp", 3) || IS("stp", 4) || IS("ldp", 4)) &&
+             (d = A64AsmX(op[0], 0, 0)) >= 0 && (y = A64AsmX(op[1], 0, 0)) >= 0) {
+    /* writeback only: [xn, #off]! (pre) or [xn], #off (post) */
+    int load = mn[0] == 'l' || mn[0] == 'L', pre;
+    size_t L = strlen(op[2]);
+    if (n == 3 && L > 2 && op[2][L - 1] == '!') {
+      op[2][L - 1] = 0;
+      if (!A64AsmMem(op[2], &x, &v)) A64_ASM_FAIL("expected [xN, #off]!");
+      pre = 1;
+    } else if (n == 4 && A64AsmMem(op[2], &x, &t) && !t && A64AsmImm(op[3], &v)) pre = 0;
+    else A64_ASM_FAIL("%s: only the writeback forms [xN, #off]! and [xN], #off", mn);
+    rc = A64PairWb(B, load, pre, d, y, x, v);
+  } else if (IS("adr", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0) {
+    if (AsmTextTarget(a, op[1], &t, err, errcap)) return -1;
+    rc = A64Adr(B, d, t);
+  } else if ((IS("add", 3) || IS("sub", 3)) && (d = A64AsmX(op[0], 1, 0)) >= 0 &&
+             (x = A64AsmX(op[1], 1, 0)) >= 0 && A64AsmImm(op[2], &v))
+    rc = A64AddSubImm(B, d, x, v, AsmTextEq(mn, "sub"));
+  else if ((IS("add", 3) || IS("sub", 3)) && (d = A64AsmX(op[0], 0, 0)) >= 0 &&
+           (x = A64AsmX(op[1], 0, 0)) >= 0 && (y = A64AsmX(op[2], 0, 0)) >= 0)
+    A64AddSubReg(B, d, x, y, AsmTextEq(mn, "sub"));
+  else if (IS("add", 4) && (d = A64AsmX(op[0], 0, 0)) >= 0 && (x = A64AsmX(op[1], 0, 0)) >= 0 &&
+           (y = A64AsmWr(op[2], 0)) >= 0 && AsmTextEq(op[3], "sxtw"))
+    A64AddSxtw(B, d, x, y);
+  else if (IS("mov", 2) && ((d = A64AsmX(op[0], 1, 0)) >= 0) && (x = A64AsmX(op[1], 1, 0)) >= 0) {
+    if (d == A_XZR_SP || x == A_XZR_SP) rc = A64AddSubImm(B, d, x, 0, 0);   /* reg 31 is sp here */
+    else A64MovReg(B, d, x);
+  } else if ((IS("movz", 2) || IS("movk", 2) || IS("movn", 2) || IS("movz", 3) || IS("movk", 3) ||
+              IS("movn", 3)) && (d = A64AsmX(op[0], 0, 0)) >= 0 && A64AsmImm(op[1], &v)) {
+    I64 sh = 0;
+    const char *ls = n == 3 ? op[2] + 3 : "";
+    while (*ls == ' ') ls++;
+    if (n == 3 && (strncmp(op[2], "lsl", 3) || !A64AsmImm(ls, &sh) || sh % 16))
+      A64_ASM_FAIL("the shift must be `lsl #0/16/32/48`");
+    rc = A64MovWide(B, AsmTextEq(mn, "movz") ? A64_MOVZ : AsmTextEq(mn, "movk") ? A64_MOVK : A64_MOVN,
+                    d, v, (int)(sh / 16));
+  } else if ((IS("ldr", 2) || IS("str", 2) || IS("ldur", 2) || IS("stur", 2)) &&
+             (d = A64AsmX(op[0], 0, AsmTextEq(mn, "str") || AsmTextEq(mn, "stur"))) >= 0) {
+    if (!A64AsmMem(op[1], &x, &v)) A64_ASM_FAIL("expected [xN] or [xN, #off]");
+    int unscaled = mn[2] == 'u' || mn[2] == 'U';
+    int scaled_ok = v >= 0 && (v & 7) == 0 && (v >> 3) <= 0xFFF;
+    if (unscaled == scaled_ok) A64_ASM_FAIL("offset %lld wants %s", (long long)v, unscaled ? "ldr/str" : "ldur/stur");
+    rc = A64MemImm(B, d, x, v, mn[0] == 'l' || mn[0] == 'L');
+  } else if (n == 2 && A64AsmMem(op[1], &x, &v) && A64AsmNarrow(mn, op[0], &d, &y, &z, &rc)) {
+    /* ldrb/ldrh/ldr w/ldrs{b,h,w} x/strb/strh/str w, and their ldur/stur spellings */
+    int load = mn[0] == 'l' || mn[0] == 'L', unscaled = mn[2] == 'u' || mn[2] == 'U';
+    I64 sc = y / 8;
+    int scaled_ok = v >= 0 && v % sc == 0 && v / sc <= 0xFFF;
+    if (unscaled == scaled_ok) A64_ASM_FAIL("offset %lld wants the %s form", (long long)v, unscaled ? "scaled" : "unscaled");
+    rc = A64MemNarrow(B, d, x, v, load, y, z);
+  } else if ((IS("scvtf", 2) && (d = A64AsmD(op[0])) >= 0 && (x = A64AsmX(op[1], 0, 0)) >= 0))
+    A64FpXfer(B, A64_SCVTF, d, x);
+  else if (IS("fcvtzs", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && (x = A64AsmD(op[1])) >= 0)
+    A64FpXfer(B, A64_FCVTZS, d, x);
+  else if (IS("fmov", 2) && (d = A64AsmD(op[0])) >= 0 && (x = A64AsmX(op[1], 0, 1)) >= 0)
+    A64FpXfer(B, A64_FMOV_X2F, d, x);
+  else if (IS("fmov", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && (x = A64AsmD(op[1])) >= 0)
+    A64FpXfer(B, A64_FMOV_F2X, d, x);
+  else if ((IS("fsqrt", 2) || IS("fabs", 2) || IS("fneg", 2)) && (d = A64AsmD(op[0])) >= 0 &&
+           (x = A64AsmD(op[1])) >= 0)
+    A64FpXfer(B, AsmTextEq(mn, "fsqrt") ? A64_FSQRT : AsmTextEq(mn, "fabs") ? A64_FABS : A64_FNEG, d, x);
+  else if ((IS("fadd", 3) || IS("fsub", 3) || IS("fmul", 3) || IS("fdiv", 3)) &&
+           (d = A64AsmD(op[0])) >= 0 && (x = A64AsmD(op[1])) >= 0 && (y = A64AsmD(op[2])) >= 0)
+    A64FpBin(B, AsmTextEq(mn, "fadd") ? A64_FADD : AsmTextEq(mn, "fsub") ? A64_FSUB
+              : AsmTextEq(mn, "fmul") ? A64_FMUL : A64_FDIV, d, x, y);
+  else if (IS("fcmp", 2) && (d = A64AsmD(op[0])) >= 0 && (x = A64AsmD(op[1])) >= 0)
+    A64FpCmp(B, d, x);
+  else if (IS("mrs", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && AsmTextEq(op[1], "daif")) A64MrsDaif(B, d);
+  else if (IS("mrs", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && AsmTextEq(op[1], "cntvct_el0")) A64MrsCntvct(B, d);
+  else if (IS("msr", 2) && AsmTextEq(op[0], "daif") && (x = A64AsmX(op[1], 0, 0)) >= 0) A64MsrDaif(B, x);
+  else if (IS("msr", 2) && AsmTextEq(op[0], "daifset") && A64AsmImm(op[1], &v) && v >= 0 && v <= 15)
+    A64MsrDaifSet(B, (int)v);
+  else if (IS("msr", 2) && AsmTextEq(op[0], "daifclr") && A64AsmImm(op[1], &v) && v >= 0 && v <= 15)
+    A64MsrDaifClr(B, (int)v);
+  else if (IS("tlbi", 2) && AsmTextEq(op[0], "vaae1is") && (x = A64AsmX(op[1], 0, 0)) >= 0) A64TlbiVaae1is(B, x);
+  else if (IS("ubfx", 4) && (d = A64AsmX(op[0], 0, 0)) >= 0 && (x = A64AsmX(op[1], 0, 0)) >= 0 &&
+           A64AsmImm(op[2], &v) && A64AsmImm(op[3], &t)) {
+    if (v == 12 && t == 44) A64UbfxPage(B, d, x);
+    else if (v == 0 && (t == 8 || t == 16 || t == 32)) rc = A64Extend(B, d, x, (int)t, 0);
+    else A64_ASM_FAIL("ubfx #%lld, #%lld has no encoder (only #0 with 8/16/32, and #12, #44)", (long long)v, (long long)t);
+  } else if ((IS("sxtb", 2) || IS("sxth", 2) || IS("sxtw", 2)) && (d = A64AsmX(op[0], 0, 0)) >= 0 &&
+             (x = A64AsmWr(op[1], 0)) >= 0)
+    rc = A64Extend(B, d, x, mn[3] == 'b' || mn[3] == 'B' ? 8 : mn[3] == 'h' || mn[3] == 'H' ? 16 : 32, 1);
+  else if (IS("ldaxr", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && A64AsmMem(op[1], &x, &v) && !v) A64Ldaxr(B, d, x);
+  else if (IS("ldaxrb", 2) && (d = A64AsmWr(op[0], 0)) >= 0 && A64AsmMem(op[1], &x, &v) && !v) A64Ldaxrb(B, d, x);
+  else if (IS("stlr", 2) && (d = A64AsmX(op[0], 0, 1)) >= 0 && A64AsmMem(op[1], &x, &v) && !v) A64Stlr(B, d, x);
+  else if (IS("stlxr", 3) && (z = A64AsmWr(op[0], 0)) >= 0 && (d = A64AsmX(op[1], 0, 1)) >= 0 &&
+           A64AsmMem(op[2], &x, &v) && !v) A64Stlxr(B, z, d, x);
+  else if (IS("stlxrb", 3) && (z = A64AsmWr(op[0], 0)) >= 0 && (d = A64AsmWr(op[1], 1)) >= 0 &&
+           A64AsmMem(op[2], &x, &v) && !v) A64Stlxrb(B, z, d, x);
+  else if ((IS("and", 3) || IS("orr", 3) || IS("eor", 3) || IS("bic", 3) || IS("orn", 3) ||
+            IS("mul", 3) || IS("sdiv", 3) || IS("udiv", 3) || IS("lsl", 3) || IS("lsr", 3) ||
+            IS("asr", 3)) && (d = A64AsmX(op[0], 0, 0)) >= 0 && (x = A64AsmX(op[1], 0, 1)) >= 0 &&
+           (y = A64AsmX(op[2], 0, 0)) >= 0) {
+    if      (AsmTextEq(mn, "and")) A64Logic(B, A64_AND, d, x, y);
+    else if (AsmTextEq(mn, "orr")) A64Logic(B, A64_ORR, d, x, y);
+    else if (AsmTextEq(mn, "eor")) A64Logic(B, A64_EOR, d, x, y);
+    else if (AsmTextEq(mn, "bic")) A64Logic(B, A64_BIC, d, x, y);
+    else if (AsmTextEq(mn, "orn")) A64Logic(B, A64_ORN, d, x, y);
+    else if (AsmTextEq(mn, "mul")) A64Mul(B, d, x, y);
+    else if (AsmTextEq(mn, "sdiv") || AsmTextEq(mn, "udiv")) A64Div(B, d, x, y, mn[0] == 's' || mn[0] == 'S');
+    else A64ShiftReg(B, AsmTextEq(mn, "lsl") ? A64_LSL : AsmTextEq(mn, "lsr") ? A64_LSR : A64_ASR, d, x, y);
+  } else if (IS("msub", 4) && (d = A64AsmX(op[0], 0, 0)) >= 0 && (x = A64AsmX(op[1], 0, 0)) >= 0 &&
+             (y = A64AsmX(op[2], 0, 0)) >= 0 && (z = A64AsmX(op[3], 0, 0)) >= 0)
+    A64Msub(B, d, x, y, z);
+  else if (IS("mvn", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && (x = A64AsmX(op[1], 0, 0)) >= 0)
+    A64Logic(B, A64_ORN, d, A_XZR_SP, x);
+  else if (IS("neg", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && (x = A64AsmX(op[1], 0, 0)) >= 0)
+    A64Neg(B, d, x);
+  else if (IS("cmp", 2) && (x = A64AsmX(op[0], 0, 0)) >= 0 && A64AsmImm(op[1], &v)) rc = A64CmpImm(B, x, v);
+  else if (IS("cmp", 2) && (x = A64AsmX(op[0], 0, 0)) >= 0 && (y = A64AsmX(op[1], 0, 0)) >= 0) A64CmpReg(B, x, y);
+  else if (IS("cset", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && (z = A64AsmCond(op[1])) >= 0 && z < A64_AL)
+    A64Cset(B, d, z);
+  else A64_ASM_FAIL("no arm64 encoder for this form (%s with %d operand(s))", mn, n);
+#undef IS
+#undef B
+  if (rc == 1) A64_ASM_FAIL("the operand is out of range for %s", mn);
+  if (rc) A64_ASM_FAIL("%s: misaligned or unencodable operand", mn);
+  return (int)(p - out);
+}
+
 const TargetBackend arm64_backend = {
   /*name*/              "arm64",
   /*begin_compile*/     A64BeginCompile,
@@ -1890,4 +2175,5 @@ const TargetBackend arm64_backend = {
   /*emit_helpers*/      A64EmitHelpers,
   /*emit_one_ic*/       A64EmitOneIC,
   /*emit_catalog*/      A64Catalog,
+  /*asm_stmt*/          A64AsmStmt,
 };

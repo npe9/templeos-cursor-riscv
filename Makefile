@@ -23,6 +23,7 @@ COMPILER_SOURCES = \
 	$(HOST_DIR)/backend/arm32/be_arm32.c \
 	$(HOST_DIR)/backend/m68k/be_m68k.c \
 	$(HOST_DIR)/backend/emit.c \
+	$(HOST_DIR)/asm_text.c \
 	$(HOST_DIR)/rv32_lift.c \
 	$(HOST_DIR)/hash_table.c \
 	$(HOST_DIR)/compiler_helper.c \
@@ -34,6 +35,7 @@ COMPILER_HEADERS = \
 	$(HOST_DIR)/backend/target.h \
 	$(HOST_DIR)/backend/target_backend.h \
 	$(HOST_DIR)/backend/emit.h \
+	$(HOST_DIR)/asm_text.h \
 	$(HOST_DIR)/backend/riscv/regs.h \
 	$(HOST_DIR)/backend/riscv/be_riscv.h \
 	$(HOST_DIR)/holy_api.h \

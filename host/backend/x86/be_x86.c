@@ -36,8 +36,12 @@
 #include "holyc_compiler.h"
 #include "backend/target_backend.h"
 #include "backend/emit.h"   /* emit_bytes: the portable byte stream */
+#include "asm_text.h"
 #include <stdio.h>
 #include <stdlib.h>   /* getenv */
+#include <ctype.h>
+#include <string.h>
+#include <strings.h>
 
 /* IC code -> name, generated from the header that defines them. A refusal that printed
  * only `0x92` would send the reader to count defines; see tools/ic/gen_ic_names.py. */
@@ -135,6 +139,93 @@ static int MemRM(U8 *o, int reg, int base, I64 disp) {
 
 /* mov r64, imm64 -- always the 10-byte form. A shorter form exists for small immediates; the
  * fixed width keeps the compiler's size-convergence loop from having to re-run. */
+/* ── ENCODERS THE asm{} ASSEMBLER NEEDS (T2) ─────────────────────────────────────────────────
+ * Each with catalog rows. Where GNU `as` CHOOSES between encodings (imm8 vs imm32 vs the
+ * accumulator short form, rel8 vs rel32), these choose the way it does, because an asm{} body
+ * is held to `as`'s bytes (raw-bytes-check); the code generator keeps its own fixed forms. */
+static void AluRR(U8 *b, U8 **p, I64 *r, int w, U8 op, int dst, int src) {
+  U8 o[3]; int n = 0;
+  if (RexNeeded(w, src, dst)) o[n++] = Rex(w, src, dst);
+  o[n++] = op;
+  o[n++] = (U8)(0xC0 | ((src & 7) << 3) | (dst & 7));
+  Eb(b, p, r, o, n);
+}
+/* op r/m, imm with `ext` the /digit (0 add, 1 or, 4 and, 5 sub, 6 xor, 7 cmp), as GNU picks:
+ * imm8 if it sign-extends, else the rax short form, else 81 /ext id. 1 if imm does not fit. */
+static int AluImm(U8 *b, U8 **p, I64 *r, int w, int ext, int rd, I64 imm) {
+  U8 o[7]; int n = 0;
+  if (!w) imm = (I64)(I32)(U32)imm;
+  if (imm < -2147483648LL || imm > 2147483647LL) return 1;
+  int i8 = imm >= -128 && imm <= 127;
+  if (!i8 && rd == X_AX) { if (w) o[n++] = Rex(1, 0, 0); o[n++] = (U8)((ext << 3) | 5); }
+  else {
+    if (RexNeeded(w, 0, rd)) o[n++] = Rex(w, 0, rd);
+    o[n++] = i8 ? 0x83 : 0x81;
+    o[n++] = (U8)(0xC0 | (ext << 3) | (rd & 7));
+  }
+  for (int i = 0; i < (i8 ? 1 : 4); i++) o[n++] = (U8)((imm >> (8 * i)) & 0xFF);
+  Eb(b, p, r, o, n);
+  return 0;
+}
+static void ShiftImmW(U8 *b, U8 **p, I64 *r, int w, int which, int rd, U8 imm) {
+  U8 o[4]; int n = 0;
+  if (RexNeeded(w, 0, rd)) o[n++] = Rex(w, 0, rd);
+  o[n++] = 0xC1;
+  o[n++] = (U8)(0xC0 | (which << 3) | (rd & 7));
+  o[n++] = imm;
+  Eb(b, p, r, o, n);
+}
+/* setcc r8 for al/cl/dl/bl (4..7 would need REX to mean spl..dil, and mean ah..bh without). */
+static void Setcc8(U8 *b, U8 **p, I64 *r, U8 cc, int rd) {
+  U8 o[3] = { 0x0F, (U8)(0x90 | cc), (U8)(0xC0 | (rd & 3)) };
+  Eb(b, p, r, o, 3);
+}
+/* movzx r32/r64, r8 (al..bl) or r16 */
+static void MovzxRR(U8 *b, U8 **p, I64 *r, int w, int dst, int src, int bits) {
+  U8 o[4]; int n = 0;
+  if (RexNeeded(w, dst, src)) o[n++] = Rex(w, dst, src);
+  o[n++] = 0x0F; o[n++] = bits == 8 ? 0xB6 : 0xB7;
+  o[n++] = (U8)(0xC0 | ((dst & 7) << 3) | (src & 7));
+  Eb(b, p, r, o, n);
+}
+static int Jmp8(U8 *b, U8 **p, I64 *r, I64 target) {
+  I64 d = target - (*r + 2);
+  U8 o[2] = { 0xEB, (U8)(d & 0xFF) };
+  Eb(b, p, r, o, 2);
+  return d < -128 || d > 127;
+}
+static int Jcc8(U8 *b, U8 **p, I64 *r, U8 cc, I64 target) {
+  I64 d = target - (*r + 2);
+  U8 o[2] = { (U8)(0x70 | cc), (U8)(d & 0xFF) };
+  Eb(b, p, r, o, 2);
+  return d < -128 || d > 127;
+}
+/* in al/ax/eax, dx alone (PortInDx also zero-extends, which is the IC's job, not the insn's) */
+static void PortIn(U8 *b, U8 **p, I64 *r, int bits) {
+  U8 o[2]; int n = 0;
+  if (bits == 16) o[n++] = 0x66;
+  o[n++] = (bits == 8) ? 0xEC : 0xED;
+  Eb(b, p, r, o, n);
+}
+/* lock bt{s,r,c} dword [base], r32 -- `op` AB bts, B3 btr, BB btc */
+static void LockBt(U8 *b, U8 **p, I64 *r, U8 op, int base, int src) {
+  U8 o[10]; int n = 0;
+  o[n++] = 0xF0;
+  if (RexNeeded(0, src, base)) o[n++] = Rex(0, src, base);
+  o[n++] = 0x0F; o[n++] = op;
+  n += MemRM(o + n, src, base, 0);
+  Eb(b, p, r, o, n);
+}
+/* bt/bts/btr/btc r, imm8 -- ext 4 bt, 5 bts, 6 btr, 7 btc */
+static void BtImm(U8 *b, U8 **p, I64 *r, int w, int ext, int rd, U8 imm) {
+  U8 o[5]; int n = 0;
+  if (RexNeeded(w, 0, rd)) o[n++] = Rex(w, 0, rd);
+  o[n++] = 0x0F; o[n++] = 0xBA;
+  o[n++] = (U8)(0xC0 | (ext << 3) | (rd & 7));
+  o[n++] = imm;
+  Eb(b, p, r, o, n);
+}
+
 static void MovRegImm(U8 *b, U8 **p, I64 *r, int rd, I64 imm) {
   U8 o[10]; int n = 0;
   o[n++] = Rex(1, 0, rd);
@@ -241,11 +332,7 @@ static void LoadMem(U8 *b, U8 **p, I64 *r, int dst, int base, I64 disp, U8 point
 
 /* add/sub/and/or/xor dst, src (64-bit, reg/reg) by opcode; and imul separately (0F AF). */
 static void AluRegReg(U8 *b, U8 **p, I64 *r, U8 op, int dst, int src) {
-  U8 o[3]; int n = 0;
-  o[n++] = Rex(1, src, dst);
-  o[n++] = op;
-  o[n++] = (U8)(0xC0 | ((src & 7) << 3) | (dst & 7));
-  Eb(b, p, r, o, n);
+  AluRR(b, p, r, 1, op, dst, src);   /* REX.W always: RexNeeded(1, ..) is true */
 }
 /* FLOATING POINT (SSE2), the first FP this backend emits. x86-64 is the other arm that
  * converts a 64-BIT integer in one instruction, provided REX.W is set -- without it the same
@@ -370,12 +457,7 @@ static void DivideAcc(U8 *b, U8 **p, I64 *r, int rs, Bool sgn, Bool want_rem) {
  * bytes except a case that executes them (see the file header), so fewer new forms means less
  * unverified encoding for the same lowering, and every narrow return exercises this one. */
 static void ShiftRegImm(U8 *b, U8 **p, I64 *r, int which, int rd, U8 imm) {
-  U8 o[4]; int n = 0;
-  o[n++] = Rex(1, 0, rd);
-  o[n++] = 0xC1;
-  o[n++] = (U8)(0xC0 | (which << 3) | (rd & 7));
-  o[n++] = imm;
-  Eb(b, p, r, o, n);
+  ShiftImmW(b, p, r, 1, which, rd, imm);
 }
 static void ShiftRegCl(U8 *b, U8 **p, I64 *r, int which, int rd) {
   U8 o[3]; int n = 0;
@@ -408,9 +490,8 @@ static void AddRegImm(U8 *b, U8 **p, I64 *r, int rd, I64 imm, int sub) {
 /* cmp a, b  then  setcc al / movzx rax, al -- the eval-stack machine wants 0/1 in ACC. */
 static void CmpRegReg(U8 *b, U8 **p, I64 *r, int a, int bb) { AluRegReg(b, p, r, 0x39, a, bb); }
 static void SetccAcc(U8 *b, U8 **p, I64 *r, U8 cc) {
-  U8 o[7] = { 0x0F, (U8)(0x90 | cc), 0xC0,          /* setcc al        */
-              0x48, 0x0F, 0xB6, 0xC0 };             /* movzx rax, al   */
-  Eb(b, p, r, o, 7);
+  Setcc8(b, p, r, cc, X_AX);                        /* setcc al        */
+  MovzxRR(b, p, r, 1, X_AX, X_AX, 8);               /* movzx rax, al   */
 }
 static void TestRegReg(U8 *b, U8 **p, I64 *r, int a, int bb) { AluRegReg(b, p, r, 0x85, a, bb); }
 
@@ -1910,6 +1991,36 @@ static int X86Catalog(void) {
   CatBegin(); Divsd(CB, X_XMM2, X_XMM1);              rc |= CatEnd("divsd xmm2, xmm1");
   /* the shared form directly, with both registers REX-extended */
   CatBegin(); SseRegReg(CB, 0xF2, 0x58, 0, 8, 9);     rc |= CatEnd("addsd xmm8, xmm9");
+  /* The asm{} assembler's encoders (T2). Where as CHOOSES an encoding these must choose the
+   * same, so the rows cover each choice: imm8, the rax short form, imm32; rel8 both ways. */
+  CatBegin(); AluRR(CB, 0, 0x89, X_CX, X_DX);           rc |= CatEnd("mov ecx, edx");
+  CatBegin(); AluRR(CB, 0, 0x31, X_AX, X_AX);           rc |= CatEnd("xor eax, eax");
+  CatBegin(); AluRR(CB, 0, 0x01, X_R8, X_R9);           rc |= CatEnd("add r8d, r9d");
+  CatBegin(); rc |= AluImm(CB, 1, 5, X_SP, 8);          rc |= CatEnd("sub rsp, 8");
+  CatBegin(); rc |= AluImm(CB, 0, 4, X_AX, 7);          rc |= CatEnd("and eax, 7");
+  CatBegin(); rc |= AluImm(CB, 1, 4, X_DX, -4);         rc |= CatEnd("and rdx, -4");
+  CatBegin(); rc |= AluImm(CB, 1, 0, X_AX, 0x1000);     rc |= CatEnd("add rax, 0x1000");
+  CatBegin(); rc |= AluImm(CB, 0, 7, X_AX, 0x12345);    rc |= CatEnd("cmp eax, 0x12345");
+  CatBegin(); rc |= AluImm(CB, 1, 7, X_R10, -0x12345);  rc |= CatEnd("cmp r10, -0x12345");
+  CatBegin(); rc |= AluImm(CB, 0, 6, X_R11, 0x7fffffff); rc |= CatEnd("xor r11d, 0x7fffffff");
+  CatBegin(); ShiftImmW(CB, 0, X_SHL, X_CX, 3);         rc |= CatEnd("shl ecx, 3");
+  CatBegin(); ShiftImmW(CB, 0, 7, X_R9, 5);             rc |= CatEnd("sar r9d, 5");
+  CatBegin(); Setcc8(CB, XCC_B, X_AX);                  rc |= CatEnd("setb al");
+  CatBegin(); Setcc8(CB, XCC_E, X_DX);                  rc |= CatEnd("sete dl");
+  CatBegin(); MovzxRR(CB, 0, X_AX, X_AX, 8);            rc |= CatEnd("movzx eax, al");
+  CatBegin(); MovzxRR(CB, 0, X_AX, X_AX, 16);           rc |= CatEnd("movzx eax, ax");
+  CatBegin(); MovzxRR(CB, 1, X_R10, X_CX, 8);           rc |= CatEnd("movzx r10, cl");
+  CatBegin(); rc |= Jmp8(CB, 16);                       rc |= CatEnd("jmp . + 16");
+  CatBegin(); rc |= Jcc8(CB, XCC_NE, -8);               rc |= CatEnd("jne . - 8");
+  CatBegin(); rc |= Jcc8(CB, XCC_E, 129);               rc |= CatEnd("je . + 129");
+  CatBegin(); PortIn(CB, 8);                            rc |= CatEnd("in al, dx");
+  CatBegin(); PortIn(CB, 16);                           rc |= CatEnd("in ax, dx");
+  CatBegin(); PortIn(CB, 32);                           rc |= CatEnd("in eax, dx");
+  CatBegin(); LockBt(CB, 0xAB, X_DX, X_AX);             rc |= CatEnd("lock bts dword ptr [rdx], eax");
+  CatBegin(); LockBt(CB, 0xBB, X_R10, X_R9);            rc |= CatEnd("lock btc dword ptr [r10], r9d");
+  CatBegin(); BtImm(CB, 1, 6, X_AX, 63);                rc |= CatEnd("btr rax, 63");
+  CatBegin(); BtImm(CB, 0, 5, X_R11, 3);                rc |= CatEnd("bts r11d, 3");
+  CatBegin(); SseRegReg(CB, 0xF2, 0x51, 0, 0, 0);       rc |= CatEnd("sqrtsd xmm0, xmm0");
   CatBegin(); Cmpsd(CB, X_XMM0, X_XMM1, X_CMP_EQ_OQ); rc |= CatEnd("cmpsd xmm0, xmm1, 0");
   CatBegin(); Cmpsd(CB, X_XMM0, X_XMM1, X_CMP_LT_OS); rc |= CatEnd("cmpsd xmm0, xmm1, 1");
   CatBegin(); Cmpsd(CB, X_XMM0, X_XMM1, X_CMP_LE_OS); rc |= CatEnd("cmpsd xmm0, xmm1, 2");
@@ -1951,6 +2062,232 @@ static int X86Catalog(void) {
 }
 #undef CB
 
+/* ── THE asm{} TEXT ASSEMBLER (docs/SELF_HOST_PER_ISA.md section 9, T2) ─────────────────────
+ *
+ * One Intel-syntax (`.intel_syntax noprefix`) x86-64 statement in, its bytes out, ONLY through
+ * the encoders above, each with catalog rows `make encoder-check` holds against x86_64-elf-as.
+ * Where `as` chooses an encoding (imm8/imm32/accumulator, rel8/rel32) this chooses the same;
+ * `{disp32}` forces a branch long, as it does for `as`. A form with no encoder is refused by
+ * name. `make isa-table-check` runs every row of tests/isa/x86-64.tsv through this.
+ *
+ * Not tests/x86's generated TempleOS-table encoder (host/backend/x86/x86_enc.c): that one
+ * picks DIFFERENT valid bytes than GNU as for 45 of the table's 99 single rows (89 vs 8B for
+ * mov, a redundant REX.W on push r10, no SSE at all), and an asm{} body here is held to `as`. */
+typedef struct { int kind, reg, bits; I64 v; int base, has_mem; } X86AsmOp;   /* kind: 0 reg 1 xmm 2 mem 3 imm 4 other */
+static int X86AsmReg(const char *s, int *reg, int *bits) {
+  static const char *const r64[] = { "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi" };
+  static const char *const r32[] = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };
+  static const char *const r16[] = { "ax", "cx", "dx", "bx", "sp", "bp", "si", "di" };
+  static const char *const r8[]  = { "al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil" };
+  for (int i = 0; i < 8; i++) {
+    if (AsmTextEq(s, r64[i])) { *reg = i; *bits = 64; return 1; }
+    if (AsmTextEq(s, r32[i])) { *reg = i; *bits = 32; return 1; }
+    if (AsmTextEq(s, r16[i])) { *reg = i; *bits = 16; return 1; }
+    if (AsmTextEq(s, r8[i]))  { *reg = i; *bits = 8;  return 1; }
+  }
+  if ((s[0] == 'r' || s[0] == 'R') && isdigit((unsigned char)s[1])) {
+    char *e; long n = strtol(s + 1, &e, 10);
+    if (n < 8 || n > 15) return 0;
+    *reg = (int)n;
+    if (!*e) { *bits = 64; return 1; }
+    if ((*e == 'd' || *e == 'D') && !e[1]) { *bits = 32; return 1; }
+    if ((*e == 'w' || *e == 'W') && !e[1]) { *bits = 16; return 1; }
+    if ((*e == 'b' || *e == 'B') && !e[1]) { *bits = 8; return 1; }
+  }
+  return 0;
+}
+static int X86AsmParseOp(const char *s0, X86AsmOp *o) {
+  char s[96];
+  snprintf(s, sizeof s, "%s", s0);
+  memset(o, 0, sizeof *o);
+  char *q = s;
+  int width = 0;
+  static const struct { const char *w; int bits; } ptr[] = {
+    { "byte ptr", 8 }, { "word ptr", 16 }, { "dword ptr", 32 }, { "qword ptr", 64 } };
+  for (int i = 0; i < 4; i++) {
+    size_t L = strlen(ptr[i].w);
+    if (!strncasecmp(q, ptr[i].w, L)) { width = ptr[i].bits; q += L; while (*q == ' ') q++; break; }
+  }
+  if (*q == '[') {
+    size_t L = strlen(q);
+    if (q[L - 1] != ']') return 0;
+    q[L - 1] = 0; q++;
+    char *op = NULL;
+    for (char *t = q; *t; t++) if (*t == '+' || *t == '-') { op = t; break; }
+    I64 disp = 0;
+    if (op) {
+      if (!AsmTextNum(op + 1, &disp)) return 0;
+      if (*op == '-') disp = -disp;
+      *op = 0;
+    }
+    char *e = q + strlen(q);
+    while (e > q && e[-1] == ' ') *--e = 0;
+    while (*q == ' ') q++;
+    o->kind = 2; o->bits = width; o->v = disp; o->has_mem = 1;
+    if (AsmTextEq(q, "rip")) { o->base = -1; return 1; }
+    int bb;
+    return X86AsmReg(q, &o->base, &bb) && bb == 64;
+  }
+  if (width) return 0;
+  if (X86AsmReg(q, &o->reg, &o->bits)) { o->kind = 0; return 1; }
+  if ((q[0] == 'x' || q[0] == 'X') && !strncasecmp(q, "xmm", 3) && isdigit((unsigned char)q[3])) {
+    char *e; long n = strtol(q + 3, &e, 10);
+    if (*e || n > 15) return 0;
+    o->kind = 1; o->reg = (int)n; return 1;
+  }
+  if (AsmTextNum(q, &o->v)) { o->kind = 3; return 1; }
+  o->kind = 4;
+  return 1;
+}
+static int X86AsmCc(const char *s, U8 *cc) {
+  static const struct { const char *n; U8 cc; } t[] = {
+    { "o", 0 }, { "no", 1 }, { "b", 2 }, { "c", 2 }, { "nae", 2 }, { "ae", 3 }, { "nb", 3 }, { "nc", 3 },
+    { "e", 4 }, { "z", 4 }, { "ne", 5 }, { "nz", 5 }, { "be", 6 }, { "na", 6 }, { "a", 7 }, { "nbe", 7 },
+    { "s", 8 }, { "ns", 9 }, { "p", 10 }, { "np", 11 }, { "l", 12 }, { "nge", 12 }, { "ge", 13 },
+    { "nl", 13 }, { "le", 14 }, { "ng", 14 }, { "g", 15 }, { "nle", 15 } };
+  for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) if (AsmTextEq(s, t[i].n)) { *cc = t[i].cc; return 1; }
+  return 0;
+}
+#define X86_ASM_FAIL(...) do { snprintf(err, errcap, __VA_ARGS__); return -1; } while (0)
+static int X86AsmStmt(AsmText *a, char *stmt, U8 *out, char *err, int errcap) {
+  int force32 = 0, lock = 0;
+  for (;;) {   /* prefixes: {disp32} (as's pseudo-prefix) and lock */
+    while (*stmt == ' ' || *stmt == '\t') stmt++;
+    if (!strncasecmp(stmt, "{disp32}", 8)) { force32 = 1; stmt += 8; continue; }
+    if (!strncasecmp(stmt, "lock ", 5)) { lock = 1; stmt += 5; continue; }
+    break;
+  }
+  char *mn, *op[4];
+  int n = AsmTextSplit(stmt, &mn, op, 4);
+  if (n < 0) X86_ASM_FAIL("too many operands");
+  X86AsmOp o0 = { 0 }, o1 = { 0 }, o2 = { 0 };
+  if (n >= 1 && !X86AsmParseOp(op[0], &o0)) X86_ASM_FAIL("bad operand '%s'", op[0]);
+  if (n >= 2 && !X86AsmParseOp(op[1], &o1)) X86_ASM_FAIL("bad operand '%s'", op[1]);
+  if (n >= 3 && !X86AsmParseOp(op[2], &o2)) X86_ASM_FAIL("bad operand '%s'", op[2]);
+  U8 *p = out;
+  I64 r = AsmTextPc(a), t = 0;
+  int rc = 0;
+  U8 cc;
+#define B out, &p, &r
+#define IS(m, k) (AsmTextEq(mn, m) && n == (k))
+#define R64(o) ((o).kind == 0 && (o).bits == 64)
+#define R32(o) ((o).kind == 0 && (o).bits == 32)
+#define XMM(o) ((o).kind == 1)
+#define MEM(o) ((o).kind == 2 && (o).base >= 0)
+  if (lock) {
+    if (IS("xchg", 2) && MEM(o0) && !o0.v && (o0.bits == 0 || o0.bits == 64) && R64(o1)) LockXchgMem(B, o1.reg, o0.base);
+    else if ((IS("bts", 2) || IS("btr", 2) || IS("btc", 2)) && MEM(o0) && !o0.v && o0.bits == 32 && R32(o1))
+      LockBt(B, AsmTextEq(mn, "bts") ? 0xAB : AsmTextEq(mn, "btr") ? 0xB3 : 0xBB, o0.base, o1.reg);
+    else X86_ASM_FAIL("no encoder for lock %s with these operands", mn);
+  }
+  else if (IS("ret", 0)) Ret(B);
+  else if (IS("ud2", 0)) Ud2(B);
+  else if (IS("cqo", 0)) Cqo(B);
+  else if (IS("pushfq", 0)) Pushfq(B);
+  else if (IS("popfq", 0)) Popfq(B);
+  else if (IS("cli", 0)) Cli(B);
+  else if (IS("sti", 0)) Sti(B);
+  else if (IS("pause", 0)) Pause(B);
+  else if (IS("hlt", 0)) Hlt(B);
+  else if (IS("int3", 0)) Int3(B);
+  else if (IS("rdtsc", 0)) Rdtsc(B);
+  else if (IS("invlpg", 1) && MEM(o0) && o0.base == X_AX && !o0.v) InvlpgRax(B);
+  else if (IS("movabs", 2) && R64(o0) && o1.kind == 3) MovRegImm(B, o0.reg, o1.v);
+  else if (IS("push", 1) && R64(o0)) PushReg(B, o0.reg);
+  else if (IS("pop", 1) && R64(o0)) PopReg(B, o0.reg);
+  else if ((IS("call", 1) || IS("jmp", 1)) && R64(o0)) { if (mn[0] == 'c' || mn[0] == 'C') CallReg(B, o0.reg); else JmpReg(B, o0.reg); }
+  else if (IS("call", 1) && o0.kind == 4) {
+    if (AsmTextTarget(a, op[0], &t, err, errcap)) return -1;
+    Call32(B, t);
+  } else if (n == 1 && o0.kind == 4 && (AsmTextEq(mn, "jmp") || ((mn[0] == 'j' || mn[0] == 'J') && X86AsmCc(mn + 1, &cc)))) {
+    int is_jmp = AsmTextEq(mn, "jmp");
+    if (AsmTextTarget(a, op[0], &t, err, errcap)) return -1;
+    I64 d8 = t - (r + 2);
+    if (!force32 && d8 >= -128 && d8 <= 127) rc = is_jmp ? Jmp8(B, t) : Jcc8(B, cc, t);
+    else if (is_jmp) Jmp32(B, t); else Jcc32(B, cc, t);
+  } else if (n == 1 && R32(o0) == 0 && o0.kind == 0 && o0.bits == 8 && (mn[0] == 's' || mn[0] == 'S') &&
+             !strncasecmp(mn, "set", 3) && X86AsmCc(mn + 3, &cc)) {
+    if (o0.reg > 3) X86_ASM_FAIL("setcc on al/cl/dl/bl only");
+    Setcc8(B, cc, o0.reg);
+  }
+  else if (IS("mov", 2) && R64(o0) && R64(o1)) MovRegReg(B, o0.reg, o1.reg);
+  else if (IS("mov", 2) && R32(o0) && R32(o1)) AluRR(B, 0, 0x89, o0.reg, o1.reg);
+  else if (IS("lea", 2) && R64(o0) && o1.kind == 2 && !o1.bits) {
+    if (o1.base < 0) LeaRip(B, o0.reg, r + 7 + o1.v); else LeaReg(B, o0.reg, o1.base, o1.v);
+  }
+  else if (IS("mov", 2) && MEM(o0) && o1.kind == 0) {
+    int want = o0.bits ? o0.bits : 64;
+    if (want != o1.bits) X86_ASM_FAIL("operand sizes differ");
+    if (want == 8 && o1.reg >= 4 && o1.reg < 8) X86_ASM_FAIL("byte store from al/cl/dl/bl or r8b..r15b only");
+    StoreMem(B, o0.base, o0.v, o1.reg, want == 8 ? RT_U8 : want == 16 ? RT_U16 : want == 32 ? RT_U32 : RT_I64);
+  }
+  else if (IS("mov", 2) && R64(o0) && MEM(o1) && (o1.bits == 0 || o1.bits == 64)) LoadMem(B, o0.reg, o1.base, o1.v, RT_I64);
+  else if (IS("mov", 2) && R32(o0) && MEM(o1) && (o1.bits == 0 || o1.bits == 32)) LoadMem(B, o0.reg, o1.base, o1.v, RT_U32);
+  else if ((IS("movzx", 2) || IS("movsx", 2)) && R64(o0) && MEM(o1) && (o1.bits == 8 || o1.bits == 16)) {
+    int sx = mn[3] == 's' || mn[3] == 'S';
+    LoadMem(B, o0.reg, o1.base, o1.v, o1.bits == 8 ? (sx ? RT_I8 : RT_U8) : (sx ? RT_I16 : RT_U16));
+  }
+  else if (IS("movsxd", 2) && R64(o0) && MEM(o1) && o1.bits == 32) LoadMem(B, o0.reg, o1.base, o1.v, RT_I32);
+  else if (IS("movzx", 2) && o0.kind == 0 && (o0.bits == 64 || o0.bits == 32) && o1.kind == 0 &&
+           (o1.bits == 8 || o1.bits == 16)) {
+    if (o1.bits == 8 && o1.reg >= 4 && o1.reg < 8) X86_ASM_FAIL("movzx from al/cl/dl/bl only");
+    MovzxRR(B, o0.bits == 64, o0.reg, o1.reg, o1.bits);
+  }
+  else if ((IS("add", 2) || IS("sub", 2) || IS("and", 2) || IS("or", 2) || IS("xor", 2) || IS("cmp", 2) ||
+            IS("test", 2)) && o0.kind == 0 && o1.kind == 0 && o0.bits == o1.bits && (o0.bits == 64 || o0.bits == 32)) {
+    U8 opc = AsmTextEq(mn, "add") ? 0x01 : AsmTextEq(mn, "sub") ? 0x29 : AsmTextEq(mn, "and") ? 0x21 :
+             AsmTextEq(mn, "or") ? 0x09 : AsmTextEq(mn, "xor") ? 0x31 : AsmTextEq(mn, "cmp") ? 0x39 : 0x85;
+    AluRR(B, o0.bits == 64, opc, o0.reg, o1.reg);
+  }
+  else if ((IS("add", 2) || IS("sub", 2) || IS("and", 2) || IS("or", 2) || IS("xor", 2) || IS("cmp", 2)) &&
+           o0.kind == 0 && (o0.bits == 64 || o0.bits == 32) && o1.kind == 3) {
+    int ext = AsmTextEq(mn, "add") ? 0 : AsmTextEq(mn, "or") ? 1 : AsmTextEq(mn, "and") ? 4 :
+              AsmTextEq(mn, "sub") ? 5 : AsmTextEq(mn, "xor") ? 6 : 7;
+    rc = AluImm(B, o0.bits == 64, ext, o0.reg, o1.v);
+  }
+  else if (IS("imul", 2) && R64(o0) && R64(o1)) ImulRegReg(B, o0.reg, o1.reg);
+  else if ((IS("not", 1) || IS("neg", 1) || IS("div", 1) || IS("idiv", 1)) && R64(o0))
+    Grp3Reg(B, AsmTextEq(mn, "not") ? X_F7_NOT : AsmTextEq(mn, "neg") ? X_F7_NEG : AsmTextEq(mn, "div") ? X_F7_DIV : X_F7_IDIV, o0.reg);
+  else if ((IS("shl", 2) || IS("shr", 2) || IS("sar", 2)) && o0.kind == 0 && (o0.bits == 64 || o0.bits == 32)) {
+    int which = AsmTextEq(mn, "shl") ? X_SHL : AsmTextEq(mn, "shr") ? X_SHR : 7;
+    if (o1.kind == 3) {
+      if (o1.v == 1) X86_ASM_FAIL("a shift by 1 is the D1 form, which has no encoder here");
+      if (o1.v < 0 || o1.v > 63) X86_ASM_FAIL("shift count out of range");
+      ShiftImmW(B, o0.bits == 64, which, o0.reg, (U8)o1.v);
+    } else if (o1.kind == 0 && o1.bits == 8 && o1.reg == X_CX && o0.bits == 64) ShiftRegCl(B, which, o0.reg);
+    else X86_ASM_FAIL("shift by an immediate or cl");
+  }
+  else if ((IS("bt", 2) || IS("bts", 2) || IS("btr", 2) || IS("btc", 2)) && o0.kind == 0 &&
+           (o0.bits == 64 || o0.bits == 32) && o1.kind == 3 && o1.v >= 0 && o1.v < o0.bits) {
+    int ext = AsmTextEq(mn, "bt") ? 4 : AsmTextEq(mn, "bts") ? 5 : AsmTextEq(mn, "btr") ? 6 : 7;
+    BtImm(B, o0.bits == 64, ext, o0.reg, (U8)o1.v);
+  }
+  else if (IS("in", 2) && o0.kind == 0 && o0.reg == X_AX && o0.bits <= 32 && o1.kind == 0 && o1.reg == X_DX && o1.bits == 16)
+    PortIn(B, o0.bits);
+  else if (IS("out", 2) && o0.kind == 0 && o0.reg == X_DX && o0.bits == 16 && o1.kind == 0 && o1.reg == X_AX && o1.bits <= 32)
+    PortOutDx(B, o1.bits);
+  else if (IS("xchg", 2) && MEM(o0) && o0.base == X_DX && !o0.v && R64(o1) && o1.reg == X_AX) XchgMemRdxRax(B);
+  else if (IS("movq", 2) && XMM(o0) && R64(o1)) MovqToXmm(B, o0.reg, o1.reg);
+  else if (IS("movq", 2) && R64(o0) && XMM(o1)) MovqFromXmm(B, o0.reg, o1.reg);
+  else if (IS("cvtsi2sd", 2) && XMM(o0) && R64(o1)) Cvtsi2sd(B, o0.reg, o1.reg);
+  else if (IS("cvttsd2si", 2) && R64(o0) && XMM(o1)) Cvttsd2si(B, o0.reg, o1.reg);
+  else if ((IS("addsd", 2) || IS("subsd", 2) || IS("mulsd", 2) || IS("divsd", 2) || IS("sqrtsd", 2)) && XMM(o0) && XMM(o1)) {
+    U8 opc = AsmTextEq(mn, "addsd") ? 0x58 : AsmTextEq(mn, "subsd") ? 0x5C : AsmTextEq(mn, "mulsd") ? 0x59 :
+             AsmTextEq(mn, "divsd") ? 0x5E : 0x51;
+    SseRegReg(B, 0xF2, opc, 0, o0.reg, o1.reg);
+  }
+  else if (IS("cmpsd", 3) && XMM(o0) && XMM(o1) && o2.kind == 3 && o2.v >= 0 && o2.v <= 7) Cmpsd(B, o0.reg, o1.reg, (U8)o2.v);
+  else X86_ASM_FAIL("no x86-64 encoder for this form (%s with %d operand(s))", mn, n);
+#undef MEM
+#undef XMM
+#undef R32
+#undef R64
+#undef IS
+#undef B
+  if (rc) X86_ASM_FAIL("the operand is out of range for %s", mn);
+  return (int)(p - out);
+}
+
 const TargetBackend x86_64_backend = {
   /*name*/              "x86-64",
   /*begin_compile*/     X86BeginCompile,
@@ -1962,4 +2299,5 @@ const TargetBackend x86_64_backend = {
    * else -- as this file's header says, the generated table encoder is a separate encoder
    * that is not compared against these emitters. A catalog here would be worth having. */
   /*emit_catalog*/      X86Catalog,
+  /*asm_stmt*/          X86AsmStmt,
 };

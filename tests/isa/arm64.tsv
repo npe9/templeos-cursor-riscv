@@ -197,3 +197,26 @@ enc	eb0340f9ff430091ea0340f9ff430091490140f929010bcb490100f9ff4300d1e90300f9	ldr
 enc	eb0340f9ff430091ea0340f9ff430091490140b92929cb9a490100b9ff4300d1e90300f9	ldr x11, [sp]; add sp, sp, #16; ldr x10, [sp]; add sp, sp, #16; ldr w9, [x10]; asr x9, x9, x11; str w9, [x10]; sub sp, sp, #16; str x9, [sp]
 enc	ea0309aa4b0140b9e9030baa29050091490100b9e9030baaff4300d1e90300f9	mov x10, x9; ldr w11, [x10]; mov x9, x11; add x9, x9, #1; str w9, [x10]; mov x9, x11; sub sp, sp, #16; str x9, [sp]
 enc	ea0309aa4b0140f9e9030baa29410091490100f9ff4300d1e90300f9	mov x10, x9; ldr x11, [x10]; mov x9, x11; add x9, x9, #16; str x9, [x10]; sub sp, sp, #16; str x9, [sp]
+
+# T2 (2026-11-24): encoders the asm{} assembler added for the Kernel/Arch bodies, from --encoder-catalog
+enc	fd7bbfa9	stp x29, x30, [sp, #-16]!
+enc	fd7bc1a8	ldp x29, x30, [sp], #16
+enc	6929a0a8	stp x9, x10, [x11], #-512
+enc	69a9dfa9	ldp x9, x10, [x11, #504]!
+enc	200100b4	cbz x0, . + 36
+enc	c9ffffb5	cbnz x9, . - 8
+enc	1f7508d5	ic iallu
+enc	49c12b8b	add x9, x10, w11, sxtw
+enc	00c0611e	fsqrt d0, d0
+enc	20c0601e	fabs d0, d1
+enc	0240611e	fneg d2, d0
+enc	e9dd97d2	movz x9, #0xbeef
+enc	8a46e2f2	movk x10, #0x1234, lsl #48
+enc	eb00a092	movn x11, #0x7, lsl #16
+doc	stp	-	stp Xt1, Xt2, [Xn, #off]! or stp Xt1, Xt2, [Xn], #off	store	-512..504, multiple of 8	store a register pair with writeback	mem[addr] = Xt1, mem[addr+8] = Xt2, Xn updated (pre: before, post: after)
+doc	ldp	-	ldp Xt1, Xt2, [Xn, #off]! or ldp Xt1, Xt2, [Xn], #off	load	-512..504, multiple of 8	load a register pair with writeback	Xt1 = mem[addr], Xt2 = mem[addr+8], Xn updated
+doc	cbz	cbnz	cbz Xt, label or cbnz Xt, label	branch	+/-1 MiB	compare with zero and branch	if Xt == 0 (cbnz: != 0): pc = label. Flags unchanged
+doc	ic	-	ic iallu	cache	-	invalidate all instruction caches to the point of unification	needed before running code that was just written
+doc	fsqrt	-	fsqrt Dd, Dn	fp	-	F64 square root	Dd = sqrt(Dn), correctly rounded
+doc	fabs	-	fabs Dd, Dn	fp	-	F64 absolute value	Dd = Dn with the sign bit cleared
+doc	fneg	-	fneg Dd, Dn	fp	-	F64 negate	Dd = Dn with the sign bit flipped

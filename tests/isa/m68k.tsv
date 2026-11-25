@@ -46,9 +46,9 @@ doc	lsl.l	-	lsl.<sz> Dx,Dy or #1..8,Dy	shift	1..8 or count in Dx mod 64	logical 
 doc	lsr.l	-	lsr.<sz> Dx,Dy or #1..8,Dy	shift	1..8 or count in Dx mod 64	logical shift right	Dy = Dy >> count logical
 doc	ror.l	-	ror.<sz> #1..8,Dy	shift	1..8	rotate right	Dy rotated right by count
 doc	roxl.l	-	roxl.<sz> #1..8,Dy	shift	1..8	rotate left through X	X:Dy rotated left by count
-doc	bra.w	bra.l	bra.w label or bra.l label	branch	.w +/-32 KiB, .l +/-2 GiB	branch always	pc = pc + 2 + disp
+doc	bra.w	bra.l bra.s	bra.s label or bra.w label or bra.l label	branch	.w +/-32 KiB, .l +/-2 GiB	branch always	pc = pc + 2 + disp
 doc	bsr.w	bsr.l	bsr.w label or bsr.l label	branch	.w +/-32 KiB, .l +/-2 GiB	branch to subroutine (call)	push return address, pc = pc + 2 + disp
-doc	bne.w	bne.l beq.l blt.w bpl.w	b<cc>.w label or b<cc>.l label	branch	.w +/-32 KiB, .l +/-2 GiB	conditional branch	if cc: pc = pc + 2 + disp
+doc	bne.w	bne.l beq.l blt.w bpl.w beq.s bne.s	b<cc>.s label or b<cc>.w label or b<cc>.l label	branch	.w +/-32 KiB, .l +/-2 GiB	conditional branch	if cc: pc = pc + 2 + disp
 doc	jmp	-	jmp <ea>	branch	-	jump	pc = address of <ea>
 doc	jsr	-	jsr <ea>	branch	-	jump to subroutine	push return address, pc = address of <ea>
 doc	rts	-	rts	branch	-	return from subroutine	pc = pop()
@@ -180,3 +180,12 @@ enc	4681	not.l %d1
 enc	4feffff82e802f410004	lea -8(%sp),%sp; move.l %d0,(%sp); move.l %d1,4(%sp)
 enc	2017222f00044fef0008	move.l (%sp),%d0; move.l 4(%sp),%d1; lea 8(%sp),%sp
 enc	203c11223344223c55667788	move.l #0x11223344,%d0; move.l #0x55667788,%d1
+
+# T2 (2026-11-24): encoders the asm{} assembler added for the Kernel/Arch bodies, from --encoder-catalog
+enc	6706	beq.s . + 8
+enc	6680	bne.s . - 126
+enc	607f	bra.s . + 129
+enc	0880001f	bclr #31,%d0
+enc	f2000404	fsqrt.x %fp1,%fp0
+doc	bclr	-	bclr #n,Dn	bit	0..31 on a data register	test a bit and clear it	Z = NOT bit n, then bit n = 0
+doc	fsqrt.x	-	fsqrt.x FPm,FPn	fp	-	extended square root	FPn = sqrt(FPm), rounded to the FPCR precision
