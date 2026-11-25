@@ -145,8 +145,15 @@ I64 RVSpawn(U0 (*fn)())
 // over a linear arena that carves the exact CMemUsed header the kernel expects (hc + size + start),
 // so the real CAlloc/MAllocAligned/TaskInit/Spawn allocate against it. the_heap must be set up (by
 // RVKMain, or a demo that drives the task subsystem directly) before the first allocation.
-CHeapCtrl *the_heap = 0x82000000;
-U8 *heap_next = 0x82000400, *heap_end = 0x86000000;
+// The arena's default addresses are RISC-V virt's. A board header (Drv/Arm64VirtConf.HH) that
+// defines KBOOT_ARENA_CTRL / _NEXT / _END places it in that board's RAM instead.
+#ifndef KBOOT_ARENA_CTRL
+#define KBOOT_ARENA_CTRL 0x82000000
+#define KBOOT_ARENA_NEXT 0x82000400
+#define KBOOT_ARENA_END  0x86000000
+#endif
+CHeapCtrl *the_heap = KBOOT_ARENA_CTRL;
+U8 *heap_next = KBOOT_ARENA_NEXT, *heap_end = KBOOT_ARENA_END;
 U8 *MAlloc(I64 size, CTask *mem_task = NULL)
 {
   I64 need = (size + offset(CMemUsed.start) + 15) & (~15);

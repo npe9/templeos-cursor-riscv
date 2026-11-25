@@ -76,7 +76,9 @@ doc	fcmp	-	fcmp Dn, Dm	fp	-	F64 compare into NZCV	NZCV = compare(Dn, Dm), unorde
 doc	fmov	-	fmov Dd, Xn or fmov Xd, Dn	fp	-	move raw 64 bits between X and D	bits copied, no conversion
 doc	scvtf	-	scvtf Dd, Xn	fp	-	signed integer to F64	Dd = (F64)Xn, rounded per FPCR
 doc	fcvtzs	-	fcvtzs Xd, Dn	fp	-	F64 to signed integer, toward zero	Xd = trunc(Dn), saturating
-doc	mrs	-	mrs Xt, sysreg	system	-	read system register	Xt = sysreg (e.g. daif, cntvct_el0)
+doc	fcvtms	-	fcvtms Xd, Dn	fp	-	F64 to signed integer, toward -inf	Xd = floor(Dn), saturating, NaN gives 0
+doc	fcvtas	-	fcvtas Xd, Dn	fp	-	F64 to signed integer, nearest, ties away	Xd = round(Dn), saturating, NaN gives 0
+doc	mrs	-	mrs Xt, sysreg	system	-	read system register	Xt = sysreg (daif, cntvct_el0, midr_el1, mpidr_el1, id_aa64pfr0_el1, id_aa64isar0_el1, cntfrq_el0)
 doc	msr	-	msr sysreg, Xt or msr daifset/daifclr, #imm4	system	0..15	write system register / PSTATE field	sysreg = Xt, daifset/daifclr set/clear interrupt mask bits
 doc	yield	-	yield	system	-	hint: spin-wait	no architectural effect
 doc	wfi	-	wfi	system	-	wait for interrupt	idle until an interrupt or wake event
@@ -97,6 +99,8 @@ enc	40013fd6	blr x10
 enc	000020d4	brk #0
 enc	2001629e	scvtf d0, x9
 enc	0900789e	fcvtzs x9, d0
+enc	0900709e	fcvtms x9, d0
+enc	0900649e	fcvtas x9, d0
 enc	2001679e	fmov d0, x9
 enc	0900669e	fmov x9, d0
 enc	0028611e	fadd d0, d0, d1
@@ -133,6 +137,11 @@ enc	9f3a03d5	dsb ishst
 enc	9f3b03d5	dsb ish
 enc	df3f03d5	isb
 enc	49e03bd5	mrs x9, cntvct_el0
+enc	090038d5	mrs x9, midr_el1
+enc	a90038d5	mrs x9, mpidr_el1
+enc	090438d5	mrs x9, id_aa64pfr0_el1
+enc	090638d5	mrs x9, id_aa64isar0_el1
+enc	09e03bd5	mrs x9, cntfrq_el0
 enc	4bfd5fc8	ldaxr x11, [x10]
 enc	4cfd0bc8	stlxr w11, x12, [x10]
 enc	5ffd9fc8	stlr xzr, [x10]

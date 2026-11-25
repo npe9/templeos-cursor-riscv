@@ -120,7 +120,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check raw-bytes-check isa-table-check asm-repl-tether-smoke arch-imports-check backend-controls repl-arch-gap fixture-literals-check
+.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check raw-bytes-check isa-table-check asm-repl-tether-smoke arm64-kernel-smoke arch-imports-check backend-controls repl-arch-gap fixture-literals-check
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -191,6 +191,9 @@ cross-exec-oracle:
 	# And the tethered asm REPL on each arm (T3): the host assembles a line with the T2 encoder,
 	# a stub in that arm's exec harness runs it, and every step's changed registers are exact.
 	@$(MAKE) asm-repl-tether-smoke
+	# And the arm64 kernel itself (K2): Kernel_arm64.PRJ boots on -M virt, HolyC prints through
+	# its own PL011 driver, and a console-moved control goes red for the banner alone.
+	@$(MAKE) arm64-kernel-smoke
 	# And what each arm's REPL image still IMPORTS, name by name (tests/arch_imports/): the
 	# measured per-ISA gap, which must only shrink unless a name is added with its reason.
 	@$(MAKE) arch-imports-check
@@ -241,6 +244,13 @@ encoder-check:
 # python3 tools/asm_tether.py <arm>. Needs the four cross toolchains and QEMUs (no skips).
 asm-repl-tether-smoke: holyc-riscv
 	@/bin/bash tests/scripts/run_asm_tether_smoke.sh
+
+# K2 of the per-arm self-hosted REPL ladder (docs/SELF_HOST_PER_ISA.md 5.3): Kernel/Kernel_arm64.PRJ
+# (neutral core + PL011 + generic timer + KBootRV) boots on qemu-system-aarch64 -M virt and
+# tests/arm64/kernel_boot.hc checks console, timer, heap, StrPrint and hashes from HolyC. Control:
+# tests/arm64/kernel_boot_control.hc moves the console off DR and must go red for the banner alone.
+arm64-kernel-smoke: holyc-riscv
+	@/bin/bash tests/scripts/run_arm64_kernel_smoke.sh
 
 # One instruction table per arm (docs/SELF_HOST_PER_ISA.md section 9, T1): tests/isa/<isa>.tsv.
 # Every enc row assembles to its bytes under that ISA's GNU as; every --encoder-catalog row is
@@ -1834,6 +1844,7 @@ help:
 	@echo "  arm-harness-check - the arm64/arm32/m68k harnesses carry a hand-assembled blob end to end (run by cross-exec-oracle)"
 	@echo "  encoder-check   - every arm's encoders byte-for-byte against that ISA's own GNU as (run by cross-exec-oracle)"
 	@echo "  asm-repl-tether-smoke - tethered asm REPL per arm (T3): exact register diffs + a drop-one-register control"
+	@echo "  arm64-kernel-smoke - the AArch64 HolyC kernel boots on -M virt (K2): own PL011 console + a console-moved control"
 	@echo "  isa-table-check - tests/isa/<isa>.tsv: every row vs GNU as, encoder catalog covered, docs both ways, ArchAsmDoc.HC fresh"
 	@echo "  raw-bytes-check - every ISA/BYTES; body in Kernel/Arch/<isa>/ against that ISA's GNU as (run by cross-exec-oracle)"
 	@echo "  arch-imports-check - each arm's REPL-image imports, pinned name by name (tests/arch_imports/)"

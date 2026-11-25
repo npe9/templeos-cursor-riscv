@@ -302,6 +302,7 @@ vectors:
   b trap_entry                      /* 0x780  serror                                      */
 
 trap_entry:
+  mov   x24, x30                    /* the faulting code's lr, before the first bl below  */
   ldr   x20, =trap_stack_top
   mov   sp, x20
   mrs   x19, esr_el1
@@ -334,6 +335,24 @@ trap_entry:
   mov   x0, x23
   bl    put_hex64
 7:
+  /* lr names the CALLER when elr is 0 -- a call through an undefined import lands at 0, and
+   * only the link register still says who made it. */
+  adr   x0, trap_lr
+  bl    puts_asciz
+  mov   x0, x24
+  bl    put_hex64
+  ldr   x0, =_binary_blob_bin_start
+  ldr   x1, =_binary_blob_bin_end
+  cmp   x24, x0
+  b.lo  8f
+  cmp   x24, x1
+  b.hs  8f
+  sub   x23, x24, x0
+  adr   x0, trap_blob_lr
+  bl    puts_asciz
+  mov   x0, x23
+  bl    put_hex64
+8:
   adr   x0, trap_halted
   bl    puts_asciz
   b     hang
@@ -349,6 +368,10 @@ trap_far:
   .asciz " far=0x"
 trap_blob:
   .asciz " blob+0x"
+trap_lr:
+  .asciz " lr=0x"
+trap_blob_lr:
+  .asciz " lr-blob+0x"
 trap_halted:
   .asciz "\nTRAP halted\n"
 msg_not_el1:

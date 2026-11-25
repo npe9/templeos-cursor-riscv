@@ -761,10 +761,74 @@ rv64 first.
 3. **X3** Axis E is mostly **transcription** here: `GetRFlags/SetRFlags/InvlPg/CPUId` are native
    x86 operations, so x86's siblings are the original spellings.
 4. **X4** Guest sibling set. x86's variable-length encoding makes the guest assembler the hardest
-   of the five.
+   of the five. **The upstream x86 back end is not a free X4 (measured 2026-11-25).**
+   `Compiler/BackA/B/C.HC`, `BackFA/FB.HC` and `OptPass789A.HC` are TempleOS's own x86-64 back
+   end, but they pass arguments on the stack and the callee pops (`RET1`, `0xC2` at
+   `OptPass789A.HC:413`). The host x86-64 back end passes them in SysV registers (rdi, rsi, ...)
+   and the caller pops (`be_x86.c` `IC_ENTER`). Code the guest emits must call host-compiled
+   kernel functions, so reusing upstream needs a convention change on one side. Read upstream
+   as a reference, the same as for `Asm.HC`.
 5. **X5** `x86-phase3-smoke`.
 
 ### 5.3 arm64
+
+**The per-arm ladder to a self-hosted REPL (user decision 2026-11-25: straight to self-hosted,
+no tethered HolyC REPL first).** arm64 goes first. The other arms follow the same rungs, and
+each rung lands with a wired gate.
+
+* **K1. The image compiles for the arm.** Measured 2026-11-25: `kernel_repl_exepubs_demo.hc`
+  with `--target arm64`, `x86-64`, `arm32` or `m68k` stops at the same 25 errors. Nine are
+  missing `Arch/Target/` files (`ArchUtils ArchCmp ArchSmp ArchCsr ArchDbg ArchExplore ArchClk
+  ArchBp ArchAsmCtx`), and the rest look like knock-on errors from them. That image is the
+  RISC-V *board* kernel (`Kernel_RV.PRJ`: KStartRV, the SiFive, PLIC and virtio-mmio drivers,
+  RVWinSerial, the debugger and explorer UIs). So K1 is a **per-arm kernel PRJ**: the neutral
+  core (StrA, Mem, hashes, StrPrint, KTask, KExcept, ...) plus that arm's own boot, console
+  and `Kernel/Arch/<isa>/`. It is not the RISC-V image with its holes filled.
+  Gate: rc=0, plus the import trailer's undefined names kept as a ratchet (the arm's
+  worklist). An undefined name is never stubbed to 0.
+* **K2. It boots.** The harness boot (`exec_arm64.S`: MMU on, Normal memory) runs the image's
+  HolyC entry, and HolyC prints a banner on the board's UART (PL011 on `-M virt`) through its
+  own driver. This is A1.
+* **K3. The kernel works.** The heap, `Print`, hash tables and `throw`/`catch` run on the arm.
+  A trap vector turns a fault into a printed cause. This is A2. Gate: a scripted HolyC
+  self-check inside the image, plus a negative control.
+* **K4. The guest front end runs there.** The neutral compiler (Lex, Prs, OptPass012-6) parses
+  a line and prints its IC count. This needs no back end.
+* **K5. The guest back end emits the arm, and the prompt answers.** This is
+  `BackLib/BackF/BackA/B/C/OptPass_<isa>.HC`, shaped like the RV set (about 4,800 lines on rv64,
+  without its assembler). It must follow the host back end's callee contract (the table in §2)
+  exactly, because emitted code calls host-compiled kernel functions. Gate: `1+2` at the prompt
+  on QEMU answers 3. A define-then-call session passes, and so does a fault that returns to
+  the prompt.
+* **K6. Parity.** The guest emits for the exec-oracle corpus, and the results agree with the
+  host `--target <arm>`. After that come T4 (the guest assembler) and D2.
+
+The old A1-A4 below map onto these as A1 = K2, A2 = K3, and A3 = K5 plus T4.
+
+**arm64 status (2026-11-25): K1 and K2 done.**
+* `Kernel/KernelCore.PRJ` is the neutral core, moved verbatim out of `Kernel_RV.PRJ` (its lines
+  17-167). The rv64 REPL image is byte-identical across the move.
+* `Kernel/Kernel_arm64.PRJ` is the board header `Drv/Arm64VirtConf.HH`, the core,
+  `Drv/Pl011.HC`, `Drv/Arm64GenTimer.HC` (GetTSC over CNTVCT_EL0) and KBootRV.
+* The arm64 core imports the same 31 names as the rv64 core, all from parts neither includes
+  yet. `Kernel/Arch/arm64/ArchUtils.HC` gave Floor, Trunc, Round and CPUId arm64 bodies, which
+  needed `fcvtms`, `fcvtas` and `mrs` on the ID registers and `cntfrq_el0` in the T2 assembler.
+  On NaN, arm64's Floor/Trunc/Round give +0.0 where RISC-V gives 2^63-1.
+* `make arm64-kernel-smoke` (in `cross-exec-oracle`) boots it on `-M virt -m 512M`. HolyC's
+  own console prints the banner, and timer, heap, StrPrint and hash checks pass. A control that
+  moves the PL011 data register goes red for the missing banner alone.
+
+**What K3 has to replace: the rv64 REPL is not C-free either.** `repl-cmp` links the C harness
+`tests/exec/harness/oracle_out.c` (over `bootstrap/holy_rt.h`), and that harness fills **31
+names** the HolyC image leaves undefined (measured 2026-11-25 from its import trailer):
+* trap init and trap recovery (`RVTrapInit`, `RVTrapRecover*`);
+* jiffies, preemption, `RVTaskSwitch`, `Yield` and `RVYieldInit`;
+* buffered UART input (`RVUartIrqInit`, `RVUartGetBuffered`);
+* the crash monitor, `SaveExceptRegs` and `TaskEndNow`.
+
+A self-hosted arm64 REPL needs those as HolyC plus `ISA arm64;` bodies, not an arm64 C runtime.
+The K2 boot still borrows the exec harness's assembly (MMU on, vectors, a 16 KiB stack), and K3
+gives the kernel its own entry and stack.
 
 1. **A1** P0 in §4's sense: HolyC itself drives PL011, in a linked image rather than a blob. The
    boot and MMU work is **already in `exec_arm64.S`** — carry it into a boot path, don't redo it.

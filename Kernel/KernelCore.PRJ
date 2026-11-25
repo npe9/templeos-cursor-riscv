@@ -1,0 +1,157 @@
+// KernelCore.PRJ -- the ISA- and board-neutral kernel core, in the order Kernel_RV.PRJ
+// has always included it. Every per-arm kernel PRJ includes this after its own board
+// configuration header (Kernel_RV.PRJ: RVAutoConf.HH; Kernel_arm64.PRJ: Drv/Arm64VirtConf.HH)
+// and before its own drivers. Moved here verbatim from Kernel_RV.PRJ lines 17-167
+// (docs/SELF_HOST_PER_ISA.md 5.3, K1); the rv64 image is byte-identical across the move.
+#exe { Cd(__DIR__);; }
+// SYS_FIXED_AREA is an x86 fixed physical address (0x100000) that is unmapped on RISC-V; TaskInit
+// reads the initial FPU state out of it, so on the QEMU virt machine it must name real RAM. Default
+// it to a high RAM page here (guarded, so a program may still override it before the include). RVKMain
+// zeroes that page at boot. See Kernel/KernelA.HH where the x86 default lives behind the same #ifndef.
+#ifndef SYS_FIXED_AREA
+#define SYS_FIXED_AREA CONFIG_SYS_FIXED_AREA
+#endif
+// RISCV_VIRT is set by RVAutoConf on PLATFORM_VIRT (Goldfish RTC path in KDate, etc.).
+#include "KernelA.HH"
+#include "KStartRV"   // RISC-V stand-in for KStart16/32/64, KInts, MultiProc, FunSeg (needs KernelA.HH types)
+// x86: #include "KMathA"  — 648 of its 649 lines are ONE asm{} block of x87/SSE, which this
+// x86: #include "KUtils"  — assembler rejects whole, and KUtils is 471 of 472 the same way. So
+//   both contributed NOTHING: removing each leaves the exec-case blob BYTE-IDENTICAL (measured,
+//   one at a time, 2,668,832 bytes either way — tests/exec/cases/e_kernel_fabs.hc). Their symbols come from HolyC twins —
+//   KMathD3.HC (D3NormSqr), Arch/riscv/ArchUtils.HC (Sqr, Abs, Floor, Trunc, Round) and KMathPortable.HC — and the `_extern`
+//   declarations in KernelB.HH that used to aim at the x86 labels now resolve there.
+#exe {Option(OPTf_KEEP_PRIVATE,ON);};
+#include "/Compiler/CompilerA.HH"
+#exe {Option(OPTf_EXTERNS_TO_IMPORTS,ON);};
+#include "/Compiler/CompilerB.HH"
+#exe {Option(OPTf_EXTERNS_TO_IMPORTS,OFF);};
+#exe {Option(OPTf_KEEP_PRIVATE,OFF);};
+#include "KernelB.HH"
+#include "KExts"
+#include "StrA"
+#include "KGlbls"
+#include "KMathB"
+#ifdef RV_THIN_LOADER
+#include "KThinSchedStubs" // no x86 Yield/TaskFocus — host HolyYield
+#else
+#include "Sched"
+#endif
+#ifdef RV_THIN_LOADER
+#include "KThinMemStubs" // linear arena — SoftCall MemSoft+MakeMemSoft own HeapCtrl/MemPag in Kernel.BIN
+#else
+#include "Mem/MakeMem"
+#endif
+#ifndef RV_THIN_LOADER
+#include "FontStd"
+#include "FontCyrillic"
+#endif
+#include "StrB"
+#define KERNEL_HASH_RV 1
+#ifdef RV_THIN_LOADER
+#include "KThinHashStubs" // lite HashAdd/Find/TableNew for thin Jump; Define stubbed
+#else
+// x86: #include "KHashA" — 252 of 269 lines in one dropped asm{} block; removing it leaves the
+//   exec-case blob byte-identical. KHashRV.HC below is what actually runs.
+#include "KHashRV" // RV HolyC HashStr/HashAdd/HashFind BEFORE KHashB (HashDefineLstAdd needs live HashFind)
+#endif
+//x86: #include "KInts"
+#include "KDataTypes"
+#ifndef RV_THIN_LOADER
+#include "Compress" // SoftCall CompressSoft packs Arc into Kernel.BIN (→'CM')
+#include "KHashB"
+#include "KLoad" // SoftCall KLoadSoft packs LoadPass1 import+ABS into Kernel.BIN (→'LD')
+#include "RVHofyPatch" // HOFYIMP1 re-patch from Fs after Load(Compiler.BIN)
+#endif
+// Thin: export-only RVThinLoadBuf in RVThinLoader.HC (Kernel.BIN import-free seed).
+#ifdef RV_THIN_LOADER
+#include "KThinDateStubs" // ~8 KiB Date2Struct/Now* — SoftCall owns real time
+#else
+#include "Drv/RVRtc.HC" // Goldfish RTC before KDate NowDateTimeStruct
+#include "KDate"
+#endif
+#ifdef RV_THIN_LOADER
+#include "KThinStrPrintStubs" // ~41 KiB StrPrintJoin/%f/Q/q gated — thin %s/%d/%X only
+#else
+#include "StrPrint"
+#endif
+#ifdef RV_THIN_LOADER
+#include "KThinStrScanStubs" // SoftCall never StrScan/Str2*; Color2Str path unused
+#else
+#include "StrScan"
+#endif
+#ifdef RV_THIN_LOADER
+#include "KThinStrUtilStubs" // StrUtil/MStrUtil + GetOutOfDollar — MakeBlkDev gated
+#else
+// full StrUtil lives in StrA/StrB (included above)
+#endif
+#ifdef RV_THIN_LOADER
+// KDefine gated — stubs in KThinHashStubs (SysDefinesLoad unused on thin Jump)
+#else
+#include "KDefine"
+#endif
+#ifdef RV_THIN_LOADER
+#include "KThinDbgDisplayStubs" // no VGA RawPutChar / StkRep/Fault* — SoftCall never needs them
+#else
+#include "Display"
+#endif
+#include "KMisc"
+#ifdef RV_THIN_LOADER
+#include "KThinSndStubs" // Snd/ScrnCast/Beep — ASnd_RV gated; KMisc bodies #ifndef'd
+#endif
+#ifndef RV_THIN_LOADER
+#include "KDbg"
+#endif
+#ifdef RV_THIN_LOADER
+#include "KThinKeyDevStubs" // UART PutS/KeyDevAdd only — SoftCall KeyDevSoft owns Ctrl-Alt
+#else
+#include "KeyDev"
+#endif
+#include "KExcept" // SoftCall ExceptSoft packs SysTry/throw/PutExcept into Kernel.BIN
+#ifdef RV_THIN_LOADER
+#include "KThinSerialStubs" // InputFilterTask before Job (SerialDev gated)
+#else
+#include "SerialDev/MakeSerialDev"
+#endif
+#ifdef RV_THIN_LOADER
+#include "KThinQSortStubs" // SoftCall QSortSoft owns QSortI64 — DirEntry in gated MakeBlkDev
+#else
+#include "QSort"
+#endif
+#ifdef RV_THIN_LOADER
+#include "KThinTaskStubs" // minimal Adam TaskInit — no Spawn/TaskEnd/ExeCmdLine
+#include "KThinJobStubs" // SoftCall Jump — no JobRunOne/TaskExe servant queue
+#else
+#include "KTask"
+#include "Job"
+#include "RVJob"  // single-hart JobQue — after Job, its body needs CAlloc/QueIns/Fs
+#endif
+#ifndef RV_THIN_LOADER
+#include "PCIBIOS"
+//x86: #include "MultiProc"
+#include "EdLite"
+#endif
+#ifndef RV_THIN_LOADER
+#include "BlkDev/MakeBlkDev"
+#endif
+//x86: #include "FunSeg"
+#ifndef RV_THIN_LOADER
+#include "KMain"
+#endif
+#include "Arch/Target/ArchUtils"   // ASP (Kernel/Arch/<target>/): native RISC-V ports of KUtils.HC low-level primitives (MemSet/MemCpy)
+#include "Arch/Target/ArchStack"   // ASP: GetRSP/GetRBP, one body per ISA
+#include "Arch/Target/ArchCall"    // ASP: Call, one body per ISA
+#include "Arch/Target/ArchF64"     // ASP: Sqrt/Sqr/Abs, one body per ISA
+#include "KUtilsPortable"   // the same primitives in PORTABLE HolyC, one block at a time (X2a):
+//   every block that moves here compiles on all five arms instead of refusing on four.
+// The asm-CALLABLE print helpers (PUT_CHARS/PUT_STR/PUT_HEX_*), which Kernel/StrA.HC writes in
+// x86 and this assembler therefore drops. Demo/Asm/* advertise them as "useful kernel routines
+// intended to be called from asm". Must follow PutHex (StrA.HC) and PutChars/PutS (KeyDev.HC).
+#include "KMathPortable" // Log2..Pow, trig, Ceil, RVF64*: portable HolyC out of the ASP
+#include "StrA_RV"
+#ifdef RV_THIN_LOADER
+#include "KThinMapFatStubs" // TimeCal/Pow/QueVect/Fifo/D3/Rand/ScanFlags/PutExcept/Endian
+#endif
+#ifndef RV_THIN_LOADER
+#include "KMathD3"  // portable HolyC D3* (KMathA x86 FPU asm skipped) — thin stubs in MapFat
+#include "/Adam/AMathODE_RV" // ODENew/RK5 + ODEsUpdate (soft winmgr timing)
+#endif

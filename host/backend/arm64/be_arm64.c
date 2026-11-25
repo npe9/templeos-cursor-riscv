@@ -307,6 +307,26 @@ static void A64TlbiVaae1is(U8 *b, U8 **p, I64 *r, int rt) { A64W(b, p, r, 0xD508
 /* mrs xt, cntvct_el0: the generic timer's virtual count, readable at EL1 (and EL0 when
  * CNTKCTL allows). IC_GET_TSC's read. */
 static void A64MrsCntvct(U8 *b, U8 **p, I64 *r, int rt) { A64W(b, p, r, 0xD53BE040u | (U32)(rt & 31)); }
+/* mrs xt, <named system register>: the read-only registers the ASP and BSP bodies read --
+ * CPUId's identification registers (Kernel/Arch/arm64/ArchUtils.HC) and the generic timer's
+ * frequency (Kernel/Drv/Arm64GenTimer.HC). Each entry is the whole MRS word minus Rt. A NAME
+ * table rather than an S3_x_Cy_Cz_w parser, so a register the port never reads cannot be
+ * spelled by accident. */
+static const struct { const char *name; U32 enc; } kA64IdReg[] = {
+  { "midr_el1",         0xD5380000u },
+  { "mpidr_el1",        0xD53800A0u },
+  { "id_aa64pfr0_el1",  0xD5380400u },
+  { "id_aa64isar0_el1", 0xD5380600u },
+  { "cntfrq_el0",       0xD53BE000u },
+};
+static int A64IdRegFind(const char *name) {
+  for (int i = 0; i < (int)(sizeof kA64IdReg / sizeof kA64IdReg[0]); i++)
+    if (AsmTextEq(name, kA64IdReg[i].name)) return i;
+  return -1;
+}
+static void A64MrsId(U8 *b, U8 **p, I64 *r, int rt, int which) {
+  A64W(b, p, r, kA64IdReg[which].enc | (U32)(rt & 31));
+}
 static void A64DsbIshst(U8 *b, U8 **p, I64 *r) { A64W(b, p, r, 0xD5033A9Fu); }
 static void A64DsbIsh(U8 *b, U8 **p, I64 *r)   { A64W(b, p, r, 0xD5033B9Fu); }
 static void A64Isb(U8 *b, U8 **p, I64 *r)      { A64W(b, p, r, 0xD5033FDFu); }
@@ -382,6 +402,10 @@ static void A64Logic(U8 *b, U8 **p, I64 *r, U32 op, int rd, int rn, int rm) {
  * value that has no fractional part. */
 #define A64_SCVTF    0x9E620000u   /* scvtf  d<Rd>, x<Rn>   signed i64 -> double          */
 #define A64_FCVTZS   0x9E780000u   /* fcvtzs x<Rd>, d<Rn>   double -> i64, toward zero    */
+/* The other two rounding modes Floor and Round need (Kernel/Arch/arm64/ArchUtils.HC). Only
+ * rmode/opcode differ from FCVTZS, which is the neighbour the catalog separates. */
+#define A64_FCVTMS   0x9E700000u   /* fcvtms x<Rd>, d<Rn>   double -> i64, toward -inf    */
+#define A64_FCVTAS   0x9E640000u   /* fcvtas x<Rd>, d<Rn>   double -> i64, nearest, ties away */
 #define A64_FMOV_X2F 0x9E670000u   /* fmov   d<Rd>, x<Rn>   raw bits, no conversion       */
 #define A64_FMOV_F2X 0x9E660000u   /* fmov   x<Rd>, d<Rn>   raw bits, no conversion       */
 #define A64_FADD     0x1E602800u   /* fadd   d<Rd>, d<Rn>, d<Rm>                          */
@@ -1755,6 +1779,8 @@ static int A64Catalog(void) {
    * otherwise test, so `as` is the only thing that objects. */
   CatBegin(); A64FpXfer(CB, A64_SCVTF,    A_FD0, A_ACC);  rc |= CatEnd("scvtf d0, x9", 0);
   CatBegin(); A64FpXfer(CB, A64_FCVTZS,   A_ACC, A_FD0);  rc |= CatEnd("fcvtzs x9, d0", 0);
+  CatBegin(); A64FpXfer(CB, A64_FCVTMS,   A_ACC, A_FD0);  rc |= CatEnd("fcvtms x9, d0", 0);
+  CatBegin(); A64FpXfer(CB, A64_FCVTAS,   A_ACC, A_FD0);  rc |= CatEnd("fcvtas x9, d0", 0);
   CatBegin(); A64FpXfer(CB, A64_FMOV_X2F, A_FD0, A_ACC);  rc |= CatEnd("fmov d0, x9", 0);
   CatBegin(); A64FpXfer(CB, A64_FMOV_F2X, A_ACC, A_FD0);  rc |= CatEnd("fmov x9, d0", 0);
   CatBegin(); A64FpBin(CB, A64_FADD, A_FD0, A_FD0, A_FD1); rc |= CatEnd("fadd d0, d0, d1", 0);
@@ -1823,6 +1849,11 @@ static int A64Catalog(void) {
   CatBegin(); A64DsbIsh(CB);             rc |= CatEnd("dsb ish", 0);
   CatBegin(); A64Isb(CB);                rc |= CatEnd("isb", 0);
   CatBegin(); A64MrsCntvct(CB, A_ACC);   rc |= CatEnd("mrs x9, cntvct_el0", 0);
+  CatBegin(); A64MrsId(CB, A_ACC, 0);     rc |= CatEnd("mrs x9, midr_el1", 0);
+  CatBegin(); A64MrsId(CB, A_ACC, 1);     rc |= CatEnd("mrs x9, mpidr_el1", 0);
+  CatBegin(); A64MrsId(CB, A_ACC, 2);     rc |= CatEnd("mrs x9, id_aa64pfr0_el1", 0);
+  CatBegin(); A64MrsId(CB, A_ACC, 3);     rc |= CatEnd("mrs x9, id_aa64isar0_el1", 0);
+  CatBegin(); A64MrsId(CB, A_ACC, 4);     rc |= CatEnd("mrs x9, cntfrq_el0", 0);
   /* the `lock` statement's exclusive-monitor loop. LDXR/STXR (no acquire, no release) are
    * ONE BIT from these and would run identically on a single hart, so `as` is the only thing
    * that can tell the ordered forms from the unordered ones. STLR names xzr as Rt, which in
@@ -2100,6 +2131,10 @@ static int A64AsmStmt(AsmText *a, char *stmt, U8 *out, char *err, int errcap) {
     A64FpXfer(B, A64_SCVTF, d, x);
   else if (IS("fcvtzs", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && (x = A64AsmD(op[1])) >= 0)
     A64FpXfer(B, A64_FCVTZS, d, x);
+  else if (IS("fcvtms", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && (x = A64AsmD(op[1])) >= 0)
+    A64FpXfer(B, A64_FCVTMS, d, x);
+  else if (IS("fcvtas", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && (x = A64AsmD(op[1])) >= 0)
+    A64FpXfer(B, A64_FCVTAS, d, x);
   else if (IS("fmov", 2) && (d = A64AsmD(op[0])) >= 0 && (x = A64AsmX(op[1], 0, 1)) >= 0)
     A64FpXfer(B, A64_FMOV_X2F, d, x);
   else if (IS("fmov", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && (x = A64AsmD(op[1])) >= 0)
@@ -2115,6 +2150,8 @@ static int A64AsmStmt(AsmText *a, char *stmt, U8 *out, char *err, int errcap) {
     A64FpCmp(B, d, x);
   else if (IS("mrs", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && AsmTextEq(op[1], "daif")) A64MrsDaif(B, d);
   else if (IS("mrs", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && AsmTextEq(op[1], "cntvct_el0")) A64MrsCntvct(B, d);
+  else if (IS("mrs", 2) && (d = A64AsmX(op[0], 0, 0)) >= 0 && A64IdRegFind(op[1]) >= 0)
+    A64MrsId(B, d, A64IdRegFind(op[1]));
   else if (IS("msr", 2) && AsmTextEq(op[0], "daif") && (x = A64AsmX(op[1], 0, 0)) >= 0) A64MsrDaif(B, x);
   else if (IS("msr", 2) && AsmTextEq(op[0], "daifset") && A64AsmImm(op[1], &v) && v >= 0 && v <= 15)
     A64MsrDaifSet(B, (int)v);

@@ -1,0 +1,18 @@
+// AArch64 kernel project (docs/SELF_HOST_PER_ISA.md 5.3, K1/K2). It is laid out like
+// Kernel_RV.PRJ: the board's configuration header, the neutral core, then this board's drivers.
+// Kernel/Arch/arm64/ is the ASP, selected by `--target arm64` through Arch/Target/.
+// Board: QEMU `-M virt` (Drv/Arm64VirtConf.HH).
+#exe {
+Cd(__DIR__);
+;
+Option(OPTf_WARN_PAREN, ON);
+Option(OPTf_WARN_DUP_TYPES, ON);
+#include "KCfg"
+CKCfg *kernel_cfg;
+kernel_cfg = KCfgNew;
+};
+#include "Drv/Arm64VirtConf.HH"
+#include "KernelCore.PRJ"
+#include "Drv/Pl011.HC"   // the board UART, behind KBootRV's console interface
+#include "Drv/Arm64GenTimer.HC" // GetTSC over CNTVCT_EL0
+#include "KBootRV"        // portable boot init: tables, console, MAlloc/Free over the arena

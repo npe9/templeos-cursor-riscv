@@ -1,7 +1,6 @@
 # Names the arm64 REPL image still imports (tests/scripts/check_arch_imports.py).
 # A per-ISA body is DONE when its name leaves this list: delete the line then. A NEW name
 # fails the gate. Regenerate a view with: check_arch_imports.py --print
-CPUId
 Csr
 CsrNum
 DocDataFmt
@@ -10,7 +9,6 @@ DocFormBwd
 DocFormFwd
 DocInsDoc
 FarCall32
-Floor
 GetMcause
 GetRAX
 Mcause
@@ -53,11 +51,9 @@ RVWinSerialFault
 RVWinSerialRegs
 RVYieldInit
 Reg
-Round
 RvSetMEIE
 SaveExceptRegs
 TaskEndNow
-Trunc
 Uptime
 Yield
 # T0 (docs/SELF_HOST_PER_ISA.md section 9): the asm stepper's ISA half, Kernel/Arch/<isa>/ArchAsmCtx.HC.
