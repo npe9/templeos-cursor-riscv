@@ -107,6 +107,15 @@ long_mode:
    * 64-bit absolute needs BFD_RELOC_X86_64_32S, which elf_i386 cannot represent. Writing
    * %esp zero-extends into %rsp and the stack lives below 4 GiB anyway. */
   movl $stack_top, %esp
+  /* MASK BOTH 8259 PICs. SeaBIOS leaves the PIT ticking on IRQ0 with the master PIC based at
+   * vector 8, and several cases (x_sysops, x_rflags) execute `sti` on purpose. Unmasked, a
+   * tick that lands inside that window is delivered as vector 8 -- the #DF slot, whose stub
+   * expects an error code -- and the run HANGS with no ORACLE line. Measured 2026-11-24 with
+   * `-d int`: v=08 at the blob's IP, in about 1 run in 4 under load and rarely when idle, which
+   * is why it read as a flaky "x86 printed no ORACLE line" on a different case each time. */
+  movb $0xFF, %al
+  outb %al, $0x21                   /* master PIC: all eight lines masked */
+  outb %al, $0xA1                   /* slave PIC                          */
   call idt_on                       /* a fault must PRINT, not triple-fault into a reset */
   call fpu_on
 
@@ -187,7 +196,8 @@ msg_fpu_round:
  * 256 entries filled from one loop rather than 256 assembled descriptors, for the reason the
  * m68k harness gives: a board's RAM is not guaranteed zero and one loop is easier to read.
  * The first 32 get their own stub so the printed line can say WHICH vector fired; 32..255
- * share one that reports -1, because nothing here enables an interrupt source.
+ * share one that reports -1. Nothing here enables an interrupt source, and the PICs the BIOS
+ * left running are masked in long_mode before this runs (see there).
  */
 idt_on:
   movl $idt, %edi
