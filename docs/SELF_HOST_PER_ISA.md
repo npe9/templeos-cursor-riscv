@@ -847,12 +847,17 @@ A self-hosted arm64 REPL needs those as HolyC plus `ISA arm64;` bodies, not an a
   recover with the right EC and FAR, jiffies tick, RVSpawn/RVYield interleave `ABMabm`, a
   Spawn'd CTask runs twice under the kernel Yield, and throw/catch lands. Its control leaves
   the first fault unarmed and must go red with `KTRAP vec=4` from the image's own vector.
+  The smoke also pins the K3 image's 20 imports (`tests/arm64/kernel_k3_imports.txt`), because a boot
+  proves only the names it calls. The list may only shrink.
 
 **Still open after K3, honestly:** UART input is polled and no interrupt controller (GIC) is
 driven, so Ctrl-C cannot stop an evaluation that never polls, and there is no timer
 preemption (`RVPreemptReal`). The boot stub is the exec harness's GNU assembly (MMU, FPU,
 a 16 KiB stack), the role rv64's `crt0.S` plays. The guest compiler will need a larger stack
 than 16 KiB, which K4 has to provide. `GetRAX` is still an import (KDbg only).
+`ArmSyncCode` (dc cvau / ic iallu over the built vector) is **unverified**: QEMU's TCG does not
+model caches, so the vector would run with no flush at all. The 64-byte line size is an
+assumption, because `CTR_EL0` is not read. This is board-only, and K5's JIT output needs the same flush.
 
 1. **A1** P0 in §4's sense: HolyC itself drives PL011, in a linked image rather than a blob. The
    boot and MMU work is **already in `exec_arm64.S`** — carry it into a boot path, don't redo it.

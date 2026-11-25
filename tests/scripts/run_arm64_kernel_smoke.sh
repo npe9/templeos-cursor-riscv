@@ -91,12 +91,26 @@ check k2 tests/arm64/kernel_boot.hc K2 4b32 "" || rc=1
 check control tests/arm64/kernel_boot_control.hc K2 4b32 "banner missing" || rc=1
 check k3 tests/arm64/kernel_k3.hc K3 4b33 "" || rc=1
 check k3control tests/arm64/kernel_k3_control.hc K3 4b33 "KTRAP vec=4" || rc=1
+
+# The K3 image's import trailer must equal the pin: the boot only proves the names it CALLS.
+PIN="$ROOT/tests/arm64/kernel_k3_imports.txt"
+if [ -f "$OUT/k3/blob.bin" ]; then
+  got="$(python3 -I "$ROOT/tools/blob_imports.py" "$OUT/k3/blob.bin" | tr ' ' '\n' | sed '/^$/d' | sort -u)"
+  want="$(LC_ALL=C grep -v '^#' "$PIN" | sed '/^$/d' | sort -u)"
+  if [ "$got" != "$want" ]; then
+    echo "arm64-kernel-smoke: FAIL k3 imports differ from $PIN (< pinned, > image):" >&2
+    diff <(echo "$want") <(echo "$got") | LC_ALL=C grep '^[<>]' | sed 's/^/    /' >&2
+    rc=1
+  fi
+else
+  echo "arm64-kernel-smoke: FAIL k3 left no blob.bin to read imports from" >&2; rc=1
+fi
 if [ "$rc" = 0 ]; then
   echo "arm64-kernel-smoke: OK -- the HolyC kernel boots on qemu-system-aarch64 -M virt; its own PL011"
   echo "  console printed the banner, and timer, heap, StrPrint and hash checks passed (ORACLE 4b32);"
   echo "  the control (console moved off DR) went red for the banner alone"
   echo "  K3: the image's own vector recovered brk and a translation fault, jiffies tick, RVTaskSwitch"
   echo "  and the kernel Yield switch tasks, throw/catch lands (ORACLE 4b33); its control (first fault"
-  echo "  unarmed) went red for KTRAP vec=4 from that vector"
+  echo "  unarmed) went red for KTRAP vec=4 from that vector; its imports equal the pin"
 fi
 exit "$rc"
