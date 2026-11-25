@@ -32,10 +32,20 @@ PRELUDE = """#include "/Kernel/KernelA.HH"
 #define RV_NO_DEMO_AUTORUN
 """
 
+
+def prj_text(name="Kernel_RV.PRJ"):
+    """A kernel PRJ with every nested `#include "X.PRJ"` (KernelCore.PRJ) expanded in place."""
+    out = []
+    for line in (ROOT / "Kernel" / name).read_text(errors="replace").split("\n"):
+        m = re.match(r'\s*#include "([^"]+\.PRJ)"', line)
+        out.append(prj_text(m.group(1).lstrip("/").replace("Kernel/", "", 1)) if m else line)
+    return "\n".join(out)
+
+
 def prj_sources():
     """The files Kernel_RV.PRJ actually compiles — a definition anywhere else is not in the image."""
     out = []
-    for m in re.finditer(r'#include "([^"]+)"', (ROOT / "Kernel" / "Kernel_RV.PRJ").read_text(errors="replace")):
+    for m in re.finditer(r'#include "([^"]+)"', prj_text()):
         inc = m.group(1)
         for p in (ROOT / "Kernel" / (inc + ".HC"), ROOT / (inc.lstrip("/") + ".HC")):
             if p.exists():

@@ -26,10 +26,20 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 HEAD = re.compile(r"^(?:public\s+)?[A-Za-z_][A-Za-z0-9_]*\s*\**\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(")
 
 
+
+def prj_text(name="Kernel_RV.PRJ"):
+    """A kernel PRJ with every nested `#include "X.PRJ"` (KernelCore.PRJ) expanded in place."""
+    out = []
+    for line in (ROOT / "Kernel" / name).read_text(errors="replace").split("\n"):
+        m = re.match(r'\s*#include "([^"]+\.PRJ)"', line)
+        out.append(prj_text(m.group(1).lstrip("/").replace("Kernel/", "", 1)) if m else line)
+    return "\n".join(out)
+
+
 def prj_files(defined, exclude=()):
     """The files Kernel_RV.PRJ compiles under `defined`, honouring #ifdef/#ifndef/#else/#endif."""
     out, stack = [], []           # stack of "is this branch live"
-    prj = (ROOT / "Kernel" / "Kernel_RV.PRJ").read_text(errors="replace")
+    prj = prj_text()
     for line in prj.split("\n"):
         s = line.strip()
         m = re.match(r"#(ifdef|ifndef)\s+([A-Za-z_][A-Za-z0-9_]*)", s)

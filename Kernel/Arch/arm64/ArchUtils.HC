@@ -29,7 +29,6 @@ asm {
 	fmov x0, d0
 	ret
 }
-
 // Round: nearest, ties AWAY from zero (fcvtas), the same as RISC-V's rmm.
 asm {
 	Round::
@@ -40,7 +39,6 @@ asm {
 	fmov x0, d0
 	ret
 }
-
 // CPUId(func, res): x86 CPUID has no AArch64 analogue. Like the RISC-V body, it ignores func,
 // fills the 32-byte res buffer (x1) with this ISA's four identity registers, and returns 0:
 //   res[0] MIDR_EL1 (implementer/part/revision)   res[1] MPIDR_EL1 (core affinity)
