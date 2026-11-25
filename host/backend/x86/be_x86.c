@@ -480,9 +480,10 @@ static void Ud2(U8 *b, U8 **p, I64 *r) { U8 o[2]; o[0] = 0x0F; o[1] = 0x0B; Eb(b
  * alone the spelling and the instruction are the same thing. That makes these the cheapest
  * lowerings in the backend and the WORST CHECKED, for two compounding reasons:
  *
- *   1. x86 HAS NO ENCODER CATALOG in this tree (check_encoder_catalog.sh scans arm64, arm32
- *      and m68k only). Those three arms have every byte below compared against GNU `as`;
- *      these bytes are compared against nothing.
+ *   1. x86 HAD NO ENCODER CATALOG until X1 (2026-11-24). These bytes were compared against
+ *      nothing while arm64/arm32/m68k had every byte checked by GNU `as`. Now X86Catalog (end
+ *      of this file) has a row for each of them, and `make encoder-check` assembles them with
+ *      x86_64-elf-as. What the catalog cannot see is still point 2.
  *   2. A POPFD that pops its slot without loading RFLAGS passes every gate, and so do a
  *      dead PAUSE and an HLT/INT swap (neither has a value row). The
  *      parked VALUE is read -- x_sysops.hc compares a window above SpProbe's return across
@@ -507,6 +508,49 @@ static void Int3(U8 *b, U8 **p, I64 *r)   { U8 o[1]; o[0] = 0xCC; Eb(b, p, r, o,
 static void Rdtsc(U8 *b, U8 **p, I64 *r) { U8 o[2]; o[0] = 0x0F; o[1] = 0x31; Eb(b, p, r, o, 2); }
 /* invlpg (%rax): 0F 01 /7, mod=00 rm=000. IC_INVLPG pops its address into X_ACC (rax). */
 static void InvlpgRax(U8 *b, U8 **p, I64 *r) { U8 o[3]; o[0] = 0x0F; o[1] = 0x01; o[2] = 0x38; Eb(b, p, r, o, 3); }
+
+/* in al/ax/eax, dx -- then ZERO-EXTEND, AND IT IS NOT DECORATION. `in al,dx` and `in ax,dx`
+ * leave the rest of RAX UNCHANGED, while an eval slot is 8 bytes, so without the movzx the
+ * caller reads whatever ACC held above the byte -- which on the IC_PORT_IN path is the PORT
+ * NUMBER, popped into dx from a copy that IC_IMM_I64 also left in ACC. The 32-bit form needs
+ * nothing: writing eax zeroes the top half of rax. (Moved out of X86EmitOneIC so the encoder
+ * catalog can call it; bytes unchanged.) */
+static void PortInDx(U8 *b, U8 **p, I64 *r, int bits) {
+  U8 o[5]; int n = 0;
+  if (bits == 16) o[n++] = 0x66;                  /* operand-size override             */
+  o[n++] = (bits == 8) ? 0xEC : 0xED;
+  if (bits == 8)  { o[n++] = 0x0F; o[n++] = 0xB6; o[n++] = 0xC0; }   /* movzx eax, al  */
+  if (bits == 16) { o[n++] = 0x0F; o[n++] = 0xB7; o[n++] = 0xC0; }   /* movzx eax, ax  */
+  Eb(b, p, r, o, n);
+}
+/* out dx, al/ax/eax. */
+static void PortOutDx(U8 *b, U8 **p, I64 *r, int bits) {
+  U8 o[2]; int n = 0;
+  if (bits == 16) o[n++] = 0x66;
+  o[n++] = (bits == 8) ? 0xEE : 0xEF;
+  Eb(b, p, r, o, n);
+}
+/* xchg [rdx], rax -- IC_XCHG_I64's whole primitive (a memory xchg is locked without a prefix). */
+static void XchgMemRdxRax(U8 *b, U8 **p, I64 *r) { U8 o[3] = {0x48, 0x87, 0x02}; Eb(b, p, r, o, 3); }
+/* IC_LOCK_BTS/BTR/BTC's body: field in rdx, bit in rax, old bit back in eax (see the IC's note).
+ * `op` is the 0F-page opcode: AB bts, B3 btr, BB btc. */
+static void LockBitOpDword(U8 *b, U8 **p, I64 *r, U8 op) {
+  U8 o[] = {
+    0x48, 0x89, 0xC1,                               /* mov rcx, rax                    */
+    0x48, 0xC1, 0xF9, 0x03,                         /* sar rcx, 3                      */
+    0x48, 0x01, 0xCA,                               /* add rdx, rcx       byte address */
+    0x83, 0xE0, 0x07,                               /* and eax, 7                      */
+    0x89, 0xD1,                                     /* mov ecx, edx                    */
+    0x83, 0xE1, 0x03,                               /* and ecx, 3                      */
+    0xC1, 0xE1, 0x03,                               /* shl ecx, 3                      */
+    0x01, 0xC8,                                     /* add eax, ecx       bit in dword */
+    0x48, 0x83, 0xE2, 0xFC,                         /* and rdx, -4        dword        */
+    0xF0, 0x0F, op, 0x02,                           /* lock bt{s,r,c} dword [rdx], eax */
+    0x0F, 0x92, 0xC0,                               /* setc al                         */
+    0x0F, 0xB6, 0xC0,                               /* movzx eax, al                   */
+  };
+  Eb(b, p, r, o, (int)sizeof o);
+}
 
 /* Address of a planted global (__try_top, __task, Fs) into rd, PC-relative into the data
  * section. Refuses rather than falling back on the reference's absolute host pointer, which is
@@ -1521,30 +1565,17 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
      * Only DX can hold the port number in the register form -- the immediate form reaches
      * ports 0..0xFF only, and these are called with a computed argument. */
     case IC_PORT_IN_U8: case IC_PORT_IN_U16: case IC_PORT_IN_U32: {
-      U8 o[2]; int n = 0;
       if (*psd < 1) return X86Refuse(ic, "port read with no port on the eval stack");
       PopVal(b, p, r, psd, X_DX);                       /* port -> dx                      */
-      if (ic->ic_code == IC_PORT_IN_U16) o[n++] = 0x66; /* operand-size override           */
-      o[n++] = (ic->ic_code == IC_PORT_IN_U8) ? 0xEC : 0xED;
-      Eb(b, p, r, o, n);
-      /* ZERO-EXTEND, AND IT IS NOT DECORATION. `in al,dx` and `in ax,dx` leave the rest of
-       * RAX UNCHANGED, while an eval slot is 8 bytes, so without this the caller reads
-       * whatever ACC happened to hold above the byte -- which on this very path is the PORT
-       * NUMBER, popped into dx from a copy that IC_IMM_I64 also left in ACC. The 32-bit form
-       * needs nothing: writing eax zeroes the top half of rax. */
-      if (ic->ic_code == IC_PORT_IN_U8)  { U8 z[3] = {0x0F, 0xB6, 0xC0}; Eb(b, p, r, z, 3); }
-      if (ic->ic_code == IC_PORT_IN_U16) { U8 z[3] = {0x0F, 0xB7, 0xC0}; Eb(b, p, r, z, 3); }
+      PortInDx(b, p, r, ic->ic_code == IC_PORT_IN_U8 ? 8 : ic->ic_code == IC_PORT_IN_U16 ? 16 : 32);
       PushVal(b, p, r, psd, X_ACC);                     /* the value read                  */
       break;
     }
     case IC_PORT_OUT_U8: case IC_PORT_OUT_U16: case IC_PORT_OUT_U32: {
-      U8 o[2]; int n = 0;
       if (*psd < 2) return X86Refuse(ic, "port write with fewer than 2 eval-stack operands");
       PopVal(b, p, r, psd, X_ACC);                      /* val is on TOP: arg1             */
       PopVal(b, p, r, psd, X_DX);                       /* port is under it: arg0          */
-      if (ic->ic_code == IC_PORT_OUT_U16) o[n++] = 0x66;
-      o[n++] = (ic->ic_code == IC_PORT_OUT_U8) ? 0xEE : 0xEF;
-      Eb(b, p, r, o, n);
+      PortOutDx(b, p, r, ic->ic_code == IC_PORT_OUT_U8 ? 8 : ic->ic_code == IC_PORT_OUT_U16 ? 16 : 32);
       /* A U0 CALL STILL PUSHES, and the value it pushes is ZERO on every arm. IC_CALL pushes
        * unconditionally whatever the callee left in ACC, so omitting the push here would make
        * the depth differ from a call's in any expression context; pushing `al` instead would
@@ -1564,7 +1595,7 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       if (*psd < 2) return X86Refuse(ic, "exchange with fewer than 2 eval-stack operands");
       PopVal(b, p, r, psd, X_ACC);                      /* d                               */
       PopVal(b, p, r, psd, X_DX);                       /* dst                             */
-      { U8 o[3] = {0x48, 0x87, 0x02}; Eb(b, p, r, o, 3); }   /* xchg [rdx], rax          */
+      XchgMemRdxRax(b, p, r);                           /* xchg [rdx], rax                 */
       PushVal(b, p, r, psd, X_ACC);                     /* the old value                   */
       break;
     }
@@ -1579,22 +1610,7 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
       if (*psd < 2) return X86Refuse(ic, "locked bit op with fewer than 2 eval-stack operands");
       PopVal(b, p, r, psd, X_ACC);                      /* bit                             */
       PopVal(b, p, r, psd, X_DX);                       /* field                           */
-      U8 op = ic->ic_code == IC_LOCK_BTS ? 0xAB : ic->ic_code == IC_LOCK_BTR ? 0xB3 : 0xBB;
-      U8 o[] = {
-        0x48, 0x89, 0xC1,                               /* mov rcx, rax                    */
-        0x48, 0xC1, 0xF9, 0x03,                         /* sar rcx, 3                      */
-        0x48, 0x01, 0xCA,                               /* add rdx, rcx       byte address */
-        0x83, 0xE0, 0x07,                               /* and eax, 7                      */
-        0x89, 0xD1,                                     /* mov ecx, edx                    */
-        0x83, 0xE1, 0x03,                               /* and ecx, 3                      */
-        0xC1, 0xE1, 0x03,                               /* shl ecx, 3                      */
-        0x01, 0xC8,                                     /* add eax, ecx       bit in dword */
-        0x48, 0x83, 0xE2, 0xFC,                         /* and rdx, -4        dword        */
-        0xF0, 0x0F, op, 0x02,                           /* lock bt{s,r,c} dword [rdx], eax */
-        0x0F, 0x92, 0xC0,                               /* setc al                         */
-        0x0F, 0xB6, 0xC0,                               /* movzx eax, al                   */
-      };
-      Eb(b, p, r, o, (int)sizeof o);
+      LockBitOpDword(b, p, r, ic->ic_code == IC_LOCK_BTS ? 0xAB : ic->ic_code == IC_LOCK_BTR ? 0xB3 : 0xBB);
       PushVal(b, p, r, psd, X_ACC);                     /* the old bit                     */
       break;
     }
@@ -1756,6 +1772,185 @@ static int X86EmitOneIC(Compiler *cc, CIntermediateCode *ic, U8 *buf, U8 **pptr,
   return 0;
 }
 
+/* ── THE ENCODER CATALOG (X1) ───────────────────────────────────────────────────────────────
+ *
+ * One row per byte-writing helper and per boundary, printed as `<hex>\t<GNU as source>` in
+ * Intel syntax (check_encoder_catalog.sh prefixes `.intel_syntax noprefix`). Until this
+ * existed every byte below was "compared against nothing" (the system-op note above), while
+ * arm64/arm32/m68k had ~110 rows each against their assemblers.
+ *
+ * Where GNU `as` would pick a SHORTER encoding than the backend emits, the row uses an operand
+ * that forces the long form, and the long form is what is checked:
+ *   * AddRegImm/CmpRegImm always emit the 81 /x imm32 form; `as` uses 83 /x imm8 when the
+ *     value fits, so their rows use immediates outside -128..127. The imm32 field is the same
+ *     bytes for every value, so a small value adds nothing a large one does not check.
+ *   * Jmp32/Jcc32 are always rel32; `as` relaxes a near target to rel8, so their rows branch
+ *     4 KiB away, in both directions.
+ *   * ShiftRegImm with an immediate of 1 emits C1 /x 01 where `as` uses D1 /x, so rows shift by 3.
+ * A row emits at offset 0 (CatBegin resets the running rip), so a PC-relative row's text names
+ * the displacement its target produces from there. */
+static U8  g_cat[64];
+static U8 *g_cat_p;
+static I64 g_cat_r;
+#define CB g_cat, &g_cat_p, &g_cat_r
+static void CatBegin(void) { g_cat_p = g_cat; g_cat_r = 0; }
+static int CatEnd(const char *text) {
+  int n = (int)(g_cat_p - g_cat);
+  if (!n) { fprintf(stderr, "catalog: row emitted no bytes: %s\n", text); return 1; }
+  for (int i = 0; i < n; i++) printf("%02x", g_cat[i]);
+  printf("\t%s\n", text);
+  return 0;
+}
+
+static int X86Catalog(void) {
+  int rc = 0;
+  /* moves, push/pop: low and REX-extended registers */
+  CatBegin(); MovRegImm(CB, X_SCR0, (I64)0x1122334455667788LL); rc |= CatEnd("movabs r10, 0x1122334455667788");
+  CatBegin(); MovRegImm(CB, X_ACC, 0);                rc |= CatEnd("movabs rax, 0");
+  CatBegin(); MovRegImm(CB, X_ACC, -1);               rc |= CatEnd("movabs rax, -1");
+  CatBegin(); PushReg(CB, X_ACC);                     rc |= CatEnd("push rax");
+  CatBegin(); PushReg(CB, X_SCR0);                    rc |= CatEnd("push r10");
+  CatBegin(); PopReg(CB, X_DX);                       rc |= CatEnd("pop rdx");
+  CatBegin(); PopReg(CB, X_SCR1);                     rc |= CatEnd("pop r11");
+  CatBegin(); MovRegReg(CB, X_SCR0, X_ACC);           rc |= CatEnd("mov r10, rax");
+  CatBegin(); MovRegReg(CB, X_ACC, X_DX);             rc |= CatEnd("mov rax, rdx");
+  /* addressing: disp8, disp32, rsp/r12 need a SIB byte, rbp/r13 cannot have mod=00 */
+  CatBegin(); LeaReg(CB, X_BP, X_SP, 16);             rc |= CatEnd("lea rbp, [rsp+16]");
+  CatBegin(); LeaReg(CB, X_ACC, X_BP, -8);            rc |= CatEnd("lea rax, [rbp-8]");
+  CatBegin(); LeaReg(CB, X_ACC, X_SCR0, 0x1000);      rc |= CatEnd("lea rax, [r10+0x1000]");
+  CatBegin(); LeaReg(CB, X_ACC, 13, 0);               rc |= CatEnd("lea rax, [r13+0]");
+  CatBegin(); LeaReg(CB, X_ACC, 12, 8);               rc |= CatEnd("lea rax, [r12+8]");
+  CatBegin(); LeaReg(CB, X_ACC, X_SCR0, 0);           rc |= CatEnd("lea rax, [r10]");
+  CatBegin(); LeaRip(CB, X_ACC, 0x107);               rc |= CatEnd("lea rax, [rip+0x100]");
+  CatBegin(); LeaRip(CB, X_SCR0, -0x100);             rc |= CatEnd("lea r10, [rip-0x107]");
+  /* typed stores and loads, every width */
+  CatBegin(); StoreMem(CB, X_SP, 8, X_BP, RT_I64);    rc |= CatEnd("mov [rsp+8], rbp");
+  CatBegin(); StoreMem(CB, X_SCR0, 0, X_SCR1, RT_I64); rc |= CatEnd("mov [r10], r11");
+  CatBegin(); StoreMem(CB, X_SCR0, 0, X_ACC, RT_U8);  rc |= CatEnd("mov byte ptr [r10], al");
+  CatBegin(); StoreMem(CB, X_BP, -8, X_ACC, RT_I8);   rc |= CatEnd("mov byte ptr [rbp-8], al");
+  CatBegin(); StoreMem(CB, X_BP, -8, X_ACC, RT_U16);  rc |= CatEnd("mov word ptr [rbp-8], ax");
+  CatBegin(); StoreMem(CB, X_SCR0, 4, X_ACC, RT_U32); rc |= CatEnd("mov dword ptr [r10+4], eax");
+  CatBegin(); LoadMem(CB, X_ACC, X_BP, -8, RT_I8);    rc |= CatEnd("movsx rax, byte ptr [rbp-8]");
+  CatBegin(); LoadMem(CB, X_ACC, X_SCR0, 0, RT_U8);   rc |= CatEnd("movzx rax, byte ptr [r10]");
+  CatBegin(); LoadMem(CB, X_ACC, X_BP, -8, RT_I16);   rc |= CatEnd("movsx rax, word ptr [rbp-8]");
+  CatBegin(); LoadMem(CB, X_ACC, X_SCR0, 2, RT_U16);  rc |= CatEnd("movzx rax, word ptr [r10+2]");
+  CatBegin(); LoadMem(CB, X_ACC, X_BP, -8, RT_I32);   rc |= CatEnd("movsxd rax, dword ptr [rbp-8]");
+  CatBegin(); LoadMem(CB, X_ACC, X_SCR0, 4, RT_U32);  rc |= CatEnd("mov eax, dword ptr [r10+4]");
+  CatBegin(); LoadMem(CB, X_ACC, X_BP, -0x100, RT_I64); rc |= CatEnd("mov rax, [rbp-0x100]");
+  CatBegin(); LoadMem(CB, X_SCR1, X_SP, 0, RT_I64);   rc |= CatEnd("mov r11, [rsp]");
+  /* the reg/reg ALU group, by the opcodes the lowering passes */
+  CatBegin(); AluRegReg(CB, 0x01, X_ACC, X_SCR0);     rc |= CatEnd("add rax, r10");
+  CatBegin(); AluRegReg(CB, 0x29, X_ACC, X_SCR0);     rc |= CatEnd("sub rax, r10");
+  CatBegin(); AluRegReg(CB, 0x21, X_ACC, X_SCR0);     rc |= CatEnd("and rax, r10");
+  CatBegin(); AluRegReg(CB, 0x09, X_ACC, X_DX);       rc |= CatEnd("or rax, rdx");
+  CatBegin(); AluRegReg(CB, 0x31, X_ACC, X_SCR0);     rc |= CatEnd("xor rax, r10");
+  CatBegin(); CmpRegReg(CB, X_ACC, X_SCR0);           rc |= CatEnd("cmp rax, r10");
+  CatBegin(); TestRegReg(CB, X_SCR1, X_SCR1);         rc |= CatEnd("test r11, r11");
+  CatBegin(); ImulRegReg(CB, X_ACC, X_SCR0);          rc |= CatEnd("imul rax, r10");
+  CatBegin(); AndAccOne(CB);                          rc |= CatEnd("and rax, 1");
+  /* group 3, divide, sign extension */
+  CatBegin(); Grp3Reg(CB, X_F7_NOT, X_ACC);           rc |= CatEnd("not rax");
+  CatBegin(); Grp3Reg(CB, X_F7_NEG, X_ACC);           rc |= CatEnd("neg rax");
+  CatBegin(); Grp3Reg(CB, X_F7_DIV, X_SCR0);          rc |= CatEnd("div r10");
+  CatBegin(); Grp3Reg(CB, X_F7_IDIV, X_SCR1);         rc |= CatEnd("idiv r11");
+  CatBegin(); Cqo(CB);                                rc |= CatEnd("cqo");
+  CatBegin(); DivideAcc(CB, X_SCR0, 1, 0);            rc |= CatEnd("cqo; idiv r10");
+  CatBegin(); DivideAcc(CB, X_SCR0, 1, 1);            rc |= CatEnd("cqo; idiv r10; mov rax, rdx");
+  CatBegin(); DivideAcc(CB, X_SCR0, 0, 0);            rc |= CatEnd("xor rdx, rdx; div r10");
+  /* shifts, immediate and by cl */
+  CatBegin(); ShiftRegImm(CB, X_SHL, X_ACC, 3);       rc |= CatEnd("shl rax, 3");
+  CatBegin(); ShiftRegImm(CB, X_SHR, X_SCR0, 12);     rc |= CatEnd("shr r10, 12");
+  CatBegin(); ShiftRegImm(CB, X_SAR, X_ACC, 63);      rc |= CatEnd("sar rax, 63");
+  CatBegin(); ShiftRegCl(CB, X_SHL, X_ACC);           rc |= CatEnd("shl rax, cl");
+  CatBegin(); ShiftRegCl(CB, X_SHR, X_ACC);           rc |= CatEnd("shr rax, cl");
+  CatBegin(); ShiftRegCl(CB, X_SAR, X_SCR0);          rc |= CatEnd("sar r10, cl");
+  /* imm32 arithmetic (always the 81 form: see above) */
+  /* Not on rax: for rax `as` picks the accumulator short forms (3D id / 05 id), which the
+   * backend never emits; its 81 /x id is equally valid, and r10 checks the same ModRM path. */
+  CatBegin(); CmpRegImm(CB, X_SCR0, 0x12345);         rc |= CatEnd("cmp r10, 0x12345");
+  CatBegin(); CmpRegImm(CB, X_DX, -0x12345);          rc |= CatEnd("cmp rdx, -0x12345");
+  CatBegin(); AddRegImm(CB, X_SP, 0x1000, 1);         rc |= CatEnd("sub rsp, 0x1000");
+  CatBegin(); AddRegImm(CB, X_SP, 0x1000, 0);         rc |= CatEnd("add rsp, 0x1000");
+  CatBegin(); AddRegImm(CB, X_SCR1, 0x7fffffff, 0);   rc |= CatEnd("add r11, 0x7fffffff");
+  /* set on condition: every condition the lowering uses, signed and unsigned */
+  CatBegin(); SetccAcc(CB, XCC_E);  rc |= CatEnd("sete al; movzx rax, al");
+  CatBegin(); SetccAcc(CB, XCC_NE); rc |= CatEnd("setne al; movzx rax, al");
+  CatBegin(); SetccAcc(CB, XCC_L);  rc |= CatEnd("setl al; movzx rax, al");
+  CatBegin(); SetccAcc(CB, XCC_GE); rc |= CatEnd("setge al; movzx rax, al");
+  CatBegin(); SetccAcc(CB, XCC_LE); rc |= CatEnd("setle al; movzx rax, al");
+  CatBegin(); SetccAcc(CB, XCC_G);  rc |= CatEnd("setg al; movzx rax, al");
+  CatBegin(); SetccAcc(CB, XCC_B);  rc |= CatEnd("setb al; movzx rax, al");
+  CatBegin(); SetccAcc(CB, XCC_AE); rc |= CatEnd("setae al; movzx rax, al");
+  CatBegin(); SetccAcc(CB, XCC_BE); rc |= CatEnd("setbe al; movzx rax, al");
+  CatBegin(); SetccAcc(CB, XCC_A);  rc |= CatEnd("seta al; movzx rax, al");
+  /* control flow: rel32 both directions, the PC bias of each length, indirect forms */
+  CatBegin(); Jmp32(CB, 0x1000);                      rc |= CatEnd("jmp . + 0x1000");
+  CatBegin(); Jmp32(CB, -0x1000);                     rc |= CatEnd("jmp . - 0x1000");
+  CatBegin(); Jcc32(CB, XCC_NE, 0x1000);              rc |= CatEnd("jne . + 0x1000");
+  CatBegin(); Jcc32(CB, XCC_E, -0x1000);              rc |= CatEnd("je . - 0x1000");
+  CatBegin(); Jcc32(CB, XCC_L, 0x1000);               rc |= CatEnd("jl . + 0x1000");
+  CatBegin(); Jcc32(CB, XCC_B, -0x1000);              rc |= CatEnd("jb . - 0x1000");
+  CatBegin(); Call32(CB, 0x1000);                     rc |= CatEnd("call . + 0x1000");
+  CatBegin(); Call32(CB, -0x1000);                    rc |= CatEnd("call . - 0x1000");
+  CatBegin(); Ret(CB);                                rc |= CatEnd("ret");
+  CatBegin(); CallReg(CB, X_ACC);                     rc |= CatEnd("call rax");
+  CatBegin(); CallReg(CB, X_SCR0);                    rc |= CatEnd("call r10");
+  CatBegin(); JmpReg(CB, X_SCR1);                     rc |= CatEnd("jmp r11");
+  CatBegin(); JmpReg(CB, X_DX);                       rc |= CatEnd("jmp rdx");
+  CatBegin(); Ud2(CB);                                rc |= CatEnd("ud2");
+  /* SSE2 scalar double */
+  CatBegin(); MovqToXmm(CB, X_XMM0, X_ACC);           rc |= CatEnd("movq xmm0, rax");
+  CatBegin(); MovqToXmm(CB, X_XMM1, X_SCR0);          rc |= CatEnd("movq xmm1, r10");
+  CatBegin(); MovqFromXmm(CB, X_ACC, X_XMM0);         rc |= CatEnd("movq rax, xmm0");
+  CatBegin(); Cvtsi2sd(CB, X_XMM0, X_ACC);            rc |= CatEnd("cvtsi2sd xmm0, rax");
+  CatBegin(); Cvttsd2si(CB, X_ACC, X_XMM2);           rc |= CatEnd("cvttsd2si rax, xmm2");
+  CatBegin(); Addsd(CB, X_XMM0, X_XMM1);              rc |= CatEnd("addsd xmm0, xmm1");
+  CatBegin(); Subsd(CB, X_XMM0, X_XMM1);              rc |= CatEnd("subsd xmm0, xmm1");
+  CatBegin(); Mulsd(CB, X_XMM0, X_XMM1);              rc |= CatEnd("mulsd xmm0, xmm1");
+  CatBegin(); Divsd(CB, X_XMM2, X_XMM1);              rc |= CatEnd("divsd xmm2, xmm1");
+  /* the shared form directly, with both registers REX-extended */
+  CatBegin(); SseRegReg(CB, 0xF2, 0x58, 0, 8, 9);     rc |= CatEnd("addsd xmm8, xmm9");
+  CatBegin(); Cmpsd(CB, X_XMM0, X_XMM1, X_CMP_EQ_OQ); rc |= CatEnd("cmpsd xmm0, xmm1, 0");
+  CatBegin(); Cmpsd(CB, X_XMM0, X_XMM1, X_CMP_LT_OS); rc |= CatEnd("cmpsd xmm0, xmm1, 1");
+  CatBegin(); Cmpsd(CB, X_XMM0, X_XMM1, X_CMP_LE_OS); rc |= CatEnd("cmpsd xmm0, xmm1, 2");
+  CatBegin(); Cmpsd(CB, X_XMM0, X_XMM1, X_CMP_NEQ_UQ); rc |= CatEnd("cmpsd xmm0, xmm1, 4");
+  /* the system-op group: the bytes that were "compared against nothing" */
+  CatBegin(); Pushfq(CB);                             rc |= CatEnd("pushfq");
+  CatBegin(); Popfq(CB);                              rc |= CatEnd("popfq");
+  CatBegin(); Cli(CB);                                rc |= CatEnd("cli");
+  CatBegin(); Sti(CB);                                rc |= CatEnd("sti");
+  CatBegin(); Pause(CB);                              rc |= CatEnd("pause");
+  CatBegin(); Hlt(CB);                                rc |= CatEnd("hlt");
+  CatBegin(); Int3(CB);                               rc |= CatEnd("int3");
+  CatBegin(); Rdtsc(CB);                              rc |= CatEnd("rdtsc");
+  CatBegin(); InvlpgRax(CB);                          rc |= CatEnd("invlpg [rax]");
+  /* port I/O, every width, with the zero-extension that is part of the read */
+  CatBegin(); PortInDx(CB, 8);                        rc |= CatEnd("in al, dx; movzx eax, al");
+  CatBegin(); PortInDx(CB, 16);                       rc |= CatEnd("in ax, dx; movzx eax, ax");
+  CatBegin(); PortInDx(CB, 32);                       rc |= CatEnd("in eax, dx");
+  CatBegin(); PortOutDx(CB, 8);                       rc |= CatEnd("out dx, al");
+  CatBegin(); PortOutDx(CB, 16);                      rc |= CatEnd("out dx, ax");
+  CatBegin(); PortOutDx(CB, 32);                      rc |= CatEnd("out dx, eax");
+  /* atomics: xchg, the `lock` statement's spin and release, the locked bit ops */
+  CatBegin(); XchgMemRdxRax(CB);                      rc |= CatEnd("xchg [rdx], rax");
+  CatBegin(); LockXchgMem(CB, X_SCR1, X_SCR0);        rc |= CatEnd("lock xchg [r10], r11");
+  CatBegin(); X86LockEnter(CB, 0x1000);
+  rc |= CatEnd("movabs r10, 0x1000; movabs r11, 1; lock xchg [r10], r11; test r11, r11; {disp32} jne . - 17");
+  CatBegin(); X86LockLeave(CB, 0x1000);
+  rc |= CatEnd("movabs r10, 0x1000; movabs r11, 0; mov [r10], r11");
+  CatBegin(); LockBitOpDword(CB, 0xAB);
+  rc |= CatEnd("mov rcx, rax; sar rcx, 3; add rdx, rcx; and eax, 7; mov ecx, edx; and ecx, 3; "
+               "shl ecx, 3; add eax, ecx; and rdx, -4; lock bts dword ptr [rdx], eax; setc al; movzx eax, al");
+  CatBegin(); LockBitOpDword(CB, 0xB3);
+  rc |= CatEnd("mov rcx, rax; sar rcx, 3; add rdx, rcx; and eax, 7; mov ecx, edx; and ecx, 3; "
+               "shl ecx, 3; add eax, ecx; and rdx, -4; lock btr dword ptr [rdx], eax; setc al; movzx eax, al");
+  CatBegin(); LockBitOpDword(CB, 0xBB);
+  rc |= CatEnd("mov rcx, rax; sar rcx, 3; add rdx, rcx; and eax, 7; mov ecx, edx; and ecx, 3; "
+               "shl ecx, 3; add eax, ecx; and rdx, -4; lock btc dword ptr [rdx], eax; setc al; movzx eax, al");
+  return rc;
+}
+#undef CB
+
 const TargetBackend x86_64_backend = {
   /*name*/              "x86-64",
   /*begin_compile*/     X86BeginCompile,
@@ -1766,5 +1961,5 @@ const TargetBackend x86_64_backend = {
   /* No catalog: these bytes are pinned by EXECUTION under the exec oracle and by nothing
    * else -- as this file's header says, the generated table encoder is a separate encoder
    * that is not compared against these emitters. A catalog here would be worth having. */
-  /*emit_catalog*/      NULL,
+  /*emit_catalog*/      X86Catalog,
 };

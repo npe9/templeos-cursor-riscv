@@ -28,11 +28,12 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 HOLYC="$ROOT/holyc-riscv"
 OUT="$ROOT/build/enccat"
-ARMS="${ARMS:-arm64 arm32 m68k}"
+ARMS="${ARMS:-arm64 arm32 m68k x86-64}"
 
 A64PREFIX="${ARM64_PREFIX-aarch64-elf-}"
 A32PREFIX="${ARM32_PREFIX-arm-none-eabi-}"
 KPREFIX="${M68K_PREFIX-m68k-elf-}"
+XPREFIX="${X86_PREFIX-x86_64-elf-}"
 
 mkdir -p "$OUT"
 ( cd "$ROOT" && make -s holyc-riscv >/dev/null ) || { echo "encoder-catalog: compiler build FAILED" >&2; exit 1; }
@@ -44,7 +45,8 @@ arm_prefix() {
     arm64) echo "$A64PREFIX" ;;
     arm32) echo "$A32PREFIX" ;;
     m68k)  echo "$KPREFIX" ;;
-    *) echo "encoder-catalog: unknown arm '$1' (arm64 arm32 m68k)" >&2; exit 1 ;;
+    x86-64) echo "$XPREFIX" ;;
+    *) echo "encoder-catalog: unknown arm '$1' (arm64 arm32 m68k x86-64)" >&2; exit 1 ;;
   esac
 }
 
@@ -61,6 +63,7 @@ arm_header() {
     arm64) echo "" ;;
     arm32) printf '.arch armv7-a\n.fpu vfpv3-d16\n' ;;   # the FPU the exec harness declares
     m68k)  echo ".cpu 68040" ;;
+    x86-64) echo ".intel_syntax noprefix" ;;   # the catalog's rows are Intel syntax (X1)
   esac
 }
 
@@ -122,10 +125,10 @@ done
 # are pinned by their rows. Several such composites have rows anyway, because a row is the only
 # place a sequence's intended ORDER is written down in text -- that is a reason to add one, not
 # a reason to demand one.
-ALLOW='A64W|A32W|M68W|M68L|CatBegin|CatEnd'
-WRITERS='A64W|A32W|M68W|M68L'
+ALLOW='A64W|A32W|M68W|M68L|Eb|CatBegin|CatEnd'
+WRITERS='A64W|A32W|M68W|M68L|Eb'
 for f in "$ROOT"/host/backend/arm64/be_arm64.c "$ROOT"/host/backend/arm32/be_arm32.c \
-         "$ROOT"/host/backend/m68k/be_m68k.c; do
+         "$ROOT"/host/backend/m68k/be_m68k.c "$ROOT"/host/backend/x86/be_x86.c; do
   [ -f "$f" ] || continue
   cat_body="$OUT/catbody.txt"
   sed -n '/^static int [A-Za-z0-9_]*Catalog(void)/,/^}/p' "$f" > "$cat_body"

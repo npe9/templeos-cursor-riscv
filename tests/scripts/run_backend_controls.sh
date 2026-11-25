@@ -1114,7 +1114,7 @@ run fire "c-lock-enter-noop" x86-64 lock "x_lock\.hc"
 #   a read that does not PUSH -- IC_CALL pushes unconditionally, so this one is about the
 #     contract rather than the instruction. It does not lose rows: measured, x86-64 compiles
 #     and prints NO ORACLE LINE at all, the depth being wrong for everything downstream.
-mut "$X" '      if (ic->ic_code == IC_PORT_IN_U8)  { U8 z[3] = {0x0F, 0xB6, 0xC0}; Eb(b, p, r, z, 3); }' '      ;   /* control: the byte read is not zero-extended */'
+mut "$X" '  if (bits == 8)  { o[n++] = 0x0F; o[n++] = 0xB6; o[n++] = 0xC0; }   /* movzx eax, al  */' '  ;   /* control: the byte read is not zero-extended */'
 run fire "x86-port-in-no-zeroext" x86-64 portio "x_portio\.hc"
 mut "$X" '      PopVal(b, p, r, psd, X_ACC);                      /* val is on TOP: arg1             */' '      PopVal(b, p, r, psd, X_DX);   /* control: write operands swapped */'
 mut "$X" '      PopVal(b, p, r, psd, X_DX);                       /* port is under it: arg0          */' '      PopVal(b, p, r, psd, X_ACC);  /* control: write operands swapped */'
