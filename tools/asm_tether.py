@@ -100,13 +100,17 @@ class Tether:
         self.p = subprocess.Popen(ARMS[isa][7] + ['-nographic', '-kernel', elf], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.buf = b''
-        # Not line-anchored: SeaBIOS leaves the cursor mid-line before the stub's first byte.
-        self.read_until(rb'TETHER \S+\r?\n', BOOT_TIMEOUT, 'boot banner')
-        m = self.read_until(rb'REGS ([^\r\n]*)\r?\n', BOOT_TIMEOUT, 'REGS line')
-        self.names = m.group(1).decode().split()
-        self.regs = self.read_state()
-        if len(self.regs) != len(self.names):
-            raise TetherError('the stub names %d registers and prints %d' % (len(self.names), len(self.regs)))
+        try:
+            # Not line-anchored: SeaBIOS leaves the cursor mid-line before the stub's first byte.
+            self.read_until(rb'TETHER \S+\r?\n', BOOT_TIMEOUT, 'boot banner')
+            m = self.read_until(rb'REGS ([^\r\n]*)\r?\n', BOOT_TIMEOUT, 'REGS line')
+            self.names = m.group(1).decode().split()
+            self.regs = self.read_state()
+            if len(self.regs) != len(self.names):
+                raise TetherError('the stub names %d registers and prints %d' % (len(self.names), len(self.regs)))
+        except BaseException:
+            self.close()      # a QEMU left running would spin on its UART forever
+            raise
 
     def read_until(self, pat, timeout, what):
         end = time.time() + timeout

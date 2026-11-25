@@ -10,3 +10,20 @@ cmp rax, 5                 => rflags=46     // ZF and PF (0 has even parity)
 sub rsp, 16                => rsp=9ffff0, rflags=6  // the line has its own rsp; 0xf0 has even parity
 ud2                        => FAULT         // the stub survives a fault...
 lea rdi, [rdx+8]           => rdi=10        // ...and the context from before it is intact
+# THE SWEEP: one distinct value into every carried GPR (sp moved above), each expected alone,
+# so a wrong load/store offset or a REGS name out of place on ANY slot goes red.
+movabs rax, 0x100          => rax=100
+movabs rcx, 0x101          => rcx=101
+movabs rdx, 0x102          => rdx=102
+movabs rbx, 0x103          => rbx=103
+movabs rbp, 0x105          => rbp=105
+movabs rsi, 0x106          => rsi=106
+movabs rdi, 0x107          => rdi=107
+movabs r8, 0x108           => r8=108
+movabs r9, 0x109           => r9=109
+movabs r10, 0x10a          => r10=10a
+movabs r11, 0x10b          => r11=10b
+movabs r12, 0x10c          => r12=10c
+movabs r13, 0x10d          => r13=10d
+movabs r14, 0x10e          => r14=10e
+movabs r15, 0x10f          => r15=10f

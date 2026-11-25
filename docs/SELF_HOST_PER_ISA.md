@@ -1180,7 +1180,8 @@ not take (check 4 of `asm-catalog-check`, generalised). RISC-V migrates onto the
 * arch-imports pins the seven contract names on x86-64/arm64/arm32 (59 -> 66), which is the
   stepper's measured per-ISA gap.
 * **Still RISC-V in the UI:** its branch evaluation and operand parsing. They move behind the
-  same file before T3.
+  same file before T4. (This said "before T3"; T3 landed without them, because its presenter
+  is a host tool that does not use the HolyC UI at all -- see T3.)
 
 * Move the ISA-specific parts behind a per-ISA ASP file, `Kernel/Arch/<isa>/ArchAsmCtx.HC`:
   * the register names and the carried set;
@@ -1267,8 +1268,11 @@ also run by cross-exec-oracle):
   (T2), sends it, and prints the registers it changed. `--script` checks a session.
 * Gate: `tests/tether/<isa>.script` loads an immediate, adds, stores and loads through scratch
   memory, branches over one instruction, sets flags, moves sp, faults, and takes one more step
-  after the fault. Each step asserts the EXACT set of changed registers and their values, so
-  `none` asserts something. A host timeout is HANG, distinct from FAULT.
+  after the fault. Then a SWEEP writes a distinct value into every carried GPR, one step each,
+  so every slot's load/store offset and REGS position is exercised. Each step asserts the EXACT
+  set of changed registers and their values, so `none` asserts something. A host timeout is
+  HANG, distinct from FAULT. Swapping two of arm64's store offsets was checked by hand to go
+  red in the sweep.
 * Control: the stub rebuilt with `-DCONTROL_SKIP_STORE` drops one register on store (x1, r1, d1,
   rcx, each one the script changes). The gate requires it red AND naming that register, so a
   control that went red for another reason (a build error, a hang) fails the gate.

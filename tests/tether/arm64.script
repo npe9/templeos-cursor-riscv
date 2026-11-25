@@ -9,3 +9,36 @@ cmp x0, #5                 => nzcv=60000000 // Z and C: 5 - 5 borrows nothing
 sub sp, sp, #16            => sp=409ffff0   // the line has its own sp
 brk #0                     => FAULT         // the stub survives a fault...
 add x4, x2, x1             => x4=10         // ...and the context from before it is intact
+# THE SWEEP: one distinct value into every carried GPR (sp moved above), each expected alone,
+# so a wrong load/store offset or a REGS name out of place on ANY slot goes red.
+movz x0, #0x100            => x0=100
+movz x1, #0x101            => x1=101
+movz x2, #0x102            => x2=102
+movz x3, #0x103            => x3=103
+movz x4, #0x104            => x4=104
+movz x5, #0x105            => x5=105
+movz x6, #0x106            => x6=106
+movz x7, #0x107            => x7=107
+movz x8, #0x108            => x8=108
+movz x9, #0x109            => x9=109
+movz x10, #0x10a           => x10=10a
+movz x11, #0x10b           => x11=10b
+movz x12, #0x10c           => x12=10c
+movz x13, #0x10d           => x13=10d
+movz x14, #0x10e           => x14=10e
+movz x15, #0x10f           => x15=10f
+movz x16, #0x110           => x16=110
+movz x17, #0x111           => x17=111
+movz x18, #0x112           => x18=112
+movz x19, #0x113           => x19=113
+movz x20, #0x114           => x20=114
+movz x21, #0x115           => x21=115
+movz x22, #0x116           => x22=116
+movz x23, #0x117           => x23=117
+movz x24, #0x118           => x24=118
+movz x25, #0x119           => x25=119
+movz x26, #0x11a           => x26=11a
+movz x27, #0x11b           => x27=11b
+movz x28, #0x11c           => x28=11c
+movz x29, #0x11d           => x29=11d
+movz x30, #0x11e           => x30=11e

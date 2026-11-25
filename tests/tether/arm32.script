@@ -9,3 +9,19 @@ cmp r0, #5                 => apsr=60000000 // Z and C: 5 - 5 borrows nothing
 sub sp, sp, #16            => sp=409ffff0   // the line has its own sp
 udf #0                     => FAULT         // the stub survives a fault...
 add r4, r2, r1             => r4=10         // ...and the context from before it is intact
+# THE SWEEP: one distinct value into every carried GPR (sp moved above), each expected alone,
+# so a wrong load/store offset or a REGS name out of place on ANY slot goes red.
+mov r0, #0x20              => r0=20
+mov r1, #0x21              => r1=21
+mov r2, #0x22              => r2=22
+mov r3, #0x23              => r3=23
+mov r4, #0x24              => r4=24
+mov r5, #0x25              => r5=25
+mov r6, #0x26              => r6=26
+mov r7, #0x27              => r7=27
+mov r8, #0x28              => r8=28
+mov r9, #0x29              => r9=29
+mov r10, #0x2a             => r10=2a
+mov r11, #0x2b             => r11=2b
+mov r12, #0x2c             => r12=2c
+mov lr, #0x2e              => lr=2e
