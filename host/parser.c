@@ -1204,6 +1204,31 @@ static void RewriteForwardImportCalls(Compiler *cc, CHashFun *fn) {
   if (fn->import_var->use_cnt > 0) fn->import_var->use_cnt = 0;
 }
 
+// `_extern _YIELD U0 Yield();` read BEFORE `_YIELD` is defined made Yield an import slot
+// (MakeImportSlot could bind only to a label already defined). When `_YIELD` arrives later --
+// an asm{} `_YIELD::` or a HolyC body named `_YIELD` -- bind every alias recorded for it and
+// rewrite the calls already emitted, exactly as a plain forward name is rewritten. Without
+// this the alias stays an import whatever the image defines: a per-ISA Kernel/Arch/<isa>/ body
+// for an `_extern` primitive (Yield, TaskEndNow, SaveExceptRegs) was compiled AND ignored, and
+// the loader's 0-returning stub ran instead.
+static void BindForwardAliases(Compiler *cc, CHashFun *tgt) {
+#ifndef BARE_METAL
+  if (!cc || !tgt || !tgt->str || !tgt->entry_label || !cc->hash_table) return;
+  for (HolyLinkBind *b = cc->link_binds; b; b = b->next) {
+    if (b->is_data || !b->link || !b->name || strcmp(b->link, tgt->str)) continue;
+    CHashEntry *e = HashFind(b->name, cc->hash_table, HTT_FUN);
+    CHashFun *f = (e && (e->type & HTT_FUN)) ? (CHashFun *)e : NULL;
+    if (!f || f == tgt || f->entry_label_defined || !f->import_var) continue;
+    f->entry_label = tgt->entry_label;
+    f->entry_label_defined = 1;
+    f->is_extern = FALSE;
+    RewriteForwardImportCalls(cc, f);
+  }
+#else
+  (void)cc; (void)tgt;
+#endif
+}
+
 // Push parameter i's default: a constant, or its source expression read again here — in the
 // caller's context, as HolyC does (`CDC *dc=gr.dc`). The current token is held back meanwhile.
 static bool EmitDefaultArg(Compiler *cc, CHashFun *fn, I64 i) {
@@ -4858,6 +4883,7 @@ static int RawCodeFunction(Compiler *cc, const char *label, const U8 *bytes, I64
   fn->entry_label = entry; fn->entry_label_defined = 1;
   fn->is_extern = FALSE;
   RewriteForwardImportCalls(cc, fn);
+  BindForwardAliases(cc, fn);
   CIntermediateCode *prev_head = cc->ic_head, *prev_tail = cc->ic_tail;
   cc->ic_head = cc->ic_tail = NULL;
   ICAdd(cc, IC_LABEL, (I64)entry, RT_I64); entry->defined = true;
@@ -5381,6 +5407,7 @@ static bool TryAssembleRiscV(Compiler *cc) {
     fn->entry_label = entry; fn->entry_label_defined = 1;
     fn->is_extern = FALSE;
     RewriteForwardImportCalls(cc, fn);
+    BindForwardAliases(cc, fn);
     asm_prev_head = cc->ic_head; asm_prev_tail = cc->ic_tail;
     cc->ic_head = cc->ic_tail = NULL;
     ICAdd(cc, IC_LABEL, (I64)entry, RT_I64); entry->defined = true;
@@ -5400,6 +5427,7 @@ static bool TryAssembleRiscV(Compiler *cc) {
       CLabel *el = LabelNew(cc, labs[li].name);
       afn->entry_label = el; afn->entry_label_defined = 1; afn->is_extern = FALSE;
       RewriteForwardImportCalls(cc, afn);
+      BindForwardAliases(cc, afn);
       export_lab[li] = el;
     }
   }
@@ -7572,6 +7600,7 @@ bool ParseFunction(Compiler *cc) {
   func_hash->is_extern = FALSE;            // a body follows: defined here, not imported
   func_hash->entry_label_defined = 1;
   RewriteForwardImportCalls(cc, func_hash);
+  BindForwardAliases(cc, func_hash);
   
   // Fix parameter offsets now that we know total count
   // Frame layout: sp+0=locals, sp+16=param[0], sp+24=param[1], ...
