@@ -2,14 +2,11 @@
 # is one the image does NOT define, and a call to it jumps to address 0. The list must only
 # shrink: K4 removes the compiler names (Lex, LexStmt2Bin, CmpCtrl*, ExePrint, ...). A new
 # name, or a K3 runtime name coming back, goes red. Update this file in the same commit.
-CallExtNum
-CallExtStr
 ClassMemberLstDel
 CmpCtrlDel
 CmpCtrlNew
 DocSave
 DocUnlock
-Ed
 ExeFile
 ExePrint
 GetRAX

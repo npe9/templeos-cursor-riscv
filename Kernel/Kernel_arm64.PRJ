@@ -19,3 +19,4 @@ kernel_cfg = KCfgNew;
 #include "Arch/arm64/ArchTask" // the context switches (RVTaskSwitch, RVCtxSw)
 #include "Arch/arm64/ArchTrap" // the exception vector and fault recovery
 #include "KRtPort"        // HolyC bodies of the neutral C-runtime names: Yield, jiffies, UART input
+#include "KCmpStubs"      // the compiler's ISA-neutral stand-ins (HashAddAfter, CallExt*, LastFun, ...)

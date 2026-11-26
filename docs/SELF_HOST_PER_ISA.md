@@ -805,7 +805,7 @@ each rung lands with a wired gate.
 
 The old A1-A4 below map onto these as A1 = K2, A2 = K3, and A3 = K5 plus T4.
 
-**arm64 status (2026-11-25): K1, K2 and K3 done.**
+**arm64 status (2026-11-25): K1, K2, K3 and K4 done.**
 * `Kernel/KernelCore.PRJ` is the neutral core, moved verbatim out of `Kernel_RV.PRJ` (its lines
   17-167). The rv64 REPL image is byte-identical across the move.
 * `Kernel/Kernel_arm64.PRJ` is the board header `Drv/Arm64VirtConf.HH`, the core,
@@ -858,6 +858,29 @@ than 16 KiB, which K4 has to provide. `GetRAX` is still an import (KDbg only).
 `ArmSyncCode` (dc cvau / ic iallu over the built vector) is **unverified**: QEMU's TCG does not
 model caches, so the vector would run with no flush at all. The 64-byte line size is an
 assumption, because `CTR_EL0` is not read. This is board-only, and K5's JIT output needs the same flush.
+
+**K4 on arm64 (2026-11-25).** The guest compiler's front end runs on AArch64.
+* `Compiler/CompilerFront.PRJ` is the front end (Templates through OptPass6), moved verbatim out
+  of `Compiler_RV_Body.PRJ`, which now includes it and adds the RV back end. The neutral half of
+  `Kernel/KCmpStubsRV.HC` (HashAddAfter, CallExt*, LastFun, MHeapCtrl, the Doc/Ed stand-ins) moved
+  to `Kernel/KCmpStubs.HC`, which `Kernel_arm64.PRJ` also includes. The rv64 REPL blob is
+  byte-identical across both moves. The K3 import pin shrank from 20 to 17.
+* `ArmCallOnStack(top, fn, arg)` (ArchTask.HC) runs a function on a stack the kernel allocates.
+* `tests/arm64/kernel_k4.hc` runs CInit, parses `1+2*3<<2;` and runs OptPass012-6 in COCCompile's
+  order on a pattern-filled 1 MiB stack. The passes leave `MOV(imm 25)`, HolyC's answer (`<<`
+  binds tightest; C says 28). The walk is `k4_front.hc`, shared with an rv64 twin
+  (`kernel_k4_rv64.hc`), and the arm64 lines must equal the twin's, recorded in `kernel_k4_ic.txt`
+  by `run_arm64_kernel_smoke.sh --record-k4`. The control skips the passes and goes red.
+* Measured honestly: this line used **2,128 bytes** of stack, so the 16 KiB boot stack was not
+  yet the limit. The 1 MiB stack and its untouched-guard check are there for K5, whose back end
+  and nested compiles are deeper.
+
+**Still open after K4:** the front end still carries `CExts_RV.HC`, `Asm_RV.HC` (AsmInit loads an
+assembler table) and `RISCVRegs.HH`, which sizes OptPass3's register file. Those are RISC-V, and
+K5 has to give arm64 its own (`<isa>Regs.HH`, an arm64 assembler table or none). The test also
+repeats COCCompile's pass order in `k4_front.hc` instead of calling a shared front-half function.
+The golden comparison would NOT catch drift, because the twin uses the same copy. A change to that
+order in `PrsLib.HC` must be mirrored by hand until K5 factors the front half out.
 
 1. **A1** P0 in §4's sense: HolyC itself drives PL011, in a linked image rather than a blob. The
    boot and MMU work is **already in `exec_arm64.S`** — carry it into a boot path, don't redo it.

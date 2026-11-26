@@ -1,0 +1,36 @@
+// CompilerFront.PRJ: the guest compiler's FRONT END (Lex, Prs, OptPass012-6), no back end.
+// Included by Compiler_RV_Body.PRJ (which adds the RV back end) and by a per-arm image that
+// runs only the front end (tests/arm64/kernel_k4.hc, K4 of docs/SELF_HOST_PER_ISA.md 5.3).
+// Include AFTER a kernel PRJ and a <isa>Regs.HH. It still carries CExts_RV and Asm_RV (AsmInit
+// needs an assembler table) and RISCVRegs.HH sizes OptPass3's register file: K5 splits those.
+#exe { Cd(__DIR__);; }
+#define CMP_NO_AUTO_INIT 1
+#define CMP_RV_ASM 1
+#include "Templates"
+#include "CExts_RV"
+CCmpGlbls	cmp;
+U32 *g_cmp_binary_ops; // RV: host AOT mishandles cmp.binary_ops field; ExePutS uses this.
+#include "CInit"
+#include "CExcept"
+#include "LexLib"
+#include "Lex"
+CUAsmGlbls	uasm;
+#include "CHash"
+#include "UAsm"
+#include "PrsLib"
+#include "AsmLib"
+#include "AsmResolve"
+#include "Asm_RV"
+#include "AsmInit"
+#include "Asm"
+#include "OptLib"
+#include "PrsExp"
+#include "PrsVar"
+#include "CMisc"
+#include "CMain"
+#include "PrsStmt"
+#include "OptPass012"
+#include "OptPass3"
+#include "OptPass4"
+#include "OptPass5"
+#include "OptPass6"

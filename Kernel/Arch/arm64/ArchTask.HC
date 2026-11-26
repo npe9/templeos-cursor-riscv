@@ -88,3 +88,23 @@ asm {
 	movz x0, #0
 	ret
 }
+// ArmCallOnStack(top, fn, arg): call fn(arg) with sp = top (16-aligned), then come back on the
+// caller's stack. The boot stub's stack is 16 KiB, so the compiler runs on one the kernel
+// allocates. The old sp and lr are saved on the NEW stack, and only scratch registers are
+// used: the HolyC back end keeps nothing in x19..x28.
+asm {
+	ArmCallOnStack::
+	ISA arm64;
+	mov x9, sp
+	mov sp, x0
+	sub sp, sp, #16
+	str x9, [sp]
+	str x30, [sp, #8]
+	mov x0, x2
+	blr x1
+	ldr x30, [sp, #8]
+	ldr x9, [sp]
+	mov sp, x9
+	ret
+}
+_extern ArmCallOnStack U0 ArmCallOnStack(I64 top, U0 (*fn)(I64), I64 arg);
