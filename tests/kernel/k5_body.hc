@@ -9,14 +9,20 @@
 // front end folds: frame locals, loops, calls with 8 arguments, nested calls, pointers, narrow
 // stores, signed and unsigned division and shifts, ++/--, &&/||, a default argument, a
 // varargs call into the kernel (Print), and a compile error that must land back in the loop.
+// The kernel functions are planted by Compiler/StkPubs.HC from prototype TEXT; the smoke
+// diffs each signature the guest built against the host compiler's (HOLYC_PROTOS). Six more
+// lines call host functions: eight arguments, a narrow signed return, a host function calling
+// a guest one through a pointer, defaults from a prototype, MAlloc/StrCpy/Free, and a kernel
+// function that is NOT planted (a compile error, not a trap).
 //
 // The arm defines, before including this file (after its kernel_up.hc):
 //   K5_ARCH, CMP_ARCH_DIR, KCallOnStack (as K4), and includes, in this order,
 //   /Compiler/StkRegs.HH, /Compiler/CompilerFront.PRJ, /Compiler/BackStk_<isa>.HC,
 //   /Compiler/BackStk.HC.
+#include "/Compiler/StkPubs.HC"
 #define K5_PASS   0x4B35
 #define K5_STACK  0x100000
-#define K5_LINES  16
+#define K5_LINES  22
 I64 k5_fails = 0, k5_bad = 0;
 // The host twins. Keep each one the same source as its guest line.
 I64 hF(I64 a, I64 b)
@@ -101,7 +107,35 @@ I64 hSb(I64 a, I64 b)
 {
   return a - b * 2 - (b - a);
 }
-U8 *k5_src[K5_LINES] = {"1+2;", "I64 F(I64 a,I64 b){I64 c=a*b; return c+a;} F(6,7);", "I64 H(){I64 i,s=0; for(i=0;i<10;i++) s+=i; return s;} H;", "I64 Wh(I64 n){I64 r=1; while(n>1){r*=n; n--;} return r;} Wh(10);", "I64 D(I64 a,I64 b=7){return a/b+a%b;} D(100)+D(-50,3)*1000;", "U64 Us(U64 a,U64 b){return a/b+(a>>3)+(a<b);} Us(0xFFFFFFFFFFFFFFF0,3);", "Bool Cm(I64 a,I64 b){return a<b && b!=3 || !a;} Cm(1,2)*100+Cm(2,1)*10+Cm(0,0);", "U8 Nw(U8 a,U16 b){U8 c=a+b; return c;} Nw(200,100);", "I64 Nst(){return F(F(1,2),3);} Nst;", "I64 E8(I64 a,I64 b,I64 c,I64 d,I64 e,I64 f,I64 g,I64 h){return a+2*b+3*c+4*d+5*e+6*f+7*g+8*h;} E8(1,2,3,4,5,6,7,8);", "I64 Ptr(I64 *p){*p+=5; p[1]=p[0]*2; return -p[1];} I64 PT(){I64 a[2]; a[0]=1; a[1]=0; return Ptr(a)*10+a[0];} PT;", "I64 Sh(I64 x,I64 n){return (x<<n)+(x>>n)+(~x);} Sh(-100,3);", "I64 Pp(){I64 i=5,j; j=i++; j+=++i*10; return j*100+i;} Pp;", "1+;", "Print(\"K5 says %d\\n\",6*7); StrLen(\"hello\")*2+7;", "I64 Sb(I64 a,I64 b){return a-b*2-(b-a);} Sb(5,20);"};
+// Host functions planted for the call shapes the guest-to-guest lines cannot show: a host
+// callee with eight arguments, a narrow signed return, and a host function that calls a
+// guest-compiled function through a pointer (so a guest function must take the host's
+// registers too).
+I8 hN8(I64 x)
+{
+  return x;
+}
+
+I64 hGd(I64 a, I64 b)
+{
+  return a * 100 + b;
+}
+
+I64 hCallFp(I64 (*f)(I64, I64), I64 a, I64 b)
+{
+  return f(a, b) + 1;
+}
+
+I64 hMs()
+{
+  U8 *s = MAlloc(16);
+  I64 r;
+  StrCpy(s, "abc");
+  r = StrLen(s) * 1000 + s[1];
+  Free(s);
+  return r;
+}
+U8 *k5_src[K5_LINES] = {"1+2;", "I64 F(I64 a,I64 b){I64 c=a*b; return c+a;} F(6,7);", "I64 H(){I64 i,s=0; for(i=0;i<10;i++) s+=i; return s;} H;", "I64 Wh(I64 n){I64 r=1; while(n>1){r*=n; n--;} return r;} Wh(10);", "I64 D(I64 a,I64 b=7){return a/b+a%b;} D(100)+D(-50,3)*1000;", "U64 Us(U64 a,U64 b){return a/b+(a>>3)+(a<b);} Us(0xFFFFFFFFFFFFFFF0,3);", "Bool Cm(I64 a,I64 b){return a<b && b!=3 || !a;} Cm(1,2)*100+Cm(2,1)*10+Cm(0,0);", "U8 Nw(U8 a,U16 b){U8 c=a+b; return c;} Nw(200,100);", "I64 Nst(){return F(F(1,2),3);} Nst;", "I64 E8(I64 a,I64 b,I64 c,I64 d,I64 e,I64 f,I64 g,I64 h){return a+2*b+3*c+4*d+5*e+6*f+7*g+8*h;} E8(1,2,3,4,5,6,7,8);", "I64 Ptr(I64 *p){*p+=5; p[1]=p[0]*2; return -p[1];} I64 PT(){I64 a[2]; a[0]=1; a[1]=0; return Ptr(a)*10+a[0];} PT;", "I64 Sh(I64 x,I64 n){return (x<<n)+(x>>n)+(~x);} Sh(-100,3);", "I64 Pp(){I64 i=5,j; j=i++; j+=++i*10; return j*100+i;} Pp;", "1+;", "Print(\"K5 says %d\\n\",6*7); StrLen(\"hello\")*2+7;", "I64 Sb(I64 a,I64 b){return a-b*2-(b-a);} Sb(5,20);", "hE8(1,2,3,4,5,6,7,8)-hE8(8,7,6,5,4,3,2,1);", "hN8(251)*3;", "I64 Gd(I64 a,I64 b){return a*100+b;} hCallFp(&Gd,3,4);", "Str2I64(\"ff\",16)+Str2I64(\"12\");", "I64 Ms(){U8 *s=MAlloc(16); I64 r; StrCpy(s,\"abc\"); r=StrLen(s)*1000+s[1]; Free(s); return r;} Ms;", "StrOcc(\"abc\",'b');"};
 I64 k5_want[K5_LINES];
 U0 K5Wants()
 {
@@ -122,64 +156,29 @@ U0 K5Wants()
   k5_want[13] = 0;
   k5_want[14] = StrLen("hello") * 2 + 7;
   k5_want[15] = hSb(5, 20);
+  k5_want[16] = hE8(1, 2, 3, 4, 5, 6, 7, 8) - hE8(8, 7, 6, 5, 4, 3, 2, 1);
+  k5_want[17] = hN8(251) * 3;
+  k5_want[18] = hCallFp(&hGd, 3, 4);
+  k5_want[19] = Str2I64("ff", 16) + Str2I64("12");
+  k5_want[20] = hMs;
+  // A kernel function this image does not plant: a compile error, back in the loop.
+  k5_want[21] = 0;
 }
 
 U0 K5Plant()
 {
-  //What the line needs from the kernel, planted as rv64's RVExePubs does: the task's table
-  //chained to the compiler's, then Print (varargs) and StrLen as callable HTT_FUN entries.
-  CHashFun *tmpf;
-  CMemberLst *tmpm;
-  CHashClass *u8p = cmp.internal_types[RT_U8] + 1;
-  if (cmp.asm_hash)
-    cmp.asm_hash->next = NULL;
-  if (adam_task->hash_table != cmp.asm_hash)
-    adam_task->hash_table->next = cmp.asm_hash;
-  tmpf = PrsFunNew;
-  tmpf->str = StrNew("Print");
-  tmpf->exe_addr = &Print;
-  tmpf->return_class = cmp.internal_types[RT_U0];
-  tmpf->arg_cnt = 1;
-  tmpf->member_cnt = 1;
-  LBtr(&tmpf->flags, Cf_EXTERN);
-  Bts(&tmpf->flags, Ff_DOT_DOT_DOT);
-  tmpf->type |= HTF_PUBLIC;
-  tmpm = MemberLstNew(REG_ALLOC);
-  tmpm->str = StrNew("fmt");
-  tmpm->member_class = u8p;
-  tmpm->size = 8;
-  tmpf->member_lst_and_root = tmpm;
-  tmpf->last_in_member_lst = tmpm;
-  // A varargs function's argc and argv members (MLF_DOT_DOT_DOT), as rv64 plants Print.
-  tmpm->next = MemberLstNew(REG_ALLOC);
-  tmpm = tmpm->next;
-  tmpm->str = StrNew("argc");
-  tmpm->member_class = cmp.internal_types[RT_I64];
-  tmpm->flags = MLF_DOT_DOT_DOT;
-  tmpm->size = 8;
-  tmpm->next = MemberLstNew(REG_ALLOC);
-  tmpm = tmpm->next;
-  tmpm->str = StrNew("argv");
-  tmpm->member_class = cmp.internal_types[RT_I64];
-  tmpm->flags = MLF_DOT_DOT_DOT;
-  tmpm->size = 8;
-  tmpf->last_in_member_lst = tmpm;
-  HashAdd(tmpf, Fs->hash_table);
-  tmpf = PrsFunNew;
-  tmpf->str = StrNew("StrLen");
-  tmpf->exe_addr = &StrLen;
-  tmpf->return_class = cmp.internal_types[RT_I64];
-  tmpf->arg_cnt = 1;
-  tmpf->member_cnt = 1;
-  LBtr(&tmpf->flags, Cf_EXTERN);
-  tmpf->type |= HTF_PUBLIC;
-  tmpm = MemberLstNew(REG_ALLOC);
-  tmpm->str = StrNew("st");
-  tmpm->member_class = u8p;
-  tmpm->size = 8;
-  tmpf->member_lst_and_root = tmpm;
-  tmpf->last_in_member_lst = tmpm;
-  HashAdd(tmpf, Fs->hash_table);
+  //The kernel's public functions (Compiler/StkPubs.HC), then this test's host functions.
+  I64 n = BSPubsInit;
+  if (n != BS_PUBS_KERNEL) {
+    Print("K5 pubs: %d of %d planted\n", n, BS_PUBS_KERNEL);
+    k5_fails |= 4;
+  }
+  BSPub("I64 hE8(I64 a,I64 b,I64 c,I64 d,I64 e,I64 f,I64 g,I64 h)", &hE8);
+  BSPub("I8 hN8(I64 x)", &hN8);
+  BSPub("I64 hCallFp(U8 *f,I64 a,I64 b)", &hCallFp);
+  if (bs_pubs_bad)
+    k5_fails |= 2;
+  Print("K5 pubs: planted=%d bad=%d\n", bs_pubs_planted, bs_pubs_bad);
 }
 
 U0 K5Body(I64 arg)

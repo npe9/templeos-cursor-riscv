@@ -1036,8 +1036,37 @@ loudly by name otherwise, and still refused: F64 (every op), `switch` (jump tabl
 (`RIP` operands, `IC_HEAP_GLBL`), `IC_CALL_IMPORT`/`EXTERN`/`INDIRECT`, varargs function
 DEFINITIONS (the inline-argv copy), more than 8 arguments on arm64 (x86 passes the 7th on
 the stack, and the 8-argument line runs on both), and `asm{}`.
-Kernel functions reach the guest only as the test plants them (Print, StrLen). A general plant
-of the kernel's public functions is the next worklist item, ahead of the prompt.
+
+**Kernel functions planted from prototype text (2026-11-26).** `Compiler/StkPubs.HC` (neutral)
+makes 21 kernel functions callable from guest lines: Print, PutChars, the Str* family, StrPrint,
+CatPrint, MStrPrint, Str2I64, MAlloc/CAlloc/Free/MSize, MemCpy/MemSet/MemCmp and ToUpper. Each
+`BSPub(proto, &Fn)` runs `extern <proto>;` through `ExePutS`, so the guest FRONT END builds the
+member list, defaults and varargs members itself. It then wires the address and clears
+`Cf_EXTERN`, and a call lowers to `IC_CALL`. This replaces K5's hand-built `CMemberLst`s.
+
+The gate is on the prototype, because a prototype is only text:
+* The host compiler does not check an `extern` against its definition. A later one silently
+  REPLACES the signature, measured with a 2-argument extern of a 1-argument function.
+* So the host writes one line per function the image DEFINES (`HOLYC_PROTOS=<file>`: return
+  type, argument count, varargs, per-argument width with pointers as I64, defaults).
+* The guest prints the same line from the `CHashFun` it built, and the smoke requires every
+  guest line to be one of the host's, with as many lines as were planted.
+* A function the image only imports has no host line.
+* Mutation: `StrNCmp` declared with 2 arguments went red, naming both lines.
+* BSPub also refuses a plant whose member count disagrees with the prototype's own text. This
+  is what caught `=NULL`: the guest table has no kernel macros, so the prototype failed to parse
+  and left the extern with NO members while `ExePutS` answered 0.
+
+Six lines were added, 22 in all. They call:
+* a host function with 8 arguments;
+* a narrow signed return (`I8`);
+* a host function that calls a GUEST function through a pointer, so guest functions take the
+  host's registers;
+* `Str2I64`'s defaults from the prototype;
+* MAlloc/StrCpy/StrLen/Free inside a guest function;
+* an unplanted kernel function, which must be a compile error, not a trap.
+
+Next on the worklist: the prompt.
 
 1. **A1** P0 in §4's sense: HolyC itself drives PL011, in a linked image rather than a blob. The
    boot and MMU work is **already in `exec_arm64.S`** — carry it into a boot path, don't redo it.

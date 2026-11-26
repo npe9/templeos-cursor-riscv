@@ -3429,6 +3429,45 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
       fclose(mf);
     }
   }
+  /* HOLYC_PROTOS=file: one line per function this unit DEFINES, in the form the guest prints
+   * for a function it planted from prototype text (tests/kernel/k5_body.hc, KPubs.HC):
+   *   proto NAME RET NARGS VA P0,P1,.. DEFAULTS
+   * Types are NAMES (the host's RT_* numbering is not the guest's); a pointer is I64, which is
+   * what the calling convention sees. A default is i=value, or i=e for an expression. The
+   * smoke diffs the two, so a prototype that disagrees with the definition is a failure. */
+  if (getenv("HOLYC_PROTOS") && cc->hash_table) {
+    FILE *pf = fopen(getenv("HOLYC_PROTOS"), "w");
+    static const char *rtn[] = {"I0", "I8", "I16", "I32", "I64", "U0", "U8", "U16", "U32", "U64", "F64", "I64"};
+    if (pf) {
+      for (I64 i = 0; i <= cc->hash_table->mask; i++) {
+        for (CHashEntry *e = cc->hash_table->body[i]; e; e = e->next) {
+          if (!(e->type & HTT_FUN)) continue;
+          CHashFun *f = (CHashFun *)e;
+          if (!f->str || !f->entry_label || !f->entry_label_defined) continue;
+          I64 rt = f->ptr_stars_cnt ? RT_I64 : f->raw_type;
+          fprintf(pf, "proto %s %s %lld %d ", f->str, (rt >= 0 && rt <= RT_PTR) ? rtn[rt] : "?",
+                  (long long)f->param_cnt, f->is_varargs ? 1 : 0);
+          for (I64 k = 0; k < f->param_cnt; k++) {
+            I64 p = k < 16 ? f->param_raw_type[k] : -1;
+            fprintf(pf, "%s%s", k ? "," : "", (p > 0 && p <= RT_PTR) ? rtn[p] : "?");
+          }
+          if (!f->param_cnt) fprintf(pf, "-");
+          fprintf(pf, " ");
+          bool any = false;
+          for (I64 k = 0; k < f->param_cnt && k < 16; k++) {
+            if (!f->param_has_default[k]) continue;
+            if (f->param_default_src[k])
+              fprintf(pf, "%s%lld=e", any ? "," : "", (long long)k);
+            else
+              fprintf(pf, "%s%lld=%lld", any ? "," : "", (long long)k, (long long)f->param_default[k]);
+            any = true;
+          }
+          fprintf(pf, "%s\n", any ? "" : "-");
+        }
+      }
+      fclose(pf);
+    }
+  }
 #endif
   HolyProgress("done (%lld bytes)", (long long)rip);
   return buffer;

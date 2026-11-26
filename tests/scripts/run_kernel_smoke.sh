@@ -38,10 +38,11 @@
 # build/exec's harness objects.
 #
 # K5 (every arm): <tests>/kernel_k5.hc runs the ISA-NEUTRAL tests/kernel/k5_body.hc: the guest
-# compiler (front end + Compiler/BackStk.HC over Compiler/BackStk_<isa>.HC) compiles 16 lines
+# compiler (front end + Compiler/BackStk.HC over Compiler/BackStk_<isa>.HC) compiles 22 lines
 # through ExePutS and runs what it emitted. PASS needs "K5: fails=0" (every answer equals its
-# HOST-compiled twin in the same image), ORACLE 4b35 and the guest's own Print line
-# "K5 says 42". Its CONTROL overwrites every emitted buffer with the arm's trap instruction and
+# HOST-compiled twin in the same image), ORACLE 4b35, the guest's own Print line
+# "K5 says 42", and every function it planted from prototype text (Compiler/StkPubs.HC) printing
+# the signature the host compiler wrote for that function's definition (HOLYC_PROTOS). Its CONTROL overwrites every emitted buffer with the arm's trap instruction and
 # must go red with exactly the arm's K3 KTRAP line.
 #
 # A missing toolchain or QEMU is a FAILURE, never a skip.
@@ -112,8 +113,8 @@ rm -rf "$OUT" && mkdir -p "$OUT" || exit 1
 boot() {
   local n="$1" u="$2" d="$OUT/$1"
   mkdir -p "$d"
-  ( cd "$ROOT" && HOLYC_QUIET=1 HOLYC_INCLUDE_ROOT="$ROOT" ./holyc-riscv "$u" --target "$ARCH" \
-      -o "$d/blob.bin" ) >"$d/compile.log" 2>&1 || { echo "COMPILE FAILED" >"$OUT/$n.log"; return 1; }
+  ( cd "$ROOT" && HOLYC_QUIET=1 HOLYC_INCLUDE_ROOT="$ROOT" HOLYC_PROTOS="$d/protos.txt" \
+      ./holyc-riscv "$u" --target "$ARCH" -o "$d/blob.bin" ) >"$d/compile.log" 2>&1 || { echo "COMPILE FAILED" >"$OUT/$n.log"; return 1; }
   # shellcheck disable=SC2086 # LDFLAGS is one or two words
   ( cd "$d" && "${PFX}objcopy" -I binary -O "$OBJFMT" blob.bin blob_in.o \
       && "${PFX}ld" $LDFLAGS -T "$LDS" -nostdlib -o kernel.elf "$OUT/harness.o" blob_in.o ) \
@@ -192,6 +193,27 @@ check k5 "$TDIR/kernel_k5.hc" K5 4b35 "" || rc=1
 if ! LC_ALL=C tr -d '\r' <"$OUT/k5.log" | LC_ALL=C grep -aq '^K5 says 42$'; then
   echo "$NAME: FAIL k5 -- the guest-compiled Print line 'K5 says 42' is missing" >&2; rc=1
 fi
+# Every signature the guest planted from prototype TEXT (Compiler/StkPubs.HC) must be the host
+# compiler's own for the function this image DEFINES (HOLYC_PROTOS), and the lines must be as
+# many as the guest says it planted. A prototype that disagrees with its definition, or names a
+# function the image only imports, has no host line.
+k5protos() {
+  local l="$OUT/k5.log" h="$OUT/k5/protos.txt" g n bad=0
+  [ -s "$h" ] || { echo "no host signatures ($h)"; return; }
+  g="$(LC_ALL=C tr -d '\r' <"$l" | LC_ALL=C grep -a '^proto ')"
+  n="$(LC_ALL=C tr -d '\r' <"$l" | LC_ALL=C sed -n 's/^K5 pubs: planted=\([0-9]*\) bad=0$/\1/p')"
+  [ -n "$n" ] && [ "$n" -gt 0 ] || { echo "no 'K5 pubs: planted=N bad=0' line"; return; }
+  [ "$(printf '%s\n' "$g" | sed '/^$/d' | wc -l | tr -d ' ')" = "$n" ] \
+    || { echo "$n planted but $(printf '%s\n' "$g" | sed '/^$/d' | wc -l | tr -d ' ') proto lines"; return; }
+  while IFS= read -r x; do
+    [ -z "$x" ] && continue
+    LC_ALL=C grep -qxF "$x" "$h" && continue
+    echo "guest '$x' != host '$(LC_ALL=C grep "^proto $(echo "$x" | cut -d' ' -f2) " "$h")'"; bad=1
+  done <<<"$g"
+  [ "$bad" = 0 ] || return
+}
+v="$(k5protos)"
+[ -z "$v" ] || { echo "$NAME: FAIL k5 planted signatures -- $v" >&2; rc=1; }
 check k5control "$TDIR/kernel_k5_control.hc" K5 4b35 "$K3CTRL" || rc=1
 [ "$ARCH" = x86-64 ] && { pin k2 || rc=1; }
 pin k3 || rc=1
@@ -206,10 +228,12 @@ if [ "$rc" = 0 ]; then
   echo "  its control (first fault unarmed) went red for $K3CTRL from that vector"
   echo "  K4: the guest front end parsed and folded 1+2*3<<2 to 25 on its own stack, IC for IC as on"
   echo "  rv64 (ORACLE 4b34); its control (passes skipped) went red for the ORACLE alone"
-  echo "  K5: the guest compiler emitted $ARCH and ran it: 16 lines (loops, 8-argument and nested"
-  echo "  calls, pointers, narrow types, unsigned, ++/--, a varargs Print into the kernel, a compile"
-  echo "  error) agree with their host-compiled twins (ORACLE 4b35); its control (emitted code"
-  echo "  overwritten by traps) went red for $K3CTRL"
+  echo "  K5: the guest compiler emitted $ARCH and ran it: 22 lines (loops, 8-argument and nested"
+  echo "  calls, pointers, narrow types, unsigned, ++/--, varargs Print, host callees with 8 arguments,"
+  echo "  a narrow return and a guest function pointer, compile errors) agree with their"
+  echo "  host-compiled twins (ORACLE 4b35); the $(LC_ALL=C tr -d '\r' <"$OUT/k5.log" | LC_ALL=C grep -ac '^proto ') functions it planted from prototype text"
+  echo "  carry the host compiler's signatures; its control (emitted code overwritten by traps)"
+  echo "  went red for $K3CTRL"
   if [ "$ARCH" = x86-64 ]; then echo "  K1: the K2, K3, K4 and K5 images' import lists equal their pins"
   else echo "  K1: the K3, K4 and K5 images' import lists equal their pins"; fi
 fi

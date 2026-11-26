@@ -1,0 +1,209 @@
+// StkPubs.HC -- the kernel's public functions, callable from guest-compiled code on the arms
+// whose guest back end is Compiler/BackStk.HC (x86-64, arm64). ISA-NEUTRAL. Include it after
+// BackStk.HC; call BSPubsInit after CInit, before the first line is compiled.
+//
+// A host-compiled image has no hash entries for its own functions, so a line that names one is
+// "undefined". Each BSPub here hands the guest FRONT END the function's prototype as text
+// ("extern <proto>;" through ExePutS), so the member list, defaults and varargs members are the
+// ones the front end builds itself, then wires the host address in and clears Cf_EXTERN. A
+// call then lowers to IC_CALL, and BSACall passes the host's registers, which is what both a
+// host function and a guest-compiled one take (BackStk.HC, THE CONVENTION).
+//
+// THE GATE. A prototype here is only text, and the host compiler does not check an extern
+// against a definition (a later extern silently REPLACES the signature), so a wrong one would
+// pass arguments the callee does not read. Every plant prints its signature as the guest front
+// end built it ("proto NAME RET NARGS VA PARAMS DEFAULTS", pointers as I64); the host compiler
+// prints the same line for every function the image DEFINES (HOLYC_PROTOS=<file>); and
+// tests/scripts/run_kernel_smoke.sh requires every guest line to be one of the host's. A
+// function the image only IMPORTS has no host line, so it cannot be planted by mistake.
+// Class-pointer parameters are written as U8 * here: the guest table has no kernel classes,
+// and the calling convention sees only an 8-byte slot. A NULL default is written 0: the
+// guest table has no kernel macros either (NULL there is an "Invalid lval", and the extern
+// is left with NO members).
+#define BS_PUBS_KERNEL 21
+I64 bs_pubs_planted = 0, bs_pubs_bad = 0;
+U8 *BSPubRt(CHashClass *c)
+{
+  if (!c)
+    return "?";
+  if (c->ptr_stars_cnt)
+    return "I64";
+  switch (c->raw_type) {
+    case RT_I0 :
+    return "I0";
+    case RT_U0 :
+    return "U0";
+    case RT_I8 :
+    return "I8";
+    case RT_U8 :
+    return "U8";
+    case RT_I16 :
+    return "I16";
+    case RT_U16 :
+    return "U16";
+    case RT_I32 :
+    return "I32";
+    case RT_U32 :
+    return "U32";
+    case RT_I64 :
+    return "I64";
+    case RT_U64 :
+    return "U64";
+    case RT_F64 :
+    return "F64";
+  }
+  return "?";
+}
+
+I64 BSPubArgs(CHashFun *f)
+{
+  //The members a call passes: a varargs function's arg_cnt leaves out its argc and argv
+  //members, which the host's count (and its calling convention) includes.
+  if (Bt(&f->flags, Ff_DOT_DOT_DOT))
+    return f->arg_cnt + 2;
+  return f->arg_cnt;
+}
+
+U0 BSPubPrint(CHashFun *f)
+{
+  //The line HOLYC_PROTOS writes for the same function (host/compiler.c).
+  CMemberLst *m = f->member_lst_and_root;
+  I64 k, any = 0, n = BSPubArgs(f);
+  Print("proto %s %s %d %d ", f->str, BSPubRt(f->return_class), n, Bt(&f->flags, Ff_DOT_DOT_DOT));
+  if (!n)
+    Print("-");
+  for (k = 0; k < n && m; k++) {
+    if (k)
+      Print(",");
+    Print("%s", BSPubRt(m->member_class));
+    m = m->next;
+  }
+  Print(" ");
+  m = f->member_lst_and_root;
+  for (k = 0; k < n && m; k++) {
+    if (m->flags & MLF_STR_DFT_AVAILABLE) {
+      if (any)
+        Print(",");
+      Print("%d=s", k);
+      any = 1;
+    } else if (m->flags & MLF_DFT_AVAILABLE) {
+      if (any)
+        Print(",");
+      Print("%d=%d", k, m->dft_val);
+      any = 1;
+    }
+    m = m->next;
+  }
+  if (!any)
+    Print("-");
+  Print("\n");
+}
+
+Bool BSPubIdent(I64 c)
+{
+  return c == '_' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+CHashFun *BSPub(U8 *proto, U8 *addr)
+{
+  //Plant one function: <proto> is its HolyC prototype without "extern" or ';'.
+  U8 name[64];
+  U8 *src;
+  CHashFun *f;
+  I64 i = 0, j, e;
+  while (proto[i] && proto[i] != '(')
+    i++;
+  j = i;
+  while (j > 0 && proto[j - 1] == ' ')
+    j--;
+  e = j;
+  while (j > 0 && BSPubIdent(proto[j - 1]))
+    j--;
+  if (e == j || e - j >= 64) {
+    Print("pub: no name in '%s'\n", proto);
+    bs_pubs_bad++;
+    return NULL;
+  }
+  MemCpy(name, proto + j, e - j);
+  name[e - j] = 0;
+  if (!addr) {
+    Print("pub %s: no address\n", name);
+    bs_pubs_bad++;
+    return NULL;
+  }
+  if (HashFind(name, Fs->hash_table, HTT_FUN)) {
+    Print("pub %s: already in the table\n", name);
+    bs_pubs_bad++;
+    return NULL;
+  }
+  src = MStrPrint("extern %s;", proto);
+  ExePutS(src);
+  Free(src);
+  f = HashFind(name, Fs->hash_table, HTT_FUN);
+  if (!f || !Bt(&f->flags, Cf_EXTERN)) {
+    Print("pub %s: the prototype did not plant\n", name);
+    bs_pubs_bad++;
+    return NULL;
+  }
+  // The prototype's own parameter count (commas + 1; "..." is argc and argv): a parse error
+  // in the prototype leaves the extern planted with fewer members, and ExePutS answers 0
+  // either way.
+  e = 0;
+  j = 0;
+  for (i = 0; proto[i]; i++) {
+    if (proto[i] == '(')
+      j = 1;
+    else if (j == 1 && proto[i] != ' ' && proto[i] != ')')
+      j = 2;
+    if (proto[i] == ',')
+      e++;
+  }
+  if (j == 2)
+    e++;
+  if (StrFind("...", proto))
+    e++;
+  if (BSPubArgs(f) != e) {
+    Print("pub %s: %d members, the prototype has %d\n", name, BSPubArgs(f), e);
+    bs_pubs_bad++;
+    return NULL;
+  }
+  f->exe_addr = addr;
+  LBtr(&f->flags, Cf_EXTERN);
+  f->type |= HTF_PUBLIC;
+  bs_pubs_planted++;
+  BSPubPrint(f);
+  return f;
+}
+
+I64 BSPubsInit()
+{
+  //Chain the task's table to the compiler's (the opcode and type names), then plant. Returns
+  //the number planted; BS_PUBS_KERNEL is the number of BSPub lines below.
+  I64 n0 = bs_pubs_planted;
+  if (cmp.asm_hash)
+    cmp.asm_hash->next = NULL;
+  if (adam_task->hash_table != cmp.asm_hash)
+    adam_task->hash_table->next = cmp.asm_hash;
+  BSPub("U0 Print(U8 *fmt,...)", &Print);
+  BSPub("U0 PutChars(U64 ch)", &PutChars);
+  BSPub("I64 StrLen(U8 *st)", &StrLen);
+  BSPub("I64 StrCmp(U8 *a,U8 *b)", &StrCmp);
+  BSPub("I64 StrNCmp(U8 *a,U8 *b,I64 n)", &StrNCmp);
+  BSPub("I64 StrICmp(U8 *a,U8 *b)", &StrICmp);
+  BSPub("U8 *StrCpy(U8 *dst,U8 *src)", &StrCpy);
+  BSPub("U8 *StrNew(U8 *buf,U8 *mem_task=0)", &StrNew);
+  BSPub("U8 *StrFind(U8 *needle,U8 *haystack_str,I64 flags=0)", &StrFind);
+  BSPub("U8 *StrPrint(U8 *dst,U8 *fmt,...)", &StrPrint);
+  BSPub("U8 *CatPrint(U8 *_dst,U8 *fmt,...)", &CatPrint);
+  BSPub("U8 *MStrPrint(U8 *fmt,...)", &MStrPrint);
+  BSPub("I64 Str2I64(U8 *st,I64 radix=10,U8 **_end_ptr=0)", &Str2I64);
+  BSPub("U8 *MAlloc(I64 size,U8 *mem_task=0)", &MAlloc);
+  BSPub("U8 *CAlloc(I64 size,U8 *mem_task=0)", &CAlloc);
+  BSPub("U0 Free(U8 *ptr)", &Free);
+  BSPub("I64 MSize(U8 *src)", &MSize);
+  BSPub("U8 *MemCpy(U8 *dst,U8 *src,I64 cnt)", &MemCpy);
+  BSPub("U8 *MemSet(U8 *dst,I64 val,I64 cnt)", &MemSet);
+  BSPub("I64 MemCmp(U8 *ptr1,U8 *ptr2,I64 cnt)", &MemCmp);
+  BSPub("I64 ToUpper(I64 c)", &ToUpper);
+  return bs_pubs_planted - n0;
+}
