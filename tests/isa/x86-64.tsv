@@ -54,6 +54,7 @@ doc	pushfq	-	pushfq	system	-	push RFLAGS	rsp -= 8, [rsp] = RFLAGS
 doc	popfq	-	popfq	system	-	pop RFLAGS	RFLAGS = [rsp] (privileged bits as the CPL allows), rsp += 8
 doc	pause	-	pause	system	-	spin-wait hint	no architectural effect
 doc	rdtsc	-	rdtsc	system	-	read the time-stamp counter	edx:eax = TSC
+doc	cpuid	-	cpuid	system	-	processor identification	eax/ebx/ecx/edx = leaf eax (subleaf ecx)
 doc	invlpg	-	invlpg [mem]	system	-	invalidate the TLB entry for an address (ring 0)	flush the translation for the page holding mem
 doc	in	-	in al or ax or eax, dx	io	port 0..65535 in dx	read an I/O port	acc = port[dx]. 8 and 16 bit forms leave the rest of rax unchanged
 doc	out	-	out dx, al or ax or eax	io	port 0..65535 in dx	write an I/O port	port[dx] = acc
@@ -174,6 +175,7 @@ enc	f390	pause
 enc	f4	hlt
 enc	cc	int3
 enc	0f31	rdtsc
+enc	0fa2	cpuid
 enc	0f0138	invlpg [rax]
 enc	ec0fb6c0	in al, dx; movzx eax, al
 enc	66ed0fb7c0	in ax, dx; movzx eax, ax

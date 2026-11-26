@@ -587,6 +587,9 @@ static void Int3(U8 *b, U8 **p, I64 *r)   { U8 o[1]; o[0] = 0xCC; Eb(b, p, r, o,
 /* rdtsc: 0F 31, edx:eax. IC_GET_TSC joins the halves into rax (shl rdx,32; or rax,rdx); rdx is a
  * free temporary at every IC boundary here (the port and exchange cases pop into it). */
 static void Rdtsc(U8 *b, U8 **p, I64 *r) { U8 o[2]; o[0] = 0x0F; o[1] = 0x31; Eb(b, p, r, o, 2); }
+/* cpuid: 0F A2. Leaf in eax (subleaf ecx); writes eax/ebx/ecx/edx. Only Kernel/Arch/x86_64/ArchUtils.HC
+ * CPUId uses it, and saves rbx itself. */
+static void Cpuid(U8 *b, U8 **p, I64 *r) { U8 o[2]; o[0] = 0x0F; o[1] = 0xA2; Eb(b, p, r, o, 2); }
 /* invlpg (%rax): 0F 01 /7, mod=00 rm=000. IC_INVLPG pops its address into X_ACC (rax). */
 static void InvlpgRax(U8 *b, U8 **p, I64 *r) { U8 o[3]; o[0] = 0x0F; o[1] = 0x01; o[2] = 0x38; Eb(b, p, r, o, 3); }
 
@@ -2034,6 +2037,7 @@ static int X86Catalog(void) {
   CatBegin(); Hlt(CB);                                rc |= CatEnd("hlt");
   CatBegin(); Int3(CB);                               rc |= CatEnd("int3");
   CatBegin(); Rdtsc(CB);                              rc |= CatEnd("rdtsc");
+  CatBegin(); Cpuid(CB);                              rc |= CatEnd("cpuid");
   CatBegin(); InvlpgRax(CB);                          rc |= CatEnd("invlpg [rax]");
   /* port I/O, every width, with the zero-extension that is part of the read */
   CatBegin(); PortInDx(CB, 8);                        rc |= CatEnd("in al, dx; movzx eax, al");
@@ -2191,6 +2195,7 @@ static int X86AsmStmt(AsmText *a, char *stmt, U8 *out, char *err, int errcap) {
   else if (IS("hlt", 0)) Hlt(B);
   else if (IS("int3", 0)) Int3(B);
   else if (IS("rdtsc", 0)) Rdtsc(B);
+  else if (IS("cpuid", 0)) Cpuid(B);
   else if (IS("invlpg", 1) && MEM(o0) && o0.base == X_AX && !o0.v) InvlpgRax(B);
   else if (IS("movabs", 2) && R64(o0) && o1.kind == 3) MovRegImm(B, o0.reg, o1.v);
   else if (IS("push", 1) && R64(o0)) PushReg(B, o0.reg);
