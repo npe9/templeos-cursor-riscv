@@ -171,6 +171,33 @@ def run(flip=False):
                 elif want != vals:
                     bad.append('%s:%d: `%s` is %s, the line has %s' % (
                         rel, n, cm, ' '.join('%02X' % v for v in want), ' '.join('%02X' % v for v in vals)))
+    # Board files (Kernel/Drv/ and the rest of Kernel/ outside Kernel/Arch/) may hold ISA blocks too:
+    # a board timer reads an ISA counter (Drv/Arm64GenTimer.HC, Drv/X86Tsc.HC). They name their ISA
+    # in the block, so the assembler comes from that, not from the directory.
+    by_target = {v: k for k, v in TARGET.items()}
+    kern = os.path.join(ROOT, 'Kernel')
+    for dp, dns, fns in os.walk(kern):
+        if os.path.relpath(dp, kern).split(os.sep)[0] == 'Arch':
+            dns[:] = []
+            continue
+        for f in sorted(fns):
+            if not f.upper().endswith(('.HC', '.HH')):
+                continue
+            rel = os.path.relpath(os.path.join(dp, f), ROOT)
+            src = open(os.path.join(dp, f), encoding='latin-1').read()
+            for n, target, body in isa_blocks(src):
+                d = by_target.get(target)
+                if d is None:
+                    bad.append('%s:%d: `ISA %s;`, and no assembler is known for it' % (rel, n, target))
+                    continue
+                got, err = host_asm(target, body)
+                want, err2 = assemble(d, '\n'.join(body))
+                nblocks += 1
+                if err or err2:
+                    bad.append('%s:%d: %s' % (rel, n, err or ('GNU as: ' + err2)))
+                elif got != want:
+                    bad.append('%s:%d: the host assembles %s, GNU as %s' % (
+                        rel, n, ' '.join('%02X' % v for v in got), ' '.join('%02X' % v for v in want)))
     stray = subprocess.run(['git', '-C', ROOT, 'grep', '-lE', r'^\s*BYTES\s*;', '--', '*.HC', '*.hc', '*.HH'],
                            capture_output=True, text=True).stdout.split()
     for s in stray:
