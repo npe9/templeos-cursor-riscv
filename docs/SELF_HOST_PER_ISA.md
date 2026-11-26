@@ -881,6 +881,12 @@ K5 has to give arm64 its own (`<isa>Regs.HH`, an arm64 assembler table or none).
 repeats COCCompile's pass order in `k4_front.hc` instead of calling a shared front-half function.
 The golden comparison would NOT catch drift, because the twin uses the same copy. A change to that
 order in `PrsLib.HC` must be mirrored by hand until K5 factors the front half out.
+K4 has proved ONE literal-only line. These have not yet run on arm64: identifier and type lookup
+(`sizeof(I64)*3;` likely needs the `hash_table->next = cmp.asm_hash` chaining that
+`kernel_exepubs_demo.hc` does), F64 literal lexing (`1.5*2;`), the compile-error path (`1+;`
+must land in the catch, not KTRAP), and function bodies, which may reach `COCCompile` from inside
+the parser. Each is one more `K4Front` line with its rv64 twin. The K4 image's 16 imports are pinned
+in `tests/arm64/kernel_k4_imports.txt`; that list is K5's worklist (OptPass789A, Doc*, Virtio9p*).
 
 1. **A1** P0 in §4's sense: HolyC itself drives PL011, in a linked image rather than a blob. The
    boot and MMU work is **already in `exec_arm64.S`** — carry it into a boot path, don't redo it.

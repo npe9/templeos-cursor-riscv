@@ -1,0 +1,18 @@
+# The K4 image's imports (tools/blob_imports.py), pinned by arm64-kernel-smoke: the K5 worklist.
+# OptPass789A is the back end. The list must only shrink; update this file in the same commit.
+DocDel
+DocLoad
+DocNew
+DocPrint
+DocPutLine
+DocSave
+DocSize
+DocUnlock
+DocWrite
+GetRAX
+OptPass789A
+RVAotLibSync
+RVCmpWireAsmHash
+Virtio9pFilesFindMask
+Virtio9pNormSharePath
+Virtio9pReadPath
