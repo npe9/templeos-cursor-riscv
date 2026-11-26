@@ -204,8 +204,14 @@ U0 BSALoad(CIntermediateCode *tmpi, I64 which, I64 type, I64 lreg, I64 disp)
     case MDF_STK :
     X86Pop(tmpi, dst);
     break;
+    case MDF_RIP_DISP32 :
+    //A global: disp is its ABSOLUTE address (JIT; OptPass4 folds ABS_ADDR into it). rdx is
+    //no logical register's home and is only borrowed (saved) by division.
+    X86MovImm(tmpi, X86_RDX, disp);
+    X86Load(tmpi, dst, type & 0xFF, X86_RDX, 0);
+    break;
     default:
-    BSRefuse(tmpi, "an operand mode with no x86-64 load (RIP/SIB)");
+    BSRefuse(tmpi, "an operand mode with no x86-64 load (SIB)");
   }
 }
 
@@ -222,8 +228,12 @@ U0 BSAStore(CIntermediateCode *tmpi, I64 which, I64 type, I64 lreg, I64 disp)
     case MDF_STK :
     X86Push(tmpi, src);
     break;
+    case MDF_RIP_DISP32 :
+    X86MovImm(tmpi, X86_RDX, disp);
+    X86Store(tmpi, src, type & 0xFF, X86_RDX, 0);
+    break;
     default:
-    BSRefuse(tmpi, "a result mode with no x86-64 store (RIP/SIB)");
+    BSRefuse(tmpi, "a result mode with no x86-64 store (SIB)");
   }
 }
 

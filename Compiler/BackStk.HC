@@ -334,6 +334,8 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     lb = tmpi->ic_data;
     lb->addr = rip;
     break;
+    //IC_ADDR's arg1 already holds the address (upstream lowers it as IC_MOV too).
+    case IC_ADDR :
     case IC_MOV :
     BSLoadArg(tmpi, BS_A, &tmpi->arg1);
     BSStoreRes(tmpi, BS_A);
@@ -346,6 +348,8 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     BSStoreRes(tmpi, BS_A);
     break;
     case IC_IMM_I64 :
+    //IC_ABS_ADDR: a global's address (&g). Under JIT, ic_data is the absolute address.
+    case IC_ABS_ADDR :
     BSAImm(tmpi, BS_A, tmpi->ic_data);
     BSStoreRes(tmpi, BS_A);
     break;
@@ -604,6 +608,10 @@ I64 OptPass789A(CCmpCtrl *cc, COptReg *reg_offsets, U8 *buf, CDbgInfo **_dbg)
   if (_dbg)
     *_dbg = NULL;
   tmpi = cc->coc.coc_head.next;
+  //JIT only: a global's address is emitted as an absolute immediate (IC_ABS_ADDR,
+  //MDF_RIP_DISP32), which an AOT BIN would have to relocate.
+  if (cc->flags & CCF_AOT_COMPILE)
+    BSRefuse(tmpi, "AOT compile: this back end emits JIT code only");
   while (tmpi->ic_code) {
     if (++guard > 100000) {
       Print("BackStk %s: more than 100000 ICs\n", BS_ARCH);
