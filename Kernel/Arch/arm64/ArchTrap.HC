@@ -31,7 +31,9 @@ class CArm64Trap
   // 64 ArmTrapEntry, 72 ArmTrapPanic, 80 vector index
   I64 traps;
   // 88: exceptions taken
-  U8 *vec_mem, *vec_base;
+  // One pointer per declaration (limit #32: a second `*p` in a comma list is mis-typed).
+  U8 *vec_mem;
+  U8 *vec_base;
 };
 CArm64Trap arm64_trap_state;
 // One vector slot. Saves x0/x1 and x2/x30 on the interrupted stack (32 bytes, so sp stays

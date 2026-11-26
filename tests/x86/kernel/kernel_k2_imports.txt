@@ -1,27 +1,20 @@
-# The x86-64 K2 image's imports (tools/blob_imports.py), pinned by x86-kernel-smoke: K1's ratchet and
-# K3's worklist (the trap vector, task switch, Yield, jiffies, UART input). Must only shrink.
-CallExtNum
-CallExtStr
+# The x86-64 K2 image's imports (tools/blob_imports.py), pinned by x86-kernel-smoke: K1's ratchet.
+# The image carries K3's runtime (Kernel_x86_64.PRJ), so the trap, task-switch, Yield and
+# jiffy names are gone; what is left is the compiler's and the drivers' (K4 and later). Must only shrink.
 ClassMemberLstDel
 CmpCtrlDel
 CmpCtrlNew
 DocSave
 DocUnlock
-Ed
 ExeFile
 ExePrint
-FarCall32
 GetRAX
 Lex
 LexStmt2Bin
 RVAotLibSync
 RVCmpWireAsmHash
-RVTaskSwitch
-SaveExceptRegs
-TaskEndNow
 U
 Ui
 Virtio9pFilesFindMask
 Virtio9pNormSharePath
 Virtio9pReadPath
-Yield

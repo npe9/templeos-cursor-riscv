@@ -907,11 +907,49 @@ KBootRV or any neutral file.
 * `tests/scripts/run_kernel_smoke.sh --arch arm64|x86-64` (was `run_arm64_kernel_smoke.sh`) is
   `make arm64-kernel-smoke` / `make x86-kernel-smoke`, both in `cross-exec-oracle`. x86's control
   moves THR to the scratch register and goes red for the banner alone; its K2 image's 25 imports
-  are pinned in `tests/x86/kernel/kernel_k2_imports.txt` (K3's worklist).
+  are pinned in `tests/x86/kernel/kernel_k2_imports.txt` (K3's worklist; 17 since K3).
 
-**Next on x86-64, K3:** the IDT and fault recovery (needs `lidt`, `iretq` and `mov rax, cr2` in the
-encoder), RVTaskSwitch/RVCtxSw over the SysV callee-saved set (rbx, rbp, r12-r15, which the HolyC
-x86 back end DOES use, unlike arm64's), and `KRtPort.HC` unchanged.
+**x86-64 K3 done (2026-11-25).** The runtime is the image's own. `Kernel_x86_64.PRJ` now adds
+`Arch/x86_64/ArchTask.HC`, `Arch/x86_64/ArchTrap.HC`, and `KRtPort.HC` and `KCmpStubs.HC`
+unchanged, as arm64 does. The K3 image's 17 imports EQUAL arm64's K3 list name for name
+(`tests/x86/kernel/kernel_k3_imports.txt`), so the runtime both arms add really is the neutral one.
+* THE TEST IS NEUTRAL TOO. `tests/kernel/k3_body.hc` is arm64's K3 test with what only one ISA knows
+  behind hooks (`K3_ARCH`, `K3_UNMAPPED`, `KTrapVecCheck`, `KBreak`, `KBreakOk(cause, epc)`,
+  `KFaultOk(cause, tval)`, `KTrapTaken`, `KTrapArmed`). x86's breakpoint-class trap is `ud2`
+  (#UD, vector 6). Its translation fault is a read of 0x4000000000, which is PDPT entry 256 and not
+  present: #PF with CR2 = that address. `KBreakOk` requires the recovered pc to be the trapping
+  instruction itself, on both arms.
+* NO SYSTEM REGISTER FOR THE STATE. asm{} cannot name a global, and x86 has no TPIDR. So the state's
+  address is an immediate: each of the 32 vector stubs is a copy of `X86VecSlot` built at run time
+  with it in a `movabs rax`, and `RVTrapInit` patches the same immediate into
+  `RVTrapRecoverArm`'s first instruction. It checks the opcodes around both patches first.
+  Error-code vectors (8, 10-14, 17, 21, 29, 30) skip the stub's leading `push 0`, so every frame
+  has one shape.
+* RECOVERY NEVER IRETS. The interrupted context is abandoned, as with longjmp, so the entry restores
+  rsp, rbp and rbx/r12-r15 and jumps to the saved return address with rax = 1. No `iretq` is
+  needed. K3 runs with IF = 0 throughout: the harness masks both PICs.
+* THE x86 BACK END KEEPS NOTHING IN rbx OR r12-r15. Its registers are rax (accumulator), r10/r11
+  (scratch), rcx/rdx/rsi/rdi/r8/r9 (arguments) and rbp (frame); its eval stack is the machine stack.
+  The switches save the SysV callee-saved six anyway, for the ABI and for asm bodies. RVCtxSw's
+  frame is RVKFixSpawnFrame's 13 words, so a spawned task enters through `ret` with
+  rsp % 16 = 8.
+* Encoder: `push imm8`, `lidt`/`sidt [base+disp]`, `mov r64, crN` and back, and `mov r32, sreg`,
+  each GNU-as-checked.
+* LIMIT #32 BIT FIRST. `U8 *slots, *idt;` in the state class mis-types `idt` as pointing at
+  8-byte units, so `idt + i * 16` stepped 128 bytes. Only gate 0 landed where the CPU looks, and
+  every other vector raised #GP(IDT) and then #DF. A HolyC probe reading the gates through the
+  same mis-typed pointer printed them "correct". `qemu -d int` named it: `v=0d e=0032`, i.e. IDT
+  entry 6 invalid. Declare one pointer per line. arm64's `U8 *vec_mem, *vec_base;` had the same
+  shape, harmless there because `vec_base` is only ever copied; it is split too.
+* THE TSC CALIBRATION WAS FLAKY. A single PIT one-shot measures short if the vCPU is descheduled
+  before the first rdtsc, and long if it is descheduled after terminal count. A K2 control once saw
+  two calibrations disagree by more than 2%. `X86TscCalibrate` is now the median of five
+  one-shots. KTimerCheck also bounds each rate to 50 MHz-20 GHz, because two equally wrong runs
+  would still agree.
+* Mutations, each red: KFaultOk expecting CR2 + 8; RVCtxSw without its rbp restore.
+
+**Next on x86-64, K4:** the guest front end on x86 (CompilerFront.PRJ + `k4_front.hc`, with an
+X86CallOnStack), checked against the same rv64 golden as arm64's.
 
 1. **A1** P0 in §4's sense: HolyC itself drives PL011, in a linked image rather than a blob. The
    boot and MMU work is **already in `exec_arm64.S`** — carry it into a boot path, don't redo it.

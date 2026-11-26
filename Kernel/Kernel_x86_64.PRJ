@@ -1,4 +1,4 @@
-// x86-64 kernel project (docs/SELF_HOST_PER_ISA.md 5.3, K1-K2). Laid out like Kernel_arm64.PRJ:
+// x86-64 kernel project (docs/SELF_HOST_PER_ISA.md 5.3, K1-K3). Laid out like Kernel_arm64.PRJ:
 // the board's configuration header, the neutral core, then this board's drivers.
 // Kernel/Arch/x86_64/ is the ASP, selected by `--target x86-64` through Arch/Target/.
 // Board: a QEMU PC, `-M q35` (Drv/X86PcConf.HH).
@@ -16,3 +16,7 @@ kernel_cfg = KCfgNew;
 #include "Drv/Uart16550Pio.HC" // COM1, behind KBootRV's console interface
 #include "Drv/X86Tsc.HC"       // GetTSC over rdtsc, calibrated against the PIT
 #include "KBootRV"             // portable boot init: tables, console, MAlloc/Free over the arena
+#include "Arch/x86_64/ArchTask" // the context switches (RVTaskSwitch, RVCtxSw)
+#include "Arch/x86_64/ArchTrap" // the IDT and fault recovery
+#include "KRtPort"             // HolyC bodies of the neutral C-runtime names: Yield, jiffies, UART input
+#include "KCmpStubs"           // the compiler's ISA-neutral stand-ins (HashAddAfter, CallExt*, LastFun, ...)

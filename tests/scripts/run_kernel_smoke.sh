@@ -15,15 +15,17 @@
 # transmits nothing. The harness still prints ORACLE 4b32 from assembly, so the control must go
 # red, and red ONLY for a missing banner. A control that goes red for another reason (a compile
 # error, a trap, no ORACLE) fails this gate.
-# K1's ratchet: the K2 image's import trailer equals <tests>/kernel_k2_imports.txt (x86-64; arm64's
-# K2 image now carries K3's runtime, so its pins are K3's and K4's).
+# K1's ratchet: the image's import trailer equals <tests>/kernel_<rung>_imports.txt -- x86-64 pins
+# its K2 and K3 images, arm64 its K3 and K4 images.
 #
-# K3 (arm64): tests/arm64/kernel_k3.hc runs on the image's OWN runtime -- the exception vector and
-# fault recovery (Kernel/Arch/arm64/ArchTrap.HC), the context switches (ArchTask.HC), Yield and the
-# jiffy clock (Kernel/KRtPort.HC). PASS needs "K3: fails=0", ORACLE 4b33, no TRAP and no KTRAP.
-# Its CONTROL (kernel_k3_control.hc) leaves the first fault unarmed, and must go red with exactly
-# "KTRAP vec=4": the kernel's vector caught a synchronous fault and did not recover it. The
-# harness's own vector prints "TRAP", so that verdict also proves the vector is the image's.
+# K3 (every arm): <tests>/kernel_k3.hc runs the ISA-NEUTRAL tests/kernel/k3_body.hc on the image's
+# OWN runtime -- the trap vector and fault recovery (Kernel/Arch/<isa>/ArchTrap.HC), the context
+# switches (ArchTask.HC), Yield and the jiffy clock (Kernel/KRtPort.HC). PASS needs
+# "K3: fails=0", ORACLE 4b33, no TRAP and no KTRAP. Its CONTROL (kernel_k3_control.hc) leaves the
+# first fault unarmed, and must go red with exactly the arm's KTRAP line (arm64 "KTRAP vec=4", a
+# synchronous exception; x86-64 "KTRAP vec=6", the ud2's #UD): the kernel's vector caught the
+# fault and did not recover it. The harness's own vector prints "TRAP", so that verdict also
+# proves the vector is the image's.
 #
 # K4 (arm64): tests/arm64/kernel_k4.hc links the guest compiler's front end
 # (Compiler/CompilerFront.PRJ), runs CInit, parses `1+2*3<<2;` and runs OptPass012-6 on a 1 MiB
@@ -47,7 +49,8 @@ case "$ARCH" in
     LDS="$ROOT/tests/arm64/harness/link_exec_arm64.ld"; LDFLAGS="--no-warn-mismatch"
     OBJFMT=elf64-littleaarch64
     QARGS=(-M virt -cpu cortex-a57 -m 512M -nographic)
-    BANNER='TempleOS/AArch64: HolyC kernel up on arm64-virt, console is the PL011' ;;
+    BANNER='TempleOS/AArch64: HolyC kernel up on arm64-virt, console is the PL011'
+    K3CTRL='KTRAP vec=4' ;;
   x86-64)
     NAME=x86-kernel-smoke; TDIR="$ROOT/tests/x86/kernel"; PFX="${X86_PREFIX:-x86_64-elf-}"
     QEMU="${QEMU_SYSTEM_X86:-qemu-system-x86_64}"
@@ -56,7 +59,8 @@ case "$ARCH" in
     LDS="$ROOT/tests/x86/harness/link_exec_x86_64.ld"; LDFLAGS="-m elf_i386"
     OBJFMT=elf32-i386
     QARGS=(-M q35 -cpu max -m 512 -nographic -serial mon:stdio -display none)
-    BANNER='TempleOS/x86-64: HolyC kernel up on x86-64-q35, console is COM1' ;;
+    BANNER='TempleOS/x86-64: HolyC kernel up on x86-64-q35, console is COM1'
+    K3CTRL='KTRAP vec=6' ;;
   *) echo "run_kernel_smoke: --arch arm64 | x86-64 (got '$ARCH')" >&2; exit 2 ;;
 esac
 OUT="$ROOT/build/kernel-smoke/$ARCH"
@@ -156,9 +160,9 @@ pin() {
 rc=0
 check k2 "$TDIR/kernel_boot.hc" K2 4b32 "" || rc=1
 check control "$TDIR/kernel_boot_control.hc" K2 4b32 "banner missing" || rc=1
+check k3 "$TDIR/kernel_k3.hc" K3 4b33 "" || rc=1
+check k3control "$TDIR/kernel_k3_control.hc" K3 4b33 "$K3CTRL" || rc=1
 if [ "$ARCH" = arm64 ]; then
-  check k3 "$TDIR/kernel_k3.hc" K3 4b33 "" || rc=1
-  check k3control "$TDIR/kernel_k3_control.hc" K3 4b33 "KTRAP vec=4" || rc=1
   check k4 "$TDIR/kernel_k4.hc" K4 4b34 "" || rc=1
   check k4control "$TDIR/kernel_k4_control.hc" K4 4b34 "no ORACLE 4b34 (main did not return K4_PASS)" || rc=1
   # K4's IC lines must equal the rv64 twin's: the same front end, two ISAs, one answer.
@@ -171,20 +175,21 @@ if [ "$ARCH" = arm64 ]; then
   pin k4 || rc=1
 else
   pin k2 || rc=1
+  pin k3 || rc=1
 fi
 if [ "$rc" = 0 ]; then
   echo "$NAME: OK -- the HolyC kernel boots on $QEMU ${QARGS[1]}; its own console printed the"
   echo "  banner, and timer, heap, StrPrint and hash checks passed (ORACLE 4b32); the control"
   echo "  (console moved off the data register) went red for the banner alone"
+  echo "  K3: the image's own vector recovered a breakpoint-class trap and a translation fault,"
+  echo "  jiffies tick, RVTaskSwitch and the kernel Yield switch tasks, throw/catch lands (ORACLE 4b33);"
+  echo "  its control (first fault unarmed) went red for $K3CTRL from that vector"
   if [ "$ARCH" = arm64 ]; then
-    echo "  K3: the image's own vector recovered brk and a translation fault, jiffies tick, RVTaskSwitch"
-    echo "  and the kernel Yield switch tasks, throw/catch lands (ORACLE 4b33); its control (first fault"
-    echo "  unarmed) went red for KTRAP vec=4 from that vector"
     echo "  K4: the guest front end parsed and folded 1+2*3<<2 to 25 on its own stack, IC for IC as on"
     echo "  rv64 (ORACLE 4b34); its control (passes skipped) went red for the ORACLE alone; the K3 and"
     echo "  K4 import lists equal their pins"
   else
-    echo "  K1: the K2 image's import list equals its pin"
+    echo "  K1: the K2 and K3 images' import lists equal their pins"
   fi
 fi
 exit "$rc"
