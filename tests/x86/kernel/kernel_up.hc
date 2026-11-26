@@ -38,7 +38,7 @@ U0 KUp()
 
 I64 KTimerCheck()
 {
-  //No register states the TSC's rate, so measure it twice (each a median of five one-shots).
+  //No register states the TSC's rate, so measure it twice (each the minimum of eight one-shots).
   //Agreement alone would pass a PIT that never gated (both runs equally wrong), so each rate must
   //also be one an x86-64 TSC can have, 50 MHz to 20 GHz, and they must agree to 2%.
   I64 f1 = x86_tsc_freq, f2 = X86TscCalibrate;

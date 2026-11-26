@@ -16,13 +16,15 @@ asm {
 // Drv/X86PcConf.HH) and return it. Channel 2 is the one whose output a program can READ (port
 // 0x61 bit 5) without an interrupt, which is why TempleOS and Linux calibrate on it too.
 //
-// The rate is the MEDIAN of X86_TSC_CAL_RUNS one-shots. A CPU taken away between the gate edge
-// and the first rdtsc measures short, and one taken away between the PIT's terminal count and
-// the second rdtsc measures long (a virtual CPU is, routinely: x86-kernel-smoke's control once
-// saw two single-shot calibrations disagree by more than 2%). The median ignores either.
+// The rate is the MINIMUM of X86_TSC_CAL_RUNS one-shots. A one-shot only ever measures LONG:
+// the CPU (a virtual one, routinely) is taken away after the PIT's terminal count and before
+// the second rdtsc. Measured on QEMU TCG, 40 one-shots idle and under load: never below the
+// true 10,000,000 ticks (-1000), often 1.3x-5x above it, and sometimes most of a run of five
+// above it, so a median still read 2.18 GHz for a 1.0 GHz TSC (cross-exec-oracle, K2 red).
+// The floor is the measurement.
 #define X86_PIT_HZ         1193182
 #define X86_PIT_CAL_TICKS  11932
-#define X86_TSC_CAL_RUNS   5
+#define X86_TSC_CAL_RUNS   8
 I64 X86TscOneShot()
 {
   //TSC ticks across one channel-2 one-shot of X86_PIT_CAL_TICKS.
@@ -45,15 +47,12 @@ I64 X86TscOneShot()
 
 I64 X86TscCalibrate()
 {
-  I64 r[X86_TSC_CAL_RUNS];
-  I64 i, j, t;
+  I64 i, t, best = 0;
   for (i = 0; i < X86_TSC_CAL_RUNS; i++) {
-    // Insertion sort as the samples arrive.
     t = X86TscOneShot;
-    for (j = i; j > 0 && r[j - 1] > t; j--)
-      r[j] = r[j - 1];
-    r[j] = t;
+    if (!best || t < best)
+      best = t;
   }
-  x86_tsc_freq = r[X86_TSC_CAL_RUNS / 2] * X86_PIT_HZ / X86_PIT_CAL_TICKS;
+  x86_tsc_freq = best *X86_PIT_HZ / X86_PIT_CAL_TICKS;
   return x86_tsc_freq;
 }

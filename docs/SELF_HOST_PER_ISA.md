@@ -941,9 +941,11 @@ unchanged, as arm64 does. The K3 image's 17 imports EQUAL arm64's K3 list name f
   same mis-typed pointer printed them "correct". `qemu -d int` named it: `v=0d e=0032`, i.e. IDT
   entry 6 invalid. Declare one pointer per line. arm64's `U8 *vec_mem, *vec_base;` had the same
   shape, harmless there because `vec_base` is only ever copied; it is split too.
-* THE TSC CALIBRATION WAS FLAKY. A single PIT one-shot measures short if the vCPU is descheduled
-  before the first rdtsc, and long if it is descheduled after terminal count. A K2 control once saw
-  two calibrations disagree by more than 2%. `X86TscCalibrate` is now the median of five
+* THE TSC CALIBRATION WAS FLAKY. A PIT one-shot on QEMU TCG only ever measures LONG: the vCPU is
+  descheduled after terminal count and before the second rdtsc. Over 40 one-shots, idle and under
+  load, none was below the true 10,000,000 ticks and many were 1.3x-5x above it. A K2 control
+  went red when two single-shot calibrations disagreed by more than 2%. A median of five was
+  tried and still read 2.18 GHz in a full battery. `X86TscCalibrate` is now the MINIMUM of eight
   one-shots. KTimerCheck also bounds each rate to 50 MHz-20 GHz, because two equally wrong runs
   would still agree.
 * Mutations, each red: KFaultOk expecting CR2 + 8; RVCtxSw without its rbp restore.
