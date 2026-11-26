@@ -969,6 +969,39 @@ passed on the first boot:
 **Next:** K5 for arm64 and x86-64 together. The split of `RISCVRegs.HH` / `Asm_RV` out of the
 front end is designed against both arms, since both now drag the same names.
 
+**K5 design, measured 2026-11-26.** The probe is `tests/scripts/run_kernel_smoke.sh --arch x86-64
+--run <unit>` (boots one unit, prints its log, asserts nothing) over a unit that defines its own
+`OptPass789A`: the real `ExePutS` -> `LexStmt2Bin` -> `COCCompile` runs and hands the probe the
+final ICs, and the probe emits a bare `ret`. With `REGG_LOCAL_VARS` and `REGG_LOCAL_NON_PTR_VARS`
+set to 0 over KernelA's own register numbers (no `RISCVRegs.HH`):
+
+* The compile-error path works on x86: `Undefined identifier` is printed, caught, and the next
+  line compiles.
+* NOTHING resolves until the task's hash table is chained to `cmp.asm_hash` after CInit
+  (`adam_task->hash_table->next = cmp.asm_hash`, as `kernel_exepubs_demo.hc` does). After that,
+  types and the line's own functions resolve, but kernel functions (`Print`, `StrLen`) and AOT
+  globals still do not: on rv64 they reach the guest through `RVExePubs.HC` (planted `HTT_FUN`
+  entries). That is K5's first worklist item.
+* With no register variables, the operands are only: `DISP` off r5 (the frame), `IMM`, `STK` (the
+  eval stack) and `REG` r0, r8, r9 (temporaries; r0 is the result). The lowering is load, load,
+  op, store.
+* The guest front end's convention is UPSTREAM's, not the host's. Parameters are at
+  `[rbp+16+8i]`, calls push the arguments (`MOV res=STK`, the first pushed last), `CALL`, then
+  `ADD_RSP` (the caller pops). Varargs are INLINE: `G(1,2,3)` pushes 3, 2, argc=2, 1, and the
+  callee reads `argv[0]` as `[rbp+32]`. The host passes arguments in registers (rdi..r9 /
+  x0..x7) and argv as a POINTER (both measured from `--target` disassembly: the callee spills
+  the registers into its frame; a varargs caller builds the array in its own frame and passes
+  fixed args, argc, then the array's address).
+* So each arm's back end translates at two ICs and nowhere else. `IC_ENTER`: rebuild the
+  upstream layout from the registers (x86: pop the return address, push r9..rdi, push it back,
+  then the frame; stack arguments past the sixth are already in place above it). `IC_CALL*`:
+  load the argument registers from the pushed slots and step the stack pointer past them for
+  the call only, so the front end's `ADD_RSP` count stays right. For a varargs callee, pass the
+  inline array's address. A guest varargs function called with a pointer argv copies the array
+  in its prologue.
+* The arm64 eval-stack slot is 16 bytes (`sub sp, sp, #16; str`), x86's is 8 (`push`). That is a
+  per-arm primitive.
+
 1. **A1** P0 in §4's sense: HolyC itself drives PL011, in a linked image rather than a blob. The
    boot and MMU work is **already in `exec_arm64.S`** — carry it into a boot path, don't redo it.
 2. **A2** P2 kernel: EL1 vector table, generic timer, PL011 driver.

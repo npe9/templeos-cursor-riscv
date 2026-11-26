@@ -42,6 +42,8 @@ set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 ARCH=arm64
 [ "${1:-}" = "--arch" ] && { ARCH="${2:-}"; shift 2; }
+RUN_UNIT=""
+[ "${1:-}" = "--run" ] && { RUN_UNIT="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift 2; }
 case "$ARCH" in
   arm64)
     NAME=arm64-kernel-smoke; TDIR="$ROOT/tests/arm64"; PFX="${A64PREFIX:-aarch64-elf-}"
@@ -64,7 +66,7 @@ case "$ARCH" in
     K3CTRL='KTRAP vec=6' ;;
   *) echo "run_kernel_smoke: --arch arm64 | x86-64 (got '$ARCH')" >&2; exit 2 ;;
 esac
-OUT="$ROOT/build/kernel-smoke/$ARCH"
+OUT="$ROOT/build/kernel-smoke/$ARCH${RUN_UNIT:+-run}"
 make -C "$ROOT" -s holyc-riscv >/dev/null || { echo "$NAME: compiler build FAILED" >&2; exit 1; }
 K4IC="$ROOT/tests/arm64/kernel_k4_ic.txt"
 k4lines() { LC_ALL=C tr -d '\r' <"$1" | LC_ALL=C grep -a '^parsed:\|^passes:'; }
@@ -158,6 +160,13 @@ pin() {
   return 1
 }
 
+# --run <unit>: boot ONE unit on the arm and print its serial log (a development probe, not a
+# gate: it asserts nothing and exits 0 whatever the log says).
+if [ -n "$RUN_UNIT" ]; then
+  boot run "$RUN_UNIT"; LC_ALL=C tr -d '\r' <"$OUT/run.log"
+  [ -f "$OUT/run/compile.log" ] && LC_ALL=C grep -a -i 'error' "$OUT/run/compile.log" | head -20
+  exit 0
+fi
 rc=0
 check k2 "$TDIR/kernel_boot.hc" K2 4b32 "" || rc=1
 check control "$TDIR/kernel_boot_control.hc" K2 4b32 "banner missing" || rc=1
