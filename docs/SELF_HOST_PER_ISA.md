@@ -1032,10 +1032,28 @@ hooks, in `make arm64-kernel-smoke` / `x86-kernel-smoke`:
 
 **K5 is not finished.** The definition above asks for the PROMPT: a UART line loop calling
 `ExePutS`, and a fault in a line that returns to the prompt. Neither is done. Lowered ICs refuse
-loudly by name otherwise, and still refused: F64 (every op), `switch` (jump tables), globals
-(`RIP` operands, `IC_HEAP_GLBL`), `IC_CALL_IMPORT`/`EXTERN`/`INDIRECT`, varargs function
+loudly by name otherwise. (Since lowered: the prompt, globals, `switch` and F64; see below.)
+Still refused: `IC_HEAP_GLBL`, `IC_CALL_IMPORT`/`EXTERN`/`INDIRECT`, varargs function
 DEFINITIONS (the inline-argv copy), more than 8 arguments on arm64 (x86 passes the 7th on
-the stack, and the 8-argument line runs on both), and `asm{}`.
+the stack, and the 8-argument line runs on both), the x87 intrinsics (`IC_SQRT`, `IC_SIN`,
+`IC_POWER`, ...), and `asm{}`.
+
+**F64 on both arms (2026-11-26).** An F64 is its bit pattern in A/B, as on the host; each
+operation moves it into the arm's FP registers (xmm0-2, d0-2) for one instruction and back.
+`BSAFOp` (+ - * / and `%` as `a-ToF64(ToI64(a/b))*b`), `BSAFCmpSet` (IEEE: only `!=` is true
+on a NaN) and `BSACvt` are the new primitives. Dispatch is upstream's: an arithmetic IC is
+F64 unless OptPass6 set `ICF_USE_INT`, a compare when `ICF_USE_F64` is set. The
+`ICF_ARG*/RES_TO_F64/_INT` conversions are applied in BSLoadArg/BSStoreRes, and an IC whose
+lowering applied fewer conversions than it carries is refused. Held by nine k5 lines (35 in
+all) and a mutation (x86 `<` as `<=`: exactly the compare line went red). Found on the way:
+* **Front end:** `if (a<b)` became `BR_GREATER_EQU` past the body, which is wrong for a NaN.
+  OptLib.HC OptBrZero now leaves an F64 relational compare unfused (this reaches rv64's
+  guest compiler too).
+* **Upstream's own inconsistency:** `!x` of an F64 is F64-classed and the folder makes it
+  1.0, but ICNot leaves an integer 1. BackStk emits 1.0.
+* **Three host defects**, all oracle-blind because every arm agrees: F64 `++`/`--` step the
+  bits (HOLYC_STRUCT_LIMITS #37), `%=` (#36), and `int += F64` adds the bits (#38). The guest
+  does upstream's arithmetic, so the twins use spellings the host gets right.
 
 **Kernel functions planted from prototype text (2026-11-26).** `Compiler/StkPubs.HC` (neutral)
 makes 21 kernel functions callable from guest lines: Print, PutChars, the Str* family, StrPrint,
@@ -1090,8 +1108,8 @@ Mutation: removing the recovery arm went red ("the image trapped"). The prompt i
 list is pinned like the others (`kernel_repl_imports.txt`, the same 15 as K5).
 
 Not done at this rung:
-* The refused IC list above still stands (F64, `switch`, globals, more than 8 arguments on
-  arm64, varargs definitions, `asm{}`).
+* The refused IC list above (since then: globals, `switch` and F64 are lowered; still refused:
+  more than 8 arguments on arm64, varargs definitions, imports, `asm{}`).
 * The front end's error print shows a few junk bytes before `ERROR:` and a "Still in boot
   phase" note. The same text appears in K5's log; it is not from the prompt.
 * There is no ^C: the UART is polled with no RX interrupt.

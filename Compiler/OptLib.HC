@@ -247,6 +247,11 @@ CIntermediateCode *OptBrZero(CCmpCtrl *cc, CIntermediateCode *tmpi)
     OptFree(tmpii);
     return OptBrNotZero(cc, tmpi);
     case IC_EQU_EQU...IC_LESS_EQU :
+    // Branch-if-false becomes the INVERSE compare. For F64 that is exact only for == and !=:
+    // !(a<b) is not a>=b when either is a NaN (every ordered relation is false), and `if (a<b)`
+    // must skip its body for one. So an F64 <, <=, >, >= stays a compare plus BR_ZERO.
+    if (tmpii->ic_flags & ICF_USE_F64 && tmpii->ic_code != IC_EQU_EQU && tmpii->ic_code != IC_NOT_EQU)
+      break;
     tmpi->ic_code = (tmpii->ic_code - IC_EQU_EQU) ^ 1 + IC_BR_EQU_EQU;
     break;
     case IC_OR_OR :

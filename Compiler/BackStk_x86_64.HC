@@ -465,6 +465,135 @@ U0 BSAUnary(CIntermediateCode *tmpi, I64 op)
     BSRefuse(tmpi, "bad BSAUnary");
   }
 }
+// FLOATING POINT. A and B hold F64 bit patterns; xmm0 = A, xmm1 = B, xmm2 a scratch. No
+// logical register lives in an xmm register (the host back end passes F64 in integer
+// registers too), so these need saving by nobody. Encodings checked with x86_64-elf-as.
+U0 X86Sse(CIntermediateCode *tmpi, I64 pfx, I64 rex, I64 op, I64 modrm)
+{
+  //pfx [REX] 0F op modrm; rex 0 means none.
+  BSB(tmpi, pfx);
+  if (rex)
+    BSB(tmpi, rex);
+  BSB(tmpi, 0x0F);
+  BSB(tmpi, op);
+  BSB(tmpi, modrm);
+}
+
+U0 X86ToXmm(CIntermediateCode *tmpi, I64 xmm, I64 gpr)
+{
+  //movq xmm, gpr (66 REX.W 0F 6E)
+  X86Sse(tmpi, 0x66, 0x48 | (gpr >> 3), 0x6E, 0xC0 | (xmm << 3) | (gpr & 7));
+}
+
+U0 X86FromXmm(CIntermediateCode *tmpi, I64 gpr, I64 xmm)
+{
+  //movq gpr, xmm (66 REX.W 0F 7E)
+  X86Sse(tmpi, 0x66, 0x48 | (gpr >> 3), 0x7E, 0xC0 | (xmm << 3) | (gpr & 7));
+}
+
+U0 X86Sd(CIntermediateCode *tmpi, I64 op, I64 dst, I64 src)
+{
+  //addsd 58, mulsd 59, subsd 5C, divsd 5E: xmm dst = dst op src
+  X86Sse(tmpi, 0xF2, 0, op, 0xC0 | (dst << 3) | src);
+}
+
+U0 X86Cvtsi2sd(CIntermediateCode *tmpi, I64 xmm, I64 gpr)
+{
+  X86Sse(tmpi, 0xF2, 0x48 | (gpr >> 3), 0x2A, 0xC0 | (xmm << 3) | (gpr & 7));
+}
+
+U0 X86Cvttsd2si(CIntermediateCode *tmpi, I64 gpr, I64 xmm)
+{
+  X86Sse(tmpi, 0xF2, 0x48 | ((gpr >> 3) << 2), 0x2C, 0xC0 | ((gpr & 7) << 3) | xmm);
+}
+
+U0 BSAFOp(CIntermediateCode *tmpi, I64 op)
+{
+  X86ToXmm(tmpi, 0, X86_A);
+  X86ToXmm(tmpi, 1, X86_B);
+  switch (op) {
+    case BS_FADD :
+    X86Sd(tmpi, 0x58, 0, 1);
+    break;
+    case BS_FSUB :
+    X86Sd(tmpi, 0x5C, 0, 1);
+    break;
+    case BS_FMUL :
+    X86Sd(tmpi, 0x59, 0, 1);
+    break;
+    case BS_FDIV :
+    X86Sd(tmpi, 0x5E, 0, 1);
+    break;
+    case BS_FMOD :
+    // xmm2 = a/b, truncated through a signed i64 (A is free: a is in xmm0), *b; a - that.
+    X86ToXmm(tmpi, 2, X86_A);
+    X86Sd(tmpi, 0x5E, 2, 1);
+    X86Cvttsd2si(tmpi, X86_A, 2);
+    X86Cvtsi2sd(tmpi, 2, X86_A);
+    X86Sd(tmpi, 0x59, 2, 1);
+    X86Sd(tmpi, 0x5C, 0, 2);
+    break;
+    default:
+    BSRefuse(tmpi, "bad BSAFOp");
+  }
+  X86FromXmm(tmpi, X86_A, 0);
+}
+
+U0 BSAFCmpSet(CIntermediateCode *tmpi, I64 cond)
+{
+  //A = (A cond B) as 0/1, IEEE: every relation but != is false on a NaN. cmpsd's predicates
+  //are lt 1, le 2, eq 0, neq-unordered 4; > and >= are < and <= with the operands swapped.
+  I64 dst = 0, src = 1, pred;
+  X86ToXmm(tmpi, 0, X86_A);
+  X86ToXmm(tmpi, 1, X86_B);
+  switch (cond) {
+    case BS_LT :
+    pred = 1;
+    break;
+    case BS_LE :
+    pred = 2;
+    break;
+    case BS_GT :
+    pred = 1;
+    dst = 1;
+    src = 0;
+    break;
+    case BS_GE :
+    pred = 2;
+    dst = 1;
+    src = 0;
+    break;
+    case BS_EQ :
+    pred = 0;
+    break;
+    case BS_NE :
+    pred = 4;
+    break;
+    default:
+    BSRefuse(tmpi, "bad F64 condition");
+  }
+  X86Sse(tmpi, 0xF2, 0, 0xC2, 0xC0 | (dst << 3) | src);
+  BSB(tmpi, pred);
+  X86FromXmm(tmpi, X86_A, dst);
+  // and r10, 1 (REX.W 81 /4 imm32)
+  X86Rex(tmpi, 1, 0, X86_A);
+  BSB(tmpi, 0x81);
+  X86ModRR(tmpi, 4, X86_A);
+  BSW32(tmpi, 1);
+}
+
+U0 BSACvt(CIntermediateCode *tmpi, I64 which, Bool to_f64)
+{
+  //which = ToF64(which) (signed) or ToI64(which) (truncated toward zero), in place.
+  I64 r = X86Phys(tmpi, which);
+  if (to_f64) {
+    X86Cvtsi2sd(tmpi, 0, r);
+    X86FromXmm(tmpi, r, 0);
+  } else {
+    X86ToXmm(tmpi, 0, r);
+    X86Cvttsd2si(tmpi, r, 0);
+  }
+}
 
 U0 BSABr(CIntermediateCode *tmpi, I64 cond, I64 rip, I64 target)
 {

@@ -45,7 +45,16 @@
 #define BS_COM		1
 #define BS_NOT		2
 #define BS_BOOL		3
-// The three machine registers, as the primitives name them.
+// Floating point (BSAFOp): A = A op B, both F64 BIT PATTERNS in integer registers (the host
+// convention: an F64 travels as its raw 64 bits). The arm moves them through its own FP
+// registers for the one instruction. BS_FMOD is upstream's a-ToF64(ToI64(a/b))*b, the
+// truncation through a SIGNED 64-bit integer, as both host back ends spell it.
+#define BS_FADD		0
+#define BS_FSUB		1
+#define BS_FMUL		2
+#define BS_FDIV		3
+#define BS_FMOD		4
+// The machine registers, as the primitives name them.
 #define BS_A		0
 #define BS_B		1
 #define BS_P		2

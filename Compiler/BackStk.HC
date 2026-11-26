@@ -52,27 +52,52 @@ U0 BSW64(CIntermediateCode *tmpi, I64 w)
   BSW32(tmpi, w);
   BSW32(tmpi, (w >> 32) & 0xFFFFFFFF);
 }
+// THE CONVERSIONS. The front end marks an IC whose operand or result changes between F64 and
+// integer with ICF_ARG1/ARG2/RES_TO_F64/_INT, and upstream's OptPass789A converts around the
+// IC: each operand after it is loaded, the result before it is stored. Here BSLoadArg and
+// BSStoreRes do it, and record what they did in bs_cvt_done; ICToStk refuses an IC that
+// carries a conversion its lowering never applied, rather than emit the unconverted bits.
+#define BS_CVT_FLAGS (ICF_RES_TO_F64 | ICF_RES_TO_INT | ICF_ARG1_TO_F64 | ICF_ARG1_TO_INT | ICF_ARG2_TO_F64 | ICF_ARG2_TO_INT)
+I64 bs_cvt_done = 0;
+U0 BSCvtFlag(CIntermediateCode *tmpi, I64 which, I64 to_f64, I64 to_int)
+{
+  if (tmpi->ic_flags & to_f64) {
+    BSACvt(tmpi, which, TRUE);
+    bs_cvt_done |= to_f64;
+  } else if (tmpi->ic_flags & to_int) {
+    BSACvt(tmpi, which, FALSE);
+    bs_cvt_done |= to_int;
+  }
+}
 
 U0 BSLoadArg(CIntermediateCode *tmpi, I64 dst, CICArg *a)
 {
   BSALoad(tmpi, dst, a->type, a->reg, a->disp);
+  if (a == &tmpi->arg1)
+    BSCvtFlag(tmpi, dst, ICF_ARG1_TO_F64, ICF_ARG1_TO_INT);
+  else if (a == &tmpi->arg2)
+    BSCvtFlag(tmpi, dst, ICF_ARG2_TO_F64, ICF_ARG2_TO_INT);
 }
 
 U0 BSStoreRes(CIntermediateCode *tmpi, I64 src)
 {
-  //The IC's result, if it has one.
-  if (tmpi->res.type & MDG_MASK)
+  //The IC's result, if it has one, converted first if the IC says so (src changes).
+  if (tmpi->res.type & MDG_MASK) {
+    BSCvtFlag(tmpi, src, ICF_RES_TO_F64, ICF_RES_TO_INT);
     BSAStore(tmpi, src, tmpi->res.type, tmpi->res.reg, tmpi->res.disp);
+  }
 }
 
-Bool BSIsF64(CIntermediateCode *tmpi)
+Bool BSF(CIntermediateCode *tmpi)
 {
-  //Any floating-point work. K5 lowers none of it yet.
-  if (tmpi->ic_flags & (ICF_RES_TO_F64 | ICF_RES_TO_INT | ICF_ARG1_TO_F64 | ICF_ARG1_TO_INT | ICF_ARG2_TO_F64 | ICF_ARG2_TO_INT | ICF_USE_F64))
-    return TRUE;
-  if (tmpi->ic_class && tmpi->ic_class->raw_type == RT_F64)
-    return TRUE;
-  return FALSE;
+  //An arithmetic IC works on F64 unless OptPass6 marked it integer: upstream's own test.
+  return !(tmpi->ic_flags & ICF_USE_INT);
+}
+
+Bool BSFCmp(CIntermediateCode *tmpi)
+{
+  //A comparison (or compare-and-branch) of two F64s: OptPass012's mark.
+  return ToBool(tmpi->ic_flags & ICF_USE_F64);
 }
 
 Bool BSUns(CIntermediateCode *tmpi)
@@ -87,6 +112,31 @@ U0 BSBinary(CIntermediateCode *tmpi, I64 op)
   BSLoadArg(tmpi, BS_B, &tmpi->arg2);
   BSLoadArg(tmpi, BS_A, &tmpi->arg1);
   BSAOp(tmpi, op);
+  BSStoreRes(tmpi, BS_A);
+}
+
+U0 BSFBinary(CIntermediateCode *tmpi, I64 op)
+{
+  BSLoadArg(tmpi, BS_B, &tmpi->arg2);
+  BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+  BSAFOp(tmpi, op);
+  BSStoreRes(tmpi, BS_A);
+}
+
+U0 BSFBits(CIntermediateCode *tmpi, I64 op, I64 mask)
+{
+  //-x flips the sign bit: integer work on the pattern, as both host back ends do.
+  BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+  BSAImm(tmpi, BS_B, mask);
+  BSAOp(tmpi, op);
+  BSStoreRes(tmpi, BS_A);
+}
+
+U0 BSFCmpSet(CIntermediateCode *tmpi, I64 cond)
+{
+  BSLoadArg(tmpi, BS_B, &tmpi->arg2);
+  BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+  BSAFCmpSet(tmpi, cond);
   BSStoreRes(tmpi, BS_A);
 }
 
@@ -179,6 +229,44 @@ U0 BSArithEqu(CIntermediateCode *tmpi, I64 op)
   BSStoreRes(tmpi, BS_A);
 }
 
+U0 BSFArithEqu(CIntermediateCode *tmpi, I64 op)
+{
+  //arg2 is F64 (its producer carries RES_TO_F64 when it was not). An INTEGER target with an
+  //F64 right-hand side (i+=1.5: OptPass012 marks it F64 from arg2 alone) is upstream's
+  //ICFOpEqu: the target converted to F64, the op, converted back (toward zero), stored at
+  //its own width.
+  Bool int_loc = BSLocType(tmpi) != RT_F64;
+  BSLoadArg(tmpi, BS_B, &tmpi->arg2);
+  BSLocPtr(tmpi);
+  BSLocLoad(tmpi, BS_A);
+  if (int_loc)
+    BSACvt(tmpi, BS_A, TRUE);
+  BSAFOp(tmpi, op);
+  if (int_loc)
+    BSACvt(tmpi, BS_A, FALSE);
+  BSLocStore(tmpi, BS_A);
+  BSStoreRes(tmpi, BS_A);
+}
+
+U0 BSFIncDec(CIntermediateCode *tmpi, I64 sign, Bool post)
+{
+  //++/-- on an F64 adds 1.0. A post form keeps the OLD value on the eval stack while the
+  //new one is stored: x+1.0-1.0 is not x for every x (2^53 rounds).
+  BSLocPtr(tmpi);
+  BSLocLoad(tmpi, BS_A);
+  if (post)
+    BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0);
+  BSAImm(tmpi, BS_B, 0x3FF0000000000000);
+  if (sign > 0)
+    BSAFOp(tmpi, BS_FADD);
+  else
+    BSAFOp(tmpi, BS_FSUB);
+  BSLocStore(tmpi, BS_A);
+  if (post)
+    BSALoad(tmpi, BS_A, MDF_STK + RT_I64, 0, 0);
+  BSStoreRes(tmpi, BS_A);
+}
+
 U0 BSIncDec(CIntermediateCode *tmpi, I64 sign, Bool post)
 {
   //++/--. A pointer steps by its pointee's size, as on rv64 (BackA_RV ICPostIncDec).
@@ -246,7 +334,13 @@ U0 BSSwitch(CIntermediateCode *tmpi, I64 rip, Bool nobound)
 
 U0 BSBranch(CIntermediateCode *tmpi, I64 cond, I64 rip, Bool two)
 {
-  if (cond < BS_Z) {
+  if (cond < BS_Z && BSFCmp(tmpi)) {
+    // F64: the IEEE relation as 0/1 in A (B keeps arg2 for a *2 form), then branch on it.
+    BSLoadArg(tmpi, BS_B, &tmpi->arg2);
+    BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+    BSAFCmpSet(tmpi, cond);
+    cond = BS_NZ;
+  } else if (cond < BS_Z) {
     BSLoadArg(tmpi, BS_B, &tmpi->arg2);
     BSLoadArg(tmpi, BS_A, &tmpi->arg1);
     if (BSUns(tmpi))
@@ -336,22 +430,7 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
   CCodeMisc *lb;
   I64 code = tmpi->ic_code, i;
   tmpi->ic_cnt = 0;
-  if (BSIsF64(tmpi))
-    switch (code) {
-      case IC_NOP1 :
-      case IC_NOP2 :
-      case IC_LABEL :
-      case IC_END :
-      case IC_END_EXP :
-      case IC_CALL_END2 :
-      case IC_RETURN_VAL2 :
-      case IC_RET :
-      case IC_ENTER :
-      case IC_LEAVE :
-      break;
-      default:
-      BSRefuse(tmpi, "floating point");
-    }
+  bs_cvt_done = 0;
   switch (code) {
     case IC_NOP1 :
     case IC_NOP2 :
@@ -378,6 +457,8 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     BSStoreRes(tmpi, BS_A);
     break;
     case IC_IMM_I64 :
+    //An F64 constant is its bit pattern (OptPass3 already folded any conversion into it).
+    case IC_IMM_F64 :
     //IC_ABS_ADDR: a global's address (&g). Under JIT, ic_data is the absolute address.
     case IC_ABS_ADDR :
     BSAImm(tmpi, BS_A, tmpi->ic_data);
@@ -388,22 +469,35 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     BSStoreRes(tmpi, BS_A);
     break;
     case IC_ADD :
-    BSBinary(tmpi, BS_ADD);
+    if (BSF(tmpi))
+      BSFBinary(tmpi, BS_FADD);
+    else
+      BSBinary(tmpi, BS_ADD);
     break;
     case IC_SUB :
-    BSBinary(tmpi, BS_SUB);
+    if (BSF(tmpi))
+      BSFBinary(tmpi, BS_FSUB);
+    else
+      BSBinary(tmpi, BS_SUB);
     break;
     case IC_MUL :
-    BSBinary(tmpi, BS_MUL);
+    if (BSF(tmpi))
+      BSFBinary(tmpi, BS_FMUL);
+    else
+      BSBinary(tmpi, BS_MUL);
     break;
     case IC_DIV :
-    if (BSUns(tmpi))
+    if (BSF(tmpi))
+      BSFBinary(tmpi, BS_FDIV);
+    else if (BSUns(tmpi))
       BSBinary(tmpi, BS_UDIV);
     else
       BSBinary(tmpi, BS_DIV);
     break;
     case IC_MOD :
-    if (BSUns(tmpi))
+    if (BSF(tmpi))
+      BSFBinary(tmpi, BS_FMOD);
+    else if (BSUns(tmpi))
       BSBinary(tmpi, BS_UMOD);
     else
       BSBinary(tmpi, BS_MOD);
@@ -442,34 +536,64 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
       BSBinaryConst(tmpi, BS_SAR);
     break;
     case IC_UNARY_MINUS :
-    BSUnaryIC(tmpi, BS_NEG);
+    if (tmpi->res.type.raw_type == RT_F64)
+      BSFBits(tmpi, BS_XOR, 0x8000000000000000);
+    else
+      BSUnaryIC(tmpi, BS_NEG);
     break;
     case IC_COM :
     BSUnaryIC(tmpi, BS_COM);
     break;
     case IC_NOT :
-    BSUnaryIC(tmpi, BS_NOT);
+    // !x of an F64 keeps x's class (OptPass012), and the folder makes !0.0 the DOUBLE 1.0. So
+    // does this: upstream's ICNot leaves the integer 1 there, which a later F64 use (!x*16) or
+    // RES_TO_INT reads as a denormal. The test itself is on the bits (-0.0 is true).
+    if (tmpi->ic_class && tmpi->ic_class->raw_type == RT_F64) {
+      BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+      BSAUnary(tmpi, BS_NOT);
+      BSACvt(tmpi, BS_A, TRUE);
+      BSStoreRes(tmpi, BS_A);
+    } else
+      BSUnaryIC(tmpi, BS_NOT);
     break;
     case IC_TO_BOOL :
     BSUnaryIC(tmpi, BS_BOOL);
     break;
     case IC_EQU_EQU :
-    BSCmpSet(tmpi, BS_EQ);
+    if (BSFCmp(tmpi))
+      BSFCmpSet(tmpi, BS_EQ);
+    else
+      BSCmpSet(tmpi, BS_EQ);
     break;
     case IC_NOT_EQU :
-    BSCmpSet(tmpi, BS_NE);
+    if (BSFCmp(tmpi))
+      BSFCmpSet(tmpi, BS_NE);
+    else
+      BSCmpSet(tmpi, BS_NE);
     break;
     case IC_LESS :
-    BSCmpSet(tmpi, BS_LT);
+    if (BSFCmp(tmpi))
+      BSFCmpSet(tmpi, BS_LT);
+    else
+      BSCmpSet(tmpi, BS_LT);
     break;
     case IC_GREATER :
-    BSCmpSet(tmpi, BS_GT);
+    if (BSFCmp(tmpi))
+      BSFCmpSet(tmpi, BS_GT);
+    else
+      BSCmpSet(tmpi, BS_GT);
     break;
     case IC_LESS_EQU :
-    BSCmpSet(tmpi, BS_LE);
+    if (BSFCmp(tmpi))
+      BSFCmpSet(tmpi, BS_LE);
+    else
+      BSCmpSet(tmpi, BS_LE);
     break;
     case IC_GREATER_EQU :
-    BSCmpSet(tmpi, BS_GE);
+    if (BSFCmp(tmpi))
+      BSFCmpSet(tmpi, BS_GE);
+    else
+      BSCmpSet(tmpi, BS_GE);
     break;
     case IC_AND_AND :
     BSLogical(tmpi, BS_AND);
@@ -484,22 +608,35 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     BSAssign(tmpi);
     break;
     case IC_ADD_EQU :
-    BSArithEqu(tmpi, BS_ADD);
+    if (BSF(tmpi))
+      BSFArithEqu(tmpi, BS_FADD);
+    else
+      BSArithEqu(tmpi, BS_ADD);
     break;
     case IC_SUB_EQU :
-    BSArithEqu(tmpi, BS_SUB);
+    if (BSF(tmpi))
+      BSFArithEqu(tmpi, BS_FSUB);
+    else
+      BSArithEqu(tmpi, BS_SUB);
     break;
     case IC_MUL_EQU :
-    BSArithEqu(tmpi, BS_MUL);
+    if (BSF(tmpi))
+      BSFArithEqu(tmpi, BS_FMUL);
+    else
+      BSArithEqu(tmpi, BS_MUL);
     break;
     case IC_DIV_EQU :
-    if (BSUns(tmpi))
+    if (BSF(tmpi))
+      BSFArithEqu(tmpi, BS_FDIV);
+    else if (BSUns(tmpi))
       BSArithEqu(tmpi, BS_UDIV);
     else
       BSArithEqu(tmpi, BS_DIV);
     break;
     case IC_MOD_EQU :
-    if (BSUns(tmpi))
+    if (BSF(tmpi))
+      BSFArithEqu(tmpi, BS_FMOD);
+    else if (BSUns(tmpi))
       BSArithEqu(tmpi, BS_UMOD);
     else
       BSArithEqu(tmpi, BS_MOD);
@@ -523,19 +660,41 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
       BSArithEqu(tmpi, BS_SAR);
     break;
     case IC__PP :
-    BSIncDec(tmpi, 1, TRUE);
+    if (BSF(tmpi))
+      BSFIncDec(tmpi, 1, TRUE);
+    else
+      BSIncDec(tmpi, 1, TRUE);
     break;
     case IC__MM :
-    BSIncDec(tmpi, -1, TRUE);
+    if (BSF(tmpi))
+      BSFIncDec(tmpi, -1, TRUE);
+    else
+      BSIncDec(tmpi, -1, TRUE);
     break;
     case IC_PP_ :
-    BSIncDec(tmpi, 1, FALSE);
+    if (BSF(tmpi))
+      BSFIncDec(tmpi, 1, FALSE);
+    else
+      BSIncDec(tmpi, 1, FALSE);
     break;
     case IC_MM_ :
-    BSIncDec(tmpi, -1, FALSE);
+    if (BSF(tmpi))
+      BSFIncDec(tmpi, -1, FALSE);
+    else
+      BSIncDec(tmpi, -1, FALSE);
     break;
     case IC_DEREF :
     BSDeref(tmpi);
+    break;
+    case IC_TO_F64 :
+    BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+    BSACvt(tmpi, BS_A, TRUE);
+    BSStoreRes(tmpi, BS_A);
+    break;
+    case IC_TO_I64 :
+    BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+    BSACvt(tmpi, BS_A, FALSE);
+    BSStoreRes(tmpi, BS_A);
     break;
     case IC_BR_ZERO :
     BSBranch(tmpi, BS_Z, rip, FALSE);
@@ -635,6 +794,17 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     default:
     BSRefuse(tmpi, "not lowered yet");
   }
+  // Every conversion the IC carries must have been applied (to an operand or result the IC
+  // has: upstream converts only those too).
+  i = tmpi->ic_flags & BS_CVT_FLAGS;
+  if (!(tmpi->arg1.type & MDG_MASK))
+    i &= ~(ICF_ARG1_TO_F64 | ICF_ARG1_TO_INT);
+  if (!(tmpi->arg2.type & MDG_MASK))
+    i &= ~(ICF_ARG2_TO_F64 | ICF_ARG2_TO_INT);
+  if (!(tmpi->res.type & MDG_MASK))
+    i &= ~(ICF_RES_TO_F64 | ICF_RES_TO_INT);
+  if (i & ~bs_cvt_done)
+    BSRefuse(tmpi, "an F64/integer conversion its lowering does not apply");
 }
 
 I64 OptPass789A(CCmpCtrl *cc, COptReg *reg_offsets, U8 *buf, CDbgInfo **_dbg)
@@ -683,8 +853,13 @@ I64 OptPass789A(CCmpCtrl *cc, COptReg *reg_offsets, U8 *buf, CDbgInfo **_dbg)
           (buf + rip)(I64 *)[i] = cm->jmp_table[i]->addr - rip;
       rip += cm->range * 8;
     } else if (cm->type == CMT_FLOAT_CONSTS) {
-      Print("BackStk %s: no float constants yet\n", BS_ARCH);
-      throw('Compiler');
+      // No lowering here reads one (they are upstream's x87 operands), but a table the front
+      // end made is laid out as upstream does, so an address taken of it stays valid.
+      rip = (rip + 7) & ~7;
+      cm->addr = rip;
+      if (buf && cm->float_consts)
+        MemCpy(buf + rip, cm->float_consts, cm->num_consts *sizeof(F64));
+      rip += cm->num_consts *sizeof(F64);
     }
     cm = cm->next;
   }

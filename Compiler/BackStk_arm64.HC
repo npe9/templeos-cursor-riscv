@@ -409,6 +409,88 @@ U0 BSAUnary(CIntermediateCode *tmpi, I64 op)
     BSRefuse(tmpi, "bad BSAUnary");
   }
 }
+// FLOATING POINT. A and B hold F64 bit patterns; d0 = A, d1 = B, d2 a scratch. No logical
+// register lives in an FP register (the host back end passes F64 in x registers too).
+// Encodings checked with aarch64-elf-as.
+U0 BSAFOp(CIntermediateCode *tmpi, I64 op)
+{
+  //fmov d0, x9; fmov d1, x10
+  A64W(tmpi, 0x9E670000 | (A64_A << 5));
+  A64W(tmpi, 0x9E670001 | (A64_B << 5));
+  switch (op) {
+    case BS_FADD :
+    A64W(tmpi, 0x1E612800);
+    break;
+    case BS_FSUB :
+    A64W(tmpi, 0x1E613800);
+    break;
+    case BS_FMUL :
+    A64W(tmpi, 0x1E610800);
+    break;
+    case BS_FDIV :
+    A64W(tmpi, 0x1E611800);
+    break;
+    case BS_FMOD :
+    // d2 = a/b; through a SIGNED i64 (x12), never frintz, which keeps a zero's sign; *b; a - it
+    A64W(tmpi, 0x1E611802);
+    A64W(tmpi, 0x9E780040 | A64_T);
+    A64W(tmpi, 0x9E620002 | (A64_T << 5));
+    A64W(tmpi, 0x1E610842);
+    A64W(tmpi, 0x1E623800);
+    break;
+    default:
+    BSRefuse(tmpi, "bad BSAFOp");
+  }
+  //fmov x9, d0
+  A64W(tmpi, 0x9E660000 | A64_A);
+}
+
+U0 BSAFCmpSet(CIntermediateCode *tmpi, I64 cond)
+{
+  //A = (A cond B) as 0/1. After fcmp an unordered pair sets C and V, so mi/ls/gt/ge/eq are
+  //false on a NaN and ne is true: the IEEE relations.
+  I64 cc;
+  switch (cond) {
+    case BS_LT :
+    cc = 4;
+    break;
+    case BS_LE :
+    cc = 9;
+    break;
+    case BS_GT :
+    cc = 12;
+    break;
+    case BS_GE :
+    cc = 10;
+    break;
+    case BS_EQ :
+    cc = 0;
+    break;
+    case BS_NE :
+    cc = 1;
+    break;
+    default:
+    BSRefuse(tmpi, "bad F64 condition");
+  }
+  A64W(tmpi, 0x9E670000 | (A64_A << 5));
+  A64W(tmpi, 0x9E670001 | (A64_B << 5));
+  //fcmp d0, d1
+  A64W(tmpi, 0x1E612000);
+  A64CsetA(tmpi, cc);
+}
+
+U0 BSACvt(CIntermediateCode *tmpi, I64 which, Bool to_f64)
+{
+  //which = ToF64(which) (scvtf, signed) or ToI64(which) (fcvtzs, toward zero), in place.
+  I64 r = A64Phys(tmpi, which);
+  if (to_f64) {
+    A64W(tmpi, 0x9E620000 | (r << 5));
+    A64W(tmpi, 0x9E660000 | r);
+  } else {
+    A64W(tmpi, 0x9E670000 | (r << 5));
+    A64W(tmpi, 0x9E780000 | r);
+  }
+}
 
 U0 BSABr(CIntermediateCode *tmpi, I64 cond, I64 rip, I64 target)
 {

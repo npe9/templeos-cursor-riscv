@@ -187,12 +187,13 @@ pin() {
 # last line's answer. They cover a function defined on one line and called on later ones, a
 # varargs Print, planted kernel functions, a compile error, a FAULT in a line (an unmapped read)
 # followed by more lines, an unplanted kernel function, and a line the guest BACK END refuses
-# (F64: the refusal names the IC, the line answers 0, the next line still answers), a switch, and a
+# (a varargs DEFINITION: the refusal names the IC, the line answers 0, the next line still
+# answers), a switch, and a
 # global kept across lines: defined, changed by a function, and through a pointer.
 REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d\n",6*7);' \
   'StrLen("hello")+MemCmp("ab","ab",2);' '1+;' 'I64 Pk(I64 *p){return *p;} Pk(0x4000000000);' \
   'Sq(7);' 'Nope(1);' 'I64 Sw(I64 a){switch(a){case 1: return 10;} return 0;} Sw(1)+Sw(2);' \
-  'F64 Fd(F64 a){return a*2;} Fd(1.5);' \
+  'I64 Va(...){return argc;} Va(1,2);' \
   'I64 gx=40;' 'I64 Ug(){gx++; return gx;} Ug+1;' 'I64 *gp=&gx; *gp+=1; gx;' '0x4B36;')
 REPL_LAST='ans=19254'
 # repl_session <name> <unit>: the transcript lands in $OUT/<name>.log.
@@ -288,7 +289,7 @@ repl_verdict() {
     || { echo "not exactly one recovered fault"; return; }
   LC_ALL=C grep -aq 'Missing expression' <<<"$t" || { echo "no compile error for '1+;'"; return; }
   LC_ALL=C grep -aq 'Undefined identifier' <<<"$t" || { echo "no compile error for 'Nope(1);'"; return; }
-  LC_ALL=C grep -aq 'no lowering for IC [A-Z_]* (floating point)' <<<"$t" || { echo "no back-end refusal for the F64 line"; return; }
+  LC_ALL=C grep -aq 'no lowering for IC [A-Z_]* (a varargs function definition)' <<<"$t" || { echo "no back-end refusal for the varargs definition"; return; }
 }
 repl_session repl "$TDIR/kernel_repl.hc"
 v="$(repl_verdict "$OUT/repl.log")"

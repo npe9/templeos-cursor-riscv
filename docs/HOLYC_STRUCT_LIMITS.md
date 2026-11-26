@@ -2302,3 +2302,24 @@ all five arms (`tests/x86/exec/x_f64_mod.hc`).
 reference lowering and four backends — the same shape as the increment that added
 `IC_FADD_EQU`..`IC_FDIV_EQU`, where each arm routed the new IC into the compound
 assignment it already had. Not done here.
+
+## 37. `++` and `--` on a double step the BIT PATTERN by one — OPEN, and SILENT
+
+MEASURED on rv64 (the reference) with x86-64 agreeing, 2026-11-26: `F64 y = 2.5; y++;`
+leaves `0x4004000000000001` in `y`, which is 2.5000000000000004 (one ULP), not 3.5.
+`p[1]++` through an `F64 *` does the same, and so do `y--`, `++y` and `--y`. Upstream's
+OptPass789A adds 1.0 (ICFPostIncDec / ICFPreIncDec); the host front end lowers all four as
+integer increments.
+
+**Oracle-blind**, as #36: every arm gets the same wrong bits. Found by the K5 guest back end
+(Compiler/BackStk.HC), which adds 1.0 and therefore DISAGREED with its host twins; the twins
+in tests/kernel/k5_body.hc now spell `y = y + 1`. **Spelling that works:** `y += 1` or
+`y = y + 1`.
+
+## 38. An INTEGER target compound-assigned an F64 (`i += 1.5`) adds the double's BITS — OPEN, and SILENT
+
+MEASURED on rv64 with x86-64 agreeing, 2026-11-26: `I64 i = 5; i += 1.5;` leaves
+`0x3FF8000000000005` in `i` -- 1.5's bit pattern plus 5. Upstream (BackFB.HC ICFOpEqu)
+converts the target to F64, does the F64 operation and converts back toward zero (6);
+`U8 b = 250; b += 10.75;` is 4 there. The K5 guest back end does upstream's; its twins spell
+`i = i + 1.5`. **Spelling that works:** `i = i + 1.5`.
