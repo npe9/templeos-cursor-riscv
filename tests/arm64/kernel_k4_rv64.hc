@@ -1,7 +1,7 @@
 // The rv64 twin of kernel_k4.hc: the same front-end walk (k4_front.hc) in the rv64 kernel image,
 // whose guest compiler is the one the product REPL runs. Its `parsed:` / `passes:` lines are the
 // golden in kernel_k4_ic.txt, which the arm64 smoke compares with. Regenerate them with
-//   tests/scripts/run_arm64_kernel_smoke.sh --record-k4
+//   tests/scripts/run_kernel_smoke.sh --record-k4
 // after a front-end change; never edit kernel_k4_ic.txt by hand.
 #include "/Kernel/Kernel_RV.PRJ"
 #include "/Compiler/RISCVRegs.HH"

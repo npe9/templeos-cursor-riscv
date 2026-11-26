@@ -28,3 +28,28 @@ U0 Arm64KernelUp()
   // The banner the smoke requires: only this console path can print it.
   Print("TempleOS/AArch64: HolyC kernel up on %s, console is the PL011\n", CONFIG_PLATFORM_NAME);
 }
+// The K2 hooks (tests/kernel/k2_body.hc).
+U0 KUp()
+{
+  Arm64KernelUp;
+}
+
+I64 KTimerCheck()
+{
+  //The board header's frequency must be CNTFRQ_EL0's.
+  Print("CNTFRQ_EL0: %d Hz\n", ArmTimerFreq);
+  if (ArmTimerFreq != CONFIG_TIMEBASE_FREQ)
+    return 32;
+  return 0;
+}
+
+I64 KCpuCheck()
+{
+  //CPUId fills MIDR_EL1 first: its implementer byte (bits 31:24) is never 0 on a real core.
+  CRAXRBCRCXRDX r;
+  CPUId(0, &r);
+  Print("CPUId: MIDR_EL1=%X\n", r.rax);
+  if (!(r.rax >> 24 & 0xFF))
+    return 256;
+  return 0;
+}

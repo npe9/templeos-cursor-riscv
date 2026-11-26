@@ -870,7 +870,7 @@ assumption, because `CTR_EL0` is not read. This is board-only, and K5's JIT outp
   order on a pattern-filled 1 MiB stack. The passes leave `MOV(imm 25)`, HolyC's answer (`<<`
   binds tightest; C says 28). The walk is `k4_front.hc`, shared with an rv64 twin
   (`kernel_k4_rv64.hc`), and the arm64 lines must equal the twin's, recorded in `kernel_k4_ic.txt`
-  by `run_arm64_kernel_smoke.sh --record-k4`. The control skips the passes and goes red.
+  by `run_kernel_smoke.sh --record-k4`. The control skips the passes and goes red.
 * Measured honestly: this line used **2,128 bytes** of stack, so the 16 KiB boot stack was not
   yet the limit. The 1 MiB stack and its untouched-guard check are there for K5, whose back end
   and nested compiles are deeper.
@@ -887,6 +887,31 @@ K4 has proved ONE literal-only line. These have not yet run on arm64: identifier
 must land in the catch, not KTRAP), and function bodies, which may reach `COCCompile` from inside
 the parser. Each is one more `K4Front` line with its rv64 twin. The K4 image's 16 imports are pinned
 in `tests/arm64/kernel_k4_imports.txt`; that list is K5's worklist (OptPass789A, Doc*, Virtio9p*).
+
+**x86-64 status (2026-11-25): K1 and K2 done**, the second arm, taken through the rungs before
+arm64's K5 to test that the core really is neutral. It needed NO change to `KernelCore.PRJ`,
+KBootRV or any neutral file.
+* `Kernel/Kernel_x86_64.PRJ` is `Drv/X86PcConf.HH` (QEMU `-M q35`, hand-written like the arm64
+  header), the core, `Drv/Uart16550Pio.HC` (COM1 over `PortInU8`/`PortOutU8`, the raw `in`/`out`
+  intrinsics) and `Drv/X86Tsc.HC`, then KBootRV.
+* THE TIMER HAS NO STATED FREQUENCY. The TSC has no frequency register, so `CONFIG_TIMEBASE_FREQ`
+  names a variable, `x86_tsc_freq`, which `X86TscCalibrate` measures against PIT channel 2 (a 10
+  ms one-shot read through port 0x61) at boot. On QEMU TCG it measures about 1.0 GHz.
+* `Kernel/Arch/x86_64/ArchUtils.HC` gives Floor, Trunc, Round and CPUId x86-64 bodies, which needed
+  `cpuid` in the encoder. Floor/Trunc/Round use cvttsd2si plus an exact correction (no SSE4.1). Out
+  of the I64 range, and for NaN, they give -2^63 (the "integer indefinite"), where RISC-V saturates
+  and AArch64 gives 2^63 and +0.0. The x86-64 REPL image's import pin dropped 66 -> 62.
+* K2's checks are now ISA-NEUTRAL, in `tests/kernel/k2_body.hc`, over three per-arm hooks in each
+  `kernel_up.hc` (`KUp`, `KTimerCheck`, `KCpuCheck`). Both arms run the same body. It now also asks
+  Floor/Trunc/Round in-range answers (a broken x86 Floor goes red) and CPUId's identity.
+* `tests/scripts/run_kernel_smoke.sh --arch arm64|x86-64` (was `run_arm64_kernel_smoke.sh`) is
+  `make arm64-kernel-smoke` / `make x86-kernel-smoke`, both in `cross-exec-oracle`. x86's control
+  moves THR to the scratch register and goes red for the banner alone; its K2 image's 25 imports
+  are pinned in `tests/x86/kernel/kernel_k2_imports.txt` (K3's worklist).
+
+**Next on x86-64, K3:** the IDT and fault recovery (needs `lidt`, `iretq` and `mov rax, cr2` in the
+encoder), RVTaskSwitch/RVCtxSw over the SysV callee-saved set (rbx, rbp, r12-r15, which the HolyC
+x86 back end DOES use, unlike arm64's), and `KRtPort.HC` unchanged.
 
 1. **A1** P0 in §4's sense: HolyC itself drives PL011, in a linked image rather than a blob. The
    boot and MMU work is **already in `exec_arm64.S`** — carry it into a boot path, don't redo it.
