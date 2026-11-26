@@ -64,9 +64,47 @@ def prj_files(defined, exclude=()):
         for p in (ROOT / "Kernel" / (inc + ".HC"), ROOT / (inc.lstrip("/") + ".HC"),
                   ROOT / inc.lstrip("/")):
             if p.exists() and p.is_file():
-                out.append(p)
+                add_with_includes(out, p, defined, exclude)
                 break
     return out
+
+
+def add_with_includes(out, p, defined, exclude=()):
+    """Append p, then the files p itself `#include`s (KCmpStubsRV.HC -> KCmpStubs.HC), in the
+    order the compiler reads them and honouring p's own #ifdef branches. A source-level include
+    is otherwise invisible here, and every collision inside it would silently drop out."""
+    if p in out:
+        return
+    out.append(p)
+    stack = []
+    for line in p.read_text(errors="replace").split("\n"):
+        s = line.strip()
+        m = re.match(r"#(ifdef|ifndef)\s+([A-Za-z_][A-Za-z0-9_]*)", s)
+        if m:
+            stack.append((m.group(2) in defined) == (m.group(1) == "ifdef"))
+            continue
+        if s.startswith("#if"):
+            stack.append(True)   # #if <expr>: not evaluated here; treat as live
+            continue
+        if s.startswith("#else"):
+            if stack:
+                stack[-1] = not stack[-1]
+            continue
+        if s.startswith("#endif"):
+            if stack:
+                stack.pop()
+            continue
+        if not all(stack):
+            continue
+        m = re.match(r'#include "([^"]+)"', s)
+        if not m or m.group(1) in exclude:
+            continue
+        inc = m.group(1)
+        for q in (p.parent / (inc + ".HC"), p.parent / inc, ROOT / (inc.lstrip("/") + ".HC"),
+                  ROOT / inc.lstrip("/")):
+            if q.exists() and q.is_file() and q.suffix in (".HC", ".hc"):
+                add_with_includes(out, q, defined, exclude)
+                break
 
 
 def defs(p):
