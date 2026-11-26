@@ -99,8 +99,13 @@ I64 main()
   if (RVJiffies)
     fails |= 64;
   RVJiffiesInit(CONFIG_TIMEBASE_FREQ / 1000);
-  j0 = RVJiffies;
+  // t0 BEFORE j0: j0 >= t0/div, so reaching j0+3 takes more than 2 jiffies of TSC after t0
+  // whenever the CPU is taken away. Read the other way round (j0 then t0), a pause of 2 ms
+  // between the two reads (on TCG the TSC follows host time) let the loop end soon after t0,
+  // and the check went red on x86 under load and once solo (a 3 ms pause injected there gave
+  // fails=80; the same pause after t0 in this order passes).
   t0 = GetTSC;
+  j0 = RVJiffies;
   while ((j1 = RVJiffies) < j0 + 3)
     ;
   if (GetTSC - t0 < 2 * (CONFIG_TIMEBASE_FREQ / 1000))
