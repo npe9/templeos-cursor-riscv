@@ -1,0 +1,539 @@
+// BackStk_arm64.HC -- AArch64's primitives for the neutral guest back end Compiler/BackStk.HC
+// (include this file first). Each primitive appends 32-bit instruction words to tmpi->ic_body.
+// Every word form used here was checked against GNU aarch64-elf-as when it was written.
+//
+// REGISTERS. A = x9, B = x10, P = x11, x12 scratch (immediates, displacements, the MOD
+// quotient); none of them is a logical register. Logical registers (StkRegs.HH):
+//   r0 -> x0   r1 -> x1   r2 -> x2   r3 -> x3   r5 (RBP) -> x29   r8 -> x8   r9 -> x19
+// r9 is the temporary the front end keeps across a call, so it is the callee-saved x19, saved
+// by BSAEnter and restored by BSALeave. The host back end keeps nothing in x19..x28.
+//
+// THE EVAL STACK. A slot is 16 bytes (sp stays 16-aligned, as the host back end keeps it):
+// push = str Xn, [sp, #-16]!, pop = ldr Xn, [sp], #16. The front end counts 8 bytes a slot, so
+// BSAAddSp doubles. Argument i of a call is at [sp + 16i].
+//
+// CONVENTION (SELF_HOST_PER_ISA.md, "K5 design"). Arguments arrive in x0..x7 and the caller
+// pops. BSAEnter stores x29, x30 and the register arguments in a block of its own so that
+// [x29 + 16 + 8i] is argument i, as the front end expects. BSACall loads x0..x7 from the
+// pushed slots. A varargs callee gets argv = the address of its values, which BSACall first
+// packs from 16-byte slots into the 8-byte array the host expects.
+//
+// FIXED SIZE: a form's length depends only on operand kinds and on displacements and
+// immediates (constant across passes), never on a label: b, b.cond and adr are one word.
+#define BS_ARCH		"arm64"
+#define BS_SLOT		16
+#define A64_A		9
+#define A64_B		10
+#define A64_P		11
+#define A64_T		12
+#define A64_FP		29
+#define A64_LR		30
+#define A64_SP		31
+#define A64_ZR		31
+extern U0 BSRefuse(CIntermediateCode *tmpi, U8 *why);
+extern U0 BSB(CIntermediateCode *tmpi, I64 b);
+extern U0 BSW32(CIntermediateCode *tmpi, I64 w);
+extern U0 BSW64(CIntermediateCode *tmpi, I64 w);
+I64 A64Phys(CIntermediateCode *tmpi, I64 which)
+{
+  switch (which) {
+    case 0 :
+    return A64_A;
+    case 1 :
+    return A64_B;
+    case 2 :
+    return A64_P;
+  }
+  BSRefuse(tmpi, "bad machine register");
+  return 0;
+}
+
+I64 A64Logical(CIntermediateCode *tmpi, I64 lreg)
+{
+  switch (lreg & 0x3F) {
+    case REG_RAX :
+    return 0;
+    case REG_RCX :
+    return 1;
+    case REG_RDX :
+    return 2;
+    case REG_RBX :
+    return 3;
+    case REG_RBP :
+    return A64_FP;
+    case REG_R8 :
+    return 8;
+    case 9 :
+    return 19;
+  }
+  BSRefuse(tmpi, "a logical register with no arm64 mapping");
+  return 0;
+}
+
+U0 A64W(CIntermediateCode *tmpi, I64 w)
+{
+  BSW32(tmpi, w);
+}
+
+U0 A64Imm(CIntermediateCode *tmpi, I64 rd, I64 v)
+{
+  //rd = v: movz, or movn for a small negative, else movz + three movk.
+  if (v >= 0 && v < 0x10000)
+    A64W(tmpi, 0xD2800000 | (v << 5) | rd);
+  else if (v < 0 && v >= -0x10000)
+    A64W(tmpi, 0x92800000 | ((~v & 0xFFFF) << 5) | rd);
+  else {
+    A64W(tmpi, 0xD2800000 | ((v & 0xFFFF) << 5) | rd);
+    A64W(tmpi, 0xF2800000 | (1 << 21) | (((v >> 16) & 0xFFFF) << 5) | rd);
+    A64W(tmpi, 0xF2800000 | (2 << 21) | (((v >> 32) & 0xFFFF) << 5) | rd);
+    A64W(tmpi, 0xF2800000 | (3 << 21) | (((v >> 48) & 0xFFFF) << 5) | rd);
+  }
+}
+
+U0 A64Mov(CIntermediateCode *tmpi, I64 d, I64 m)
+{
+  //mov Xd, Xm (orr Xd, xzr, Xm); neither may be sp
+  A64W(tmpi, 0xAA0003E0 | (m << 16) | d);
+}
+
+U0 A64Rrr(CIntermediateCode *tmpi, I64 opc, I64 d, I64 n, I64 m)
+{
+  //The three-register forms: add/sub/and/orr/eor/mul/sdiv/udiv/lslv/lsrv/asrv.
+  A64W(tmpi, opc | (m << 16) | (n << 5) | d);
+}
+
+U0 A64Mem(CIntermediateCode *tmpi, I64 opc, I64 rt, I64 base, I64 disp)
+{
+  //[base + disp] by the register-offset form: x12 = disp, or xzr when disp is 0.
+  I64 m = A64_ZR;
+  if (disp) {
+    A64Imm(tmpi, A64_T, disp);
+    m = A64_T;
+  }
+  A64W(tmpi, opc | (m << 16) | (base << 5) | rt);
+}
+
+U0 A64Load(CIntermediateCode *tmpi, I64 rt, I64 raw, I64 base, I64 disp)
+{
+  switch (raw) {
+    case RT_I8 :
+    A64Mem(tmpi, 0x38A06800, rt, base, disp);
+    break;
+    case RT_U8 :
+    A64Mem(tmpi, 0x38606800, rt, base, disp);
+    break;
+    case RT_I16 :
+    A64Mem(tmpi, 0x78A06800, rt, base, disp);
+    break;
+    case RT_U16 :
+    A64Mem(tmpi, 0x78606800, rt, base, disp);
+    break;
+    case RT_I32 :
+    A64Mem(tmpi, 0xB8A06800, rt, base, disp);
+    break;
+    case RT_U32 :
+    A64Mem(tmpi, 0xB8606800, rt, base, disp);
+    break;
+    default:
+    A64Mem(tmpi, 0xF8606800, rt, base, disp);
+  }
+}
+
+U0 A64Store(CIntermediateCode *tmpi, I64 rt, I64 raw, I64 base, I64 disp)
+{
+  switch (raw) {
+    case RT_I8 :
+    case RT_U8 :
+    A64Mem(tmpi, 0x38206800, rt, base, disp);
+    break;
+    case RT_I16 :
+    case RT_U16 :
+    A64Mem(tmpi, 0x78206800, rt, base, disp);
+    break;
+    case RT_I32 :
+    case RT_U32 :
+    A64Mem(tmpi, 0xB8206800, rt, base, disp);
+    break;
+    default:
+    A64Mem(tmpi, 0xF8206800, rt, base, disp);
+  }
+}
+
+U0 A64Push(CIntermediateCode *tmpi, I64 r)
+{
+  //str Xr, [sp, #-16]!
+  A64W(tmpi, 0xF81F0FE0 | r);
+}
+
+U0 A64Pop(CIntermediateCode *tmpi, I64 r)
+{
+  //ldr Xr, [sp], #16
+  A64W(tmpi, 0xF84107E0 | r);
+}
+
+U0 A64SpImm(CIntermediateCode *tmpi, I64 bytes)
+{
+  //add sp, sp, #bytes (sub for a negative count); one word, so 0..4095.
+  if (bytes < -4095 || bytes > 4095)
+    BSRefuse(tmpi, "a stack adjustment past 4095 bytes");
+  if (bytes >= 0)
+    A64W(tmpi, 0x910003FF | (bytes << 10));
+  else
+    A64W(tmpi, 0xD10003FF | (-bytes << 10));
+}
+
+U0 A64SpStr(CIntermediateCode *tmpi, I64 rt, I64 off)
+{
+  //str Xt, [sp, #off] (unsigned, scaled by 8)
+  A64W(tmpi, 0xF9000000 | ((off >> 3) << 10) | (A64_SP << 5) | rt);
+}
+
+U0 A64SpLdr(CIntermediateCode *tmpi, I64 rt, I64 off)
+{
+  A64W(tmpi, 0xF9400000 | ((off >> 3) << 10) | (A64_SP << 5) | rt);
+}
+
+U0 BSALoad(CIntermediateCode *tmpi, I64 which, I64 type, I64 lreg, I64 disp)
+{
+  I64 dst = A64Phys(tmpi, which);
+  switch (type & MDG_MASK) {
+    case MDF_IMM :
+    A64Imm(tmpi, dst, disp);
+    break;
+    case MDF_REG :
+    A64Mov(tmpi, dst, A64Logical(tmpi, lreg));
+    break;
+    case MDF_DISP :
+    A64Load(tmpi, dst, type & 0xFF, A64Logical(tmpi, lreg), disp);
+    break;
+    case MDF_STK :
+    A64Pop(tmpi, dst);
+    break;
+    default:
+    BSRefuse(tmpi, "an operand mode with no arm64 load (RIP/SIB)");
+  }
+}
+
+U0 BSAStore(CIntermediateCode *tmpi, I64 which, I64 type, I64 lreg, I64 disp)
+{
+  I64 src = A64Phys(tmpi, which);
+  switch (type & MDG_MASK) {
+    case MDF_REG :
+    A64Mov(tmpi, A64Logical(tmpi, lreg), src);
+    break;
+    case MDF_DISP :
+    A64Store(tmpi, src, type & 0xFF, A64Logical(tmpi, lreg), disp);
+    break;
+    case MDF_STK :
+    A64Push(tmpi, src);
+    break;
+    default:
+    BSRefuse(tmpi, "a result mode with no arm64 store (RIP/SIB)");
+  }
+}
+
+U0 BSALoadThru(CIntermediateCode *tmpi, I64 which, I64 ptr, I64 raw)
+{
+  A64Load(tmpi, A64Phys(tmpi, which), raw, A64Phys(tmpi, ptr), 0);
+}
+
+U0 BSAStoreThru(CIntermediateCode *tmpi, I64 ptr, I64 which, I64 raw)
+{
+  A64Store(tmpi, A64Phys(tmpi, which), raw, A64Phys(tmpi, ptr), 0);
+}
+
+U0 BSALea(CIntermediateCode *tmpi, I64 which, I64 lreg, I64 disp)
+{
+  //dst = logical register + disp
+  A64Imm(tmpi, A64_T, disp);
+  A64Rrr(tmpi, 0x8B000000, A64Phys(tmpi, which), A64Logical(tmpi, lreg), A64_T);
+}
+
+U0 BSAPushLogical(CIntermediateCode *tmpi, I64 lreg)
+{
+  A64Push(tmpi, A64Logical(tmpi, lreg));
+}
+
+U0 BSAPopLogical(CIntermediateCode *tmpi, I64 lreg)
+{
+  A64Pop(tmpi, A64Logical(tmpi, lreg));
+}
+
+U0 BSAImm(CIntermediateCode *tmpi, I64 which, I64 imm)
+{
+  A64Imm(tmpi, A64Phys(tmpi, which), imm);
+}
+
+U0 BSASwapAB(CIntermediateCode *tmpi)
+{
+  A64Mov(tmpi, A64_T, A64_A);
+  A64Mov(tmpi, A64_A, A64_B);
+  A64Mov(tmpi, A64_B, A64_T);
+}
+
+U0 BSAOp(CIntermediateCode *tmpi, I64 op)
+{
+  switch (op) {
+    case BS_ADD :
+    A64Rrr(tmpi, 0x8B000000, A64_A, A64_A, A64_B);
+    break;
+    case BS_SUB :
+    A64Rrr(tmpi, 0xCB000000, A64_A, A64_A, A64_B);
+    break;
+    case BS_AND :
+    A64Rrr(tmpi, 0x8A000000, A64_A, A64_A, A64_B);
+    break;
+    case BS_OR :
+    A64Rrr(tmpi, 0xAA000000, A64_A, A64_A, A64_B);
+    break;
+    case BS_XOR :
+    A64Rrr(tmpi, 0xCA000000, A64_A, A64_A, A64_B);
+    break;
+    case BS_MUL :
+    A64Rrr(tmpi, 0x9B007C00, A64_A, A64_A, A64_B);
+    break;
+    case BS_SHL :
+    A64Rrr(tmpi, 0x9AC02000, A64_A, A64_A, A64_B);
+    break;
+    case BS_SHR :
+    A64Rrr(tmpi, 0x9AC02400, A64_A, A64_A, A64_B);
+    break;
+    case BS_SAR :
+    A64Rrr(tmpi, 0x9AC02800, A64_A, A64_A, A64_B);
+    break;
+    case BS_DIV :
+    A64Rrr(tmpi, 0x9AC00C00, A64_A, A64_A, A64_B);
+    break;
+    case BS_UDIV :
+    A64Rrr(tmpi, 0x9AC00800, A64_A, A64_A, A64_B);
+    break;
+    case BS_MOD :
+    case BS_UMOD :
+    // x12 = A / B; A = A - x12 * B (msub)
+    if (op == BS_MOD)
+      A64Rrr(tmpi, 0x9AC00C00, A64_T, A64_A, A64_B);
+    else
+      A64Rrr(tmpi, 0x9AC00800, A64_T, A64_A, A64_B);
+    A64W(tmpi, 0x9B008000 | (A64_B << 16) | (A64_A << 10) | (A64_T << 5) | A64_A);
+    break;
+    default:
+    BSRefuse(tmpi, "bad BSAOp");
+  }
+}
+
+I64 A64Cc(CIntermediateCode *tmpi, I64 cond)
+{
+  switch (cond) {
+    case BS_EQ :
+    case BS_EQ + BS_UNS :
+    case BS_Z :
+    case BS_ANDZ :
+    return 0;
+    case BS_NE :
+    case BS_NE + BS_UNS :
+    case BS_NZ :
+    case BS_ANDNZ :
+    return 1;
+    case BS_LT :
+    return 11;
+    case BS_GT :
+    return 12;
+    case BS_LE :
+    return 13;
+    case BS_GE :
+    return 10;
+    case BS_LT + BS_UNS :
+    return 3;
+    case BS_GT + BS_UNS :
+    return 8;
+    case BS_LE + BS_UNS :
+    return 9;
+    case BS_GE + BS_UNS :
+    return 2;
+  }
+  BSRefuse(tmpi, "bad condition");
+  return 0;
+}
+
+U0 A64Flags(CIntermediateCode *tmpi, I64 cond)
+{
+  //Set NZCV for a condition: cmp A, B; tst A, A; or tst A, B.
+  if (cond == BS_Z || cond == BS_NZ)
+    A64W(tmpi, 0xEA00001F | (A64_A << 16) | (A64_A << 5));
+  else if (cond == BS_ANDZ || cond == BS_ANDNZ)
+    A64W(tmpi, 0xEA00001F | (A64_B << 16) | (A64_A << 5));
+  else
+    A64W(tmpi, 0xEB00001F | (A64_B << 16) | (A64_A << 5));
+}
+
+U0 A64CsetA(CIntermediateCode *tmpi, I64 cc)
+{
+  //cset x9, cc
+  A64W(tmpi, 0x9A9F07E0 | ((cc ^ 1) << 12) | A64_A);
+}
+
+U0 BSACmpSet(CIntermediateCode *tmpi, I64 cond)
+{
+  A64Flags(tmpi, cond);
+  A64CsetA(tmpi, A64Cc(tmpi, cond));
+}
+
+U0 BSAUnary(CIntermediateCode *tmpi, I64 op)
+{
+  switch (op) {
+    case BS_NEG :
+    A64W(tmpi, 0xCB0003E0 | (A64_A << 16) | A64_A);
+    break;
+    case BS_COM :
+    A64W(tmpi, 0xAA2003E0 | (A64_A << 16) | A64_A);
+    break;
+    case BS_NOT :
+    A64Flags(tmpi, BS_Z);
+    A64CsetA(tmpi, 0);
+    break;
+    case BS_BOOL :
+    A64Flags(tmpi, BS_Z);
+    A64CsetA(tmpi, 1);
+    break;
+    default:
+    BSRefuse(tmpi, "bad BSAUnary");
+  }
+}
+
+U0 BSABr(CIntermediateCode *tmpi, I64 cond, I64 rip, I64 target)
+{
+  //b.cond: imm19 words from this instruction (+/-1 MiB).
+  I64 off;
+  A64Flags(tmpi, cond);
+  off = target - (rip + tmpi->ic_cnt);
+  A64W(tmpi, 0x54000000 | (((off >> 2) & 0x7FFFF) << 5) | A64Cc(tmpi, cond));
+}
+
+U0 BSAJmp(CIntermediateCode *tmpi, I64 rip, I64 target)
+{
+  I64 off = target - (rip + tmpi->ic_cnt);
+  A64W(tmpi, 0x14000000 | ((off >> 2) & 0x3FFFFFF));
+}
+
+U0 BSALeaPc(CIntermediateCode *tmpi, I64 which, I64 rip, I64 target)
+{
+  //adr Xd, off
+  I64 off = target - (rip + tmpi->ic_cnt);
+  A64W(tmpi, 0x10000000 | ((off & 3) << 29) | (((off >> 2) & 0x7FFFF) << 5) | A64Phys(tmpi, which));
+}
+
+U0 BSAAddSp(CIntermediateCode *tmpi, I64 bytes)
+{
+  //The front end counts 8 bytes a slot; an arm64 slot is 16.
+  A64SpImm(tmpi, bytes * 2);
+}
+
+U0 BSACall(CIntermediateCode *tmpi, I64 target, I64 n, I64 va_slot)
+{
+  //Slot i ([sp + 16i]) is argument i.
+  I64 i, regs = n, nva;
+  if (va_slot >= 0) {
+    regs = va_slot + 1;
+    nva = n - regs;
+    if (regs + 1 > 8)
+      BSRefuse(tmpi, "a varargs call with more than 6 fixed arguments");
+    // Pack the varargs values into an 8-byte array in place (each store lands at or below
+    // the slot it reads, which is already consumed), then argv = its address.
+    for (i = 0; i < nva; i++) {
+      A64SpLdr(tmpi, A64_T, (regs + i) * 16);
+      A64SpStr(tmpi, A64_T, regs * 16 + i * 8);
+    }
+  } else if (regs > 8)
+    BSRefuse(tmpi, "a call with more than 8 arguments");
+  for (i = 0; i < regs; i++)
+    A64SpLdr(tmpi, i, i * 16);
+  if (va_slot >= 0) {
+    // add x<regs>, sp, #regs*16
+    A64W(tmpi, 0x91000000 | ((regs * 16) << 10) | (A64_SP << 5) | regs);
+  }
+  if (regs)
+    A64SpImm(tmpi, regs * 16);
+  // blr overwrites x30. Code with no ENTER (a statement, called by ExePutS) still needs its
+  // own return address in x30 for its final ret, so it is kept across the call.
+  A64Push(tmpi, A64_LR);
+  A64Imm(tmpi, A64_T, target);
+  A64W(tmpi, 0xD63F0000 | (A64_T << 5));
+  A64Pop(tmpi, A64_LR);
+  if (regs)
+    A64SpImm(tmpi, -regs * 16);
+}
+
+I64 A64ArgBlock(I64 nargs)
+{
+  //x29/x30 then the register arguments, rounded to 16.
+  return 16 + ((nargs * 8 + 15) & ~15);
+}
+
+I64 A64Frame(I64 frame)
+{
+  //Locals, rounded to 16, plus 16 for the saved x19.
+  return ((frame + 15) & ~15) + 16;
+}
+
+U0 BSAEnter(CIntermediateCode *tmpi, I64 nargs, I64 frame)
+{
+  I64 i, s, f = A64Frame(frame);
+  if (nargs > 8)
+    BSRefuse(tmpi, "a function with more than 8 parameters");
+  s = A64ArgBlock(nargs);
+  A64SpImm(tmpi, -s);
+  A64SpStr(tmpi, A64_FP, 0);
+  A64SpStr(tmpi, A64_LR, 8);
+  for (i = 0; i < nargs; i++)
+    A64SpStr(tmpi, i, 16 + i * 8);
+  // mov x29, sp (add x29, sp, #0)
+  A64W(tmpi, 0x910003FD);
+  // sp = x29 - f (sub sp, x29, x12, the extended-register form)
+  A64Imm(tmpi, A64_T, f);
+  A64W(tmpi, 0xCB2063A0 | (A64_T << 16) | A64_SP);
+  A64SpStr(tmpi, 19, 0);
+}
+
+U0 BSALeave(CIntermediateCode *tmpi, I64 nargs, I64 frame)
+{
+  I64 s = A64ArgBlock(nargs), f = A64Frame(frame);
+  A64Imm(tmpi, A64_T, f);
+  A64W(tmpi, 0xCB2063A0 | (A64_T << 16) | A64_SP);
+  A64SpLdr(tmpi, 19, 0);
+  // mov sp, x29 (add sp, x29, #0)
+  A64W(tmpi, 0x910003BF);
+  A64SpLdr(tmpi, A64_FP, 0);
+  A64SpLdr(tmpi, A64_LR, 8);
+  A64SpImm(tmpi, s);
+  A64W(tmpi, 0xD65F03C0);
+}
+
+U0 BSARet(CIntermediateCode *tmpi)
+{
+  A64W(tmpi, 0xD65F03C0);
+}
+
+U0 BSARetFromA(CIntermediateCode *tmpi)
+{
+  A64Mov(tmpi, 0, A64_A);
+}
+
+U0 BSAFromRet(CIntermediateCode *tmpi)
+{
+  A64Mov(tmpi, A64_A, 0);
+}
+
+U0 BSATrapFill(U8 *buf, I64 size)
+{
+  //brk #0 everywhere: a synchronous exception.
+  I64 i;
+  for (i = 0; i + 3 < size; i += 4)
+    *(buf + i)(U32 *) = 0xD4200000;
+}
+
+U0 BSACodeDone(U8 *buf, I64 size)
+{
+  //Clean the data side and invalidate the instruction side over the emitted code.
+  I64 lo = buf(I64) & ~63, hi = (buf(I64) + size + 63) & ~63;
+  ArmSyncCode(lo, hi - lo);
+}

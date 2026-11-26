@@ -1,0 +1,17 @@
+# The K5 image's imports (tools/blob_imports.py), pinned by arm64-kernel-smoke: K4's list without
+# OptPass789A, which Compiler/BackStk.HC now defines. The list must only shrink; update it in the same commit.
+DocDel
+DocLoad
+DocNew
+DocPrint
+DocPutLine
+DocSave
+DocSize
+DocUnlock
+DocWrite
+GetRAX
+RVAotLibSync
+RVCmpWireAsmHash
+Virtio9pFilesFindMask
+Virtio9pNormSharePath
+Virtio9pReadPath

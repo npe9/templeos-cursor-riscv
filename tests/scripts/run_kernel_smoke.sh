@@ -37,6 +37,13 @@
 # `--record-k4` rebuilds the golden from the rv64 twin; that needs the riscv64 toolchain and
 # build/exec's harness objects.
 #
+# K5 (every arm): <tests>/kernel_k5.hc runs the ISA-NEUTRAL tests/kernel/k5_body.hc: the guest
+# compiler (front end + Compiler/BackStk.HC over Compiler/BackStk_<isa>.HC) compiles 16 lines
+# through ExePutS and runs what it emitted. PASS needs "K5: fails=0" (every answer equals its
+# HOST-compiled twin in the same image), ORACLE 4b35 and the guest's own Print line
+# "K5 says 42". Its CONTROL overwrites every emitted buffer with the arm's trap instruction and
+# must go red with exactly the arm's K3 KTRAP line.
+#
 # A missing toolchain or QEMU is a FAILURE, never a skip.
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -180,9 +187,16 @@ if [ "$(k4lines "$OUT/k4.log")" != "$(LC_ALL=C grep -v '^#' "$K4IC")" ]; then
   diff <(LC_ALL=C grep -v '^#' "$K4IC") <(k4lines "$OUT/k4.log") | sed 's/^/    /' >&2
   rc=1
 fi
+check k5 "$TDIR/kernel_k5.hc" K5 4b35 "" || rc=1
+# The guest-compiled varargs call into the kernel's Print must have printed.
+if ! LC_ALL=C tr -d '\r' <"$OUT/k5.log" | LC_ALL=C grep -aq '^K5 says 42$'; then
+  echo "$NAME: FAIL k5 -- the guest-compiled Print line 'K5 says 42' is missing" >&2; rc=1
+fi
+check k5control "$TDIR/kernel_k5_control.hc" K5 4b35 "$K3CTRL" || rc=1
 [ "$ARCH" = x86-64 ] && { pin k2 || rc=1; }
 pin k3 || rc=1
 pin k4 || rc=1
+pin k5 || rc=1
 if [ "$rc" = 0 ]; then
   echo "$NAME: OK -- the HolyC kernel boots on $QEMU ${QARGS[1]}; its own console printed the"
   echo "  banner, and timer, heap, StrPrint and hash checks passed (ORACLE 4b32); the control"
@@ -192,7 +206,11 @@ if [ "$rc" = 0 ]; then
   echo "  its control (first fault unarmed) went red for $K3CTRL from that vector"
   echo "  K4: the guest front end parsed and folded 1+2*3<<2 to 25 on its own stack, IC for IC as on"
   echo "  rv64 (ORACLE 4b34); its control (passes skipped) went red for the ORACLE alone"
-  if [ "$ARCH" = x86-64 ]; then echo "  K1: the K2, K3 and K4 images' import lists equal their pins"
-  else echo "  K1: the K3 and K4 images' import lists equal their pins"; fi
+  echo "  K5: the guest compiler emitted $ARCH and ran it: 16 lines (loops, 8-argument and nested"
+  echo "  calls, pointers, narrow types, unsigned, ++/--, a varargs Print into the kernel, a compile"
+  echo "  error) agree with their host-compiled twins (ORACLE 4b35); its control (emitted code"
+  echo "  overwritten by traps) went red for $K3CTRL"
+  if [ "$ARCH" = x86-64 ]; then echo "  K1: the K2, K3, K4 and K5 images' import lists equal their pins"
+  else echo "  K1: the K3, K4 and K5 images' import lists equal their pins"; fi
 fi
 exit "$rc"

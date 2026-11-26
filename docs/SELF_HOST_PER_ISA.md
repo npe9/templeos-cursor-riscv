@@ -1002,6 +1002,43 @@ set to 0 over KernelA's own register numbers (no `RISCVRegs.HH`):
 * The arm64 eval-stack slot is 16 bytes (`sub sp, sp, #16; str`), x86's is 8 (`push`). That is a
   per-arm primitive.
 
+**K5 core done on x86-64 AND arm64 (2026-11-26).** The guest compiler emits each arm's machine
+code and runs it. `Compiler/BackStk.HC` is a NEUTRAL `OptPass789A` (about 60 lowered ICs) over
+per-arm primitives in `Compiler/BackStk_x86_64.HC` and `Compiler/BackStk_arm64.HC` (about 30 each:
+load/store an operand by width, the ALU, compare-and-set, branch, call, enter/leave).
+`Compiler/StkRegs.HH` turns register variables off and holds the shared constants. rv64 keeps
+its own back end, the independent twin. The gate is `tests/kernel/k5_body.hc` over the arms'
+hooks, in `make arm64-kernel-smoke` / `x86-kernel-smoke`:
+
+* 16 lines go through the real `ExePutS` -> `COCCompile` -> `OptPass789A` -> `Call`. Each answer
+  must equal a HOST-compiled twin of the same source in the same image (the `h*` functions).
+  They cover frame locals, for/while loops, an 8-argument call, nested calls, a temporary
+  saved across a call (CALL_START's mask), pointers and a local array (LEA), U8/U16 narrowing,
+  U64 division/shift/compare, signed `>>` and `%`, ++/-- pre and post, `&&`/`||`/`!`, a default
+  argument, a varargs call into the kernel's `Print` ("K5 says 42" must appear), and `1+;`,
+  whose compile error must land back in the loop. All 16 agree on both arms.
+* The control (`BS_CTRL_TRAP_FILL`) overwrites every emitted buffer with the arm's trap
+  instruction and goes red with exactly the K3 KTRAP line (x86 `vec=6`, arm64 `vec=4`), so the
+  answers come from executing the emitted bytes.
+* The K5 import list is K4's minus `OptPass789A`: 15 names, the same on both arms
+  (`kernel_k5_imports.txt`).
+* Every arm64 word form was checked against GNU `aarch64-elf-as` when written (51 forms; the
+  in-tree arm64 assembler has no register-offset or writeback load/store forms).
+* Mutations, each red: x86 SUB encoded as ADD (two lines, after a plain-subtraction line was
+  added because the first run caught it only through post-increment); arm64 ASR encoded as LSR.
+* Found on the way: arm64 statement code has no ENTER, so `blr` destroyed the x30 its final
+  `ret` needs and `F;` spun forever. BSACall keeps x30 across the call (rv64's ICCall does the
+  same for ra). x86 has no such hazard, because `call` pushes the return address.
+
+**K5 is not finished.** The definition above asks for the PROMPT: a UART line loop calling
+`ExePutS`, and a fault in a line that returns to the prompt. Neither is done. Lowered ICs refuse
+loudly by name otherwise, and still refused: F64 (every op), `switch` (jump tables), globals
+(`RIP` operands, `IC_HEAP_GLBL`), `IC_CALL_IMPORT`/`EXTERN`/`INDIRECT`, varargs function
+DEFINITIONS (the inline-argv copy), more than 8 arguments on arm64 (x86 passes the 7th on
+the stack, and the 8-argument line runs on both), and `asm{}`.
+Kernel functions reach the guest only as the test plants them (Print, StrLen). A general plant
+of the kernel's public functions is the next worklist item, ahead of the prompt.
+
 1. **A1** P0 in §4's sense: HolyC itself drives PL011, in a linked image rather than a blob. The
    boot and MMU work is **already in `exec_arm64.S`** — carry it into a boot path, don't redo it.
 2. **A2** P2 kernel: EL1 vector table, generic timer, PL011 driver.

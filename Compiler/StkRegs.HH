@@ -1,0 +1,52 @@
+// StkRegs.HH -- the register view the guest front end gets on an arm whose guest back end is
+// Compiler/BackStk.HC (x86-64, arm64). Include it AFTER the kernel PRJ and BEFORE
+// Compiler/CompilerFront.PRJ, with CMP_ARCH_DIR already defined by the arm.
+//
+// It keeps KernelA.HH's own register NUMBERS (they are LOGICAL here: each arm's
+// BackStk_<isa>.HC maps them to its registers) and turns register variables OFF. With
+// REGG_LOCAL_VARS and REGG_LOCAL_NON_PTR_VARS zero, OptPass3 keeps every local in the frame,
+// and the operands the back end sees are only DISP (off the frame or a temporary), IMM, STK
+// and REG temporaries (measured: r0, r8, r9). The RISC-V sibling is RISCVRegs.HH.
+#ifndef STK_REGS_HH
+#define STK_REGS_HH
+#undef REGG_LOCAL_VARS
+#undef REGG_LOCAL_NON_PTR_VARS
+#define REGG_LOCAL_VARS 0
+#define REGG_LOCAL_NON_PTR_VARS 0
+// The neutral back end (BackStk.HC) and the arm's primitives (BackStk_<isa>.HC) share these.
+// Conditions (BSABr, BSACmpSet). Unsigned = signed + BS_UNS.
+#define BS_EQ		0
+#define BS_NE		1
+#define BS_LT		2
+#define BS_GT		3
+#define BS_LE		4
+#define BS_GE		5
+#define BS_UNS		8
+#define BS_Z		16
+#define BS_NZ		17
+#define BS_ANDZ		18
+#define BS_ANDNZ	19
+// Binary operations (BSAOp): A = A op B.
+#define BS_ADD		0
+#define BS_SUB		1
+#define BS_MUL		2
+#define BS_AND		3
+#define BS_OR		4
+#define BS_XOR		5
+#define BS_SHL		6
+#define BS_SHR		7
+#define BS_SAR		8
+#define BS_DIV		9
+#define BS_UDIV		10
+#define BS_MOD		11
+#define BS_UMOD		12
+// Unary operations (BSAUnary): A = op A.
+#define BS_NEG		0
+#define BS_COM		1
+#define BS_NOT		2
+#define BS_BOOL		3
+// The three machine registers, as the primitives name them.
+#define BS_A		0
+#define BS_B		1
+#define BS_P		2
+#endif
