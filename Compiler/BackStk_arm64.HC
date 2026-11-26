@@ -425,6 +425,12 @@ U0 BSAJmp(CIntermediateCode *tmpi, I64 rip, I64 target)
   A64W(tmpi, 0x14000000 | ((off >> 2) & 0x3FFFFFF));
 }
 
+U0 BSAJmpA(CIntermediateCode *tmpi)
+{
+  //br A
+  A64W(tmpi, 0xD61F0000 | (A64_A << 5));
+}
+
 U0 BSALeaPc(CIntermediateCode *tmpi, I64 which, I64 rip, I64 target)
 {
   //adr Xd, off
@@ -521,6 +527,14 @@ U0 BSALeave(CIntermediateCode *tmpi, I64 nargs, I64 frame)
 U0 BSARet(CIntermediateCode *tmpi)
 {
   A64W(tmpi, 0xD65F03C0);
+}
+
+U0 BSASubCall(CIntermediateCode *tmpi, I64 rip, I64 target)
+{
+  //IC_SUB_CALL (a switch's start: block, which IC_RET returns from): bl target. The block's
+  //own calls keep x30 (BSACall saves it around blr), so its ret finds this return address.
+  I64 off = target - (rip + tmpi->ic_cnt);
+  A64W(tmpi, 0x94000000 | ((off >> 2) & 0x3FFFFFF));
 }
 
 U0 BSARetFromA(CIntermediateCode *tmpi)

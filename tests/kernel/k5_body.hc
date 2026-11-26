@@ -14,7 +14,7 @@
 // lines call host functions: eight arguments, a narrow signed return, a host function calling
 // a guest one through a pointer, defaults from a prototype, MAlloc/StrCpy/Free, and a kernel
 // function that is NOT planted (a compile error, not a trap). Two lines use globals (a
-// pointer to one, a narrow one that wraps).
+// pointer to one, a narrow one that wraps), two a switch (a jump table; a start:/end: block).
 //
 // The arm defines, before including this file (after its kernel_up.hc):
 //   K5_ARCH, CMP_ARCH_DIR, KCallOnStack (as K4), and includes, in this order,
@@ -23,7 +23,7 @@
 #include "/Compiler/StkPubs.HC"
 #define K5_PASS   0x4B35
 #define K5_STACK  0x100000
-#define K5_LINES  24
+#define K5_LINES  26
 I64 k5_fails = 0, k5_bad = 0;
 // The host twins. Keep each one the same source as its guest line.
 I64 hF(I64 a, I64 b)
@@ -140,6 +140,45 @@ I64 hGb()
   hgB += 10;
   return hgB;
 }
+// switch: a jump table (bounded, with a default, a range and a fall-through), and a
+// start:/end: block (IC_SUB_CALL).
+I64 hSw(I64 a)
+{
+  I64 r = 0;
+  switch (a) {
+    case -2 :
+    r += 1;
+    case -1 :
+    r += 10;
+    break;
+    case 3...5 :
+    r = 500;
+    break;
+    case 7 :
+    return 70;
+    default:
+    r = -9;
+  }
+  return r;
+}
+
+I64 hSse(I64 a)
+{
+  I64 r = 0;
+  switch (a) {
+    start:
+    r = 1;
+    case 1 :
+    r += 10;
+    break;
+    case 2 :
+    r += 20;
+    break;
+    end:
+    r *= 3;
+  }
+  return r;
+}
 
 I64 hMs()
 {
@@ -150,7 +189,7 @@ I64 hMs()
   Free(s);
   return r;
 }
-U8 *k5_src[K5_LINES] = {"1+2;", "I64 F(I64 a,I64 b){I64 c=a*b; return c+a;} F(6,7);", "I64 H(){I64 i,s=0; for(i=0;i<10;i++) s+=i; return s;} H;", "I64 Wh(I64 n){I64 r=1; while(n>1){r*=n; n--;} return r;} Wh(10);", "I64 D(I64 a,I64 b=7){return a/b+a%b;} D(100)+D(-50,3)*1000;", "U64 Us(U64 a,U64 b){return a/b+(a>>3)+(a<b);} Us(0xFFFFFFFFFFFFFFF0,3);", "Bool Cm(I64 a,I64 b){return a<b && b!=3 || !a;} Cm(1,2)*100+Cm(2,1)*10+Cm(0,0);", "U8 Nw(U8 a,U16 b){U8 c=a+b; return c;} Nw(200,100);", "I64 Nst(){return F(F(1,2),3);} Nst;", "I64 E8(I64 a,I64 b,I64 c,I64 d,I64 e,I64 f,I64 g,I64 h){return a+2*b+3*c+4*d+5*e+6*f+7*g+8*h;} E8(1,2,3,4,5,6,7,8);", "I64 Ptr(I64 *p){*p+=5; p[1]=p[0]*2; return -p[1];} I64 PT(){I64 a[2]; a[0]=1; a[1]=0; return Ptr(a)*10+a[0];} PT;", "I64 Sh(I64 x,I64 n){return (x<<n)+(x>>n)+(~x);} Sh(-100,3);", "I64 Pp(){I64 i=5,j; j=i++; j+=++i*10; return j*100+i;} Pp;", "1+;", "Print(\"K5 says %d\\n\",6*7); StrLen(\"hello\")*2+7;", "I64 Sb(I64 a,I64 b){return a-b*2-(b-a);} Sb(5,20);", "hE8(1,2,3,4,5,6,7,8)-hE8(8,7,6,5,4,3,2,1);", "hN8(251)*3;", "I64 Gd(I64 a,I64 b){return a*100+b;} hCallFp(&Gd,3,4);", "Str2I64(\"ff\",16)+Str2I64(\"12\");", "I64 Ms(){U8 *s=MAlloc(16); I64 r; StrCpy(s,\"abc\"); r=StrLen(s)*1000+s[1]; Free(s); return r;} Ms;", "StrOcc(\"abc\",'b');", "I64 gK=5; I64 *gKp=&gK; *gKp+=37; gK*2;", "U8 gB=250; gB+=10; gB;"};
+U8 *k5_src[K5_LINES] = {"1+2;", "I64 F(I64 a,I64 b){I64 c=a*b; return c+a;} F(6,7);", "I64 H(){I64 i,s=0; for(i=0;i<10;i++) s+=i; return s;} H;", "I64 Wh(I64 n){I64 r=1; while(n>1){r*=n; n--;} return r;} Wh(10);", "I64 D(I64 a,I64 b=7){return a/b+a%b;} D(100)+D(-50,3)*1000;", "U64 Us(U64 a,U64 b){return a/b+(a>>3)+(a<b);} Us(0xFFFFFFFFFFFFFFF0,3);", "Bool Cm(I64 a,I64 b){return a<b && b!=3 || !a;} Cm(1,2)*100+Cm(2,1)*10+Cm(0,0);", "U8 Nw(U8 a,U16 b){U8 c=a+b; return c;} Nw(200,100);", "I64 Nst(){return F(F(1,2),3);} Nst;", "I64 E8(I64 a,I64 b,I64 c,I64 d,I64 e,I64 f,I64 g,I64 h){return a+2*b+3*c+4*d+5*e+6*f+7*g+8*h;} E8(1,2,3,4,5,6,7,8);", "I64 Ptr(I64 *p){*p+=5; p[1]=p[0]*2; return -p[1];} I64 PT(){I64 a[2]; a[0]=1; a[1]=0; return Ptr(a)*10+a[0];} PT;", "I64 Sh(I64 x,I64 n){return (x<<n)+(x>>n)+(~x);} Sh(-100,3);", "I64 Pp(){I64 i=5,j; j=i++; j+=++i*10; return j*100+i;} Pp;", "1+;", "Print(\"K5 says %d\\n\",6*7); StrLen(\"hello\")*2+7;", "I64 Sb(I64 a,I64 b){return a-b*2-(b-a);} Sb(5,20);", "hE8(1,2,3,4,5,6,7,8)-hE8(8,7,6,5,4,3,2,1);", "hN8(251)*3;", "I64 Gd(I64 a,I64 b){return a*100+b;} hCallFp(&Gd,3,4);", "Str2I64(\"ff\",16)+Str2I64(\"12\");", "I64 Ms(){U8 *s=MAlloc(16); I64 r; StrCpy(s,\"abc\"); r=StrLen(s)*1000+s[1]; Free(s); return r;} Ms;", "StrOcc(\"abc\",'b');", "I64 gK=5; I64 *gKp=&gK; *gKp+=37; gK*2;", "U8 gB=250; gB+=10; gB;", "I64 Sw(I64 a){I64 r=0; switch(a){case -2: r+=1; case -1: r+=10; break; case 3...5: r=500; break; case 7: return 70; default: r=-9;} return r;} Sw(-2)+Sw(-1)*10+Sw(4)*100+Sw(7)*1000+Sw(6)*100000+Sw(-3)*1000000;", "I64 Sse(I64 a){I64 r=0; switch(a){start: r=1; case 1: r+=10; break; case 2: r+=20; break; end: r*=3;} return r;} Sse(1)*1000+Sse(2)*10+Sse(5);"};
 I64 k5_want[K5_LINES];
 U0 K5Wants()
 {
@@ -180,6 +219,8 @@ U0 K5Wants()
   k5_want[21] = 0;
   k5_want[22] = hGl;
   k5_want[23] = hGb;
+  k5_want[24] = hSw(-2) + hSw(-1) * 10 + hSw(4) * 100 + hSw(7) * 1000 + hSw(6) * 100000 + hSw(-3) * 1000000;
+  k5_want[25] = hSse(1) * 1000 + hSse(2) * 10 + hSse(5);
 }
 
 U0 K5Plant()

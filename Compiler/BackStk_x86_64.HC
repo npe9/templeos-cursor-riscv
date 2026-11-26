@@ -486,6 +486,14 @@ U0 BSAJmp(CIntermediateCode *tmpi, I64 rip, I64 target)
   BSW32(tmpi, target - (rip + tmpi->ic_cnt + 4));
 }
 
+U0 BSAJmpA(CIntermediateCode *tmpi)
+{
+  //jmp A (FF /4)
+  X86Rex(tmpi, 0, 0, X86_A);
+  BSB(tmpi, 0xFF);
+  X86ModRR(tmpi, 4, X86_A);
+}
+
 U0 BSALeaPc(CIntermediateCode *tmpi, I64 which, I64 rip, I64 target)
 {
   //lea dst, [rip+rel32]
@@ -579,6 +587,13 @@ U0 BSALeave(CIntermediateCode *tmpi, I64 nargs, I64 frame)
 U0 BSARet(CIntermediateCode *tmpi)
 {
   BSB(tmpi, 0xC3);
+}
+
+U0 BSASubCall(CIntermediateCode *tmpi, I64 rip, I64 target)
+{
+  //IC_SUB_CALL: call rel32 (a switch's start: block, which IC_RET returns from)
+  BSB(tmpi, 0xE8);
+  BSW32(tmpi, target - (rip + tmpi->ic_cnt + 4));
 }
 
 U0 BSARetFromA(CIntermediateCode *tmpi)

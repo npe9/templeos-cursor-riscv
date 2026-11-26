@@ -214,6 +214,36 @@ I64 BSLabelAddr(CIntermediateCode *tmpi)
   return lb->addr;
 }
 
+I64 BSMiscAddr(CCodeMisc *cm)
+{
+  if (!cm || cm->addr == INVALID_PTR)
+    return 0;
+  return cm->addr;
+}
+
+U0 BSSwitch(CIntermediateCode *tmpi, I64 rip, Bool nobound)
+{
+  //arg1 = value - lo, arg2 = the range (PrsSwitch). Out of range (unsigned) goes to dft;
+  //then a jump through the CMT_JMP_TABLE, which holds 8-byte offsets FROM THE TABLE (so the
+  //code is position-independent), emitted after the code by OptPass789A.
+  CCodeMisc *jt = tmpi->ic_data;
+  if (nobound)
+    BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+  else {
+    BSLoadArg(tmpi, BS_B, &tmpi->arg2);
+    BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+    BSABr(tmpi, BS_GE + BS_UNS, rip, BSMiscAddr(jt->dft));
+  }
+  BSAImm(tmpi, BS_B, 3);
+  BSAOp(tmpi, BS_SHL);
+  BSALeaPc(tmpi, BS_B, rip, BSMiscAddr(jt));
+  BSAOp(tmpi, BS_ADD);
+  BSALoadThru(tmpi, BS_B, BS_A, RT_I64);
+  BSALeaPc(tmpi, BS_A, rip, BSMiscAddr(jt));
+  BSAOp(tmpi, BS_ADD);
+  BSAJmpA(tmpi);
+}
+
 U0 BSBranch(CIntermediateCode *tmpi, I64 cond, I64 rip, Bool two)
 {
   if (cond < BS_Z) {
@@ -593,6 +623,15 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     break;
     case IC_RETURN_VAL2 :
     break;
+    case IC_SUB_CALL :
+    BSASubCall(tmpi, rip, BSMiscAddr(OptLabelFwd(tmpi->ic_data)));
+    break;
+    case IC_SWITCH :
+    BSSwitch(tmpi, rip, FALSE);
+    break;
+    case IC_NOBOUND_SWITCH :
+    BSSwitch(tmpi, rip, TRUE);
+    break;
     default:
     BSRefuse(tmpi, "not lowered yet");
   }
@@ -636,8 +675,15 @@ I64 OptPass789A(CCmpCtrl *cc, COptReg *reg_offsets, U8 *buf, CDbgInfo **_dbg)
       if (buf)
         MemCpy(buf + rip, cm->str, cm->st_len);
       rip += cm->st_len;
-    } else if (cm->type == CMT_FLOAT_CONSTS || cm->type == CMT_JMP_TABLE) {
-      Print("BackStk %s: no float constants or jump tables yet\n", BS_ARCH);
+    } else if (cm->type == CMT_JMP_TABLE) {
+      rip = (rip + 7) & ~7;
+      cm->addr = rip;
+      if (buf)
+        for (i = 0; i < cm->range; i++)
+          (buf + rip)(I64 *)[i] = cm->jmp_table[i]->addr - rip;
+      rip += cm->range * 8;
+    } else if (cm->type == CMT_FLOAT_CONSTS) {
+      Print("BackStk %s: no float constants yet\n", BS_ARCH);
       throw('Compiler');
     }
     cm = cm->next;
