@@ -592,6 +592,37 @@ static void Rdtsc(U8 *b, U8 **p, I64 *r) { U8 o[2]; o[0] = 0x0F; o[1] = 0x31; Eb
 static void Cpuid(U8 *b, U8 **p, I64 *r) { U8 o[2]; o[0] = 0x0F; o[1] = 0xA2; Eb(b, p, r, o, 2); }
 /* invlpg (%rax): 0F 01 /7, mod=00 rm=000. IC_INVLPG pops its address into X_ACC (rax). */
 static void InvlpgRax(U8 *b, U8 **p, I64 *r) { U8 o[3]; o[0] = 0x0F; o[1] = 0x01; o[2] = 0x38; Eb(b, p, r, o, 3); }
+/* The descriptor-table and control/segment-register reads Kernel/Arch/x86_64/ArchTrap.HC needs
+ * (K3: the kernel's own IDT). No code generator path emits these.
+ * push imm8: 6A ib, sign-extended to 64 bits. Wider immediates (68 id) are refused, not narrowed. */
+static void PushImm8(U8 *b, U8 **p, I64 *r, I64 v) { U8 o[2]; o[0] = 0x6A; o[1] = (U8)(v & 0xFF); Eb(b, p, r, o, 2); }
+/* lidt / sidt [base+disp]: 0F 01 /3 and 0F 01 /1. MemRM handles the rsp/r12 SIB and rbp/r13 disp8. */
+static void DescTab(U8 *b, U8 **p, I64 *r, int ext, int base, I64 disp) {
+  U8 o[12]; int n = 0;
+  if (base & 8) o[n++] = Rex(0, 0, base);
+  o[n++] = 0x0F; o[n++] = 0x01;
+  n += MemRM(o + n, ext, base, disp);
+  Eb(b, p, r, o, n);
+}
+/* mov r64, crN (0F 20 /r) and mov crN, r64 (0F 22 /r), mod=11 reg=crN rm=gpr. The operand size is
+ * fixed at 64 bits in long mode, so no REX.W; REX.B reaches r8..r15. cr0/cr2/cr3/cr4 only (cr8
+ * needs REX.R). */
+static void MovCr(U8 *b, U8 **p, I64 *r, int to_cr, int cr, int gpr) {
+  U8 o[4]; int n = 0;
+  if (gpr & 8) o[n++] = Rex(0, 0, gpr);
+  o[n++] = 0x0F; o[n++] = (U8)(to_cr ? 0x22 : 0x20);
+  o[n++] = (U8)(0xC0 | ((cr & 7) << 3) | (gpr & 7));
+  Eb(b, p, r, o, n);
+}
+/* mov r32, sreg: 8C /r, mod=11 reg=sreg (es cs ss ds fs gs = 0..5) rm=gpr. The selector is
+ * written zero-extended into the 64-bit register. */
+static void MovR32Sreg(U8 *b, U8 **p, I64 *r, int rd, int sreg) {
+  U8 o[3]; int n = 0;
+  if (rd & 8) o[n++] = Rex(0, 0, rd);
+  o[n++] = 0x8C;
+  o[n++] = (U8)(0xC0 | ((sreg & 7) << 3) | (rd & 7));
+  Eb(b, p, r, o, n);
+}
 
 /* in al/ax/eax, dx -- then ZERO-EXTEND, AND IT IS NOT DECORATION. `in al,dx` and `in ax,dx`
  * leave the rest of RAX UNCHANGED, while an eval slot is 8 bytes, so without the movzx the
@@ -2039,6 +2070,19 @@ static int X86Catalog(void) {
   CatBegin(); Rdtsc(CB);                              rc |= CatEnd("rdtsc");
   CatBegin(); Cpuid(CB);                              rc |= CatEnd("cpuid");
   CatBegin(); InvlpgRax(CB);                          rc |= CatEnd("invlpg [rax]");
+  CatBegin(); PushImm8(CB, 0);                        rc |= CatEnd("push 0");
+  CatBegin(); PushImm8(CB, -1);                       rc |= CatEnd("push -1");
+  CatBegin(); PushImm8(CB, 127);                      rc |= CatEnd("push 127");
+  CatBegin(); DescTab(CB, 3, X_DI, 0);                rc |= CatEnd("lidt [rdi]");
+  CatBegin(); DescTab(CB, 1, X_DI, 0);                rc |= CatEnd("sidt [rdi]");
+  CatBegin(); DescTab(CB, 3, X_SP, 8);                rc |= CatEnd("lidt [rsp+8]");
+  CatBegin(); DescTab(CB, 1, X_R10, 0);               rc |= CatEnd("sidt [r10]");
+  CatBegin(); MovCr(CB, 0, 2, X_AX);                  rc |= CatEnd("mov rax, cr2");
+  CatBegin(); MovCr(CB, 0, 3, X_R10);                 rc |= CatEnd("mov r10, cr3");
+  CatBegin(); MovCr(CB, 1, 3, X_AX);                  rc |= CatEnd("mov cr3, rax");
+  CatBegin(); MovCr(CB, 0, 0, X_CX);                  rc |= CatEnd("mov rcx, cr0");
+  CatBegin(); MovR32Sreg(CB, X_AX, 1);                rc |= CatEnd("mov eax, cs");
+  CatBegin(); MovR32Sreg(CB, X_R11, 2);               rc |= CatEnd("mov r11d, ss");
   /* port I/O, every width, with the zero-extension that is part of the read */
   CatBegin(); PortInDx(CB, 8);                        rc |= CatEnd("in al, dx; movzx eax, al");
   CatBegin(); PortInDx(CB, 16);                       rc |= CatEnd("in ax, dx; movzx eax, ax");
@@ -2152,6 +2196,17 @@ static int X86AsmCc(const char *s, U8 *cc) {
   for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) if (AsmTextEq(s, t[i].n)) { *cc = t[i].cc; return 1; }
   return 0;
 }
+/* cr0/cr2/cr3/cr4 and the six segment registers, for MovCr / MovR32Sreg. */
+static int X86AsmCr(const char *s, int *n) {
+  static const char *const t[] = { "cr0", "", "cr2", "cr3", "cr4" };
+  for (int i = 0; i < 5; i++) if (t[i][0] && AsmTextEq(s, t[i])) { *n = i; return 1; }
+  return 0;
+}
+static int X86AsmSreg(const char *s, int *n) {
+  static const char *const t[] = { "es", "cs", "ss", "ds", "fs", "gs" };
+  for (int i = 0; i < 6; i++) if (AsmTextEq(s, t[i])) { *n = i; return 1; }
+  return 0;
+}
 #define X86_ASM_FAIL(...) do { snprintf(err, errcap, __VA_ARGS__); return -1; } while (0)
 static int X86AsmStmt(AsmText *a, char *stmt, U8 *out, char *err, int errcap) {
   int force32 = 0, lock = 0;
@@ -2172,6 +2227,7 @@ static int X86AsmStmt(AsmText *a, char *stmt, U8 *out, char *err, int errcap) {
   I64 r = AsmTextPc(a), t = 0;
   int rc = 0;
   U8 cc;
+  int cr;
 #define B out, &p, &r
 #define IS(m, k) (AsmTextEq(mn, m) && n == (k))
 #define R64(o) ((o).kind == 0 && (o).bits == 64)
@@ -2199,6 +2255,15 @@ static int X86AsmStmt(AsmText *a, char *stmt, U8 *out, char *err, int errcap) {
   else if (IS("invlpg", 1) && MEM(o0) && o0.base == X_AX && !o0.v) InvlpgRax(B);
   else if (IS("movabs", 2) && R64(o0) && o1.kind == 3) MovRegImm(B, o0.reg, o1.v);
   else if (IS("push", 1) && R64(o0)) PushReg(B, o0.reg);
+  else if (IS("push", 1) && o0.kind == 3) {
+    if (o0.v < -128 || o0.v > 127) X86_ASM_FAIL("push imm: -128..127 only (6A ib)");
+    PushImm8(B, o0.v);
+  }
+  else if ((IS("lidt", 1) || IS("sidt", 1)) && MEM(o0) && !o0.bits)
+    DescTab(B, (mn[0] == 'l' || mn[0] == 'L') ? 3 : 1, o0.base, o0.v);
+  else if (IS("mov", 2) && R64(o0) && X86AsmCr(op[1], &cr)) MovCr(B, 0, cr, o0.reg);
+  else if (IS("mov", 2) && X86AsmCr(op[0], &cr) && R64(o1)) MovCr(B, 1, cr, o1.reg);
+  else if (IS("mov", 2) && R32(o0) && X86AsmSreg(op[1], &cr)) MovR32Sreg(B, o0.reg, cr);
   else if (IS("pop", 1) && R64(o0)) PopReg(B, o0.reg);
   else if ((IS("call", 1) || IS("jmp", 1)) && R64(o0)) { if (mn[0] == 'c' || mn[0] == 'C') CallReg(B, o0.reg); else JmpReg(B, o0.reg); }
   else if (IS("call", 1) && o0.kind == 4) {

@@ -14,13 +14,13 @@
 #   * Kernel/Arch/x86-64/ArchAsmDoc.HC is generated from this file (tools/isa_render.py) and must match it.
 # The prose (summary, semantics) is written from the architecture manual, NOT checked by any tool.
 
-doc	mov	-	mov dst, src	move	-	move	dst = src. A 32-bit destination zero-extends into the full 64-bit register
+doc	mov	-	mov dst, src or mov r64, crN or mov crN, r64 or mov r32, sreg	move	-	move	dst = src. A 32-bit destination zero-extends into the full 64-bit register. The control-register forms are ring 0. mov r32, sreg reads a selector, zero-extended
 doc	movabs	-	movabs r64, imm64	move	any 64-bit value	move a full 64-bit immediate (REX.W B8+r)	r64 = imm64
 doc	movzx	-	movzx r, r/m8 or r/m16	move	-	move with zero-extension	dst = zext(src)
 doc	movsx	-	movsx r, r/m8 or r/m16	move	-	move with sign-extension	dst = sext(src)
 doc	movsxd	-	movsxd r64, r/m32	move	-	sign-extend a dword to 64 bits	dst = sext(src32)
 doc	lea	-	lea r64, [base+index*scale+disp] or [rip+disp]	address	disp: 32-bit signed	load effective address (no memory access)	dst = computed address. Flags unchanged
-doc	push	-	push r64	stack	-	push	rsp -= 8, [rsp] = src
+doc	push	-	push r64 or push imm8	stack	imm8: -128..127, sign-extended	push	rsp -= 8, [rsp] = src
 doc	pop	-	pop r64	stack	-	pop	dst = [rsp], rsp += 8
 doc	xchg	-	xchg r/m64, r64	atomic	-	exchange. With a memory operand it is locked whether or not it has a lock prefix	swap dst and src atomically
 doc	lock	-	lock <instruction>	prefix	-	bus-lock prefix: makes a read-modify-write on memory atomic	the following instruction executes indivisibly
@@ -56,6 +56,8 @@ doc	pause	-	pause	system	-	spin-wait hint	no architectural effect
 doc	rdtsc	-	rdtsc	system	-	read the time-stamp counter	edx:eax = TSC
 doc	cpuid	-	cpuid	system	-	processor identification	eax/ebx/ecx/edx = leaf eax (subleaf ecx)
 doc	invlpg	-	invlpg [mem]	system	-	invalidate the TLB entry for an address (ring 0)	flush the translation for the page holding mem
+doc	lidt	-	lidt [mem]	system	-	load the interrupt descriptor table register (ring 0)	IDTR = the 10 bytes at mem: a 16-bit limit, then the 64-bit base
+doc	sidt	-	sidt [mem]	system	-	store the interrupt descriptor table register	the 10 bytes at mem = IDTR: limit, then base
 doc	in	-	in al or ax or eax, dx	io	port 0..65535 in dx	read an I/O port	acc = port[dx]. 8 and 16 bit forms leave the rest of rax unchanged
 doc	out	-	out dx, al or ax or eax	io	port 0..65535 in dx	write an I/O port	port[dx] = acc
 doc	bts	-	bts r/m, r	bit	-	bit test and set	CF = bit, then bit = 1
@@ -177,6 +179,19 @@ enc	cc	int3
 enc	0f31	rdtsc
 enc	0fa2	cpuid
 enc	0f0138	invlpg [rax]
+enc	6a00	push 0
+enc	6aff	push -1
+enc	6a7f	push 127
+enc	0f011f	lidt [rdi]
+enc	0f010f	sidt [rdi]
+enc	0f015c2408	lidt [rsp+8]
+enc	410f010a	sidt [r10]
+enc	0f20d0	mov rax, cr2
+enc	410f20da	mov r10, cr3
+enc	0f22d8	mov cr3, rax
+enc	0f20c1	mov rcx, cr0
+enc	8cc8	mov eax, cs
+enc	418cd3	mov r11d, ss
 enc	ec0fb6c0	in al, dx; movzx eax, al
 enc	66ed0fb7c0	in ax, dx; movzx eax, ax
 enc	ed	in eax, dx
