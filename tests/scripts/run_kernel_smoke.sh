@@ -186,10 +186,11 @@ pin() {
 # (CR-terminated, as a terminal sends them) once its banner is up, and the session ends at the
 # last line's answer. They cover a function defined on one line and called on later ones, a
 # varargs Print, planted kernel functions, a compile error, a FAULT in a line (an unmapped read)
-# followed by more lines, and an unplanted kernel function.
+# followed by more lines, an unplanted kernel function, and a line the guest BACK END refuses
+# (a switch: the refusal names the IC, the line answers 0, the next line still answers).
 REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d\n",6*7);' \
   'StrLen("hello")+MemCmp("ab","ab",2);' '1+;' 'I64 Pk(I64 *p){return *p;} Pk(0x4000000000);' \
-  'Sq(7);' 'Nope(1);' '0x4B36;')
+  'Sq(7);' 'Nope(1);' 'I64 Sw(I64 a){switch(a){case 1: return 10;} return 0;} Sw(1);' '0x4B36;')
 REPL_LAST='ans=19254'
 # repl_session <name> <unit>: the transcript lands in $OUT/<name>.log.
 repl_session() {
@@ -269,13 +270,14 @@ v="$(k5protos)"
 # The prompt: every answer in order, the Print line, ONE fault reported and the prompt still
 # answering after it, and both compile errors reported.
 # A line whose compile failed answers 0 (ExePutS's catch); the faulting line answers nothing.
-REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=19254'
+REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=19254'
 repl_verdict() {
   local t
   t="$(LC_ALL=C tr -d '\r' <"$1")"
   LC_ALL=C grep -aq '^COMPILE FAILED\|^LINK FAILED' <<<"$t" && { head -1 "$1"; return; }
   LC_ALL=C grep -aq '^KTRAP \|TRAP halted' <<<"$t" && { echo "the image trapped"; return; }
-  LC_ALL=C grep -aq "TempleOS/$ARCH HolyC prompt: " <<<"$t" || { echo "no prompt banner"; return; }
+  LC_ALL=C grep -aq "TempleOS/$ARCH HolyC prompt: .*(21 kernel functions)$" <<<"$t" \
+    || { echo "no prompt banner with all 21 kernel functions planted"; return; }
   [ "$(LC_ALL=C grep -ao '^ans=[-0-9]*' <<<"$t" | tr '\n' ' ' | sed 's/ $//')" = "$REPL_ANS" ] \
     || { echo "answers '$(LC_ALL=C grep -ao '^ans=[-0-9]*' <<<"$t" | tr '\n' ' ')' want '$REPL_ANS'"; return; }
   LC_ALL=C grep -aqx 'hi 42' <<<"$t" || { echo "no 'hi 42' from the guest-compiled Print"; return; }
@@ -283,6 +285,7 @@ repl_verdict() {
     || { echo "not exactly one recovered fault"; return; }
   LC_ALL=C grep -aq 'Missing expression' <<<"$t" || { echo "no compile error for '1+;'"; return; }
   LC_ALL=C grep -aq 'Undefined identifier' <<<"$t" || { echo "no compile error for 'Nope(1);'"; return; }
+  LC_ALL=C grep -aq 'no lowering for IC SWITCH' <<<"$t" || { echo "no back-end refusal for the switch line"; return; }
 }
 repl_session repl "$TDIR/kernel_repl.hc"
 v="$(repl_verdict "$OUT/repl.log")"
@@ -309,8 +312,8 @@ if [ "$rc" = 0 ]; then
   echo "  carry the host compiler's signatures; its control (emitted code overwritten by traps)"
   echo "  went red for $K3CTRL"
   echo "  prompt: ${#REPL_LINES[@]} lines typed into the UART of kernel_repl.hc were compiled to $ARCH and run:"
-  echo "  answers in order, a function kept across lines, Print, two compile errors, and an"
-  echo "  unmapped read recovered back to the prompt, which answered the next line"
+  echo "  answers in order, a function kept across lines, Print, two compile errors, a switch"
+  echo "  the back end refuses by name, and an unmapped read recovered back to the prompt"
   if [ "$ARCH" = x86-64 ]; then echo "  K1: the K2, K3, K4, K5 and prompt images' import lists equal their pins"
   else echo "  K1: the K3, K4, K5 and prompt images' import lists equal their pins"; fi
 fi

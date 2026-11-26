@@ -2,8 +2,8 @@
 // (x86-64, arm64): K5 of docs/SELF_HOST_PER_ISA.md 5.3. ISA-NEUTRAL. A UART line loop: each
 // line goes through the guest compiler (ExePutS -> COCCompile -> OptPass789A) and runs; the
 // answer prints as rv64's serial prompt prints it ("ans=N", a bare newline for a U0 line).
-// A compile error is caught by ExePutS itself. A CPU fault in a line (an unmapped address, a
-// breakpoint) comes back through the image's recovery point (RVTrapRecoverArm, the arm's
+// A compile error, and an IC the back end does not lower yet (it names the IC), is caught by
+// ExePutS itself. A CPU fault in a line (an unmapped address) comes back through the image's recovery point (RVTrapRecoverArm, the arm's
 // ArchTrap.HC) and the prompt continues.
 //
 // Include after Compiler/StkPubs.HC. The arm's unit calls BSReplMain on a large stack
