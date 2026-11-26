@@ -1066,7 +1066,35 @@ Six lines were added, 22 in all. They call:
 * MAlloc/StrCpy/StrLen/Free inside a guest function;
 * an unplanted kernel function, which must be a compile error, not a trap.
 
-Next on the worklist: the prompt.
+**The prompt: K5's definition met on x86-64 AND arm64 (2026-11-26).** `make x86-repl` /
+`make arm64-repl` boot a HolyC prompt on the terminal (Ctrl-A x quits QEMU).
+`tests/<arm>/kernel_repl.hc` is the guest compiler plus `Compiler/StkPubs.HC` behind
+`Compiler/StkRepl.HC`, a neutral UART line loop. It reads a line with echo and backspace, runs
+`ExePutS`, and prints `ans=N`, or a bare newline for a U0 line, as rv64's serial prompt does.
+The fault recovery point (`RVTrapRecoverArm`) is armed around exactly that line's compile and
+run.
+
+That point restores only ra, sp and fp. So the loop keeps its state in GLOBALS: a register the
+faulting line clobbered is still clobbered when the second return lands.
+
+The gate is in each arm's kernel smoke (`repl_verdict`). Ten lines are TYPED into the UART
+through a FIFO once the banner is up. It requires:
+* the answer sequence `3 144 10 5 0 49 0 19254`, including a function defined on one line and
+  called on later ones;
+* `hi 42` from a guest-compiled `Print`;
+* both compile errors (`1+;`, an unplanted `Nope(1);`) reported, with the prompt continuing;
+* EXACTLY one fault recovered: a guest function reading 0x4000000000. That is a page fault
+  (cause E) on x86 and ESR 0x96000005 on arm64, and the next line answers 49.
+
+Mutation: removing the recovery arm went red ("the image trapped"). The prompt image's import
+list is pinned like the others (`kernel_repl_imports.txt`, the same 15 as K5).
+
+Not done at this rung:
+* The refused IC list above still stands (F64, `switch`, globals, more than 8 arguments on
+  arm64, varargs definitions, `asm{}`).
+* The front end's error print shows a few junk bytes before `ERROR:` and a "Still in boot
+  phase" note. The same text appears in K5's log; it is not from the prompt.
+* There is no ^C: the UART is polled with no RX interrupt.
 
 1. **A1** P0 in §4's sense: HolyC itself drives PL011, in a linked image rather than a blob. The
    boot and MMU work is **already in `exec_arm64.S`** — carry it into a boot path, don't redo it.

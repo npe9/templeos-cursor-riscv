@@ -1,0 +1,17 @@
+# The prompt image's imports (tools/blob_imports.py), pinned by the kernel smoke: the same 15 as
+# kernel_k5_imports.txt. The list must only shrink; update it in the same commit.
+DocDel
+DocLoad
+DocNew
+DocPrint
+DocPutLine
+DocSave
+DocSize
+DocUnlock
+DocWrite
+GetRAX
+RVAotLibSync
+RVCmpWireAsmHash
+Virtio9pFilesFindMask
+Virtio9pNormSharePath
+Virtio9pReadPath

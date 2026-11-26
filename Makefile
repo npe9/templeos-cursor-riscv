@@ -120,7 +120,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check raw-bytes-check isa-table-check asm-repl-tether-smoke arm64-kernel-smoke x86-kernel-smoke arch-imports-check backend-controls repl-arch-gap fixture-literals-check
+.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check raw-bytes-check isa-table-check asm-repl-tether-smoke arm64-kernel-smoke x86-kernel-smoke x86-repl arm64-repl arch-imports-check backend-controls repl-arch-gap fixture-literals-check
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -258,6 +258,15 @@ arm64-kernel-smoke: holyc-riscv
 # (tests/x86/kernel/kernel_boot_control.hc, THR moved to the scratch register) goes red for the banner.
 x86-kernel-smoke: holyc-riscv
 	@/bin/bash tests/scripts/run_kernel_smoke.sh --arch x86-64
+
+# The HolyC prompt on x86-64 / arm64 (K5): the guest compiler behind a UART line loop
+# (Compiler/StkRepl.HC), booted on this terminal. Ctrl-A x quits QEMU. Gated by the repl check in
+# x86-kernel-smoke / arm64-kernel-smoke.
+x86-repl: holyc-riscv
+	@/bin/bash tests/scripts/run_kernel_smoke.sh --arch x86-64 --repl
+
+arm64-repl: holyc-riscv
+	@/bin/bash tests/scripts/run_kernel_smoke.sh --arch arm64 --repl
 
 # One instruction table per arm (docs/SELF_HOST_PER_ISA.md section 9, T1): tests/isa/<isa>.tsv.
 # Every enc row assembles to its bytes under that ISA's GNU as; every --encoder-catalog row is
@@ -1853,6 +1862,7 @@ help:
 	@echo "  asm-repl-tether-smoke - tethered asm REPL per arm (T3): exact register diffs + a drop-one-register control"
 	@echo "  arm64-kernel-smoke - the AArch64 HolyC kernel boots on -M virt (K2): own PL011 console + a console-moved control"
 	@echo "  x86-kernel-smoke   - the x86-64 HolyC kernel boots on -M q35 (K2): own COM1 console + a console-moved control"
+	@echo "  x86-repl / arm64-repl - boot the HolyC prompt (guest compiler emits the arm's code) on this terminal"
 	@echo "  isa-table-check - tests/isa/<isa>.tsv: every row vs GNU as, encoder catalog covered, docs both ways, ArchAsmDoc.HC fresh"
 	@echo "  raw-bytes-check - every ISA/BYTES; body in Kernel/Arch/<isa>/ against that ISA's GNU as (run by cross-exec-oracle)"
 	@echo "  arch-imports-check - each arm's REPL-image imports, pinned name by name (tests/arch_imports/)"

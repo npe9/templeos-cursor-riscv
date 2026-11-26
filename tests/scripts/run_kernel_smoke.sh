@@ -45,6 +45,11 @@
 # the signature the host compiler wrote for that function's definition (HOLYC_PROTOS). Its CONTROL overwrites every emitted buffer with the arm's trap instruction and
 # must go red with exactly the arm's K3 KTRAP line.
 #
+# THE PROMPT (every arm): <tests>/kernel_repl.hc is the guest compiler behind a UART line loop
+# (Compiler/StkRepl.HC). REPL_LINES are typed into it; repl_verdict requires every answer in
+# order, one fault recovered to the prompt, and both compile errors. `--repl` boots it on this
+# terminal instead (make x86-repl / arm64-repl).
+#
 # A missing toolchain or QEMU is a FAILURE, never a skip.
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -52,6 +57,8 @@ ARCH=arm64
 [ "${1:-}" = "--arch" ] && { ARCH="${2:-}"; shift 2; }
 RUN_UNIT=""
 [ "${1:-}" = "--run" ] && { RUN_UNIT="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift 2; }
+REPL=""
+[ "${1:-}" = "--repl" ] && { REPL=1; shift; }
 case "$ARCH" in
   arm64)
     NAME=arm64-kernel-smoke; TDIR="$ROOT/tests/arm64"; PFX="${A64PREFIX:-aarch64-elf-}"
@@ -74,7 +81,7 @@ case "$ARCH" in
     K3CTRL='KTRAP vec=6' ;;
   *) echo "run_kernel_smoke: --arch arm64 | x86-64 (got '$ARCH')" >&2; exit 2 ;;
 esac
-OUT="$ROOT/build/kernel-smoke/$ARCH${RUN_UNIT:+-run}"
+OUT="$ROOT/build/kernel-smoke/$ARCH${RUN_UNIT:+-run}${REPL:+-repl}"
 make -C "$ROOT" -s holyc-riscv >/dev/null || { echo "$NAME: compiler build FAILED" >&2; exit 1; }
 K4IC="$ROOT/tests/arm64/kernel_k4_ic.txt"
 k4lines() { LC_ALL=C tr -d '\r' <"$1" | LC_ALL=C grep -a '^parsed:\|^passes:'; }
@@ -109,8 +116,9 @@ rm -rf "$OUT" && mkdir -p "$OUT" || exit 1
 "${PFX}gcc" $GCCFLAGS -ffreestanding -nostdlib -c "$HARNESS_S" -o "$OUT/harness.o" \
   || { echo "$NAME: harness build FAILED" >&2; exit 1; }
 
-# boot <name> <unit>: compile, link, run; the serial log lands in $OUT/<name>.log.
-boot() {
+# build <name> <unit>: compile and link into $OUT/<name>/kernel.elf ("COMPILE FAILED" or
+# "LINK FAILED" in $OUT/<name>.log otherwise).
+build() {
   local n="$1" u="$2" d="$OUT/$1"
   mkdir -p "$d"
   ( cd "$ROOT" && HOLYC_QUIET=1 HOLYC_INCLUDE_ROOT="$ROOT" HOLYC_PROTOS="$d/protos.txt" \
@@ -119,6 +127,12 @@ boot() {
   ( cd "$d" && "${PFX}objcopy" -I binary -O "$OBJFMT" blob.bin blob_in.o \
       && "${PFX}ld" $LDFLAGS -T "$LDS" -nostdlib -o kernel.elf "$OUT/harness.o" blob_in.o ) \
     >"$d/link.log" 2>&1 || { echo "LINK FAILED" >"$OUT/$n.log"; return 1; }
+}
+
+# boot <name> <unit>: build, run; the serial log lands in $OUT/<name>.log.
+boot() {
+  local n="$1" d="$OUT/$1"
+  build "$1" "$2" || return 1
   # The harness halts after ORACLE or TRAP. QEMU is killed after the poll; its exit code says
   # nothing and only the log is read. (perl's alarm does NOT stop every QEMU: background + kill.)
   "$QEMU" "${QARGS[@]}" -kernel "$d/kernel.elf" </dev/null >"$OUT/$n.log" 2>&1 &
@@ -168,6 +182,44 @@ pin() {
   return 1
 }
 
+# The prompt (Compiler/StkRepl.HC in <tests>/kernel_repl.hc): these lines are TYPED into its UART
+# (CR-terminated, as a terminal sends them) once its banner is up, and the session ends at the
+# last line's answer. They cover a function defined on one line and called on later ones, a
+# varargs Print, planted kernel functions, a compile error, a FAULT in a line (an unmapped read)
+# followed by more lines, and an unplanted kernel function.
+REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d\n",6*7);' \
+  'StrLen("hello")+MemCmp("ab","ab",2);' '1+;' 'I64 Pk(I64 *p){return *p;} Pk(0x4000000000);' \
+  'Sq(7);' 'Nope(1);' '0x4B36;')
+REPL_LAST='ans=19254'
+# repl_session <name> <unit>: the transcript lands in $OUT/<name>.log.
+repl_session() {
+  local n="$1" d="$OUT/$1" p _
+  build "$1" "$2" || return 1
+  rm -f "$d/in" && mkfifo "$d/in" || return 1
+  "$QEMU" "${QARGS[@]}" -kernel "$d/kernel.elf" <"$d/in" >"$OUT/$n.log" 2>&1 &
+  p=$!
+  exec 3>"$d/in"
+  for _ in $(seq 1 240); do
+    LC_ALL=C grep -aq 'HolyC prompt:\|TRAP halted\|^KTRAP ' "$OUT/$n.log" && break
+    sleep 0.25
+  done
+  printf '%s\r' "${REPL_LINES[@]}" >&3
+  for _ in $(seq 1 240); do
+    LC_ALL=C tr -d '\r' <"$OUT/$n.log" | LC_ALL=C grep -aq "^$REPL_LAST\$\|TRAP halted\|^KTRAP " && break
+    sleep 0.25
+  done
+  exec 3>&-
+  kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
+  return 0
+}
+
+# --repl: build the prompt image and run it on this terminal (Ctrl-A x quits QEMU).
+if [ -n "$REPL" ]; then
+  build repl "$TDIR/kernel_repl.hc" || { cat "$OUT/repl.log" "$OUT/repl/compile.log" >&2; exit 1; }
+  echo "$NAME: $OUT/repl/kernel.elf -- Ctrl-A x quits" >&2
+  exec "$QEMU" "${QARGS[@]}" -kernel "$OUT/repl/kernel.elf"
+fi
+
 # --run <unit>: boot ONE unit on the arm and print its serial log (a development probe, not a
 # gate: it asserts nothing and exits 0 whatever the log says).
 if [ -n "$RUN_UNIT" ]; then
@@ -214,11 +266,33 @@ k5protos() {
 }
 v="$(k5protos)"
 [ -z "$v" ] || { echo "$NAME: FAIL k5 planted signatures -- $v" >&2; rc=1; }
+# The prompt: every answer in order, the Print line, ONE fault reported and the prompt still
+# answering after it, and both compile errors reported.
+# A line whose compile failed answers 0 (ExePutS's catch); the faulting line answers nothing.
+REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=19254'
+repl_verdict() {
+  local t
+  t="$(LC_ALL=C tr -d '\r' <"$1")"
+  LC_ALL=C grep -aq '^COMPILE FAILED\|^LINK FAILED' <<<"$t" && { head -1 "$1"; return; }
+  LC_ALL=C grep -aq '^KTRAP \|TRAP halted' <<<"$t" && { echo "the image trapped"; return; }
+  LC_ALL=C grep -aq "TempleOS/$ARCH HolyC prompt: " <<<"$t" || { echo "no prompt banner"; return; }
+  [ "$(LC_ALL=C grep -ao '^ans=[-0-9]*' <<<"$t" | tr '\n' ' ' | sed 's/ $//')" = "$REPL_ANS" ] \
+    || { echo "answers '$(LC_ALL=C grep -ao '^ans=[-0-9]*' <<<"$t" | tr '\n' ' ')' want '$REPL_ANS'"; return; }
+  LC_ALL=C grep -aqx 'hi 42' <<<"$t" || { echo "no 'hi 42' from the guest-compiled Print"; return; }
+  [ "$(LC_ALL=C grep -ac '^\*\*\* fault in that line -- back at the prompt$' <<<"$t")" = 1 ] \
+    || { echo "not exactly one recovered fault"; return; }
+  LC_ALL=C grep -aq 'Missing expression' <<<"$t" || { echo "no compile error for '1+;'"; return; }
+  LC_ALL=C grep -aq 'Undefined identifier' <<<"$t" || { echo "no compile error for 'Nope(1);'"; return; }
+}
+repl_session repl "$TDIR/kernel_repl.hc"
+v="$(repl_verdict "$OUT/repl.log")"
+[ -z "$v" ] || { echo "$NAME: FAIL repl -- $v" >&2; sed 's/^/    /' "$OUT/repl.log" >&2; rc=1; }
 check k5control "$TDIR/kernel_k5_control.hc" K5 4b35 "$K3CTRL" || rc=1
 [ "$ARCH" = x86-64 ] && { pin k2 || rc=1; }
 pin k3 || rc=1
 pin k4 || rc=1
 pin k5 || rc=1
+pin repl || rc=1
 if [ "$rc" = 0 ]; then
   echo "$NAME: OK -- the HolyC kernel boots on $QEMU ${QARGS[1]}; its own console printed the"
   echo "  banner, and timer, heap, StrPrint and hash checks passed (ORACLE 4b32); the control"
@@ -234,7 +308,10 @@ if [ "$rc" = 0 ]; then
   echo "  host-compiled twins (ORACLE 4b35); the $(LC_ALL=C tr -d '\r' <"$OUT/k5.log" | LC_ALL=C grep -ac '^proto ') functions it planted from prototype text"
   echo "  carry the host compiler's signatures; its control (emitted code overwritten by traps)"
   echo "  went red for $K3CTRL"
-  if [ "$ARCH" = x86-64 ]; then echo "  K1: the K2, K3, K4 and K5 images' import lists equal their pins"
-  else echo "  K1: the K3, K4 and K5 images' import lists equal their pins"; fi
+  echo "  prompt: ${#REPL_LINES[@]} lines typed into the UART of kernel_repl.hc were compiled to $ARCH and run:"
+  echo "  answers in order, a function kept across lines, Print, two compile errors, and an"
+  echo "  unmapped read recovered back to the prompt, which answered the next line"
+  if [ "$ARCH" = x86-64 ]; then echo "  K1: the K2, K3, K4, K5 and prompt images' import lists equal their pins"
+  else echo "  K1: the K3, K4, K5 and prompt images' import lists equal their pins"; fi
 fi
 exit "$rc"
