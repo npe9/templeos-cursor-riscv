@@ -16,7 +16,7 @@
 # red, and red ONLY for a missing banner. A control that goes red for another reason (a compile
 # error, a trap, no ORACLE) fails this gate.
 # K1's ratchet: the image's import trailer equals <tests>/kernel_<rung>_imports.txt -- x86-64 pins
-# its K2 and K3 images, arm64 its K3 and K4 images.
+# its K2, K3 and K4 images, arm64 its K3 and K4 images.
 #
 # K3 (every arm): <tests>/kernel_k3.hc runs the ISA-NEUTRAL tests/kernel/k3_body.hc on the image's
 # OWN runtime -- the trap vector and fault recovery (Kernel/Arch/<isa>/ArchTrap.HC), the context
@@ -27,9 +27,10 @@
 # fault and did not recover it. The harness's own vector prints "TRAP", so that verdict also
 # proves the vector is the image's.
 #
-# K4 (arm64): tests/arm64/kernel_k4.hc links the guest compiler's front end
-# (Compiler/CompilerFront.PRJ), runs CInit, parses `1+2*3<<2;` and runs OptPass012-6 on a 1 MiB
-# stack of its own. PASS needs "K4: fails=0" (the passes folded it to HolyC's 25, the stack's
+# K4 (every arm): <tests>/kernel_k4.hc runs the ISA-NEUTRAL tests/kernel/k4_body.hc, which links
+# the guest compiler's front end (Compiler/CompilerFront.PRJ), runs CInit, parses `1+2*3<<2;` and
+# runs OptPass012-6 on a 1 MiB stack of its own (the arm's KCallOnStack hook). PASS needs
+# "K4: fails=0" (the passes folded it to HolyC's 25, the compiler ran ON the big stack, whose
 # guard 4 KiB is untouched), ORACLE 4b34, and its `parsed:` / `passes:` lines EQUAL to
 # tests/arm64/kernel_k4_ic.txt, the lines the rv64 twin (kernel_k4_rv64.hc, the product REPL's
 # compiler) prints. Its CONTROL skips the passes and must go red for the missing ORACLE alone.
@@ -86,7 +87,7 @@ if [ "${1:-}" = "--record-k4" ]; then
   kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
   LC_ALL=C grep -aq '^K4rv64: fails=0' "$R/log" || { echo "record-k4: the rv64 twin did not pass:" >&2; tail -5 "$R/log" >&2; exit 1; }
   { echo "# The K4 front-end walk's lines from the rv64 twin (tests/arm64/kernel_k4_rv64.hc), recorded by"
-    echo "# tests/scripts/run_kernel_smoke.sh --record-k4. The arm64 run must print exactly these."
+    echo "# tests/scripts/run_kernel_smoke.sh --record-k4. Every arm's K4 run must print exactly these."
     k4lines "$R/log"; } >"$K4IC"
   echo "record-k4: wrote $K4IC"; sed 's/^/  /' "$K4IC"; exit 0
 fi
@@ -162,21 +163,17 @@ check k2 "$TDIR/kernel_boot.hc" K2 4b32 "" || rc=1
 check control "$TDIR/kernel_boot_control.hc" K2 4b32 "banner missing" || rc=1
 check k3 "$TDIR/kernel_k3.hc" K3 4b33 "" || rc=1
 check k3control "$TDIR/kernel_k3_control.hc" K3 4b33 "$K3CTRL" || rc=1
-if [ "$ARCH" = arm64 ]; then
-  check k4 "$TDIR/kernel_k4.hc" K4 4b34 "" || rc=1
-  check k4control "$TDIR/kernel_k4_control.hc" K4 4b34 "no ORACLE 4b34 (main did not return K4_PASS)" || rc=1
-  # K4's IC lines must equal the rv64 twin's: the same front end, two ISAs, one answer.
-  if [ "$(k4lines "$OUT/k4.log")" != "$(LC_ALL=C grep -v '^#' "$K4IC")" ]; then
-    echo "$NAME: FAIL k4 IC lines differ from the rv64 golden $K4IC:" >&2
-    diff <(LC_ALL=C grep -v '^#' "$K4IC") <(k4lines "$OUT/k4.log") | sed 's/^/    /' >&2
-    rc=1
-  fi
-  pin k3 || rc=1
-  pin k4 || rc=1
-else
-  pin k2 || rc=1
-  pin k3 || rc=1
+check k4 "$TDIR/kernel_k4.hc" K4 4b34 "" || rc=1
+check k4control "$TDIR/kernel_k4_control.hc" K4 4b34 "no ORACLE 4b34 (main did not return K4_PASS)" || rc=1
+# K4's IC lines must equal the rv64 twin's: the same front end, two ISAs, one answer.
+if [ "$(k4lines "$OUT/k4.log")" != "$(LC_ALL=C grep -v '^#' "$K4IC")" ]; then
+  echo "$NAME: FAIL k4 IC lines differ from the rv64 golden $K4IC:" >&2
+  diff <(LC_ALL=C grep -v '^#' "$K4IC") <(k4lines "$OUT/k4.log") | sed 's/^/    /' >&2
+  rc=1
 fi
+[ "$ARCH" = x86-64 ] && { pin k2 || rc=1; }
+pin k3 || rc=1
+pin k4 || rc=1
 if [ "$rc" = 0 ]; then
   echo "$NAME: OK -- the HolyC kernel boots on $QEMU ${QARGS[1]}; its own console printed the"
   echo "  banner, and timer, heap, StrPrint and hash checks passed (ORACLE 4b32); the control"
@@ -184,12 +181,9 @@ if [ "$rc" = 0 ]; then
   echo "  K3: the image's own vector recovered a breakpoint-class trap and a translation fault,"
   echo "  jiffies tick, RVTaskSwitch and the kernel Yield switch tasks, throw/catch lands (ORACLE 4b33);"
   echo "  its control (first fault unarmed) went red for $K3CTRL from that vector"
-  if [ "$ARCH" = arm64 ]; then
-    echo "  K4: the guest front end parsed and folded 1+2*3<<2 to 25 on its own stack, IC for IC as on"
-    echo "  rv64 (ORACLE 4b34); its control (passes skipped) went red for the ORACLE alone; the K3 and"
-    echo "  K4 import lists equal their pins"
-  else
-    echo "  K1: the K2 and K3 images' import lists equal their pins"
-  fi
+  echo "  K4: the guest front end parsed and folded 1+2*3<<2 to 25 on its own stack, IC for IC as on"
+  echo "  rv64 (ORACLE 4b34); its control (passes skipped) went red for the ORACLE alone"
+  if [ "$ARCH" = x86-64 ]; then echo "  K1: the K2, K3 and K4 images' import lists equal their pins"
+  else echo "  K1: the K3 and K4 images' import lists equal their pins"; fi
 fi
 exit "$rc"

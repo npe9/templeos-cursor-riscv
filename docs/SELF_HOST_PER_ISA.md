@@ -951,8 +951,23 @@ unchanged, as arm64 does. The K3 image's 17 imports EQUAL arm64's K3 list name f
   samples of one calibration once over-counted by 12%.
 * Mutations, each red: KFaultOk expecting CR2 + 8; RVCtxSw without its rbp restore.
 
-**Next on x86-64, K4:** the guest front end on x86 (CompilerFront.PRJ + `k4_front.hc`, with an
-X86CallOnStack), checked against the same rv64 golden as arm64's.
+**x86-64 K4 done (2026-11-26).** The guest front end runs on x86-64. The K4 test is now
+ISA-NEUTRAL like K3: `tests/kernel/k4_body.hc` (and the walk, moved to `tests/kernel/k4_front.hc`)
+over two hooks per arm, `K4_ARCH` and `KCallOnStack`. On x86 that hook is `X86CallOnStack` in
+`Kernel/Arch/x86_64/ArchTask.HC` (8 instructions; the old rsp is kept on the new stack). It
+passed on the first boot:
+
+* Its `parsed:` / `passes:` lines equal the rv64 golden `tests/arm64/kernel_k4_ic.txt`, so the
+  front end gives one answer on three ISAs. The front end used 2,112 bytes of stack (arm64: 2,128).
+* Its imports are the same 16 names as arm64's K4 (`tests/x86/kernel/kernel_k4_imports.txt`):
+  the K5 worklist is one list for both arms.
+* NEW CHECK on every arm: the compiler must have run ON the big stack (at least 1 KiB of the
+  pattern overwritten). Before this, a `KCallOnStack` that never moved the stack pointer passed
+  everything. Mutation: `X86CallOnStack` without `mov rsp, rdi` went red for that bit alone
+  (`fails=80`, "stack: 0 of 1048576 bytes used").
+
+**Next:** K5 for arm64 and x86-64 together. The split of `RISCVRegs.HH` / `Asm_RV` out of the
+front end is designed against both arms, since both now drag the same names.
 
 1. **A1** P0 in §4's sense: HolyC itself drives PL011, in a linked image rather than a blob. The
    boot and MMU work is **already in `exec_arm64.S`** — carry it into a boot path, don't redo it.

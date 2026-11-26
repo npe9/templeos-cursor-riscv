@@ -1,7 +1,7 @@
-// The K4 front-end walk, shared by tests/arm64/kernel_k4.hc and its rv64 twin
-// (kernel_k4_rv64.hc). ISA-NEUTRAL: it needs only Print and the compiler front end. Both images
-// print the same `parsed:` / `passes:` lines, and the arm64 smoke compares its lines with the
-// rv64 twin's, recorded in kernel_k4_ic.txt.
+// The K4 front-end walk, shared by tests/kernel/k4_body.hc (every arm) and the rv64 twin
+// (tests/arm64/kernel_k4_rv64.hc). ISA-NEUTRAL: it needs only Print and the compiler front end.
+// Every image prints the same `parsed:` / `passes:` lines, and each arm's smoke compares its
+// lines with the rv64 twin's, recorded in tests/arm64/kernel_k4_ic.txt.
 #define K4_LINE   "1+2*3<<2;"
 #define K4_WANT   25
 I64 k4_fails = 0, k4_raw = 0, k4_left = 0, k4_folded = 0, k4_ops = 0;

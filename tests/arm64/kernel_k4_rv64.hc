@@ -6,7 +6,7 @@
 #include "/Kernel/Kernel_RV.PRJ"
 #include "/Compiler/RISCVRegs.HH"
 #include "/Compiler/CompilerFront.PRJ"
-#include "/tests/arm64/k4_front.hc"
+#include "/tests/kernel/k4_front.hc"
 I64 main()
 {
   CTask *adam = 0x86900000;

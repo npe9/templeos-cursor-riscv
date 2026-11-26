@@ -69,3 +69,21 @@ asm {
 	xor eax, eax
 	ret
 }
+// X86CallOnStack(top, fn, arg): call fn(arg) with rsp = top (16-aligned), then come back on the
+// caller's stack. A boot stub's stack is small, so the compiler runs on one the kernel
+// allocates. The old rsp is saved on the NEW stack and only caller-saved registers are used.
+// rsp is 16-aligned at the call, as SysV wants; fn is HolyC (caller pops), so rsp is the same
+// after it returns and [rsp] still holds the old one.
+asm {
+	X86CallOnStack::
+	ISA x86-64;
+	mov rax, rsp
+	mov rsp, rdi
+	sub rsp, 16
+	mov [rsp], rax
+	mov rdi, rdx
+	call rsi
+	mov rsp, [rsp]
+	ret
+}
+_extern X86CallOnStack U0 X86CallOnStack(I64 top, U0 (*fn)(I64), I64 arg);

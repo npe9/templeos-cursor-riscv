@@ -1,4 +1,4 @@
 # The K4 front-end walk's lines from the rv64 twin (tests/arm64/kernel_k4_rv64.hc), recorded by
-# tests/scripts/run_kernel_smoke.sh --record-k4. The arm64 run must print exactly these.
+# tests/scripts/run_kernel_smoke.sh --record-k4. Every arm's K4 run must print exactly these.
 parsed: IMM_I64(1) SIZEOF MUL IMM_I64(2) IMM_I64(3) IMM_I64(2) SHL MUL ADD END_EXP RETURN_VAL2 RET
 passes: MOV(imm 25) RETURN_VAL2 RET
