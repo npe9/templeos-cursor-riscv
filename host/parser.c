@@ -1262,7 +1262,11 @@ static bool EmitDefaultArg(Compiler *cc, CHashFun *fn, I64 i) {
 static void SetCallResultPtr(Compiler *cc, CHashFun *func) {
   if (func && func->ptr_stars_cnt > 0 && func->ret_pointed_to) {
     cc->expr_ptr_depth = (U8)func->ptr_stars_cnt;
-    cc->expr_elem_size = 0;   // only the parenthesised-base path knows a size
+    // A class pointee has no primitive size: without the class, `Fn()+k` scaled by 8.
+    cc->expr_elem_size = func->ptr_stars_cnt == 1 && func->ret_pointee_class ?
+                         func->ret_pointee_class->size : 0;
+    if (func->ptr_stars_cnt == 1 && func->ret_pointee_class)
+      cc->last_expr_class = func->ret_pointee_class;   // so `(Fn()+k)->m` finds m
     cc->expr_pointee = func->ret_pointed_to;
     cc->call_ptr_just_loaded = true;
   } else {
@@ -2377,7 +2381,10 @@ static bool ParsePostfix(Compiler *cc) {
   // `(**ppb)[i]` keeps the depth the parens computed; a pointer-returning call keeps
   // its pointee so `*Fn()` can size the deref.
   if (!is_paren_expr && !cc->call_ptr_just_loaded && !cc->str_lit_just_loaded) cc->expr_ptr_depth = 0;   // a literal is a U8 * value too
-  cc->expr_elem_size = 0;   // only the parenthesised-base path knows a size
+  // ...and a class-pointer-returning call keeps its pointee's size (SetCallResultPtr), or
+  // `Fn()+k` steps 8: the guest compiler's PrsType `PrsFunJoin(..)+n` landed 8 bytes into the
+  // CHashFun slab, and every guest call through a function pointer read a garbage arg_cnt.
+  if (!cc->call_ptr_just_loaded) cc->expr_elem_size = 0;   // only the parenthesised-base path knows a size
   // A parenthesised primary has already produced its VALUE: `(p - 1)->m` must not load through
   // p - 1 again before adding m's offset. The arrow used to decide that from whether the last IC
   // happened to be an IC_DEREF, which `(p)` satisfies and `(p - 1)` (an IC_SUB) does not -- the
@@ -7554,6 +7561,11 @@ bool ParseFunction(Compiler *cc) {
   if (ret_depth > 0 && ret_pointee) {
     func_hash->ptr_stars_cnt = ret_depth;
     func_hash->ret_pointed_to = ret_pointee;
+    // A pointer to a CLASS: keep the class, or `PrsFunJoin(..)+n` (Compiler/PrsVar.HC builds
+    // every function-pointer type that way) stepped 8 bytes instead of sizeof(CHashFun).
+    if (ret_depth == 1 && ret_class && (ret_class->type & HTT_CLASS) &&
+        !(ret_class->type & HTT_INTERNAL_TYPE) && ret_class->size > 0)
+      func_hash->ret_pointee_class = ret_class;
   }
   
   if (!LexExpect(cc, ')')) {

@@ -109,6 +109,8 @@ typedef struct CHashFun {
   I64 size;                 // Function size
   I64 ptr_stars_cnt;        // Return pointer depth (0 for scalar returns)
   U8 ret_pointed_to;        // Pointee RT_* when ptr_stars_cnt > 0 (`U8 *LstSub` → RT_U8)
+  struct CHashClass *ret_pointee_class;  // Pointee CLASS of a one-star class-pointer return:
+                            // its size scales `Fn()+k` (a raw type alone answers 8)
   
   I64 exe_addr;             // Function address
   I64 arg_cnt;              // Argument count

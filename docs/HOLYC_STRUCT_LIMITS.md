@@ -2323,3 +2323,29 @@ MEASURED on rv64 with x86-64 agreeing, 2026-11-26: `I64 i = 5; i += 1.5;` leaves
 converts the target to F64, does the F64 operation and converts back toward zero (6);
 `U8 b = 250; b += 10.75;` is 4 there. The K5 guest back end does upstream's; its twins spell
 `i = i + 1.5`. **Spelling that works:** `i = i + 1.5`.
+
+## 39. `Fn() + k` on a function returning a CLASS pointer stepped by 8 — FIXED 2026-11-26
+
+MEASURED on rv64 with x86-64 agreeing: for `Cs *MkCs()` with a 25-byte `Cs`,
+`MkCs() + 2` and `MkCs + 2` both moved the pointer 16 bytes, where 50 is right. A call result
+carried only the pointee's RAW type, and a class has no primitive size, so the step fell back
+to 8. `(MkCs() + 3)->m` also lost the class, so the arrow read the wrong member.
+
+**Where it bit.** The guest compiler's PrsType (Compiler/PrsVar.HC) builds every function
+pointer type as `PrsFunJoin(..) + ptr_stars_cnt` into a slab of CHashFun. Built by this host
+compiler, the type landed 8 bytes into slot 0, `fun_ptr - fun_ptr->ptr_stars_cnt` stayed there,
+and PrsFunCall read a garbage `arg_cnt` and walked off a NULL member list. So **every guest
+call through a function pointer faulted the guest compiler**, on rv64's repl-cmp as well
+(a load at 0x4C, `CMemberLst.flags`) and on the x86-64/arm64 K5 images.
+
+**Fix.** host/parser.c records the return type's class in `ret_pointee_class`
+(host/hash_table.h). SetCallResultPtr gives the call result that class's size and class, and
+the postfix entry keeps the size for a call result instead of clearing it. Pinned by
+`tests/exec/cases/e_call_ret_class_ptr_step.hc` (manifest `0x3f`). Before the fix, the
+first probe (`(MkCs+k - arr)*1000 + MkCs()+k - arr`) returned `0x3e90` (16016) where `0xc382`
+(50050) is right.
+
+**Not changed (upstream's rule).** A LOCAL function pointer cannot take an initialiser.
+PrsVarLst re-parses a local's initialiser from just after the type, so
+`I64 (*fp)(I64 a)=&F;` is read as the call `(*fp)(I64 a)` and gives "Missing expression".
+Spell it `I64 (*fp)(I64 a); fp=&F;`. A global with an initialiser is fine.

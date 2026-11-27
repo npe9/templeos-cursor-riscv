@@ -194,3 +194,4 @@ tests/x86/exec/x_tsc.hc	000000000000001f
 # (cross-exec-oracle OK); this row is what makes that a FAIL. It is the bug that made the guest
 # compiler fault in PrsVarInit on `(tmpc-1)->raw_type` for every top-level `I64 *g = 0;`.
 tests/x86/exec/x_arrowparen.hc	00000000000003ff
+tests/exec/cases/e_call_ret_class_ptr_step.hc	000000000000003f
