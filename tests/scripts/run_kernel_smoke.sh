@@ -38,7 +38,7 @@
 # build/exec's harness objects.
 #
 # K5 (every arm): <tests>/kernel_k5.hc runs the ISA-NEUTRAL tests/kernel/k5_body.hc: the guest
-# compiler (front end + Compiler/BackStk.HC over Compiler/BackStk_<isa>.HC) compiles 22 lines
+# compiler (front end + Compiler/BackStk.HC over Compiler/BackStk_<isa>.HC) compiles 40 lines
 # through ExePutS and runs what it emitted. PASS needs "K5: fails=0" (every answer equals its
 # HOST-compiled twin in the same image), ORACLE 4b35, the guest's own Print line
 # "K5 says 42", and every function it planted from prototype text (Compiler/StkPubs.HC) printing
@@ -309,8 +309,8 @@ if [ "$rc" = 0 ]; then
   echo "  its control (first fault unarmed) went red for $K3CTRL from that vector"
   echo "  K4: the guest front end parsed and folded 1+2*3<<2 to 25 on its own stack, IC for IC as on"
   echo "  rv64 (ORACLE 4b34); its control (passes skipped) went red for the ORACLE alone"
-  echo "  K5: the guest compiler emitted $ARCH and ran it: 22 lines (loops, 8-argument and nested"
-  echo "  calls, pointers, narrow types, unsigned, ++/--, varargs Print, host callees with 8 arguments,"
+  echo "  K5: the guest compiler emitted $ARCH and ran it: 40 lines (loops, 8-argument and nested"
+  echo "  calls, pointers, globals, switch, F64, calls through a pointer and to an extern, narrow types, unsigned, ++/--, varargs Print, host callees with 8 arguments,"
   echo "  a narrow return and a guest function pointer, compile errors) agree with their"
   echo "  host-compiled twins (ORACLE 4b35); the $(LC_ALL=C tr -d '\r' <"$OUT/k5.log" | LC_ALL=C grep -ac '^proto ') functions it planted from prototype text"
   echo "  carry the host compiler's signatures; its control (emitted code overwritten by traps)"

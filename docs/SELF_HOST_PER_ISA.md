@@ -1032,11 +1032,31 @@ hooks, in `make arm64-kernel-smoke` / `x86-kernel-smoke`:
 
 **K5 is not finished.** The definition above asks for the PROMPT: a UART line loop calling
 `ExePutS`, and a fault in a line that returns to the prompt. Neither is done. Lowered ICs refuse
-loudly by name otherwise. (Since lowered: the prompt, globals, `switch` and F64; see below.)
-Still refused: `IC_HEAP_GLBL`, `IC_CALL_IMPORT`/`EXTERN`/`INDIRECT`, varargs function
+loudly by name otherwise. (Since lowered: the prompt, globals, `switch`, F64 and calls through
+a pointer or to an extern not yet defined; see below.) `IC_CALL_IMPORT`/`IC_CALL_EXTERN` are
+AOT-only and cannot reach this JIT-only back end (AOT is refused up front).
+Still refused: `IC_HEAP_GLBL`, varargs function
 DEFINITIONS (the inline-argv copy), more than 8 arguments on arm64 (x86 passes the 7th on
 the stack, and the 8-argument line runs on both), the x87 intrinsics (`IC_SQRT`, `IC_SIN`,
 `IC_POWER`, ...), and `asm{}`.
+
+**Calls through a pointer, and to an extern (2026-11-26).** `BSACall` takes where the target
+comes from: the target itself (`IC_CALL`), a pointer at that address (`IC_CALL_INDIRECT2`, an
+extern's `exe_addr`, read at the call so a later definition is what runs), or the stack slot
+after the arguments (`IC_CALL_INDIRECT`: PrsFunCall leaves the pointer in logical r0 with
+`IC_SET_RAX` and pushes it with `IC_PUSH_REGS` before the arguments). x86-64 loads the target
+into r10 and arm64 into x16 before anything moves the stack. A function-pointer type with
+arguments is `Ff_RET1`, so the pop is `ADD_RSP1 n*8` and then `ADD_RSP 8`. This back end's
+caller pops either way, and both shapes are accepted. Held by five k5 lines (40 in all): a
+guest function through a local pointer, nested in its own argument; a host function with 8
+arguments through a pointer; an extern called before its definition; a global pointer. Found
+on the way: **no guest call through a function pointer had ever compiled, on any arm.** The
+host compiler stepped `PrsFunJoin(..)+n` by 8 instead of `sizeof(CHashFun)`, so the guest
+compiler's function-pointer types were 8 bytes off and PrsFunCall faulted
+([limit #39](HOLYC_STRUCT_LIMITS.md), fixed in host/parser.c). Two front-end behaviours kept
+as they are: a local function pointer takes no initialiser (upstream's PrsVarLst re-parses it
+as an expression; declare, then assign), and the rest of a line after a file-scope `extern`
+is dropped (measured on rv64's repl-cmp too; not traced to its cause).
 
 **F64 on both arms (2026-11-26).** An F64 is its bit pattern in A/B, as on the host; each
 operation moves it into the arm's FP registers (xmm0-2, d0-2) for one instruction and back.
@@ -1108,8 +1128,8 @@ Mutation: removing the recovery arm went red ("the image trapped"). The prompt i
 list is pinned like the others (`kernel_repl_imports.txt`, the same 15 as K5).
 
 Not done at this rung:
-* The refused IC list above (since then: globals, `switch` and F64 are lowered; still refused:
-  more than 8 arguments on arm64, varargs definitions, imports, `asm{}`).
+* The refused IC list above (since then: globals, `switch`, F64 and pointer/extern calls are
+  lowered; still refused: more than 8 arguments on arm64, varargs definitions, `asm{}`).
 * The front end's error print shows a few junk bytes before `ERROR:` and a "Still in boot
   phase" note. The same text appears in K5's log; it is not from the prompt.
 * There is no ^C: the UART is polled with no RX interrupt.

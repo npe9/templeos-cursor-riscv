@@ -374,10 +374,12 @@ CIntermediateCode *BSCallStart(CIntermediateCode *tmpi)
   return NULL;
 }
 
-U0 BSCall(CIntermediateCode *tmpi)
+U0 BSCall(CIntermediateCode *tmpi, I64 how)
 {
   //Count the pushed arguments at this call's depth (a nested call's CALL_END with a pushed
-  //result counts once), and find the varargs argc push, which PrsFunCall marks.
+  //result counts once), and find the varargs argc push, which PrsFunCall marks. For
+  //BS_CALL_SLOT the function pointer was pushed (IC_PUSH_REGS) before the arguments, so it
+  //is slot n, and the caller pops it with them.
   CIntermediateCode *start = BSCallStart(tmpi);
   CIntermediateCode *t;
   I64 depth = 0, n = 0, argc_at = -1, va_slot = -1;
@@ -403,9 +405,20 @@ U0 BSCall(CIntermediateCode *tmpi)
     va_slot = n - 1 - argc_at;
   // The caller's ADD_RSP must pop exactly what was counted.
   t = tmpi->next;
+  if (how == BS_CALL_SLOT) {
+    // PrsFunCall pops the pointer with the arguments (ADD_RSP n*8+8), or, for a Ff_RET1
+    // type (PrsFunJoin sets it whenever there are arguments), ADD_RSP1 n*8 then ADD_RSP 8.
+    // This back end's caller pops either way (BSAAddSp), so both shapes are the same code.
+    if (tmpi->ic_data != n * 8)
+      BSRefuse(tmpi, "argument count disagrees with CALL_INDIRECT");
+    if (!(t && t->ic_code == IC_ADD_RSP && t->ic_data == n * 8 + 8) && !(t && t->ic_code == IC_ADD_RSP1 && t->ic_data == n * 8 && t->next && t->next->ic_code == IC_ADD_RSP && t->next->ic_data == 8))
+      BSRefuse(tmpi, "argument count disagrees with ADD_RSP");
+    BSACall(tmpi, 0, n, va_slot, how);
+    return;
+  }
   if (n && !(t && (t->ic_code == IC_ADD_RSP || t->ic_code == IC_ADD_RSP1) && t->ic_data == n * 8))
     BSRefuse(tmpi, "argument count disagrees with ADD_RSP");
-  BSACall(tmpi, tmpi->ic_data, n, va_slot);
+  BSACall(tmpi, tmpi->ic_data, n, va_slot, how);
 }
 
 U0 BSEnterLeave(CCmpCtrl *cc, CIntermediateCode *tmpi, Bool enter)
@@ -754,7 +767,25 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
         BSAPushLogical(tmpi, i);
     break;
     case IC_CALL :
-    BSCall(tmpi);
+    BSCall(tmpi, BS_CALL_IMM);
+    break;
+    case IC_CALL_INDIRECT2 :
+    // An extern called before it is defined: through its exe_addr, read at the call. (Its
+    // AOT siblings IC_CALL_IMPORT/EXTERN cannot reach here: AOT is refused in OptPass789A.)
+    BSCall(tmpi, BS_CALL_MEM);
+    break;
+    case IC_CALL_INDIRECT :
+    BSCall(tmpi, BS_CALL_SLOT);
+    break;
+    case IC_SET_RAX :
+    // PrsFunCall's function pointer, kept in logical r0 until IC_PUSH_REGS pushes it.
+    BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+    BSAStore(tmpi, BS_A, MDF_REG + RT_I64, REG_RAX, 0);
+    break;
+    case IC_PUSH_REGS :
+    for (i = 0; i < REG_REGS_NUM; i++)
+      if (Bt(&tmpi->ic_data, i))
+        BSAPushLogical(tmpi, i);
     break;
     case IC_CALL_END :
     BSAFromRet(tmpi);

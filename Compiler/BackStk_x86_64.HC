@@ -648,11 +648,20 @@ U0 BSAAddSp(CIntermediateCode *tmpi, I64 bytes)
   X86AddRsp(tmpi, bytes);
 }
 I64 x86_arg_regs[6] = {X86_RDI, X86_RSI, X86_RDX, X86_RCX, X86_R8, X86_R9};
-U0 BSACall(CIntermediateCode *tmpi, I64 target, I64 n, I64 va_slot)
+U0 BSACall(CIntermediateCode *tmpi, I64 target, I64 n, I64 va_slot, I64 how)
 {
   //Slot i ([rsp+8i]) is argument i. A varargs callee gets the fixed arguments and argc in
-  //registers, then argv = the address of the inline values that follow them.
+  //registers, then argv = the address of the inline values that follow them. The target goes
+  //to r10 first (no argument register): BS_CALL_SLOT reads slot n before rsp moves.
   I64 i, regs = n;
+  if (how == BS_CALL_SLOT)
+    X86Load(tmpi, X86_R10, RT_I64, X86_RSP, n * 8);
+  else {
+    // movabs r10, target (BS_CALL_MEM: then mov r10, [r10])
+    X86MovImm(tmpi, X86_R10, target);
+    if (how == BS_CALL_MEM)
+      X86Load(tmpi, X86_R10, RT_I64, X86_R10, 0);
+  }
   if (va_slot >= 0) {
     regs = va_slot + 1;
     if (regs + 1 > 6)
@@ -669,8 +678,7 @@ U0 BSACall(CIntermediateCode *tmpi, I64 target, I64 n, I64 va_slot)
   }
   if (regs)
     X86AddRsp(tmpi, regs * 8);
-  // movabs r10, target; call r10
-  X86MovImm(tmpi, X86_R10, target);
+  // call r10
   X86Rex(tmpi, 0, 0, X86_R10);
   BSB(tmpi, 0xFF);
   X86ModRR(tmpi, 2, X86_R10);

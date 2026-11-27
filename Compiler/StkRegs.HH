@@ -54,6 +54,12 @@
 #define BS_FMUL		2
 #define BS_FDIV		3
 #define BS_FMOD		4
+// Where a call's target comes from (BSACall): the target itself (IC_CALL), a pointer at that
+// address (IC_CALL_INDIRECT2: an extern's exe_addr, filled when it is defined), or the stack
+// slot after the n arguments (IC_CALL_INDIRECT: a function pointer, pushed before them).
+#define BS_CALL_IMM	0
+#define BS_CALL_MEM	1
+#define BS_CALL_SLOT	2
 // The machine registers, as the primitives name them.
 #define BS_A		0
 #define BS_B		1

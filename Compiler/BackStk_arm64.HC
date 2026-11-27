@@ -26,6 +26,7 @@
 #define A64_B		10
 #define A64_P		11
 #define A64_T		12
+#define A64_IP0		16
 #define A64_FP		29
 #define A64_LR		30
 #define A64_SP		31
@@ -526,10 +527,18 @@ U0 BSAAddSp(CIntermediateCode *tmpi, I64 bytes)
   A64SpImm(tmpi, bytes * 2);
 }
 
-U0 BSACall(CIntermediateCode *tmpi, I64 target, I64 n, I64 va_slot)
+U0 BSACall(CIntermediateCode *tmpi, I64 target, I64 n, I64 va_slot, I64 how)
 {
-  //Slot i ([sp + 16i]) is argument i.
+  //Slot i ([sp + 16i]) is argument i. The target goes to x16 (IP0: no argument register,
+  //not A/B/P/T) first: BS_CALL_SLOT reads slot n before anything moves sp or packs varargs.
   I64 i, regs = n, nva;
+  if (how == BS_CALL_SLOT)
+    A64SpLdr(tmpi, A64_IP0, n * 16);
+  else {
+    A64Imm(tmpi, A64_IP0, target);
+    if (how == BS_CALL_MEM)
+      A64Load(tmpi, A64_IP0, RT_I64, A64_IP0, 0);
+  }
   if (va_slot >= 0) {
     regs = va_slot + 1;
     nva = n - regs;
@@ -554,8 +563,7 @@ U0 BSACall(CIntermediateCode *tmpi, I64 target, I64 n, I64 va_slot)
   // blr overwrites x30. Code with no ENTER (a statement, called by ExePutS) still needs its
   // own return address in x30 for its final ret, so it is kept across the call.
   A64Push(tmpi, A64_LR);
-  A64Imm(tmpi, A64_T, target);
-  A64W(tmpi, 0xD63F0000 | (A64_T << 5));
+  A64W(tmpi, 0xD63F0000 | (A64_IP0 << 5));
   A64Pop(tmpi, A64_LR);
   if (regs)
     A64SpImm(tmpi, -regs * 16);
