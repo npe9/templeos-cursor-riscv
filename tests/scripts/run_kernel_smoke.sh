@@ -186,14 +186,16 @@ pin() {
 # (CR-terminated, as a terminal sends them) once its banner is up, and the session ends at the
 # last line's answer. They cover a function defined on one line and called on later ones, a
 # varargs Print, planted kernel functions, a compile error, a FAULT in a line (an unmapped read)
-# followed by more lines, an unplanted kernel function, and a line the guest BACK END refuses
-# (a varargs DEFINITION: the refusal names the IC, the line answers 0, the next line still
-# answers), a switch, and a
+# followed by more lines, an unplanted kernel function, a switch, a varargs DEFINITION (argc
+# and argv[] after a fixed argument, then two calls in one expression, so the run-time-sized
+# argument block must be popped exactly), a line the guest BACK END refuses (the power
+# operator: the refusal names the IC, the line answers 0, the next line still answers), and a
 # global kept across lines: defined, changed by a function, and through a pointer.
 REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d\n",6*7);' \
   'StrLen("hello")+MemCmp("ab","ab",2);' '1+;' 'I64 Pk(I64 *p){return *p;} Pk(0x4000000000);' \
   'Sq(7);' 'Nope(1);' 'I64 Sw(I64 a){switch(a){case 1: return 10;} return 0;} Sw(1)+Sw(2);' \
-  'I64 Va(...){return argc;} Va(1,2);' \
+  'I64 Va(I64 a,...){return a*100+argc*10+argv[argc-1];} Va(5,7,3);' 'Va(1,9)+Va(2,4,6,8);' \
+  'I64 Pw(I64 a){return a`2;} Pw(3);' \
   'I64 gx=40;' 'I64 Ug(){gx++; return gx;} Ug+1;' 'I64 *gp=&gx; *gp+=1; gx;' '0x4B36;')
 REPL_LAST='ans=19254'
 # repl_session <name> <unit>: the transcript lands in $OUT/<name>.log.
@@ -274,7 +276,7 @@ v="$(k5protos)"
 # The prompt: every answer in order, the Print line, ONE fault reported and the prompt still
 # answering after it, and both compile errors reported.
 # A line whose compile failed answers 0 (ExePutS's catch); the faulting line answers nothing.
-REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=10 ans=0 ans=0 ans=42 ans=42 ans=19254'
+REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=10 ans=523 ans=357 ans=0 ans=0 ans=42 ans=42 ans=19254'
 repl_verdict() {
   local t
   t="$(LC_ALL=C tr -d '\r' <"$1")"
@@ -289,7 +291,7 @@ repl_verdict() {
     || { echo "not exactly one recovered fault"; return; }
   LC_ALL=C grep -aq 'Missing expression' <<<"$t" || { echo "no compile error for '1+;'"; return; }
   LC_ALL=C grep -aq 'Undefined identifier' <<<"$t" || { echo "no compile error for 'Nope(1);'"; return; }
-  LC_ALL=C grep -aq 'no lowering for IC [A-Z_]* (a varargs function definition)' <<<"$t" || { echo "no back-end refusal for the varargs definition"; return; }
+  LC_ALL=C grep -aq 'no lowering for IC POWER (not lowered yet)' <<<"$t" || { echo "no back-end refusal for the power operator"; return; }
 }
 repl_session repl "$TDIR/kernel_repl.hc"
 v="$(repl_verdict "$OUT/repl.log")"

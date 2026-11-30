@@ -614,6 +614,60 @@ U0 BSALeave(CIntermediateCode *tmpi, I64 nargs, I64 frame)
   A64W(tmpi, 0xD65F03C0);
 }
 
+U0 BSAEnterVa(CIntermediateCode *tmpi, I64 n, I64 frame)
+{
+  //A varargs definition: n fixed arguments, then argc in x<n> and argv (a pointer) in
+  //x<n+1>. The block is x29/x30, the fixed arguments, argc, then the argc values copied from
+  //argv, rounded to 16: [x29 + 16 + 8i] as the front end expects. Its size is known only at
+  //run time, so the entry sp (x17) is kept at [sp+8], the free half of x19's 16 bytes.
+  I64 i, f = A64Frame(frame), k = 16 + 8 * (n + 1);
+  if (n + 2 > 8)
+    BSRefuse(tmpi, "a varargs function with more than 6 fixed parameters");
+  // mov x17, sp
+  A64W(tmpi, 0x910003F1);
+  // x11 = (argc*8 + k + 15) & ~15: lsl x11, x<n>, #3; add x11, x11, #k+15; and x11, x11, #~15
+  A64W(tmpi, 0xD37DF000 | (n << 5) | A64_P);
+  A64W(tmpi, 0x91000000 | ((k + 15) << 10) | (A64_P << 5) | A64_P);
+  A64W(tmpi, 0x927CEC00 | (A64_P << 5) | A64_P);
+  // sub sp, sp, x11
+  A64W(tmpi, 0xCB2063FF | (A64_P << 16));
+  // x13 = sp + k; x14 = argc
+  A64W(tmpi, 0x91000000 | (k << 10) | (A64_SP << 5) | 13);
+  A64Mov(tmpi, 14, n);
+  // L: cbz x14, D; ldr x15, [argv], #8; str x15, [x13], #8; sub x14, x14, #1; b L; D:
+  A64W(tmpi, 0xB4000000 | (5 << 5) | 14);
+  A64W(tmpi, 0xF8408400 | ((n + 1) << 5) | 15);
+  A64W(tmpi, 0xF8008400 | (13 << 5) | 15);
+  A64W(tmpi, 0xD1000400 | (14 << 5) | 14);
+  A64W(tmpi, 0x17FFFFFC);
+  A64SpStr(tmpi, A64_FP, 0);
+  A64SpStr(tmpi, A64_LR, 8);
+  for (i = 0; i <= n; i++)
+    A64SpStr(tmpi, i, 16 + i * 8);
+  // mov x29, sp; sp = x29 - f
+  A64W(tmpi, 0x910003FD);
+  A64Imm(tmpi, A64_T, f);
+  A64W(tmpi, 0xCB2063A0 | (A64_T << 16) | A64_SP);
+  A64SpStr(tmpi, 19, 0);
+  A64SpStr(tmpi, 17, 8);
+}
+
+U0 BSALeaveVa(CIntermediateCode *tmpi, I64 frame)
+{
+  I64 f = A64Frame(frame);
+  A64Imm(tmpi, A64_T, f);
+  A64W(tmpi, 0xCB2063A0 | (A64_T << 16) | A64_SP);
+  A64SpLdr(tmpi, 19, 0);
+  A64SpLdr(tmpi, 17, 8);
+  // mov sp, x29
+  A64W(tmpi, 0x910003BF);
+  A64SpLdr(tmpi, A64_FP, 0);
+  A64SpLdr(tmpi, A64_LR, 8);
+  // mov sp, x17
+  A64W(tmpi, 0x9100023F);
+  A64W(tmpi, 0xD65F03C0);
+}
+
 U0 BSARet(CIntermediateCode *tmpi)
 {
   A64W(tmpi, 0xD65F03C0);

@@ -998,7 +998,10 @@ set to 0 over KernelA's own register numbers (no `RISCVRegs.HH`):
   load the argument registers from the pushed slots and step the stack pointer past them for
   the call only, so the front end's `ADD_RSP` count stays right. For a varargs callee, pass the
   inline array's address. A guest varargs function called with a pointer argv copies the array
-  in its prologue.
+  in its prologue (`BSAEnterVa`: the block above the return address is then fixed args, argc,
+  argv[0..argc-1], so its size is known only at run time; the entry sp is kept in the frame's
+  free word beside the saved r9 register, and `BSALeaveVa` restores it rather than resizing
+  from argc, which the body may assign). Limits: 4 fixed parameters on x86-64, 6 on arm64.
 * The arm64 eval-stack slot is 16 bytes (`sub sp, sp, #16; str`), x86's is 8 (`push`). That is a
   per-arm primitive.
 
@@ -1035,8 +1038,7 @@ hooks, in `make arm64-kernel-smoke` / `x86-kernel-smoke`:
 loudly by name otherwise. (Since lowered: the prompt, globals, `switch`, F64 and calls through
 a pointer or to an extern not yet defined; see below.) `IC_CALL_IMPORT`/`IC_CALL_EXTERN` are
 AOT-only and cannot reach this JIT-only back end (AOT is refused up front).
-Still refused: `IC_HEAP_GLBL`, varargs function
-DEFINITIONS (the inline-argv copy), more than 8 arguments on arm64 (x86 passes the 7th on
+Still refused: `IC_HEAP_GLBL`, more than 8 arguments on arm64 (x86 passes the 7th on
 the stack, and the 8-argument line runs on both), the x87 intrinsics (`IC_SQRT`, `IC_SIN`,
 `IC_POWER`, ...), and `asm{}`.
 
@@ -1129,7 +1131,8 @@ list is pinned like the others (`kernel_repl_imports.txt`, the same 15 as K5).
 
 Not done at this rung:
 * The refused IC list above (since then: globals, `switch`, F64 and pointer/extern calls are
-  lowered; still refused: more than 8 arguments on arm64, varargs definitions, `asm{}`).
+  lowered, then varargs definitions; still refused: more than 8 arguments on arm64, the x87
+  intrinsics, `asm{}`. The prompt smoke's refused line is now `a`2`, `IC_POWER`).
 * The front end's error print shows a few junk bytes before `ERROR:` and a "Still in boot
   phase" note. The same text appears in K5's log; it is not from the prompt.
 * There is no ^C: the UART is polled with no RX interrupt.

@@ -721,6 +721,68 @@ U0 BSALeave(CIntermediateCode *tmpi, I64 nargs, I64 frame)
   BSB(tmpi, 0xC3);
 }
 
+U0 BSAEnterVa(CIntermediateCode *tmpi, I64 n, I64 frame)
+{
+  //A varargs definition: n fixed arguments, then argc and argv (a pointer) in registers. The
+  //argc values are copied from argv, last first, so the block above the return address is
+  //the fixed arguments, argc, then argv[0..argc-1]: [rbp+16+8i] as the front end expects.
+  //The entry rsp (rax: free at entry) is kept at [rbp-f+8] for BSALeaveVa, which cannot
+  //size the block from argc (the body may assign it).
+  I64 i, f = X86Frame(frame), rc, rv;
+  if (n + 2 > 6)
+    BSRefuse(tmpi, "a varargs function with more than 4 fixed parameters");
+  rc = x86_arg_regs[n];
+  rv = x86_arg_regs[n + 1];
+  X86Pop(tmpi, X86_R10);
+  X86MovRR(tmpi, X86_RAX, X86_RSP);
+  // r11 = argv + argc*8: mov r11, argc; shl r11, 3; add r11, argv
+  X86MovRR(tmpi, X86_R11, rc);
+  BSB(tmpi, 0x49);
+  BSB(tmpi, 0xC1);
+  BSB(tmpi, 0xE3);
+  BSB(tmpi, 3);
+  X86Rex(tmpi, 1, rv, X86_R11);
+  BSB(tmpi, 0x01);
+  X86ModRR(tmpi, rv, X86_R11);
+  // L: cmp r11, argv; jbe D; sub r11, 8; push qword [r11]; jmp L; D:
+  X86Rex(tmpi, 1, rv, X86_R11);
+  BSB(tmpi, 0x39);
+  X86ModRR(tmpi, rv, X86_R11);
+  BSB(tmpi, 0x76);
+  BSB(tmpi, 9);
+  BSB(tmpi, 0x49);
+  BSB(tmpi, 0x83);
+  BSB(tmpi, 0xEB);
+  BSB(tmpi, 8);
+  BSB(tmpi, 0x41);
+  BSB(tmpi, 0xFF);
+  BSB(tmpi, 0x33);
+  BSB(tmpi, 0xEB);
+  BSB(tmpi, 0xF2);
+  for (i = n; i >= 0; i--)
+    X86Push(tmpi, x86_arg_regs[i]);
+  X86Push(tmpi, X86_R10);
+  X86Push(tmpi, X86_RBP);
+  X86MovRR(tmpi, X86_RBP, X86_RSP);
+  X86AddRsp(tmpi, -f);
+  X86Store(tmpi, X86_RBX, RT_I64, X86_RSP, 0);
+  X86Store(tmpi, X86_RAX, RT_I64, X86_RSP, 8);
+}
+
+U0 BSALeaveVa(CIntermediateCode *tmpi, I64 frame)
+{
+  //rsp goes back to the entry rsp BSAEnterVa kept, then the return address is pushed again.
+  I64 f = X86Frame(frame);
+  X86Load(tmpi, X86_RBX, RT_I64, X86_RBP, -f);
+  X86Load(tmpi, X86_R11, RT_I64, X86_RBP, 8 - f);
+  X86MovRR(tmpi, X86_RSP, X86_RBP);
+  X86Pop(tmpi, X86_RBP);
+  X86Pop(tmpi, X86_R10);
+  X86MovRR(tmpi, X86_RSP, X86_R11);
+  X86Push(tmpi, X86_R10);
+  BSB(tmpi, 0xC3);
+}
+
 U0 BSARet(CIntermediateCode *tmpi)
 {
   BSB(tmpi, 0xC3);

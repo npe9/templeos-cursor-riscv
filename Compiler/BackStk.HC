@@ -428,9 +428,18 @@ U0 BSEnterLeave(CCmpCtrl *cc, CIntermediateCode *tmpi, Bool enter)
   if (frame < 0)
     frame = -frame;
   if (fun) {
-    if (Bt(&fun->flags, Ff_DOT_DOT_DOT))
-      BSRefuse(tmpi, "a varargs function definition");
     nargs = fun->arg_cnt;
+    // A varargs definition: argc and argv arrive after the fixed arguments (argv a pointer,
+    // the host convention), and the front end reads argc at argument slot arg_cnt and argv[i]
+    // INLINE after it (upstream's stack-aliased argv). The arm copies the values into its
+    // argument block, so its size is known only at run time; arg_cnt excludes argc/argv.
+    if (Bt(&fun->flags, Ff_DOT_DOT_DOT)) {
+      if (enter)
+        BSAEnterVa(tmpi, nargs, frame);
+      else
+        BSALeaveVa(tmpi, frame);
+      return;
+    }
   }
   if (enter)
     BSAEnter(tmpi, nargs, frame);
