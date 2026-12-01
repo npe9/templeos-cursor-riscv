@@ -1162,7 +1162,7 @@ the host already does), and Thumb/ARM mode to freeze in P0.
 4. **M4** Big-endian: every byte-order assumption not caught by the oracle's identical-byte rows
    surfaces here first.
 
-**m68k status (2026-12-01): K1, K2 and K3 done** (user decision 2026-11-30: m68k's ladder goes ahead
+**m68k status (2026-12-01): K1, K2, K3 and K4 done** (user decision 2026-11-30: m68k's ladder goes ahead
 of the remaining x86-64/arm64 K5 items).
 * `Kernel/Kernel_m68k.PRJ` = `Drv/M68kVirtConf.HH` (QEMU `-M virt -cpu m68040 -m 512M`, RAM at 0,
   the image at 0x80000) + the neutral core + `Drv/GoldfishTty.HC` (the console; 32-bit accesses
@@ -1176,7 +1176,7 @@ of the remaining x86-64/arm64 K5 items).
   The m68k caller pushes argument 0 FIRST, so the LAST argument is nearest the return address.
 * **M4 (big-endian) was the first wall**: the AOT emitter refused every initialised global.
   Initialised data is now written in target order (docs/MULTIARCH.md M12, `x_glblinit.hc`).
-* `make m68k-kernel-smoke` (in `cross-exec-oracle`; `run_kernel_smoke.sh --arch m68k`, TOP_RUNG=3)
+* `make m68k-kernel-smoke` (in `cross-exec-oracle`; `run_kernel_smoke.sh --arch m68k`, TOP_RUNG=4)
   boots K2: banner from HolyC's own TTY driver, RTC date check (ns since the epoch between 2020
   and 2100), CPUId = 68040, `K2: fails=0`, ORACLE 4b32; a control with PUT_CHAR moved goes red
   for the banner alone. It booted on the first run.
@@ -1192,7 +1192,18 @@ of the remaining x86-64/arm64 K5 items).
   big-endian target (docs/MULTIARCH.md), without which Spawn never queued a task. The control
   (first fault unarmed) halts with `KTRAP vec=4` from the image's table; the K2 and K3 images'
   17 imports are pinned.
-* Next: K4 (the guest front end on m68k). The guest compiler's Bt family will need M12b's rule.
+* K4: the guest front end runs on the 68040. `M68kCallOnStack` (ArchTask.HC, 12 instructions:
+  the old sp and arg's 8-byte slot are pushed on the new stack, the caller pops) puts the compiler
+  on its 1 MiB stack; it used 2,232 bytes (arm64 2,128, x86-64 2,112). The `parsed:` / `passes:`
+  lines equal the rv64 golden, and the image's imports are the same 16 names as the other two
+  arms' K4 (`tests/m68k/kernel/kernel_k4_imports.txt`). It needed one compiler fix: **M12c**
+  (docs/MULTIARCH.md), integer-union sub-elements on a big-endian target; without it the guest
+  lexer's `i.u16[0]` read the high half and `<<` was never a token. Mutations: the mirror off
+  goes red with "Missing expression"; `M68kCallOnStack` without `movea.l a0,sp` goes red as a
+  TRAP (arguments are on the stack here, so the old-sp reload reads garbage), not as the
+  stack-used bit that the register-argument arms show.
+* Next: K5 (the guest back end, BackStk for m68k, and the prompt). The guest compiler needs M12b's
+  and M12c's rules in its own code generator, or host- and guest-compiled code disagree.
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more

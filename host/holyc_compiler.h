@@ -640,6 +640,9 @@ typedef struct Compiler {
   // tail (the width describes the expression only while that IC is still the tail). 0 = unknown.
   I64 addr_of_width;
   void *addr_of_tail;
+  // M12c: the array member of an integer union (`v.u16`, `p->u32`) the last `.`/`->` resolved,
+  // on a big-endian target only; the subscript that follows mirrors its index. NULL otherwise.
+  void *be_sub_member;
   U8 addr_of_cast;          // cast_elem_type as the `&` left it
   
   // Compiler flags (match original CCF_* flags)

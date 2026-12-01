@@ -196,3 +196,6 @@ tests/x86/exec/x_tsc.hc	000000000000001f
 tests/x86/exec/x_arrowparen.hc	00000000000003ff
 tests/exec/cases/e_call_ret_class_ptr_step.hc	000000000000003f
 tests/x86/exec/x_bitwidth.hc	0000000000007fff
+# M12c: integer-union sub-elements (`v.u16[k]`) name VALUE bits on every arm. Before the index
+# mirror, six one-shape probes of this case all disagreed on m68k (it read the byte view).
+tests/x86/exec/x_subelem.hc	00000000000fffff

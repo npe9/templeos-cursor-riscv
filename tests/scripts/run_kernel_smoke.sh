@@ -16,7 +16,7 @@
 # red, and red ONLY for a missing banner. A control that goes red for another reason (a compile
 # error, a trap, no ORACLE) fails this gate.
 # K1's ratchet: the image's import trailer equals <tests>/kernel_<rung>_imports.txt -- x86-64 pins
-# its K2, K3 and K4 images, arm64 its K3 and K4 images.
+# its K2, K3 and K4 images, arm64 its K3 and K4 images, m68k its K2, K3 and K4 images.
 #
 # K3 (every arm): <tests>/kernel_k3.hc runs the ISA-NEUTRAL tests/kernel/k3_body.hc on the image's
 # OWN runtime -- the trap vector and fault recovery (Kernel/Arch/<isa>/ArchTrap.HC), the context
@@ -99,8 +99,8 @@ case "$ARCH" in
     ASM_OTHER=arm64
     K3CTRL='KTRAP vec=6' ;;
   m68k)
-    # The ladder's third arm (docs/SELF_HOST_PER_ISA.md 5.5), at K3: TOP_RUNG stops the gate after
-    # K3, its control and the K2/K3 import pins, and the OK line says so. Raise it as each rung
+    # The ladder's third arm (docs/SELF_HOST_PER_ISA.md 5.5), at K4: TOP_RUNG stops the gate after
+    # K4, its control and the K2/K3/K4 import pins, and the OK line says so. Raise it as each rung
     # lands. No MMU in the harness, so K3's fault is an access fault on unassigned memory.
     NAME=m68k-kernel-smoke; TDIR="$ROOT/tests/m68k/kernel"; PFX="${M68K_PREFIX:-m68k-elf-}"
     QEMU="${QEMU_SYSTEM_M68K:-qemu-system-m68k}"
@@ -110,7 +110,7 @@ case "$ARCH" in
     QARGS=(-M virt -cpu m68040 -m 512M -nographic)
     BANNER='TempleOS/m68k: HolyC kernel up on m68k-virt, console is the Goldfish TTY'
     ISA_TSV=m68k; ASM_LINES=(); ASM_OTHER=""; K3CTRL='KTRAP vec=4'
-    TOP_RUNG=3 ;;
+    TOP_RUNG=4 ;;
   *) echo "run_kernel_smoke: --arch arm64 | x86-64 | m68k (got '$ARCH')" >&2; exit 2 ;;
 esac
 OUT="$ROOT/build/kernel-smoke/$ARCH${RUN_UNIT:+-run}${REPL:+-repl}"
@@ -302,6 +302,21 @@ if [ "$(k4lines "$OUT/k4.log")" != "$(LC_ALL=C grep -v '^#' "$K4IC")" ]; then
   echo "$NAME: FAIL k4 IC lines differ from the rv64 golden $K4IC:" >&2
   diff <(LC_ALL=C grep -v '^#' "$K4IC") <(k4lines "$OUT/k4.log") | sed 's/^/    /' >&2
   rc=1
+fi
+if [ "${TOP_RUNG:-5}" = 4 ]; then
+  pin k2 || rc=1
+  pin k3 || rc=1
+  pin k4 || rc=1
+  [ "$rc" = 0 ] && {
+    echo "$NAME: OK -- K4 (this arm's top rung so far): the HolyC kernel boots on $QEMU ${QARGS[1]}"
+    echo "  (K2: banner from its own console, ORACLE 4b32; its control went red for the banner alone);"
+    echo "  K3: the image's own vector table recovered both faults, tasks switch, throw/catch lands"
+    echo "  (ORACLE 4b33; its control went red for $K3CTRL);"
+    echo "  K4: the guest front end parsed and folded 1+2*3<<2 to 25 on its own stack, IC for IC as on"
+    echo "  rv64 (ORACLE 4b34); its control (no passes) went red for the missing ORACLE alone;"
+    echo "  K1: the K2, K3 and K4 images' import lists equal their pins"
+  }
+  exit "$rc"
 fi
 check k5 "$TDIR/kernel_k5.hc" K5 4b35 "" || rc=1
 # The guest-compiled varargs call into the kernel's Print must have printed.

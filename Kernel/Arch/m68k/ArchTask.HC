@@ -104,3 +104,27 @@ asm {
 	moveq #0,d1
 	rts
 }
+// M68kCallOnStack(top, fn, arg): call fn(arg) with sp = top, then come back on the caller's
+// stack. A boot stub's stack is small, so the compiler runs on one the kernel allocates (K4).
+// The sibling of ArmCallOnStack / X86CallOnStack. The arguments: arg's slot at 4(sp), fn's low
+// word at 16(sp), top's low word at 24(sp). The old sp is pushed on the NEW stack, then arg's
+// 8-byte slot (high word at the lower address: big-endian), and fn is called. HolyC's caller
+// pops, so `lea 8(sp),sp` drops the slot and (sp) is the old sp again. Only the scratch
+// registers d0, d1, a0, a1 are used.
+asm {
+	M68kCallOnStack::
+	ISA m68k;
+	movea.l 24(sp),a0
+	movea.l 16(sp),a1
+	move.l 4(sp),d0
+	move.l 8(sp),d1
+	move.l sp,-(a0)
+	move.l d1,-(a0)
+	move.l d0,-(a0)
+	movea.l a0,sp
+	jsr (a1)
+	lea 8(sp),sp
+	movea.l (sp),sp
+	rts
+}
+_extern M68kCallOnStack U0 M68kCallOnStack(I64 top, U0 (*fn)(I64), I64 arg);

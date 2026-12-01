@@ -1422,6 +1422,29 @@ width, both directions; value pinned in tests/exec/oracle_manifest.tsv): all six
 The GUEST compiler will need the same rule when m68k reaches K4/K5, or host-compiled and
 guest-compiled code will disagree about every flag.
 
+**M12c, built 2026-12-01: integer-union sub-elements on a big-endian target.** The kernel declares
+every integer type as a union of its parts (`I64i union I64 { U8i u8[8]; U16 u16[4]; I32 i32[2];
+... }`, Kernel/KernelA.HH), and TempleOS means `v.u16[k]` as VALUE bits 16k..16k+15:
+`i.u16[0]` is the low half. Compiler/Lex.HC matches every two-character token that way
+(`i.u16[0]==j` over the `dual_U16_tokens` tables), so on m68k, where offset 0 is the HIGH half,
+the guest lexer never saw `<<` and K4 failed with "Missing expression at '<'". The `.` and `->`
+paths note an array member of one of the integer unions (the class's NAME, as M12b's
+`AggregateClass` does), and the subscript that follows rewrites its index to `k ^ (n-1)` (n = the
+member's element count, a power of two): same element width, mirrored within the integer. A
+constant index is rewritten in place, so no IC is added for the common `.u8[1]`. Only on a
+big-endian target (`little_endian`, not an arch test); nothing changes on the other arms. An
+integer-union array member that is NOT subscripted (`v.u8` as a pointer) is a compile ERROR there:
+its byte view differs and no index exists to rewrite. `HOLYC_SUBW_TRACE=1` prints every site, and
+also every `.u8`-style access whose base class the parser does not know: such an access names no
+member and compiles rc=0 as a load from the VALUE's address (the first version of the gate case,
+without the union declarations, trapped on rv64 exactly so). The m68k K4 image has 195 mirrored
+sites and 0 unresolved. Held by `tests/x86/exec/x_subelem.hc` (local, narrow local, parameter,
+global, member, through a pointer; load, store, compound, ++; constant and variable index; 0xFFFFF
+pinned). With the mirror off, K4 goes red with the original "Missing expression".
+**Not covered, and still wrong on m68k:** a byte view taken through a CAST, e.g. StrPrint's
+`tmp_buf[0](I64)=argv[i]` for `%c`, so a multi-character constant prints reversed (`'Compiler'`
+reads `relipmoC`). The GUEST compiler needs M12c's rule for K5, as it needs M12b's.
+
 **And the probe found an axis this document did not have.** m68k has two register *files* —
 `d0`-`d7` for arithmetic, `a0`-`a7` for memory bases, with `a7` the stack pointer — and they
 are not interchangeable. In the encoding each file is numbered 0-7 in its own field, and the

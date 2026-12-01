@@ -726,6 +726,40 @@ static bool AggregateClass(CHashClass *c) {
   return c && (c->type & HTT_CLASS) && !(c->type & HTT_INTERNAL_TYPE) && c->member_lst &&
          !IntegerTypeName(c->str);
 }
+/* M12c: an array member of one of the integer unions (`I64i union I64 { U8i u8[8]; U16 u16[4];
+ * ... }`, Kernel/KernelA.HH). TempleOS means element k as VALUE bits k*w .. k*w+w-1 (`i.u16[0]`
+ * is the low half: Compiler/Lex.HC matches two-character tokens with it). On a little-endian arm
+ * that is byte offset k*w; on a big-endian one it is element k ^ (n-1), so the member is recorded
+ * here and the subscript that follows rewrites its index (docs/MULTIARCH.md M12c). The same move
+ * as M12b's bit index. An UNSUBSCRIPTED member (`v.u8` decayed to a pointer, `&v.u16`) has no
+ * index to rewrite and its byte view would be silently different, so it is an ERROR there.
+ * HOLYC_SUBW_TRACE=1 prints every site. Returns false after an error. */
+static bool BeSubMemberNote(Compiler *cc, CHashClass *cls, CMemberLst *found, const char *name) {
+  cc->be_sub_member = NULL;
+  // A base whose class the parser does not know names NO member: the access silently compiles as
+  // a load from the value's address. The trace lists those too, so a count can be reconciled.
+  if (!found && name && getenv("HOLYC_SUBW_TRACE") &&
+      (!strcmp(name, "u8") || !strcmp(name, "i8") || !strcmp(name, "u16") || !strcmp(name, "i16") ||
+       !strcmp(name, "u32") || !strcmp(name, "i32")))
+    fprintf(stderr, "subw: ?.%s UNRESOLVED (%s)\n", name, cls && cls->str ? cls->str : "no class");
+  if (cc->tgt->little_endian || !found || !found->is_array || !cls || !cls->member_lst ||
+      !IntegerTypeName(cls->str))
+    return true;
+  I64 w = found->elem_size, n = w > 0 ? found->size / w : 0;
+  if (getenv("HOLYC_SUBW_TRACE"))
+    fprintf(stderr, "subw: %s.%s w=%lld n=%lld %s\n", cls->str, found->str ? found->str : "?",
+            (long long)w, (long long)n, cc->lex.token == '[' ? "mirrored" : "UNSUBSCRIPTED");
+  if (n < 2 || (n & (n - 1)) || n * w != found->size) {
+    Error(cc, "big-endian target: integer-union member with a shape the index mirror cannot name (M12c)");
+    return false;
+  }
+  if (cc->lex.token != '[') {
+    Error(cc, "big-endian target: an integer-union array member must be subscripted; its byte view differs from the value view (M12c)");
+    return false;
+  }
+  cc->be_sub_member = found;
+  return true;
+}
 /* The pointee width of the expression just parsed as a bit string's address, or 0 when it is
  * not positively known. A pointer to pointers steps by 8; a class pointee has no bit order to
  * mirror and is refused. */
@@ -2559,6 +2593,9 @@ static bool ParsePostfix(Compiler *cc) {
       // Parsing the index expression overwrites cc->last_member (`m.rows[n]` re-binds it to
       // whatever `n` resolves to), so snapshot it alongside the symbol/global.
       CMemberLst *saved_member = cc->last_member;
+      // M12c: this subscript's member is an integer union's, on a big-endian target.
+      CMemberLst *be_sub = (saved_member && saved_member == (CMemberLst *)cc->be_sub_member) ? saved_member : NULL;
+      cc->be_sub_member = NULL;
       // ...and the expression's own pointer typing, for a base with no name behind it (a string
       // literal, a cast, a call): the index expression overwrites these too.
       U8 saved_ptr_depth = cc->expr_ptr_depth, saved_pointee = cc->expr_pointee;
@@ -2676,7 +2713,20 @@ static bool ParsePostfix(Compiler *cc) {
       cc->expr_elem_size = saved_elem_size;
       
       if (!LexExpect(cc, ']')) return false;
-      
+
+      // M12c: element k of an integer union is value bits k*w.., which on a big-endian target
+      // is element k ^ (n-1). Only when the member branch above sized the element (so the stride
+      // IS the union's element), and a constant index is rewritten in place.
+      if (be_sub && !saved_symbol && !saved_global && elem_size == be_sub->elem_size) {
+        I64 nm1 = be_sub->size / be_sub->elem_size - 1;
+        CIntermediateCode *t = cc->ic_tail;
+        if (t && t->ic_code == IC_IMM_I64 && !t->ic_flags) t->ic_data ^= nm1;
+        else { ICAdd(cc, IC_IMM_I64, nm1, RT_I64); ICAdd(cc, IC_XOR, 0, RT_I64); }
+      } else if (be_sub) {
+        Error(cc, "big-endian target: integer-union subscript the index mirror could not place (M12c)");
+        return false;
+      }
+
       // Multiply index by element size
       ICAdd(cc, IC_MUL, 0, RT_I64);
       
@@ -2836,6 +2886,11 @@ static bool ParsePostfix(Compiler *cc) {
       LexNext(cc);
       // The base of `.` is the aggregate's address, not its first word: retract the auto-deref.
       EnsureLvalueAddressPushed(cc);
+      {
+        CHashClass *bcls = cc->last_expr_class;
+        if (!bcls && cc->last_var_symbol) bcls = (CHashClass *)cc->last_var_symbol->extra;
+        if (!BeSubMemberNote(cc, bcls, found, member_name)) { free(member_name); return false; }
+      }
       
       if (found && member_offset != 0) {
         // Add offset to base address
@@ -2947,6 +3002,7 @@ static bool ParsePostfix(Compiler *cc) {
       }
       
       LexNext(cc);
+      if (!BeSubMemberNote(cc, cc->last_expr_class, found, member_name)) { free(member_name); return false; }
       
       if (found && member_offset != 0) {
         ICAdd(cc, IC_IMM_I64, member_offset, RT_I64);
