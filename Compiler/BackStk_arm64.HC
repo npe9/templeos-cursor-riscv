@@ -12,8 +12,8 @@
 // push = str Xn, [sp, #-16]!, pop = ldr Xn, [sp], #16. The front end counts 8 bytes a slot, so
 // BSAAddSp doubles. Argument i of a call is at [sp + 16i].
 //
-// CONVENTION (SELF_HOST_PER_ISA.md, "K5 design"). Arguments arrive in x0..x7 and the caller
-// pops. BSAEnter stores x29, x30 and the register arguments in a block of its own so that
+// CONVENTION (SELF_HOST_PER_ISA.md, "K5 design"). Arguments arrive in x0..x7, the 9th and up
+// as 8-byte words from the sp at the call, and the caller pops. BSAEnter stores x29, x30 and the register arguments in a block of its own so that
 // [x29 + 16 + 8i] is argument i, as the front end expects. BSACall loads x0..x7 from the
 // pushed slots. A varargs callee gets argv = the address of its values, which BSACall first
 // packs from 16-byte slots into the 8-byte array the host expects.
@@ -550,8 +550,23 @@ U0 BSACall(CIntermediateCode *tmpi, I64 target, I64 n, I64 va_slot, I64 how)
       A64SpLdr(tmpi, A64_T, (regs + i) * 16);
       A64SpStr(tmpi, A64_T, regs * 16 + i * 8);
     }
-  } else if (regs > 8)
-    BSRefuse(tmpi, "a call with more than 8 arguments");
+  } else if (regs > 8) {
+    // Arguments 9 and up go on the stack as the host passes them: 8-byte words from the sp at
+    // the blr. Load x0..x7 (slots 0..7, 128 bytes, are then free) and pack argument 8+j from
+    // slot 8+j to [sp + 8j]: each store lands below the slot it reads, which is already
+    // consumed. x30 is kept ABOVE the packed words: everything below the blr's sp is the
+    // callee's (a guest callee's 80-byte block took a word kept at [sp-16] and returned to it).
+    for (i = 0; i < 8; i++)
+      A64SpLdr(tmpi, i, i * 16);
+    for (i = 8; i < n; i++) {
+      A64SpLdr(tmpi, A64_T, i * 16);
+      A64SpStr(tmpi, A64_T, (i - 8) * 8);
+    }
+    A64SpStr(tmpi, A64_LR, (n - 8) * 8);
+    A64W(tmpi, 0xD63F0000 | (A64_IP0 << 5));
+    A64SpLdr(tmpi, A64_LR, (n - 8) * 8);
+    return;
+  }
   for (i = 0; i < regs; i++)
     A64SpLdr(tmpi, i, i * 16);
   if (va_slot >= 0) {
@@ -583,14 +598,17 @@ I64 A64Frame(I64 frame)
 
 U0 BSAEnter(CIntermediateCode *tmpi, I64 nargs, I64 frame)
 {
-  I64 i, s, f = A64Frame(frame);
-  if (nargs > 8)
-    BSRefuse(tmpi, "a function with more than 8 parameters");
-  s = A64ArgBlock(nargs);
+  //Parameters 9 and up arrive above the entry sp, 8 bytes apart (the host convention), so a
+  //block for eight register arguments (80 bytes) puts them right where [x29 + 16 + 8i]
+  //continues: nothing to copy, and the caller pops them.
+  I64 i, s, f = A64Frame(frame), regs = nargs;
+  if (regs > 8)
+    regs = 8;
+  s = A64ArgBlock(regs);
   A64SpImm(tmpi, -s);
   A64SpStr(tmpi, A64_FP, 0);
   A64SpStr(tmpi, A64_LR, 8);
-  for (i = 0; i < nargs; i++)
+  for (i = 0; i < regs; i++)
     A64SpStr(tmpi, i, 16 + i * 8);
   // mov x29, sp (add x29, sp, #0)
   A64W(tmpi, 0x910003FD);
@@ -602,7 +620,10 @@ U0 BSAEnter(CIntermediateCode *tmpi, I64 nargs, I64 frame)
 
 U0 BSALeave(CIntermediateCode *tmpi, I64 nargs, I64 frame)
 {
-  I64 s = A64ArgBlock(nargs), f = A64Frame(frame);
+  I64 s, f = A64Frame(frame);
+  if (nargs > 8)
+    nargs = 8;
+  s = A64ArgBlock(nargs);
   A64Imm(tmpi, A64_T, f);
   A64W(tmpi, 0xCB2063A0 | (A64_T << 16) | A64_SP);
   A64SpLdr(tmpi, 19, 0);

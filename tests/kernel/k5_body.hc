@@ -25,7 +25,7 @@
 #include "/Compiler/StkPubs.HC"
 #define K5_PASS   0x4B35
 #define K5_STACK  0x100000
-#define K5_LINES  40
+#define K5_LINES  41
 I64 k5_fails = 0, k5_bad = 0;
 // The host twins. Keep each one the same source as its guest line.
 I64 hF(I64 a, I64 b)
@@ -76,6 +76,16 @@ U8 hNw(U8 a, U16 b)
 I64 hE8(I64 a, I64 b, I64 c, I64 d, I64 e, I64 f, I64 g, I64 h)
 {
   return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h;
+}
+// Ten arguments: arm64 passes the 9th and 10th on the stack (x86 the 7th and up).
+I64 hE10(I64 a, I64 b, I64 c, I64 d, I64 e, I64 f, I64 g, I64 h, I64 i, I64 j)
+{
+  return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * j;
+}
+
+I64 hCall10(I64 (*f)(I64, I64, I64, I64, I64, I64, I64, I64, I64, I64))
+{
+  return f(1, 2, 3, 4, 5, 6, 7, 8, 9, 10) * 2 + f(10, 9, 8, 7, 6, 5, 4, 3, 2, 1);
 }
 
 I64 hPtr(I64 *p)
@@ -365,7 +375,7 @@ I64 hGq()
 {
   return hgfp(5, 6) * 3;
 }
-U8 *k5_src[K5_LINES] = {"1+2;", "I64 F(I64 a,I64 b){I64 c=a*b; return c+a;} F(6,7);", "I64 H(){I64 i,s=0; for(i=0;i<10;i++) s+=i; return s;} H;", "I64 Wh(I64 n){I64 r=1; while(n>1){r*=n; n--;} return r;} Wh(10);", "I64 D(I64 a,I64 b=7){return a/b+a%b;} D(100)+D(-50,3)*1000;", "U64 Us(U64 a,U64 b){return a/b+(a>>3)+(a<b);} Us(0xFFFFFFFFFFFFFFF0,3);", "Bool Cm(I64 a,I64 b){return a<b && b!=3 || !a;} Cm(1,2)*100+Cm(2,1)*10+Cm(0,0);", "U8 Nw(U8 a,U16 b){U8 c=a+b; return c;} Nw(200,100);", "I64 Nst(){return F(F(1,2),3);} Nst;", "I64 E8(I64 a,I64 b,I64 c,I64 d,I64 e,I64 f,I64 g,I64 h){return a+2*b+3*c+4*d+5*e+6*f+7*g+8*h;} E8(1,2,3,4,5,6,7,8);", "I64 Ptr(I64 *p){*p+=5; p[1]=p[0]*2; return -p[1];} I64 PT(){I64 a[2]; a[0]=1; a[1]=0; return Ptr(a)*10+a[0];} PT;", "I64 Sh(I64 x,I64 n){return (x<<n)+(x>>n)+(~x);} Sh(-100,3);", "I64 Pp(){I64 i=5,j; j=i++; j+=++i*10; return j*100+i;} Pp;", "1+;", "Print(\"K5 says %d\\n\",6*7); StrLen(\"hello\")*2+7;", "I64 Sb(I64 a,I64 b){return a-b*2-(b-a);} Sb(5,20);", "hE8(1,2,3,4,5,6,7,8)-hE8(8,7,6,5,4,3,2,1);", "hN8(251)*3;", "I64 Gd(I64 a,I64 b){return a*100+b;} hCallFp(&Gd,3,4);", "Str2I64(\"ff\",16)+Str2I64(\"12\");", "I64 Ms(){U8 *s=MAlloc(16); I64 r; StrCpy(s,\"abc\"); r=StrLen(s)*1000+s[1]; Free(s); return r;} Ms;", "StrOcc(\"abc\",'b');", "I64 gK=5; I64 *gKp=&gK; *gKp+=37; gK*2;", "U8 gB=250; gB+=10; gB;", "I64 Sw(I64 a){I64 r=0; switch(a){case -2: r+=1; case -1: r+=10; break; case 3...5: r=500; break; case 7: return 70; default: r=-9;} return r;} Sw(-2)+Sw(-1)*10+Sw(4)*100+Sw(7)*1000+Sw(6)*100000+Sw(-3)*1000000;", "I64 Sse(I64 a){I64 r=0; switch(a){start: r=1; case 1: r+=10; break; case 2: r+=20; break; end: r*=3;} return r;} Sse(1)*1000+Sse(2)*10+Sse(5);", "F64 Fa(F64 a,F64 b){return a*b+a/b-(a-b);} I64 Fb(){F64 r=Fa(1.5,-2.25); return r(I64);} Fb;", "I64 Fc(I64 n){F64 x=n; x=x/4; return x*1000;} Fc(7)+Fc(-9)*10000;", "I64 Fk(F64 a,F64 b){I64 r=0; if (a<b) r+=1; if (a<=b) r+=2; if (a>b) r+=4; if (a>=b) r+=8; if (a==b) r+=16; if (a!=b) r+=32; return r+(a<b)*64+(a>b)*128+(a==b)*256+(a!=b)*512+(a<=b)*1024+(a>=b)*2048;} F64 Fn(){I64 b=0x7FF8000000000000; return b(F64);} Fk(1.0,2.0)+Fk(3.0,-1.0)*4096+Fk(2.0,2.0)*0x1000000+Fk(-0.0,0.0)*0x1000000000+Fk(1.0,Fn)*0x1000000000000;", "F64 Fe(F64 x){F64 y=x,z; y+=1.5; y*=-x; y-=0.25; y/=2; y++; ++y; z=y--; --y; y+=z*10; y%=7.5; return -y+(x%0.75)+(y%-0.5);} I64 Fe2(){F64 r=Fe(3.1); return r(I64);} Fe2;", "F64 Fp(F64 *p){p[1]=p[0]*2; *p+=p[1]; p[1]++; return *p;} I64 FP(){F64 a[2]; a[0]=1.25; a[1]=0; return (Fp(a)+a[1])*100;} FP;", "I64 Fhc(){I64 k=2; F64 r=hFh(2.5,3)*2+hFh(k,5); return r(I64);} Fhc;", "F64 gF=1.5; gF*=3; gF+=gF; I64 gq=gF*10; gq;", "I64 Ft(F64 x,F64 y){I64 r=0; if (x) r+=1; if (!x) r+=2; if (x && y) r+=4; if (x || y) r+=8; r+=!x*16; return r;} Ft(0.5,0.0)+Ft(-0.0,1.0)*32+Ft(Fn,0.0)*1024+Ft(0.0,0.0)*32768;", "I64 Fi(){I64 i=5; U8 b=250; i+=1.5; i*=2.5; b+=10.75; i-=b/4.0; return i*1000+b;} Fi;", "I64 Tw(I64 a,I64 b){return a*10+b;} I64 Fq(){I64 (*fp)(I64 a,I64 b); fp=&Tw; return fp(3,4)+fp(fp(1,2),5)*1000;} Fq;", "I64 Fh8(){I64 (*q)(I64 a,I64 b,I64 c,I64 d,I64 e,I64 f,I64 g,I64 h); q=&hE8; return q(1,2,3,4,5,6,7,8)-q(8,7,6,5,4,3,2,1);} Fh8;", "extern I64 Xe(I64 a); 0;", "I64 Ye(I64 n){return Xe(n)*2+1;} I64 Xe(I64 a){return a*a-3;} Ye(7);", "I64 (*gfp)(I64 a,I64 b)=&Tw; I64 Gq(){return gfp(5,6)*3;} Gq+gfp(7,8);"};
+U8 *k5_src[K5_LINES] = {"1+2;", "I64 F(I64 a,I64 b){I64 c=a*b; return c+a;} F(6,7);", "I64 H(){I64 i,s=0; for(i=0;i<10;i++) s+=i; return s;} H;", "I64 Wh(I64 n){I64 r=1; while(n>1){r*=n; n--;} return r;} Wh(10);", "I64 D(I64 a,I64 b=7){return a/b+a%b;} D(100)+D(-50,3)*1000;", "U64 Us(U64 a,U64 b){return a/b+(a>>3)+(a<b);} Us(0xFFFFFFFFFFFFFFF0,3);", "Bool Cm(I64 a,I64 b){return a<b && b!=3 || !a;} Cm(1,2)*100+Cm(2,1)*10+Cm(0,0);", "U8 Nw(U8 a,U16 b){U8 c=a+b; return c;} Nw(200,100);", "I64 Nst(){return F(F(1,2),3);} Nst;", "I64 E8(I64 a,I64 b,I64 c,I64 d,I64 e,I64 f,I64 g,I64 h){return a+2*b+3*c+4*d+5*e+6*f+7*g+8*h;} E8(1,2,3,4,5,6,7,8);", "I64 Ptr(I64 *p){*p+=5; p[1]=p[0]*2; return -p[1];} I64 PT(){I64 a[2]; a[0]=1; a[1]=0; return Ptr(a)*10+a[0];} PT;", "I64 Sh(I64 x,I64 n){return (x<<n)+(x>>n)+(~x);} Sh(-100,3);", "I64 Pp(){I64 i=5,j; j=i++; j+=++i*10; return j*100+i;} Pp;", "1+;", "Print(\"K5 says %d\\n\",6*7); StrLen(\"hello\")*2+7;", "I64 Sb(I64 a,I64 b){return a-b*2-(b-a);} Sb(5,20);", "hE8(1,2,3,4,5,6,7,8)-hE8(8,7,6,5,4,3,2,1);", "hN8(251)*3;", "I64 Gd(I64 a,I64 b){return a*100+b;} hCallFp(&Gd,3,4);", "Str2I64(\"ff\",16)+Str2I64(\"12\");", "I64 Ms(){U8 *s=MAlloc(16); I64 r; StrCpy(s,\"abc\"); r=StrLen(s)*1000+s[1]; Free(s); return r;} Ms;", "StrOcc(\"abc\",'b');", "I64 gK=5; I64 *gKp=&gK; *gKp+=37; gK*2;", "U8 gB=250; gB+=10; gB;", "I64 Sw(I64 a){I64 r=0; switch(a){case -2: r+=1; case -1: r+=10; break; case 3...5: r=500; break; case 7: return 70; default: r=-9;} return r;} Sw(-2)+Sw(-1)*10+Sw(4)*100+Sw(7)*1000+Sw(6)*100000+Sw(-3)*1000000;", "I64 Sse(I64 a){I64 r=0; switch(a){start: r=1; case 1: r+=10; break; case 2: r+=20; break; end: r*=3;} return r;} Sse(1)*1000+Sse(2)*10+Sse(5);", "F64 Fa(F64 a,F64 b){return a*b+a/b-(a-b);} I64 Fb(){F64 r=Fa(1.5,-2.25); return r(I64);} Fb;", "I64 Fc(I64 n){F64 x=n; x=x/4; return x*1000;} Fc(7)+Fc(-9)*10000;", "I64 Fk(F64 a,F64 b){I64 r=0; if (a<b) r+=1; if (a<=b) r+=2; if (a>b) r+=4; if (a>=b) r+=8; if (a==b) r+=16; if (a!=b) r+=32; return r+(a<b)*64+(a>b)*128+(a==b)*256+(a!=b)*512+(a<=b)*1024+(a>=b)*2048;} F64 Fn(){I64 b=0x7FF8000000000000; return b(F64);} Fk(1.0,2.0)+Fk(3.0,-1.0)*4096+Fk(2.0,2.0)*0x1000000+Fk(-0.0,0.0)*0x1000000000+Fk(1.0,Fn)*0x1000000000000;", "F64 Fe(F64 x){F64 y=x,z; y+=1.5; y*=-x; y-=0.25; y/=2; y++; ++y; z=y--; --y; y+=z*10; y%=7.5; return -y+(x%0.75)+(y%-0.5);} I64 Fe2(){F64 r=Fe(3.1); return r(I64);} Fe2;", "F64 Fp(F64 *p){p[1]=p[0]*2; *p+=p[1]; p[1]++; return *p;} I64 FP(){F64 a[2]; a[0]=1.25; a[1]=0; return (Fp(a)+a[1])*100;} FP;", "I64 Fhc(){I64 k=2; F64 r=hFh(2.5,3)*2+hFh(k,5); return r(I64);} Fhc;", "F64 gF=1.5; gF*=3; gF+=gF; I64 gq=gF*10; gq;", "I64 Ft(F64 x,F64 y){I64 r=0; if (x) r+=1; if (!x) r+=2; if (x && y) r+=4; if (x || y) r+=8; r+=!x*16; return r;} Ft(0.5,0.0)+Ft(-0.0,1.0)*32+Ft(Fn,0.0)*1024+Ft(0.0,0.0)*32768;", "I64 Fi(){I64 i=5; U8 b=250; i+=1.5; i*=2.5; b+=10.75; i-=b/4.0; return i*1000+b;} Fi;", "I64 Tw(I64 a,I64 b){return a*10+b;} I64 Fq(){I64 (*fp)(I64 a,I64 b); fp=&Tw; return fp(3,4)+fp(fp(1,2),5)*1000;} Fq;", "I64 Fh8(){I64 (*q)(I64 a,I64 b,I64 c,I64 d,I64 e,I64 f,I64 g,I64 h); q=&hE8; return q(1,2,3,4,5,6,7,8)-q(8,7,6,5,4,3,2,1);} Fh8;", "extern I64 Xe(I64 a); 0;", "I64 Ye(I64 n){return Xe(n)*2+1;} I64 Xe(I64 a){return a*a-3;} Ye(7);", "I64 (*gfp)(I64 a,I64 b)=&Tw; I64 Gq(){return gfp(5,6)*3;} Gq+gfp(7,8);", "I64 T10(I64 a,I64 b,I64 c,I64 d,I64 e,I64 f,I64 g,I64 h,I64 i,I64 j){return a+2*b+3*c+4*d+5*e+6*f+7*g+8*h+9*i+10*j;} T10(1,2,3,4,5,6,7,8,9,10)+hE10(10,9,8,7,6,5,4,3,2,1)*1000+hCall10(&T10)*1000000;"};
 I64 k5_want[K5_LINES];
 U0 K5Wants()
 {
@@ -414,6 +424,7 @@ U0 K5Wants()
   k5_want[37] = 0;
   k5_want[38] = hYe(7);
   k5_want[39] = hGq + hgfp(7, 8);
+  k5_want[40] = hE10(1, 2, 3, 4, 5, 6, 7, 8, 9, 10) + hE10(10, 9, 8, 7, 6, 5, 4, 3, 2, 1) * 1000 + hCall10(&hE10) * 1000000;
 }
 
 U0 K5Plant()
@@ -428,6 +439,8 @@ U0 K5Plant()
   BSPub("I8 hN8(I64 x)", &hN8);
   BSPub("I64 hCallFp(U8 *f,I64 a,I64 b)", &hCallFp);
   BSPub("F64 hFh(F64 a,I64 b)", &hFh);
+  BSPub("I64 hE10(I64 a,I64 b,I64 c,I64 d,I64 e,I64 f,I64 g,I64 h,I64 i,I64 j)", &hE10);
+  BSPub("I64 hCall10(U8 *f)", &hCall10);
   if (bs_pubs_bad)
     k5_fails |= 2;
   Print("K5 pubs: planted=%d bad=%d\n", bs_pubs_planted, bs_pubs_bad);

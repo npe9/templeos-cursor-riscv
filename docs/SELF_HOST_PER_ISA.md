@@ -1038,8 +1038,7 @@ hooks, in `make arm64-kernel-smoke` / `x86-kernel-smoke`:
 loudly by name otherwise. (Since lowered: the prompt, globals, `switch`, F64 and calls through
 a pointer or to an extern not yet defined; see below.) `IC_CALL_IMPORT`/`IC_CALL_EXTERN` are
 AOT-only and cannot reach this JIT-only back end (AOT is refused up front).
-Still refused: `IC_HEAP_GLBL`, more than 8 arguments on arm64 (x86 passes the 7th on
-the stack, and the 8-argument line runs on both), the x87 intrinsics (`IC_SQRT`, `IC_SIN`,
+Still refused: `IC_HEAP_GLBL`, the x87 intrinsics (`IC_SQRT`, `IC_SIN`,
 `IC_POWER`, ...), and `asm{}`.
 
 **Calls through a pointer, and to an extern (2026-11-26).** `BSACall` takes where the target
@@ -1131,8 +1130,10 @@ list is pinned like the others (`kernel_repl_imports.txt`, the same 15 as K5).
 
 Not done at this rung:
 * The refused IC list above (since then: globals, `switch`, F64 and pointer/extern calls are
-  lowered, then varargs definitions; still refused: more than 8 arguments on arm64, the x87
-  intrinsics, `asm{}`. The prompt smoke's refused line is now `a`2`, `IC_POWER`).
+  lowered, then varargs definitions and more than 8 arguments on arm64 (K5 line 40: ten
+  arguments guest to guest, guest to host, and host to guest through a pointer); still
+  refused: the x87 intrinsics, `asm{}`. The prompt smoke's refused line is now `a`2`,
+  `IC_POWER`).
 * The front end's error print shows a few junk bytes before `ERROR:` and a "Still in boot
   phase" note. The same text appears in K5's log; it is not from the prompt.
 * There is no ^C: the UART is polled with no RX interrupt.
