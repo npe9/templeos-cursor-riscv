@@ -133,8 +133,8 @@ typedef struct holyc_target {
   uint8_t     insn_align;
   /* 1 when the callee finds its arguments counted from the END of a stack block (m68k: the
    * caller pushes argument 0 first). There a prototype and a definition that disagree on the
-   * parameter count shift EVERY argument, so host/parser.c makes that an error; elsewhere a
-   * trailing extra is ignored and the check is opt-in (HOLYC_STRICT_PROTOS=1). */
+   * parameter count shift EVERY argument (host/parser.c refuses such a pair on every target;
+   * here it would be silent corruption, elsewhere a trailing extra is merely ignored). */
   uint8_t     args_from_end;
 
   /* Op hooks for forms that are irreducibly different per target (register-pair

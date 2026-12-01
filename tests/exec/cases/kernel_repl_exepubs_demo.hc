@@ -47,7 +47,7 @@ U0 UartPutS(U8 *s)
 public U0 Funs(U8 *filt = NULL)
 {
   UartPutS("Funs: ExePutS CInit RVTrapInit MemMap AsmList AsmDoc Mstatus Mcause\n");
-  UartPutS("Board: Gpio GpioRd(pin) GpioIe(pin,on) GpioWr(pin,val) GpioArm GpioRelease(pin) PowerOff Pci Eth Temp Rtc Sd SdRd(blk) L2 Pwm(ch,duty) PwmOff Morse(a,b,c) Blink(ch,n) Led(r,g,b) PwmAny(ch,duty) PwmFree(ch,duty) Dump(addr,lines) Peek(addr) PeekU32(addr) PeekU64(addr) Clk EthAb EthInit EthTx EthRx FlashMap(on)\n");
+  UartPutS("Board: Gpio GpioRd(pin) GpioIe(pin,on) GpioWr(pin,val) GpioArm GpioRelease(pin) PowerOff Pci Eth Temp Rtc Sd SdRd(blk) L2 Pwm(ch,duty) PwmOff Morse(a,b,c) LedBlink(ch,n) Led(r,g,b) PwmAny(ch,duty) PwmFree(ch,duty) Dump(addr,lines) Peek(addr) PeekU32(addr) PeekU64(addr) Clk EthAb EthInit EthTx EthRx FlashMap(on)\n");
 }
 I64 dbg_view_ready;
 I64 main()
@@ -186,8 +186,8 @@ I64 main()
           RVExePubAddArg(wp, "g", cmp.internal_types[RT_I64], 0, 0);
           RVExePubAddArg(wp, "b", cmp.internal_types[RT_I64], 0, 0);
         }
-        // Blink(ch,times): the unambiguous version — one LED, 1 Hz, nothing clever.
-        wp = RVExePubFunNew("Blink", &Blink, cmp.internal_types[RT_U0], 2);
+        // LedBlink(ch,times): the unambiguous version — one LED, 1 Hz, nothing clever.
+        wp = RVExePubFunNew("LedBlink", &LedBlink, cmp.internal_types[RT_U0], 2);
         if (wp) {
           RVExePubAddArg(wp, "ch", cmp.internal_types[RT_I64], 0, 1);
           RVExePubAddArg(wp, "times", cmp.internal_types[RT_I64], 0, 10);

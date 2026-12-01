@@ -172,8 +172,10 @@ U0 DbgDisasmPane(I64 pc)
 // BUGS
 //   The disassembly tile captures U()'s printed output through a StdOut sink rather than a
 //   buffer-returning disassembler; DisasmOne has no buffer form. DbgViewInit must have run.
-public U0 Dbg()
+public U0 Dbg(U8 *msg = NULL, I64 msg_num = 0)
 {
+  // msg, msg_num: upstream's parameters (KernelC.HH), declared so the counts match; ignored.
+  no_warn msg, msg_num;
   U8 line[192];
   I64 cause;
   RegPaneUpdate;
@@ -572,8 +574,10 @@ I64 DbgTrapHook(I64 cause, I64 epc, I64 tval)
 //   `g` continues the stopped context; a line the REPL already recovered has nothing to resume.
 // SEE ALSO
 //   Dbg  Dr  AsmStep
-public U0 G()
+public U0 G(U8 *ip = INVALID_PTR, CTask *task = NULL)
 {
+  // ip, task: upstream's parameters (KernelC.HH), declared so the counts match; ignored.
+  no_warn ip, task;
   Cls;
   dbgv_bytes = 0;
 }

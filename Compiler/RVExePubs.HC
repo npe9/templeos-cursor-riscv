@@ -1271,10 +1271,11 @@ I64 RVExePubsWireDbg(I64 *addrs)
     }
   }
   if (addrs[2] && !HashFind("U", Fs->hash_table, HTT_FUN)) {
-    tmpf = RVExePubFunNew("U", addrs[2], cls_u0, 2);
+    tmpf = RVExePubFunNew("U", addrs[2], cls_u0, 3);
     if (tmpf) {
-      RVExePubAddArg(tmpf, "addr", i64t);
-      RVExePubAddArg(tmpf, "n", i64t, MLF_DFT_AVAILABLE, 28);
+      RVExePubAddArg(tmpf, "rip", u8p);
+      RVExePubAddArg(tmpf, "cnt", i64t, MLF_DFT_AVAILABLE, 28);
+      RVExePubAddArg(tmpf, "seg_size", i64t, MLF_DFT_AVAILABLE, 64);
       n++;
     }
   }
@@ -1335,8 +1336,11 @@ I64 RVExePubsWireDbg(I64 *addrs)
   }
   // Dr: the stock register dump over the same freeze (RVDbgCore.HC)
   if (!HashFind("Dr", Fs->hash_table, HTT_FUN)) {
-    if (RVExePubFunNew("Dr", &Dr, cls_u0, 0))
+    tmpf = RVExePubFunNew("Dr", &Dr, cls_u0, 1);
+    if (tmpf) {
+      RVExePubAddArg(tmpf, "task", u8p, MLF_DFT_AVAILABLE, 0);
       n++;
+    }
   }
   // NinepSmoke: the host-virtfs oracle (Kernel/Drv/Virtio9p.HC). Ported from the thin JIT
   // image retired in 080f729 -- repl-9p-smoke drives build/repl-holyc.elf, which is aliased to

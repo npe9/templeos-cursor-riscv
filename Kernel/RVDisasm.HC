@@ -1504,7 +1504,7 @@ U0 RVUf(U8 *name)
 // NAME
 //   U - disassemble n insns at addr
 // SYNOPSIS
-//   U0 U(I64 addr, I64 n=28);
+//   U0 U(U8 *rip, I64 cnt=28, I64 seg_size=64);
 // DESCRIPTION
 //   Raw-address unassemble window (TempleOS U). Default 28 insns. After a fault,
 //   pc (and _RIP) hold the trapped mepc — dig-down with U(pc-16); or U(_RIP);
@@ -1518,10 +1518,14 @@ U0 RVUf(U8 *name)
 //   UA  UAsm  Uf  Disasm  pc  _RIP  FnAddr  Dr  Regs
 // BUGS
 //   pc is last trap PC, not a live sampler of the REPL eval IP.
-U0 U(I64 addr, I64 n = 28)
+//   seg_size is upstream's x86 operand size (CompilerB.HH); RISC-V has none, so it is ignored.
+//   It is declared so the parameter count matches that prototype: a count mismatch is an ABI
+//   break on an arm that reads arguments from the end (host/parser.c, HOLYC_STRICT_PROTOS).
+U0 U(U8 *rip, I64 cnt = 28, I64 seg_size = 64)
 {
+  no_warn seg_size;
   DisAsmMode = 0;
-  DisasmAt(addr, n);
+  DisasmAt(rip, cnt);
 }
 // DisAsmCollect -- walk a window and record branch/jal targets for UA labels.
 U0 DisAsmCollect(I64 addr, I64 max)

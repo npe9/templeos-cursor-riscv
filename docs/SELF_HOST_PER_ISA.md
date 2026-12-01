@@ -1220,11 +1220,13 @@ of the remaining x86-64/arm64 K5 items).
      prototype with one parameter more than the definition shifts every argument. `extern Bool
      PrsStmt(..., lb_continue)` (CExts.HC) had a fifth the definition lacks, and every ExePutS
      answered 0; StrMatch/StrIMatch and a stub `ArcEntryGet` were the same class. The host now
-     refuses a prototype and definition that disagree on a target whose callee counts from the
-     end (`holyc_target.args_from_end`, m68k only; `HOLYC_STRICT_PROTOS=0` warns instead). On
-     the other targets it is opt-in (`HOLYC_STRICT_PROTOS=1`), because the RISC-V images still
-     carry three such pairs: the port's `Blink`, `U` and `Dr` under upstream prototypes in
-     KernelC.HH / CompilerB.HH with other parameter lists (and return types).
+     refuses a prototype and definition in one unit that disagree on the count, on every
+     target (`HOLYC_STRICT_PROTOS=0` warns instead, for bisecting). The RISC-V images had six
+     such pairs. `U`, `Dr`, `Dbg` and `G` now take the upstream parameters from KernelC.HH /
+     CompilerB.HH (ignored). The board's PWM `Blink(ch,times)` is now `LedBlink`, since upstream
+     `Bool Blink(F64 Hz)` is a different function. The RV back end's 11-parameter `ICAdd`
+     emitter is now `ICAddOp`: it replaced the parser's `ICAdd(cc,...)` for every file compiled
+     after BackA_RV.
   2. **M12d** (docs/MULTIARCH.md): a named member of a scalar-typed class (`U16 class CICType
      { U8 raw_type, mode; }`) is mirrored on a big-endian target. Without it `type.raw_type` read
      the MODE, every narrow local was accessed as 8 bytes, and the U8 at fp-1 overwrote the

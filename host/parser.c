@@ -7820,9 +7820,10 @@ bool ParseFunction(Compiler *cc) {
     snprintf(amsg, sizeof amsg, "'%s' declared with %d parameter(s)%s and again with %d%s", name,
              (int)func_hash->param_cnt, func_hash->is_varargs ? " and ..." : "", param_count,
              has_varargs ? " and ..." : "");
-    // An error where the mismatch is an ABI break (args_from_end); opt-in elsewhere, where the
-    // port still carries such pairs (Blink, U, Dr: RV definitions under upstream prototypes).
-    bool strict = aenv && *aenv ? aenv[0] != '0' : cc->tgt->args_from_end;
+    // An error on every target: an ABI break where args_from_end, and on the others a call
+    // compiled against the first count still passes the wrong number. HOLYC_STRICT_PROTOS=0
+    // downgrades it to a warning for bisecting.
+    bool strict = aenv && *aenv ? aenv[0] != '0' : true;
     if (strict)
       Error(cc, amsg);
     else if (aenv)

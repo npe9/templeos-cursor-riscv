@@ -309,7 +309,7 @@ U8 RVLoadToReg(CIntermediateCode *tmpi, U8 dest, CICType t, I64 r, I64 d, I64 ri
   return dest;
 }
 
-U0 ICAdd(CIntermediateCode *tmpi, CICType t1, I64 r1, I64 d1, CICType t2, I64 r2, I64 d2, CICType t3, I64 r3, I64 d3, I64 rip)
+U0 ICAddOp(CIntermediateCode *tmpi, CICType t1, I64 r1, I64 d1, CICType t2, I64 r2, I64 d2, CICType t3, I64 r3, I64 d3, I64 rip)
 {
   // IC_ADD: t1/r1/d1 = t2/r2/d2 + t3/r3/d3
   // n+n multi-use is handled in ICLea (OptPass4 folds n+n → SIB LEA).
@@ -1018,7 +1018,7 @@ U0 ICArithEqu(CIntermediateCode *tmpi, I64 op, I64 rip)
   uns = pt & RTF_UNSIGNED;
   ICMov(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_DISP + pt, addr, 0, rip);
   if (op == 0)
-    ICAdd(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_REG + RT_I64, RV_REG_T0, 0, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip);
+    ICAddOp(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_REG + RT_I64, RV_REG_T0, 0, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip);
   else if (op == 1)
     ICSub(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_REG + RT_I64, RV_REG_T0, 0, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip);
   else if (op == 2)

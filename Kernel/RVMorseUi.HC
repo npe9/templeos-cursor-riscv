@@ -74,15 +74,16 @@ U0 Led(I64 r = 0, I64 g = 0, I64 b = 0)
   RVPwmSet(RV_LED_BLUE, b);
 }
 
-U0 Blink(I64 ch = 1, I64 times = 10)
+// Not `Blink`: that is upstream's Bool Blink(F64 Hz) (KernelC.HH), a different function.
+U0 LedBlink(I64 ch = 1, I64 times = 10)
 {
   //The simplest possible test: one channel, half a second on, half a second off.
   I64 i = 0;
   if (!RVPwmBase) {
-    Print("Blink: no PWM on this board\n");
+    Print("LedBlink: no PWM on this board\n");
     return;
   }
-  Print("Blink: channel %d, %d times at 1 Hz\n", ch, times);
+  Print("LedBlink: channel %d, %d times at 1 Hz\n", ch, times);
   while (i < times) {
     RVPwmSet(ch, 255);
     MorseWaitMs(500);

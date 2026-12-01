@@ -24,8 +24,11 @@
 //   Dr;  U(_PC - 16);  _A0 = 5;
 // SEE ALSO
 //   AsmStep  AsmRegs  U  Uf  Bp
-public U0 Dr()
+public U0 Dr(CTask *task = NULL)
 {
+  // task: upstream's parameter (KernelC.HH), declared so the counts match; the RISC-V dump is
+  // always the trapped snapshot, so it is ignored.
+  no_warn task;
   U8 nm[8];
   I64 n, col = 0;
   n = 0;
