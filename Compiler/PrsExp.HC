@@ -1,3 +1,74 @@
+// Big-endian targets (docs/MULTIARCH.md M12b/M12c/M12d): TempleOS reads the same storage both as
+// an integer value and through byte-addressed views, and means the views in VALUE order (byte 0
+// is the low byte). On a big-endian arm that is not the storage order, so the front end mirrors
+// the view at the three places it is spelled, exactly as host/parser.c does for host-compiled
+// code: the guest compiler and the host compiler must agree about every flag, union element and
+// scalar-class member they both touch. The board header defines CONFIG_BIG_ENDIAN (m68k);
+// every other arm compiles these to nothing. CMP_NO_M12B/C/D switch one rule off, for the K5
+// controls that prove each K5 line needs its rule.
+#ifdef CONFIG_BIG_ENDIAN
+#define CMP_BE 1
+#else
+#define CMP_BE 0
+#endif
+#ifdef CMP_NO_M12B
+#define CMP_M12B 0
+#else
+#define CMP_M12B CMP_BE
+#endif
+#ifdef CMP_NO_M12C
+#define CMP_M12C 0
+#else
+#define CMP_M12C CMP_BE
+#endif
+#ifdef CMP_NO_M12D
+#define CMP_M12D 0
+#else
+#define CMP_M12D CMP_BE
+#endif
+
+Bool CmpIntTypeName(U8 *nm)
+{//One of the integer type names, which the kernel declares as unions of their parts.
+  if (!nm)
+    return FALSE;
+  return !StrCmp(nm,"I8") || !StrCmp(nm,"U8") || !StrCmp(nm,"I16") ||
+	!StrCmp(nm,"U16") || !StrCmp(nm,"I32") || !StrCmp(nm,"U32") ||
+	!StrCmp(nm,"I64") || !StrCmp(nm,"U64") || !StrCmp(nm,"Bool");
+}
+
+Bool CmpBitStrFun(U8 *nm)
+{//M12b: the byte-addressed bit-string family (host/parser.c BitStringFun).
+  if (!nm)
+    return FALSE;
+  return !StrCmp(nm,"Bt") || !StrCmp(nm,"Bts") || !StrCmp(nm,"Btr") ||
+	!StrCmp(nm,"Btc") || !StrCmp(nm,"LBts") || !StrCmp(nm,"LBtr") ||
+	!StrCmp(nm,"LBtc") || !StrCmp(nm,"BEqu") || !StrCmp(nm,"LBEqu") ||
+	!StrCmp(nm,"LBtsPrim") || !StrCmp(nm,"LBtrPrim") ||
+	!StrCmp(nm,"LBtcPrim");
+}
+
+I64 CmpBitStrWidth(CCmpCtrl *cc,CHashClass *tmpc)
+{//M12b: the pointee width of a bit string's address argument, whose class is tmpc.
+  CHashClass *pc;
+  if (tmpc->ptr_stars_cnt>1)
+    return 8;
+  if (tmpc->ptr_stars_cnt!=1)
+    LexExcept(cc,"big-endian target: a bit string's address is not a pointer (M12b) at ");
+  pc=OptClassFwd(tmpc-1);
+  if (pc->type&HTT_CLASS && pc->member_lst_and_root && !CmpIntTypeName(pc->str))
+    return 1; //An aggregate: the byte view, as on the host.
+  switch (pc->raw_type) {
+    case RT_I8: case RT_U8: case RT_I16: case RT_U16:
+    case RT_I32: case RT_U32: case RT_I64: case RT_U64:
+      return pc->size;
+  }
+  LexExcept(cc,"big-endian target: a bit string's pointee width is unknown (M12b) at ");
+}
+
+//M12c: the integer-union array member whose subscript comes next, noted by the member access
+//and taken by the '[' that must follow it.
+CArrayDim *cmp_be_sub_dim=NULL;
+
 #define PE_UNARY_TERM1		0
 #define PE_UNARY_TERM2		1
 #define PE_MAYBE_MODIFIERS	2
@@ -395,6 +466,7 @@ I64 PrsFunCall(CCmpCtrl *cc,CPrsStk *ps,Bool indirect,CHashFun *tmpf)
 	is_template_fun;
   CHashClass *tmpc2,*last_class=NULL;
   CMemberLst *tmpm;
+  I64 bit_be=0; //M12b: 1 = a bit-string call on a big-endian arm, then (w-1)<<3+1
   CCodeCtrl *tmpcbh,*tmpcbh1;
   CCodeMisc *cm;
   CIntermediateCode *tmpi;
@@ -438,6 +510,8 @@ I64 PrsFunCall(CCmpCtrl *cc,CPrsStk *ps,Bool indirect,CHashFun *tmpf)
   i=tmpf->arg_cnt;
   tmpm=tmpf->member_lst_and_root;
   argc_cnt=0;
+  if (CMP_M12B && CmpBitStrFun(tmpf->str))
+    bit_be=1;
   if (cc->token=='(') {
     Lex(cc);
     needs_right_paren=TRUE;
@@ -487,11 +561,19 @@ I64 PrsFunCall(CCmpCtrl *cc,CPrsStk *ps,Bool indirect,CHashFun *tmpf)
       if (!PrsExpression(cc,NULL,FALSE,ps))
 	throw('Compiler');
       else {
+	if (bit_be>1 && tmpf->arg_cnt-i==2) {
+	  //M12b: bit n of an array of w-byte integers is VALUE bit n%(8w) of element
+	  //n/(8w): mirror the byte within the element (host/parser.c BitStringFun).
+	  ICAdd(cc,IC_IMM_I64,bit_be-1,cmp.internal_types[RT_I64]);
+	  ICAdd(cc,IC_XOR,0,cmp.internal_types[RT_I64]);
+	}
 	COCPush(cc);
 	cc->pass=0;	 OptPass012(cc);
 	cc->pass=1; tmpi=OptPass012(cc);
 	COCPop(cc);
 	last_class=OptClassFwd(tmpi->ic_class);
+	if (bit_be==1 && tmpf->arg_cnt-i==1)
+	  bit_be=((CmpBitStrWidth(cc,last_class)-1)<<3)+1;
 	tmpc2=OptClassFwd(tmpm->member_class);
 	if (tmpc2->raw_type==RT_F64 && !tmpm->dim.next &&
 	      last_class->raw_type!=RT_F64)
@@ -1008,7 +1090,7 @@ I64 PrsUnaryModifier(CCmpCtrl *cc,CPrsStk *ps,CMemberLst **_local_var,
   CIntermediateCode *tmpi,*tmpi1;
   CArrayDim *tmpad1,tmpad2;
   CCodeMisc *cm;
-  I64 mode,old_flags;
+  I64 mode,old_flags,be_xor;
   Bool was_paren=Btr(&cc->flags,CCf_PAREN);
 
   *_local_var=NULL;
@@ -1041,6 +1123,17 @@ I64 PrsUnaryModifier(CCmpCtrl *cc,CPrsStk *ps,CMemberLst **_local_var,
       else if (cc->local_var_entry)
 	cc->local_var_entry->use_cnt--;
       Lex(cc);	//skip member name
+      cmp_be_sub_dim=NULL;
+      if (CMP_M12C && tmpm->dim.next && tmpc->member_lst_and_root &&
+	    CmpIntTypeName(tmpc->str)) {
+	//M12c: `v.u16[k]` means VALUE bits; on a big-endian arm that is element k^(n-1).
+	if (tmpm->dim.next->next || tmpm->dim.next->cnt<2 ||
+	      tmpm->dim.next->cnt&(tmpm->dim.next->cnt-1))
+	  LexExcept(cc,"big-endian target: integer-union member shape (M12c) at ");
+	if (cc->token!='[')
+	  LexExcept(cc,"big-endian target: unsubscripted integer-union member (M12c) at ");
+	cmp_be_sub_dim=tmpm->dim.next;
+      }
       tmpc1=tmpm->member_class+1;
       ICAdd(cc,IC_IMM_I64,tmpm->offset,tmpc1);
       cc->flags&=~(CCF_RAX|CCF_ARRAY|CCF_FUN_EXP);
@@ -1127,6 +1220,12 @@ I64 PrsUnaryModifier(CCmpCtrl *cc,CPrsStk *ps,CMemberLst **_local_var,
 	}
       } else
 	ICAdd(cc,IC_IMM_I64,tmpc1->size,tmpc);
+      //M12c: taken before the index expression, which may hold another one.
+      if (tmpad1 && tmpad1==cmp_be_sub_dim)
+	be_xor=tmpad1->cnt-1;
+      else
+	be_xor=0;
+      cmp_be_sub_dim=NULL;
       old_flags=cc->flags;
       if (!PrsExpression(cc,NULL,FALSE,ps))
 	throw('Compiler');
@@ -1136,6 +1235,10 @@ I64 PrsUnaryModifier(CCmpCtrl *cc,CPrsStk *ps,CMemberLst **_local_var,
       Lex(cc); //skip ]
       tmpi1=cc->coc.coc_head.last;
       tmpi1->ic_flags|=ICF_RES_TO_INT;
+      if (be_xor) {
+	ICAdd(cc,IC_IMM_I64,be_xor,cmp.internal_types[RT_I64]);
+	ICAdd(cc,IC_XOR,0,cmp.internal_types[RT_I64]);
+      }
       ICAdd(cc,IC_MUL,0,tmpc);
       ICAdd(cc,IC_ADD,0,tmpc);
       cc->flags&=~(CCF_RAX|CCF_ARRAY);

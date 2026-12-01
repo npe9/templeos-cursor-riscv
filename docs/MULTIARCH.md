@@ -1419,8 +1419,7 @@ with its width (the kernel has 342; all were read), `HOLYC_BITW_AUDIT=1` lists t
 instead of stopping at the first. Held by `tests/x86/exec/x_bitwidth.hc` (each shape at each
 width, both directions; value pinned in tests/exec/oracle_manifest.tsv): all six arms answer
 0x7FFF; with the rewrite off m68k answers 0x5000 (only the aggregate and byte-array rows).
-The GUEST compiler will need the same rule when m68k reaches K4/K5, or host-compiled and
-guest-compiled code will disagree about every flag.
+The GUEST compiler applies the same rule since 2026-12-01 (below, after M12d).
 
 **M12c, built 2026-12-01: integer-union sub-elements on a big-endian target.** The kernel declares
 every integer type as a union of its parts (`I64i union I64 { U8i u8[8]; U16 u16[4]; I32 i32[2];
@@ -1443,7 +1442,7 @@ global, member, through a pointer; load, store, compound, ++; constant and varia
 pinned). With the mirror off, K4 goes red with the original "Missing expression".
 **Not covered, and still wrong on m68k:** a byte view taken through a CAST, e.g. StrPrint's
 `tmp_buf[0](I64)=argv[i]` for `%c`, so a multi-character constant prints reversed (`'Compiler'`
-reads `relipmoC`). The GUEST compiler needs M12c's rule for K5, as it needs M12b's.
+reads `relipmoC`). The GUEST compiler applies M12c's rule too (below, after M12d).
 
 **M12d, built 2026-12-01: named members of a scalar-typed class on a big-endian target.** The
 kernel also declares classes that ARE an integer, with named parts: `U16 class CICType { U8
@@ -1455,7 +1454,22 @@ host/parser.c `ParseClass` mirrors each such member's offset once, when the clas
 `HOLYC_SUBW_TRACE=1` lists the 19 members. Found by m68k K5: without it the guest compiler's
 `tmpi->arg1.type.raw_type` read the MODE byte, so every narrow local was accessed as 8 bytes and
 a `U8` at fp-1 overwrote the saved frame pointer. Held by the m68k K5 line `U8 Nw(U8 a,U16 b)`.
-Like M12b/M12c, the guest compiler does not apply it to code it compiles.
+
+**M12b/c/d in the GUEST compiler, built 2026-12-01.** The guest front end applies the same three
+rules to the code IT compiles, so a flag, a union element or a scalar-class member means the same
+bytes to host- and guest-compiled code. `CONFIG_BIG_ENDIAN` (the board header,
+Kernel/Drv/M68kVirtConf.HH) turns them on; the other arms compile them to nothing. M12b:
+Compiler/PrsExp.HC `PrsFunCall` XORs the second argument of a `Bt`-family call by `(w-1)<<3`, w
+from the first argument's class (an unknown width is a compile error, as on the host); the family
+with HolyC bodies (Bt, Bts, Btr, BEqu, LBts, LBtr, LBtc, LBEqu) is planted for the stack arms by
+Compiler/StkPubs.HC. M12c: the member access notes an array member of a class named like an
+integer type and the `[` that must follow XORs the index by n-1. M12d: Compiler/PrsVar.HC
+`PrsClassBeMirror` mirrors a scalar-typed class's members when `U16 class X {...}` is declared.
+Held by three K5 lines in tests/kernel/k5_body.hc (each against its host-compiled twin) and three
+m68k controls (`tests/m68k/kernel/kernel_k5_no_m12{b,c,d}.hc`, `CMP_NO_M12B/C/D`): with one rule off,
+its line answers the unmirrored byte view exactly and the other two stay ok. The guest's own
+integer types are memberless, so the M12c line declares `U32i union U32 {...}` itself, as
+KernelA.HH does.
 
 **And the probe found an axis this document did not have.** m68k has two register *files* —
 `d0`-`d7` for arithmetic, `a0`-`a7` for memory bases, with `a7` the stack pointer — and they

@@ -297,12 +297,27 @@ U0 PrsArrayDims(CCmpCtrl *cc,I64 mode,CArrayDim *dim)
   }
 }
 
+U0 PrsClassBeMirror(CHashClass *tmpc,I64 n)
+{//M12d: `U16 class CICType {U8 raw_type,mode;}` on a big-endian arm. The kernel writes the
+//value as the integer (mode<<8|raw) and reads the members: TempleOS means the member at byte
+//offset o as VALUE bits 8o.., which on a big-endian arm is offset n-o-w. Mirrored once, here, as
+//host/parser.c does (M12d). Arrays keep M12c's index mirror; a member the scalar does not cover
+//is left alone.
+  CMemberLst *tmpm=tmpc->member_lst_and_root;
+  while (tmpm) {
+    if (!tmpm->dim.next && tmpm->size>0 && tmpm->offset>=0 &&
+	  tmpm->offset+tmpm->size<=n)
+      tmpm->offset=n-tmpm->offset-tmpm->size;
+    tmpm=tmpm->next;
+  }
+}
+
 CHashClass *PrsType(CCmpCtrl *cc,CHashClass **_tmpc1,
   I64 *_mode,CMemberLst *tmpm,U8 **_ident,CHashFun **_fun_ptr,
   CHashExport **_tmpex,CArrayDim *tmpad,I64 fsp_flags)
 {
   I64 k,ptr_stars_cnt,mode=*_mode;
-  CHashClass *tmpc1=*_tmpc1,*tmpc2;
+  CHashClass *tmpc1=*_tmpc1,*tmpc2,*fwd;
   CHashFun *fun_ptr=NULL;
   CHashExport *tmpex=NULL;
 
@@ -326,6 +341,12 @@ CHashClass *PrsType(CCmpCtrl *cc,CHashClass **_tmpc1,
   if (k==KW_UNION || k==KW_CLASS) {
     Lex(cc);
     tmpc2=PrsClass(cc,k,fsp_flags,mode&255==PRS0_EXTERN);
+    if (CMP_M12D && !tmpc1->ptr_stars_cnt && tmpc1->size>0) {
+      //Not OptClassFwd(tmpc1)->type: a member of a call's result is a host-compiler limit.
+      fwd=OptClassFwd(tmpc1);
+      if (fwd->type&HTT_INTERNAL_TYPE)
+	PrsClassBeMirror(tmpc2,tmpc1->size);
+    }
     tmpc2->fwd_class=tmpc1;
     tmpc1=tmpc2;
     if (_tmpc1) *_tmpc1=tmpc1;

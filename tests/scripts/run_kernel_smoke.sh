@@ -38,7 +38,7 @@
 # build/exec's harness objects.
 #
 # K5 (every arm): <tests>/kernel_k5.hc runs the ISA-NEUTRAL tests/kernel/k5_body.hc: the guest
-# compiler (front end + Compiler/BackStk.HC over Compiler/BackStk_<isa>.HC) compiles 40 lines
+# compiler (front end + Compiler/BackStk.HC over Compiler/BackStk_<isa>.HC) compiles 46 lines
 # through ExePutS and runs what it emitted. PASS needs "K5: fails=0" (every answer equals its
 # HOST-compiled twin in the same image), ORACLE 4b35, the guest's own Print line
 # "K5 says 42", and every function it planted from prototype text (Compiler/StkPubs.HC) printing
@@ -370,8 +370,10 @@ repl_verdict() {
   t="$(LC_ALL=C tr -d '\r' <"$1")"
   LC_ALL=C grep -aq '^COMPILE FAILED\|^LINK FAILED' <<<"$t" && { head -1 "$1"; return; }
   LC_ALL=C grep -aq '^KTRAP \|TRAP halted' <<<"$t" && { echo "the image trapped"; return; }
-  LC_ALL=C grep -aq "TempleOS/$ARCH HolyC prompt: .*(21 kernel functions)$" <<<"$t" \
-    || { echo "no prompt banner with all 21 kernel functions planted"; return; }
+  local np
+  np="$(LC_ALL=C sed -n 's/^#define BS_PUBS_KERNEL \([0-9]*\).*/\1/p' "$ROOT/Compiler/StkPubs.HC")"
+  LC_ALL=C grep -aq "TempleOS/$ARCH HolyC prompt: .*($np kernel functions)$" <<<"$t" \
+    || { echo "no prompt banner with all $np kernel functions planted (Compiler/StkPubs.HC BS_PUBS_KERNEL)"; return; }
   [ "$(LC_ALL=C grep -ao '^ans=[-0-9]*' <<<"$t" | tr '\n' ' ' | sed 's/ $//')" = "$REPL_ANS" ] \
     || { echo "answers '$(LC_ALL=C grep -ao '^ans=[-0-9]*' <<<"$t" | tr '\n' ' ')' want '$REPL_ANS'"; return; }
   LC_ALL=C grep -aqx 'hi 42' <<<"$t" || { echo "no 'hi 42' from the guest-compiled Print"; return; }
@@ -388,6 +390,35 @@ repl_session repl "$TDIR/kernel_repl.hc"
 v="$(repl_verdict "$OUT/repl.log")"
 [ -z "$v" ] || { echo "$NAME: FAIL repl -- $v" >&2; sed 's/^/    /' "$OUT/repl.log" >&2; rc=1; }
 check k5control "$TDIR/kernel_k5_control.hc" K5 4b35 "$K3CTRL" || rc=1
+# The big-endian rules (docs/MULTIARCH.md M12b/c/d) in the GUEST front end, big-endian arms only:
+# kernel_k5_no_m12<r>.hc turns ONE rule off (Compiler/PrsExp.HC CMP_NO_M12<R>). Its own k5 line
+# must answer the unmirrored byte view, EXACTLY (not merely "not want": a compile error differs
+# too), and the other two rules' lines must stay ok.
+# be_control <r> <its line> <the byte-view answer> <the other two lines>
+be_control() {
+  local n="k5nom12$1" l t o
+  boot "$n" "$TDIR/kernel_k5_no_m12$1.hc"
+  l="$OUT/$n.log"
+  t="$(LC_ALL=C tr -d '\r' <"$l")"
+  if LC_ALL=C grep -aq '^COMPILE FAILED\|^LINK FAILED' <<<"$t"; then head -1 "$l"; return; fi
+  LC_ALL=C grep -aq "^k5 $2: got $3 want " <<<"$t" \
+    || { echo "line $2 is not the byte view $3: $(LC_ALL=C grep -a "^k5 $2:" <<<"$t")"; return; }
+  for o in $4; do
+    LC_ALL=C grep -aq "^k5 $o: .* ok$" <<<"$t" || { echo "line $o is not ok: $(LC_ALL=C grep -a "^k5 $o:" <<<"$t")"; return; }
+  done
+  LC_ALL=C grep -aq '^K5: fails=1 bad=1 ' <<<"$t" || echo "not exactly one bad line"
+}
+BE_RULES=""
+if [ "$ARCH" = m68k ]; then
+  # M12b: Bts on an I64, U32 element, U16 lands in the HIGH bytes; M12c: v.u8[0] reads 0x11;
+  # M12d: U16 class members at their declared offsets read 0x12 as `lo`.
+  for c in "b 41 580964489906683904 43 45" "c 45 147173098513 41 43" "d 43 1450718226 41 45"; do
+    read -r br bl bv bo1 bo2 <<<"$c"
+    v="$(be_control "$br" "$bl" "$bv" "$bo1 $bo2")"
+    [ -z "$v" ] || { echo "$NAME: CONTROL FAIL k5 without M12$br -- $v" >&2; sed 's/^/    /' "$OUT/k5nom12$br.log" >&2; rc=1; }
+  done
+  BE_RULES=1
+fi
 [ "$ARCH" != arm64 ] && { pin k2 || rc=1; }
 pin k3 || rc=1
 pin k4 || rc=1
@@ -402,12 +433,13 @@ if [ "$rc" = 0 ]; then
   echo "  its control (first fault unarmed) went red for $K3CTRL from that vector"
   echo "  K4: the guest front end parsed and folded 1+2*3<<2 to 25 on its own stack, IC for IC as on"
   echo "  rv64 (ORACLE 4b34); its control (passes skipped) went red for the ORACLE alone"
-  echo "  K5: the guest compiler emitted $ARCH and ran it: 40 lines (loops, 8-argument and nested"
+  echo "  K5: the guest compiler emitted $ARCH and ran it: 46 lines (loops, 8-argument and nested"
   echo "  calls, pointers, globals, switch, F64, calls through a pointer and to an extern, narrow types, unsigned, ++/--, varargs Print, host callees with 8 arguments,"
   echo "  a narrow return and a guest function pointer, compile errors) agree with their"
   echo "  host-compiled twins (ORACLE 4b35); the $(LC_ALL=C tr -d '\r' <"$OUT/k5.log" | LC_ALL=C grep -ac '^proto ') functions it planted from prototype text"
   echo "  carry the host compiler's signatures; its control (emitted code overwritten by traps)"
   echo "  went red for $K3CTRL"
+  [ -n "$BE_RULES" ] && echo "  K5 big-endian: the guest front end mirrors bit strings (M12b), integer-union subscripts (M12c) and scalar-class members (M12d); with each rule off its line answers the unmirrored byte view and the other two stay ok"
   echo "  K5 asm: all $ASM_ROWS enc rows of tests/isa/$ISA_TSV.tsv assembled by the GUEST assembler on the arm to GNU as's bytes"
   echo "  prompt: ${#REPL_LINES[@]} lines typed into the UART of kernel_repl.hc were compiled to $ARCH and run:"
   echo "  answers in order, a function kept across lines, Print, two compile errors, a switch,"

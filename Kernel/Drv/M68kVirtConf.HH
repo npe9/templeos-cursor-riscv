@@ -15,6 +15,8 @@
 #define CONFIG_PLATFORM_M68K_VIRT 1
 #define CONFIG_PLATFORM_NAME "m68k-virt"
 #define CONFIG_ARCH_M68K 1
+// Big-endian: the guest compiler front end mirrors byte views by it (Compiler/PrsExp.HC, M12b-d).
+#define CONFIG_BIG_ENDIAN 1
 #define CONFIG_DRAM_BASE 0x00000000
 #define CONFIG_DRAM_SIZE 0x20000000
 #define CONFIG_KERNEL_LINK_ADDR 0x00080000

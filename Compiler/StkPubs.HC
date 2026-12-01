@@ -20,7 +20,7 @@
 // and the calling convention sees only an 8-byte slot. A NULL default is written 0: the
 // guest table has no kernel macros either (NULL there is an "Invalid lval", and the extern
 // is left with NO members).
-#define BS_PUBS_KERNEL 21
+#define BS_PUBS_KERNEL 29
 I64 bs_pubs_planted = 0, bs_pubs_bad = 0;
 U8 *BSPubRt(CHashClass *c)
 {
@@ -205,5 +205,17 @@ I64 BSPubsInit()
   BSPub("U8 *MemSet(U8 *dst,I64 val,I64 cnt)", &MemSet);
   BSPub("I64 MemCmp(U8 *ptr1,U8 *ptr2,I64 cnt)", &MemCmp);
   BSPub("I64 ToUpper(I64 c)", &ToUpper);
+  //The bit strings (Kernel/KUtilsPortable.HC bodies; Btc has none). Byte-addressed: on a
+  //big-endian arm the guest front end mirrors the index at the call (M12b).
+  //Bool is spelled U8: the host's Bool is U8, the guest table's I8 (CInit), and a planted
+  //signature must be the host's.
+  BSPub("U8 Bt(U8 *bit_field,I64 bit)", &Bt);
+  BSPub("U8 Bts(U8 *bit_field,I64 bit)", &Bts);
+  BSPub("U8 Btr(U8 *bit_field,I64 bit)", &Btr);
+  BSPub("U8 BEqu(U8 *bit_field,I64 bit,I64 val)", &BEqu);
+  BSPub("U8 LBts(U8 *bit_field,I64 bit)", &LBts);
+  BSPub("U8 LBtr(U8 *bit_field,I64 bit)", &LBtr);
+  BSPub("U8 LBtc(U8 *bit_field,I64 bit)", &LBtc);
+  BSPub("U8 LBEqu(U8 *bit_field,I64 bit,I64 val)", &LBEqu);
   return bs_pubs_planted - n0;
 }
