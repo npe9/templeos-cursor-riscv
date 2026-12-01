@@ -393,7 +393,7 @@ list rots and says nothing about cost. Every ISA costs a **floor**, and then one
 | variable-length encoding | `emit_bytes` + the relaxation table | x86-64 | M7 (wires M3) |
 | register pairs for `I64` | one shared expander, not per-ISA | ARM32 | M8 |
 | mixed 2/4-byte encoding | relaxation **size classes** | Thumb-2 | M10 |
-| **big-endian** | byte order in the stream **and** struct/field layout | m68k (probe, §3n) | **M12 — unbuilt** |
+| **big-endian** | byte order in the stream **and** struct/field layout | m68k (probe, §3n) | **M12 — initialised DATA built 2026-11-30** (below the §3n guard); the code stream is each backend's |
 | **split register classes** | `RegFile` stores a number per role and no class, so it cannot say which file the register is in — and the class picks the OPCODE | m68k (probe, §3n) | **M15 — unbuilt, found 2026-11-10** |
 | **no argument registers at all** | every argument goes on the stack | m68k (probe, §3n) | within the call lowering |
 | **branch delay slots** | relaxation must fill or `nop` the successor | **nothing** | **M13 — unbuilt** |
@@ -1381,6 +1381,20 @@ Negative controls, both run: a source with such a global is refused and the mess
 `tests/exec/cases/x_arith.hc`, which has none, compiles to 4368 bytes and reaches the per-IC
 refusal instead. Flipping m68k's descriptor to `little_endian = 1` also makes the guard stop
 firing, so it is the guard that fires and not something else.
+
+**Built 2026-11-30: initialised data in target byte order.** The m68k kernel (`Kernel_m68k.PRJ`,
+docs/SELF_HOST_PER_ISA.md 5.5) has initialised tables everywhere (the first refused was
+`char_bmp_alpha_numeric_no_at`, a `U32[]`), so the guard had to become a conversion. Each literal
+initialiser store now records its WIDTH where it is parsed (`InitWidthNote` in host/parser.c, into
+`CHashGlblVar.init_w`, one byte per data byte: the width of the store that starts there). The
+bytes in `data_addr` stay in HOST order, because the compiler may read them back; the AOT copy into
+a big-endian blob reverses each recorded span. The guard stays, narrowed to what is still
+unknowable: a non-zero byte that no recorded store covers is refused, naming the global and the
+offset. Held by `tests/x86/exec/x_glblinit.hc` (every width: I8/U16/U32/I64/F64 scalars, arrays
+of each, a class with mixed members and a string), which all six arms agree on; with the
+reversal disabled m68k answers 0x10 (only the byte array right) where rv64 answers 0xFFF.
+The import trailer's COUNT is a number in target order too: `tools/blob_imports.py` reads it in
+whichever order fits the file, as `aot_link.c` already diagnosed.
 
 **And the probe found an axis this document did not have.** m68k has two register *files* —
 `d0`-`d7` for arithmetic, `a0`-`a7` for memory bases, with `a7` the stack pointer — and they

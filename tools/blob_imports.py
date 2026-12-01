@@ -25,6 +25,13 @@ def imports(path):
     n, magic = struct.unpack_from('<QQ', d, len(d) - 16)
     if magic != MAGIC:
         return []                       # no trailer at all: nothing was left unresolved
+    # The magic is the eight CHARACTERS "HOFYIMP1" on every target, but the count is written in
+    # the TARGET's byte order (host/compiler.c), so a big-endian blob (m68k) reads it reversed.
+    # A reversed count is enormous; only one of the two orders fits in the file.
+    if n * 32 + 16 > len(d):
+        (nbe,) = struct.unpack_from('>Q', d, len(d) - 16)
+        if nbe * 32 + 16 <= len(d):
+            n = nbe
     base = len(d) - 16 - n * 32
     if base < 0:
         raise SystemExit(f"{path}: trailer claims {n} imports, file is too small")

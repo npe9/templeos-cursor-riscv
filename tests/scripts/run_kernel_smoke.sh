@@ -98,7 +98,19 @@ case "$ARCH" in
       'asm { Fd:: ISA x86-64; frob rax }' 'asm { addi a0,a0,1 }' 'asm { Fe:: ISA arm64; ret }')
     ASM_OTHER=arm64
     K3CTRL='KTRAP vec=6' ;;
-  *) echo "run_kernel_smoke: --arch arm64 | x86-64 (got '$ARCH')" >&2; exit 2 ;;
+  m68k)
+    # The ladder's third arm (docs/SELF_HOST_PER_ISA.md 5.5), at K2: TOP_RUNG stops the gate after
+    # K2, its control and the K2 import pin, and the OK line says so. Raise it as each rung lands.
+    NAME=m68k-kernel-smoke; TDIR="$ROOT/tests/m68k/kernel"; PFX="${M68K_PREFIX:-m68k-elf-}"
+    QEMU="${QEMU_SYSTEM_M68K:-qemu-system-m68k}"
+    HARNESS_S="$ROOT/tests/m68k/harness/exec_m68k.S"; GCCFLAGS=""
+    LDS="$ROOT/tests/m68k/harness/link_exec_m68k.ld"; LDFLAGS=""
+    OBJFMT=elf32-m68k
+    QARGS=(-M virt -cpu m68040 -m 512M -nographic)
+    BANNER='TempleOS/m68k: HolyC kernel up on m68k-virt, console is the Goldfish TTY'
+    ISA_TSV=m68k; ASM_LINES=(); ASM_OTHER=""; K3CTRL=""
+    TOP_RUNG=2 ;;
+  *) echo "run_kernel_smoke: --arch arm64 | x86-64 | m68k (got '$ARCH')" >&2; exit 2 ;;
 esac
 OUT="$ROOT/build/kernel-smoke/$ARCH${RUN_UNIT:+-run}${REPL:+-repl}"
 make -C "$ROOT" -s holyc-riscv >/dev/null || { echo "$NAME: compiler build FAILED" >&2; exit 1; }
@@ -216,7 +228,7 @@ REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d
   'Sq(7);' 'Nope(1);' 'I64 Sw(I64 a){switch(a){case 1: return 10;} return 0;} Sw(1)+Sw(2);' \
   'I64 Va(I64 a,...){return a*100+argc*10+argv[argc-1];} Va(5,7,3);' 'Va(1,9)+Va(2,4,6,8);' \
   'I64 Pw(I64 a){return a`2;} Pw(3);' \
-  'I64 gx=40;' 'I64 Ug(){gx++; return gx;} Ug+1;' 'I64 *gp=&gx; *gp+=1; gx;' "${ASM_LINES[@]}" '0x4B36;')
+  'I64 gx=40;' 'I64 Ug(){gx++; return gx;} Ug+1;' 'I64 *gp=&gx; *gp+=1; gx;' ${ASM_LINES[@]+"${ASM_LINES[@]}"} '0x4B36;')
 REPL_LAST='ans=19254'
 # repl_session <name> <unit>: the transcript lands in $OUT/<name>.log.
 repl_session() {
@@ -257,6 +269,16 @@ fi
 rc=0
 check k2 "$TDIR/kernel_boot.hc" K2 4b32 "" || rc=1
 check control "$TDIR/kernel_boot_control.hc" K2 4b32 "banner missing" || rc=1
+if [ "${TOP_RUNG:-5}" = 2 ]; then
+  pin k2 || rc=1
+  [ "$rc" = 0 ] && {
+    echo "$NAME: OK -- K2 (this arm's top rung so far): the HolyC kernel boots on $QEMU ${QARGS[1]};"
+    echo "  its own console printed the banner, and timer, heap, StrPrint, Floor/Trunc/Round, CPUId"
+    echo "  and hash checks passed (ORACLE 4b32); the control (console moved off the data register)"
+    echo "  went red for the banner alone; K1: the K2 image's import list equals its pin"
+  }
+  exit "$rc"
+fi
 check k3 "$TDIR/kernel_k3.hc" K3 4b33 "" || rc=1
 check k3control "$TDIR/kernel_k3_control.hc" K3 4b33 "$K3CTRL" || rc=1
 check k4 "$TDIR/kernel_k4.hc" K4 4b34 "" || rc=1

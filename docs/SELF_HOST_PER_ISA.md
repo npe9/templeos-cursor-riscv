@@ -1162,6 +1162,27 @@ the host already does), and Thumb/ARM mode to freeze in P0.
 4. **M4** Big-endian: every byte-order assumption not caught by the oracle's identical-byte rows
    surfaces here first.
 
+**m68k status (2026-11-30): K1 and K2 done** (user decision 2026-11-30: m68k's ladder goes ahead
+of the remaining x86-64/arm64 K5 items).
+* `Kernel/Kernel_m68k.PRJ` = `Drv/M68kVirtConf.HH` (QEMU `-M virt -cpu m68040 -m 512M`, RAM at 0,
+  the image at 0x80000) + the neutral core + `Drv/GoldfishTty.HC` (the console; 32-bit accesses
+  only, input by READ_BUFFER DMA of one byte) + `Drv/GoldfishRtc.HC` (GetTSC = the RTC's
+  nanoseconds, so CONFIG_TIMEBASE_FREQ is 1 GHz; TIME_LOW is read first, it latches TIME_HIGH)
+  + KBootRV. No neutral file changed.
+* `Kernel/Arch/m68k/ArchUtils.HC`: Floor/Trunc/Round truncate in the FP unit (`fintrz`) and
+  correct with `fs<cc>` + `extb.l` (an integer register holds 32 bits here). CPUId names the
+  model by the CACR bits that stick when all ones are written: `0x80008000` on a 68040 (DE, IE).
+  That needed `movec` for CACR and VBR in the T2 assembler (catalog rows held by m68k-elf-as).
+  The m68k caller pushes argument 0 FIRST, so the LAST argument is nearest the return address.
+* **M4 (big-endian) was the first wall**: the AOT emitter refused every initialised global.
+  Initialised data is now written in target order (docs/MULTIARCH.md M12, `x_glblinit.hc`).
+* `make m68k-kernel-smoke` (in `cross-exec-oracle`; `run_kernel_smoke.sh --arch m68k`, TOP_RUNG=2)
+  boots K2: banner from HolyC's own TTY driver, RTC date check (ns since the epoch between 2020
+  and 2100), CPUId = 68040, `K2: fails=0`, ORACLE 4b32; a control with PUT_CHAR moved goes red
+  for the banner alone; the K2 image's 25 imports are pinned
+  (tests/m68k/kernel/kernel_k2_imports.txt). It booted on the first run.
+* Next: K3 (ArchTask/ArchTrap for m68k: the vector table at VBR, context switches, KRtPort).
+
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more
 than as a machine anyone will run a REPL on.

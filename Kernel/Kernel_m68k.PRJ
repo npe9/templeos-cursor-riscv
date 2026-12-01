@@ -1,0 +1,18 @@
+// m68k kernel project (docs/SELF_HOST_PER_ISA.md 5.3 / 5.5, K1-). Laid out like Kernel_arm64.PRJ:
+// the board's configuration header, the neutral core, then this board's drivers.
+// Kernel/Arch/m68k/ is the ASP, selected by `--target m68k` through Arch/Target/.
+// Board: QEMU `-M virt -cpu m68040` (Drv/M68kVirtConf.HH).
+#exe {
+Cd(__DIR__);
+;
+Option(OPTf_WARN_PAREN, ON);
+Option(OPTf_WARN_DUP_TYPES, ON);
+#include "KCfg"
+CKCfg *kernel_cfg;
+kernel_cfg = KCfgNew;
+};
+#include "Drv/M68kVirtConf.HH"
+#include "KernelCore.PRJ"
+#include "Drv/GoldfishTty.HC" // the board console, behind KBootRV's console interface
+#include "Drv/GoldfishRtc.HC" // GetTSC over the RTC's nanosecond counter
+#include "KBootRV"            // portable boot init: tables, console, MAlloc/Free over the arena

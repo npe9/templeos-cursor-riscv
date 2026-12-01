@@ -445,6 +445,7 @@ static CHashGlblVar *CreateGlobalFunctionPointerEntry(Compiler *cc, const char *
   return tmpg;
 }
 
+static void InitWidthNote(Compiler *cc, U8 *dst, I64 w);
 // One slot of a function pointer table / a scalar function pointer: `&Name`, `Name`, or 0.
 // A function's address is only known once the unit is laid out, so `&Name` is a run-time store
 // into the global's data (the entry chunk in AOT, right now in the REPL) rather than data bytes.
@@ -472,6 +473,10 @@ static bool InitGlobalFunctionPointerSlot(Compiler *cc, CHashGlblVar *g, I64 byt
   }
   if (cc->lex.token == TK_I64) {
     *(I64 *)((U8 *)g->data_addr + byte_off) = cc->lex.token_i64;
+    CHashGlblVar *saved = cc->init_g;
+    cc->init_g = g;
+    InitWidthNote(cc, (U8 *)g->data_addr + byte_off, 8);
+    cc->init_g = saved;
     LexNext(cc);
     return true;
   }
@@ -6941,6 +6946,17 @@ static I64 CountAggregateElements(Compiler *cc) {   // at '{': number of top-lev
   LexPopRestore(cc);
   return any ? count + 1 : 0;
 }
+// Records that an initialiser store of `w` bytes starts at `dst`, inside cc->init_g's data. The
+// bytes stay in HOST order (the compiler may read them back); the AOT copy into a big-endian
+// target's blob reverses each recorded span, and refuses a non-zero byte no span covers.
+static void InitWidthNote(Compiler *cc, U8 *dst, I64 w) {
+  CHashGlblVar *g = cc->init_g;
+  if (!g || !g->data_addr || w < 1) return;
+  I64 sz = g->size > 0 ? g->size : 8, off = dst - g->data_addr;
+  if (off < 0 || off + w > sz) return;
+  if (!g->init_w) g->init_w = calloc(1, (size_t)sz);
+  g->init_w[off] = (U8)w;
+}
 static void StoreTyped(U8 *dst, U8 raw_type, I64 size, I64 v, F64 f, bool is_f64) {
   if (raw_type == RT_F64) { F64 x = is_f64 ? f : (F64)v; for (int i = 0; i < 8; i++) dst[i] = ((U8 *)&x)[i]; return; }
   if (is_f64) v = (I64)f;
@@ -6981,13 +6997,14 @@ static bool InitAggregateElement(Compiler *cc, U8 *dst, CHashClass *cls, U8 raw_
       if (cc->lex.token == TK_STR && !is_ptr) {           // string into a U8 array
         const char *s = cc->lex.token_str ? cc->lex.token_str : "";
         I64 i = 0;
-        for (; s[i] && i < size - 1; i++) dst[i] = (U8)s[i];
+        for (; s[i] && i < size - 1; i++) { dst[i] = (U8)s[i]; InitWidthNote(cc, dst + i, 1); }
         if (size > 0) dst[i] = 0;
         LexNext(cc);
         return true;
       }
       if (cc->lex.token != TK_STR) {
         StoreTyped(dst, raw_type, size, cc->lex.token_i64, cc->lex.token_f64, cc->lex.token == TK_F64);
+        InitWidthNote(cc, dst, raw_type == RT_F64 ? 8 : size >= 8 ? 8 : size);
         LexNext(cc);
         return true;
       }
@@ -7005,7 +7022,15 @@ static bool InitAggregateElement(Compiler *cc, U8 *dst, CHashClass *cls, U8 raw_
   ICAdd(cc, IC_END_EXP, 0, RT_I64);
   return true;
 }
+static bool ParseGlobalAggregateInitBody(Compiler *cc, CHashGlblVar *g, U8 var_type);
 static bool ParseGlobalAggregateInit(Compiler *cc, CHashGlblVar *g, U8 var_type) {
+  CHashGlblVar *saved = cc->init_g;
+  cc->init_g = g;
+  bool ok = ParseGlobalAggregateInitBody(cc, g, var_type);
+  cc->init_g = saved;
+  return ok;
+}
+static bool ParseGlobalAggregateInitBody(Compiler *cc, CHashGlblVar *g, U8 var_type) {
   bool is_arr = (g->flags & GVF_ARRAY) != 0;
   bool braced = (cc->lex.token == '{');   // `T a[N]= v1,v2,…;` — HolyC allows no braces
   if (is_arr && g->dim.cnt == 0) {                       // `T a[] = {…}`: size from the initializer
@@ -7175,6 +7200,10 @@ static bool ParseGlobalVariable(Compiler *cc, U8 var_type, char *var_name) {
       } else {
         *(I64*)tmpg->data_addr = (I64)cc->lex.token_f64;
       }
+      CHashGlblVar *saved = cc->init_g;
+      cc->init_g = tmpg;
+      InitWidthNote(cc, tmpg->data_addr, is_f64_var ? 8 : tmpg->size >= 8 || tmpg->size <= 0 ? 8 : tmpg->size);
+      cc->init_g = saved;
       LexNext(cc);
       return true;
     }

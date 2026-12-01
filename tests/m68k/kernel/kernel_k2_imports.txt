@@ -1,0 +1,28 @@
+# The m68k K2 image's imports (tools/blob_imports.py, which reads this big-endian blob's count),
+# pinned by m68k-kernel-smoke: K1's ratchet. K3's runtime (ArchTask/ArchTrap/KRtPort) is not in
+# Kernel_m68k.PRJ yet, so the trap, task-switch, Yield and jiffy names are still here. Must only shrink.
+CallExtNum
+CallExtStr
+ClassMemberLstDel
+CmpCtrlDel
+CmpCtrlNew
+DocSave
+DocUnlock
+Ed
+ExeFile
+ExePrint
+FarCall32
+GetRAX
+Lex
+LexStmt2Bin
+RVAotLibSync
+RVCmpWireAsmHash
+RVTaskSwitch
+SaveExceptRegs
+TaskEndNow
+U
+Ui
+Virtio9pFilesFindMask
+Virtio9pNormSharePath
+Virtio9pReadPath
+Yield

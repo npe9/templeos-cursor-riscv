@@ -3330,32 +3330,35 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
    * nothing -- the buffer is freed and NULL returned, the failure path every caller already
    * handles -- and in exchange the refusal is conditional on there being something to get
    * wrong, so a big-endian arm can run the same cases as the others. */
+  /* A big-endian target: the initialisers are in HOST order, and each store's width was
+   * recorded where it was parsed (InitWidthNote, g->init_w), so the copy below reverses every
+   * recorded span. A non-zero byte that NO recorded store covers has an unknown width and is
+   * refused here, at the point of damage, naming the global (docs/MULTIARCH.md M12).
+   * `data_total` is ~2.3 KB for any unit (the compiler's own runtime globals), all zero, so only
+   * a global with non-zero content can be refused. */
   if (data_total && !cc->tgt->little_endian && cc->hash_table) {
-    /* Only a global with NON-ZERO content wider than a byte can be byte-reversed. That
-     * distinction matters more than it looks: `data_total` is 2352 bytes even for a unit with
-     * no file-scope declarations at all, because the compiler lays out its own runtime globals
-     * (Fs, __try_top, the exception channel) in every unit. Refusing on `data_total` alone
-     * therefore refused EVERY unit on a big-endian target, which is how a guard meant to be
-     * narrow ends up as wide as the one it replaced -- I measured that only because the
-     * control printed the byte count. A zero-filled global is identical in both orders. */
-    CHashGlblVar *bad = NULL; I64 bad_nz = 0;
+    CHashGlblVar *bad = NULL; I64 bad_off = 0;
     for (I64 i = 0; i <= cc->hash_table->mask && !bad; i++) {
-      for (CHashEntry *e = cc->hash_table->body[i]; e; e = e->next) {
+      for (CHashEntry *e = cc->hash_table->body[i]; e && !bad; e = e->next) {
         if (!(e->type & HTT_GLBL_VAR)) continue;
         CHashGlblVar *g = (CHashGlblVar *)e;
         I64 sz = g->size > 0 ? g->size : 8;
-        if (sz < 2 || !g->data_addr) continue;
-        for (I64 k = 0; k < sz; k++) if (g->data_addr[k]) { bad_nz++; }
-        if (bad_nz) { bad = g; break; }
+        if (!g->data_addr) continue;
+        for (I64 k = 0; k < sz; ) {
+          I64 w = g->init_w ? g->init_w[k] : 0;
+          if (w) { k += w; continue; }
+          if (g->data_addr[k] && sz > 1) { bad = g; bad_off = k; break; }
+          k++;
+        }
       }
     }
     if (bad) {
       fprintf(stderr,
-              "HOLYC AOT: --target %s is big-endian and the global '%s' has %lld non-zero "
-              "byte(s) in %lld; its initialiser is copied in HOST order and swapping it needs "
-              "each FIELD's width, not the total size (docs/MULTIARCH.md M12). Refusing rather "
-              "than emitting byte-reversed data.\n",
-              cc->tgt->name, bad->str ? bad->str : "?", (long long)bad_nz,
+              "HOLYC AOT: --target %s is big-endian and the global '%s' has a non-zero byte at "
+              "offset %lld of %lld that no initialiser store recorded a width for; it cannot be "
+              "put in target byte order (docs/MULTIARCH.md M12). Refusing rather than emitting "
+              "byte-reversed data.\n",
+              cc->tgt->name, bad->str ? bad->str : "?", (long long)bad_off,
               (long long)(bad->size > 0 ? bad->size : 8));
 #ifndef BARE_METAL
       free(buffer);
@@ -3372,6 +3375,13 @@ U8 *CompileAOT(Compiler *cc, I64 *code_size) {
         I64 sz = g->size > 0 ? g->size : 8;
         U8 *src = g->data_addr, *dst = buffer + data_base + g->data_addr_rip;
         for (I64 k = 0; k < sz; k++) dst[k] = src ? src[k] : 0;
+        if (!cc->tgt->little_endian && src && g->init_w)
+          for (I64 k = 0; k < sz; ) {
+            I64 w = g->init_w[k];
+            if (w > 1 && k + w <= sz)
+              for (I64 a = k, b = k + w - 1; a < b; a++, b--) { U8 t = dst[a]; dst[a] = dst[b]; dst[b] = t; }
+            k += w ? w : 1;
+          }
       }
     }
     rip = data_base + data_total;

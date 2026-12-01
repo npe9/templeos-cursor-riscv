@@ -117,6 +117,10 @@ enc	4e722000	stop #0x2000
 enc	f509	pflush (%a1)
 enc	4e7a2001	movec %dfc,%d2
 enc	4e7b3001	movec %d3,%dfc
+enc	4e7a0002	movec %cacr,%d0
+enc	4e7b1002	movec %d1,%cacr
+enc	4e7a1801	movec %vbr,%d1
+enc	4e7b0801	movec %d0,%vbr
 enc	41fb01700000000e	lea (. + 16.l,%pc),%a0
 enc	43fb017000009c3e	lea (. + 40000.l,%pc),%a1
 enc	45fb0170ffff63be	lea (. - 40000.l,%pc),%a2

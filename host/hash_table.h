@@ -215,6 +215,9 @@ typedef struct CHashGlblVar {
   I64 dim_stride[4];        // bytes advanced by one step of subscript k
   struct CHashFun *fun_ptr; // If it's a function pointer variable
   bool self_resolved;       // import slot filled by this unit's own entry chunk (not in the loader directory)
+  U8 *init_w;               // per byte of data_addr: the width of the initialiser store that STARTS there
+                            // (0 elsewhere). data_addr holds HOST byte order; a big-endian target's
+                            // AOT copy reverses each recorded span (docs/MULTIARCH.md M12).
 } CHashGlblVar;
 
 // Global variable flags

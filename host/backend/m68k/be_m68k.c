@@ -574,13 +574,23 @@ static void M68Stop(U8 *b, U8 **p, I64 *r, U32 imm16) {
  * sets DFC around it (movec below). The 68030 spells it differently; the harness and catalog are
  * 68040. QEMU ignores DFC here, so no row can see a wrong DFC; that is argued, not measured. */
 static void M68PflushInd(U8 *b, U8 **p, I64 *r, int an) { M68W(b, p, r, 0xF508u | (U32)(an & 7)); }
-/* movec dfc,dn / movec dn,dfc (control register 0x001), the function code pflush reads. */
-static void M68MovecDfcToD(U8 *b, U8 **p, I64 *r, int dn) {
-  M68W(b, p, r, 0x4E7Au); M68W(b, p, r, ((U32)(dn & 7) << 12) | 0x001u);
+/* movec ctrl,dn (0x4E7A) / movec dn,ctrl (0x4E7B); the extension word is Dn<<12 | the control
+ * register's number. DFC (0x001) is the function code pflush reads; CACR (0x002) is the cache
+ * control register, whose IMPLEMENTED bits name the CPU model (Kernel/Arch/m68k/ArchUtils.HC
+ * CPUId); VBR (0x801) is the vector base. */
+#define K_CR_DFC  0x001u
+#define K_CR_CACR 0x002u
+#define K_CR_VBR  0x801u
+static void M68MovecToD(U8 *b, U8 **p, I64 *r, U32 cr, int dn) {
+  M68W(b, p, r, 0x4E7Au); M68W(b, p, r, ((U32)(dn & 7) << 12) | cr);
 }
-static void M68MovecDToDfc(U8 *b, U8 **p, I64 *r, int dn) {
-  M68W(b, p, r, 0x4E7Bu); M68W(b, p, r, ((U32)(dn & 7) << 12) | 0x001u);
+static void M68MovecFromD(U8 *b, U8 **p, I64 *r, int dn, U32 cr) {
+  M68W(b, p, r, 0x4E7Bu); M68W(b, p, r, ((U32)(dn & 7) << 12) | cr);
 }
+static void M68MovecDfcToD(U8 *b, U8 **p, I64 *r, int dn) { M68MovecToD(b, p, r, K_CR_DFC, dn); }
+static void M68MovecDToDfc(U8 *b, U8 **p, I64 *r, int dn) { M68MovecFromD(b, p, r, dn, K_CR_DFC); }
+/* The control register a movec operand names, or -1. */
+static int M68AsmCtrlReg(const char *s);
 /* lea (bd32,PC),An — the PC-relative address form, ALWAYS in the 68020 full-extension-word
  * shape with a 32-bit base displacement. The displacement's base is the EXTENSION word's
  * address, i.e. the instruction + 2, in both this form and the short one — measured against
@@ -738,6 +748,10 @@ static int M68Catalog(void) {
   CatBegin(); M68PflushInd(CB, K_A1);     rc |= CatEnd("pflush (%a1)", 0);
   CatBegin(); M68MovecDfcToD(CB, K_SCR0HI); rc |= CatEnd("movec %dfc,%d2", 0);
   CatBegin(); M68MovecDToDfc(CB, K_SCR0LO); rc |= CatEnd("movec %d3,%dfc", 0);
+  CatBegin(); M68MovecToD(CB, K_CR_CACR, K_D0);   rc |= CatEnd("movec %cacr,%d0", 0);
+  CatBegin(); M68MovecFromD(CB, K_D1, K_CR_CACR); rc |= CatEnd("movec %d1,%cacr", 0);
+  CatBegin(); M68MovecToD(CB, K_CR_VBR, K_D1);    rc |= CatEnd("movec %vbr,%d1", 0);
+  CatBegin(); M68MovecFromD(CB, K_D0, K_CR_VBR);  rc |= CatEnd("movec %d0,%vbr", 0);
   /* The PC-relative address form, in the 68020 FULL extension word it now always emits.
    * `as` picks the short (d16,PC) form for a near target unless the displacement is
    * written `.l`, so the near row says so explicitly -- without it this row would check
@@ -2660,6 +2674,13 @@ static int M68AsmCond(const char *s, int *cond) {
   if (AsmTextEq(s, "lo")) { *cond = KC_CS; return 1; }
   return 0;
 }
+static int M68AsmCtrlReg(const char *s) {
+  if (*s == '%') s++;
+  if (AsmTextEq(s, "dfc")) return (int)K_CR_DFC;
+  if (AsmTextEq(s, "cacr")) return (int)K_CR_CACR;
+  if (AsmTextEq(s, "vbr")) return (int)K_CR_VBR;
+  return -1;
+}
 #define M68_ASM_FAIL(...) do { snprintf(err, errcap, __VA_ARGS__); return -1; } while (0)
 static int M68AsmStmt(AsmText *a, char *stmt, U8 *out, char *err, int errcap) {
   char *mn, *op[4];
@@ -2733,8 +2754,10 @@ static int M68AsmStmt(AsmText *a, char *stmt, U8 *out, char *err, int errcap) {
     if (base[0] == 'a') M68AndiSr(B, (U32)o0.v); else M68OriSr(B, (U32)o0.v);
   } else if (IS("move", 2) && sz == 'w' && o0.kind == M68E_OTHER && AsmTextEq(op[0], "%sr") && D1) M68MoveSrToD(B, o1.reg);
   else if (IS("move", 2) && sz == 'w' && D0 && o1.kind == M68E_OTHER && AsmTextEq(op[1], "%sr")) M68MoveDToSr(B, o0.reg);
-  else if (IS("movec", 2) && !sz && o0.kind == M68E_OTHER && AsmTextEq(op[0], "%dfc") && D1) M68MovecDfcToD(B, o1.reg);
-  else if (IS("movec", 2) && !sz && D0 && o1.kind == M68E_OTHER && AsmTextEq(op[1], "%dfc")) M68MovecDToDfc(B, o0.reg);
+  else if (IS("movec", 2) && !sz && o0.kind == M68E_OTHER && M68AsmCtrlReg(op[0]) >= 0 && D1)
+    M68MovecToD(B, (U32)M68AsmCtrlReg(op[0]), o1.reg);
+  else if (IS("movec", 2) && !sz && D0 && o1.kind == M68E_OTHER && M68AsmCtrlReg(op[1]) >= 0)
+    M68MovecFromD(B, o0.reg, (U32)M68AsmCtrlReg(op[1]));
   else if (IS("bclr", 2) && !sz && o0.kind == M68E_IMM && D1) {
     if (o0.v < 0 || o0.v > 31) M68_ASM_FAIL("bclr #0..31 on a data register");
     M68BclrImmD(B, (int)o0.v, o1.reg);

@@ -597,6 +597,7 @@ typedef struct HolyLinkBind {
 typedef struct Compiler {
   // Lexer
   Lexer lex;
+  struct CHashGlblVar *init_g;   // the global whose initialiser is being parsed (InitWidthNote)
   
   // Symbol table
   SymTable *symtab;
