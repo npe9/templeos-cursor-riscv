@@ -1396,6 +1396,32 @@ reversal disabled m68k answers 0x10 (only the byte array right) where rv64 answe
 The import trailer's COUNT is a number in target order too: `tools/blob_imports.py` reads it in
 whichever order fits the file, as `aot_link.c` already diagnosed.
 
+**M12b, built 2026-12-01: the bit-string family on a big-endian target.** `Bt`/`Bts`/`Btr`/`Btc`,
+the `LBt*` forms (and the `*Prim` intrinsics under them), `BEqu` and `LBEqu` address bit n as bit
+`n & 7` of BYTE `n >> 3` (§3aw: the bodies are byte-addressed on purpose). TempleOS then uses them
+on wider integers that it also reads as VALUES: `Bts(&t->task_flags, n)` beside
+`t->task_flags & 1 << n`, and the `U32 char_bmp_*` tables, initialised as literals and probed
+with `Bt(bmp, ch)`. On a little-endian arm the byte view and the value view coincide; on m68k
+they do not. The first sighting was K3: Spawn's `Bt(&flags, JOBf_ADD_TO_QUE)` read byte 0 of an
+I64 and never queued the task, and `Bt(char_bmp_alpha_numeric, '!')` answered 1.
+The call site knows the first argument's pointee width w, so on a big-endian target (the
+descriptor's `little_endian`, not an arch test) it rewrites the index to `bit ^ ((w-1) << 3)`:
+same element, same bit within the byte, the byte mirrored within the element. Bit n of an array
+of w-byte integers is then value bit `n % 8w` of element `n / 8w` on every arm, which is what the
+byte view already says on a little-endian one (nothing changes there; w = 1 changes nothing
+anywhere). The width comes from the declared type of a named variable or member, from the load
+that `&` retracts when there is none (`&a[i]`, `&p->hp[2]`), or from a cast applied after
+everything else. An AGGREGATE (a class with members, not one of the integer unions `I64`, `U32`,
+... that the kernel declares) keeps the byte view: `&sys_semas[i]` is a CSema whose first member
+is a Bool. A width the parser cannot name is a compile ERROR on a big-endian target, never a
+default: no little-endian arm could catch a wrong guess. `HOLYC_BITW_TRACE=1` prints every site
+with its width (the kernel has 342; all were read), `HOLYC_BITW_AUDIT=1` lists the unknown ones
+instead of stopping at the first. Held by `tests/x86/exec/x_bitwidth.hc` (each shape at each
+width, both directions; value pinned in tests/exec/oracle_manifest.tsv): all six arms answer
+0x7FFF; with the rewrite off m68k answers 0x5000 (only the aggregate and byte-array rows).
+The GUEST compiler will need the same rule when m68k reaches K4/K5, or host-compiled and
+guest-compiled code will disagree about every flag.
+
 **And the probe found an axis this document did not have.** m68k has two register *files* —
 `d0`-`d7` for arithmetic, `a0`-`a7` for memory bases, with `a7` the stack pointer — and they
 are not interchangeable. In the encoding each file is numbered 0-7 in its own field, and the

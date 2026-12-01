@@ -636,6 +636,11 @@ typedef struct Compiler {
   // Needed because parenthesising a base throws the container symbol away, and without the
   // size a following subscript falls back to 8 — see HOLYC_STRUCT_LIMITS.md #4.
   I64 expr_elem_size;
+  // `&lvalue`: the lvalue's width, from the load the `&` retracted, and the IC the `&` left at the
+  // tail (the width describes the expression only while that IC is still the tail). 0 = unknown.
+  I64 addr_of_width;
+  void *addr_of_tail;
+  U8 addr_of_cast;          // cast_elem_type as the `&` left it
   
   // Compiler flags (match original CCF_* flags)
   I64 flags;  // CCF_RAX, CCF_ARRAY, CCF_PAREN, etc.

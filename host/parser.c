@@ -7,6 +7,7 @@ static bool EmitFnAddress(Compiler *cc, CHashFun *fn);
 static void SkipRegQualifier(Compiler *cc);
 static bool ParseAssignment(Compiler *cc);
 static I64 PtrElemInfo(Compiler *cc, U8 *pointee, I64 *depth);
+static I64 PrimitiveTypeSize(U8 rt);
 static bool ParseExp(Compiler *cc);
 static bool ParseMul(Compiler *cc);
 static bool ParseBitwiseAnd(Compiler *cc);
@@ -682,6 +683,80 @@ bool IcIntrinsicFunAllowed(const char *fn_name) {
   for (size_t i = 0; i < sizeof(IC_INTRINSIC_FUNS) / sizeof(IC_INTRINSIC_FUNS[0]); i++)
     if (!strcmp(fn_name, IC_INTRINSIC_FUNS[i])) return true;
   return false;
+}
+
+/* THE BIT-STRING FAMILY ON A BIG-ENDIAN TARGET (docs/MULTIARCH.md M12b). Bt/Bts/Btr/Btc, their
+ * locked forms, the *Prim intrinsics under those, and BEqu/LBEqu address a bit string BY BYTE:
+ * bit n is bit n&7 of byte n>>3 (the x86 bt semantics, and the portable bodies in
+ * Kernel/KUtilsPortable.HC). TempleOS then uses them on WIDER integers whose bits it also reads
+ * as values: `Bts(&t->task_flags, TASKf_X)` beside `t->task_flags & 1 << TASKf_X`, and the U32
+ * char_bmp_* tables it initialises as literals and probes with Bt. On a little-endian arm the
+ * byte view and the value view are one view. On a big-endian one (m68k) they are not: Spawn's
+ * `Bt(&flags, JOBf_ADD_TO_QUE)` read byte 0 of an I64 and never queued the task.
+ *
+ * So the call site, which knows the first argument's pointee width w, rewrites the index to
+ * bit ^ ((w-1) << 3): the same element, the same bit within its byte, the byte mirrored within
+ * the element. Bit n of an array of w-byte integers is then value bit n % (8w) of element
+ * n / (8w) on every arm, which on a little-endian arm is what the byte view already says (so
+ * nothing changes there, and w = 1 changes nothing anywhere). A width the parser cannot name
+ * positively is an ERROR on a big-endian target, never a default: no little-endian arm could
+ * catch a wrong guess. Returns 0 for "not a member of the family". */
+static bool BitStringFun(const char *nm) {
+  static const char *const fam[] = {
+    "Bt", "Bts", "Btr", "Btc", "LBts", "LBtr", "LBtc", "BEqu", "LBEqu",
+    "LBtsPrim", "LBtrPrim", "LBtcPrim",
+  };
+  if (!nm) return false;
+  for (size_t i = 0; i < sizeof(fam) / sizeof(fam[0]); i++)
+    if (!strcmp(nm, fam[i])) return true;
+  return false;
+}
+/* One of the integer type names, which the kernel (re)declares as unions of their parts. */
+static bool IntegerTypeName(const char *nm) {
+  static const char *const ints[] = { "I8", "U8", "I16", "U16", "I32", "U32", "I64", "U64", "Bool" };
+  if (!nm) return false;
+  for (size_t i = 0; i < sizeof(ints) / sizeof(ints[0]); i++)
+    if (!strcmp(nm, ints[i])) return true;
+  return false;
+}
+/* A class WITH MEMBERS -- but not one of the integer types themselves, which the kernel declares
+ * as unions of their parts (`I64i union I64 { I8i i8[8]; ... }`) with the same type bits as any
+ * class: only the name says they are the integer. */
+static bool AggregateClass(CHashClass *c) {
+  return c && (c->type & HTT_CLASS) && !(c->type & HTT_INTERNAL_TYPE) && c->member_lst &&
+         !IntegerTypeName(c->str);
+}
+/* The pointee width of the expression just parsed as a bit string's address, or 0 when it is
+ * not positively known. A pointer to pointers steps by 8; a class pointee has no bit order to
+ * mirror and is refused. */
+static I64 BitStringArgWidth(Compiler *cc) {
+  U8 pe = 0; I64 pd = 0;
+  I64 w = 0;
+  bool addr_last = cc->addr_of_tail && cc->addr_of_tail == cc->ic_tail;
+  if (cc->cast_elem_type && !(addr_last && cc->cast_elem_type == cc->addr_of_cast)) {
+    // `(U16 *)p`: a cast applied after everything else names the pointee outright.
+    pe = cc->cast_elem_type; pd = 1; w = PrimitiveTypeSize(pe);
+  } else if (addr_last) {
+    // `&lvalue` and nothing after it: the width of the load the `&` retracted. PtrElemInfo
+    // cannot answer this one -- after `&a[i]` or `&p->hp[2]` it has nothing but a default.
+    pe = (U8)cc->addr_of_width; pd = pe ? 1 : 0; w = pe ? PrimitiveTypeSize(pe) : 0;
+  } else {
+    w = PtrElemInfo(cc, &pe, &pd);
+    // A pointer to an aggregate: the byte view, as for `&aggregate` (see the `&` operator).
+    CHashClass *pc = NULL;
+    if (cc->last_var_symbol) pc = (CHashClass *)cc->last_var_symbol->extra;
+    else if (cc->last_global_var) pc = cc->last_global_var->var_class;
+    else if (cc->last_member) pc = cc->last_member->member_class;
+    if (pd == 1 && AggregateClass(pc)) return 1;
+  }
+  if (pd > 1) return 8;
+  if (pd != 1 || !pe) return 0;
+  switch (pe) {
+    case RT_I8: case RT_U8: case RT_I16: case RT_U16: case RT_I32: case RT_U32:
+    case RT_I64: case RT_U64:
+      return (w == 1 || w == 2 || w == 4 || w == 8) ? w : 0;
+    default: return 0;
+  }
 }
 
 // Emit the call itself for `fn` (arguments already on the eval stack): PC-relative jal within
@@ -1659,6 +1734,9 @@ static bool ParsePrimary(Compiler *cc) {
       int va_cnt = 0;            // extra arguments of a HolyC varargs callee (stored, not pushed)
       I64 va_base = -1;          // frame temp holding them (argv)
       I64 va_fixed = (pre_fn && pre_fn->is_varargs) ? pre_fn->param_cnt - 2 : -1;
+      // A bit-string call on a big-endian target: the first argument's width, for the second.
+      bool bit_be = !cc->tgt->little_endian && BitStringFun(name);
+      I64 bit_w = 0;
       if (cc->lex.token != ')') {
         do {
           if (arg_count + va_cnt > 0) {
@@ -1707,6 +1785,8 @@ static bool ParsePrimary(Compiler *cc) {
             va_cnt++;
             continue;
           } else {
+            cc->addr_of_tail = NULL;
+            if (bit_be) cc->cast_elem_type = 0;  // only the rewrite reads it here; left as it was elsewhere
             if (!ParseExpression(cc)) {
               free(name);
               return false;
@@ -1719,6 +1799,21 @@ static bool ParsePrimary(Compiler *cc) {
                 if (want_f64 && cc->last_expr_type != RT_F64) ICAdd(cc, IC_TO_F64, 0, RT_F64);
                 else if (!want_f64 && cc->last_expr_type == RT_F64) ICAdd(cc, IC_TO_I64, 0, RT_I64);
               }
+            }
+            if (bit_be && arg_count == 0) {
+              bit_w = BitStringArgWidth(cc);
+              if (getenv("HOLYC_BITW_TRACE"))
+                fprintf(stderr, "[bitw] %s:%d %s w=%lld\n", cc->lex.filename ? cc->lex.filename : "?",
+                        (int)cc->lex.line, name, (long long)bit_w);
+              if (!bit_w && !getenv("HOLYC_BITW_AUDIT")) {
+                Error(cc, "big-endian target: the width of the bit string passed to this call is not known "
+                          "(docs/MULTIARCH.md M12b); give the pointer an integer pointee type");
+                free(name);
+                return false;
+              }
+            } else if (bit_be && arg_count == 1 && bit_w > 1) {
+              ICAdd(cc, IC_IMM_I64, (bit_w - 1) << 3, RT_I64);
+              ICAdd(cc, IC_XOR, 0, RT_I64);
             }
           }
           // Add IC_PUSH_RES after each argument (TempleOS ICF_PUSH_RES flag)
@@ -2167,9 +2262,27 @@ static bool ParseUnary(Compiler *cc) {
     // ParsePrimary clears CCF_RAX, so the auto-deref still fired: retract it and make sure the
     // address is on the eval stack (that is the whole of `&`) — unless the operand was an
     // extern function, whose trailing DEREF loads the code address from its import slot.
+    // The lvalue's width, read from the load that is about to be retracted (a subscript or a
+    // member stamps its element type there). Only the bit-string rewrite reads it.
+    U8 lv_raw = (cc->ic_tail && cc->ic_tail->ic_code == IC_DEREF) ? cc->ic_tail->arg1_type_pointed_to : 0;
     if (cc->ic_tail != cc->fn_addr_slot_deref)
       EnsureLvalueAddressPushed(cc);
     U8 addr_pointee = RT_I64;
+    bool had_sym = cc->last_var_symbol || cc->last_global_var || cc->last_member;
+    // An aggregate (`&sys_semas[i]`, a CSema whose first member is a Bool) has no one integer
+    // value to agree with, so its bits are the BYTE view -- the definition (width 1, no
+    // rewrite). Its raw type is a default (RT_I64), which would otherwise have said 8.
+    bool agg = false;
+    {
+      CHashClass *ac = NULL;
+      if (cc->last_var_symbol && !cc->last_var_symbol->pointed_to_type) ac = (CHashClass *)cc->last_var_symbol->extra;
+      else if (cc->last_global_var && !cc->last_global_var->pointed_to_type) ac = cc->last_global_var->var_class;
+      else if (cc->last_member && !cc->last_member->pointed_to_type) ac = cc->last_member->member_class;
+      // No symbol (a subscript): the element's class, when the parser kept one. It can name a
+      // pointee instead (see below), which refuses a pointer element: the loud direction.
+      if (!had_sym) ac = cc->last_expr_class;
+      agg = AggregateClass(ac);
+    }
     if (cc->last_var_symbol) addr_pointee = cc->last_var_symbol->pointed_to_type ? RT_I64 : cc->last_var_symbol->data_type;
     else if (cc->last_global_var) addr_pointee = cc->last_global_var->pointed_to_type ? RT_I64 : (U8)cc->last_global_var->raw_type;
     else if (cc->last_member) addr_pointee = cc->last_member->pointed_to_type ? RT_I64 : cc->last_member->raw_type;
@@ -2188,6 +2301,12 @@ static bool ParseUnary(Compiler *cc) {
     cc->last_var_symbol = NULL;
     cc->last_global_var = NULL;
     cc->last_member = NULL;
+    // A named variable or member gives its declared type; with none (`&a[i]`, `&p->hp[2]`: the
+    // subscript left no symbol), the load's width is the only witness. Each fails where the
+    // other holds: `&x(C *)->m` leaves the load untyped but the member known.
+    cc->addr_of_width = agg ? RT_U8 : had_sym ? addr_pointee : lv_raw;
+    cc->addr_of_tail = cc->ic_tail;
+    cc->addr_of_cast = cc->cast_elem_type;   // a cast INSIDE the operand (`&x(C *)->m`) is not ours
     return true;
   }
   

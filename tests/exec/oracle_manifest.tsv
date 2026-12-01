@@ -195,3 +195,4 @@ tests/x86/exec/x_tsc.hc	000000000000001f
 # compiler fault in PrsVarInit on `(tmpc-1)->raw_type` for every top-level `I64 *g = 0;`.
 tests/x86/exec/x_arrowparen.hc	00000000000003ff
 tests/exec/cases/e_call_ret_class_ptr_step.hc	000000000000003f
+tests/x86/exec/x_bitwidth.hc	0000000000007fff
