@@ -151,12 +151,14 @@ I64 StrICmp(U8 *a, U8 *b)
     cb += 32;
   return ca - cb;
 }
-// U8 *StrMatch(U8 *needle, U8 *hay, I64 flags = 0). `flags` is accepted and ignored, as the asm
-// ignores a2; the declaration in StrA.HC names only two parameters and unit H says that is fine.
-U8 *StrMatch(U8 *needle, U8 *hay, I64 flags = 0)
+// U8 *StrMatch(U8 *needle, U8 *hay): TWO parameters, as StrA.HC and KernelC.HH declare it. A
+// third (`flags`, once here and ignored) made the definition disagree with the declaration
+// every caller compiled against: harmless where arguments are registers, but on m68k the callee
+// finds argument i from the END of the block, so StrFind's two-argument call read needle and
+// hay one slot off (host/parser.c now refuses a second declaration with another count).
+U8 *StrMatch(U8 *needle, U8 *hay)
 {
   U8 *h, *a, *b;
-  flags = flags;
   if (!needle || !hay)
     return 0;
   if (!*needle)
@@ -173,12 +175,11 @@ U8 *StrMatch(U8 *needle, U8 *hay, I64 flags = 0)
   }
   return 0;
 }
-// U8 *StrIMatch(U8 *needle, U8 *hay, I64 flags = 0). StrMatch with the same inline folding StrICmp uses.
-U8 *StrIMatch(U8 *needle, U8 *hay, I64 flags = 0)
+// U8 *StrIMatch(U8 *needle, U8 *hay). StrMatch with the same inline folding StrICmp uses.
+U8 *StrIMatch(U8 *needle, U8 *hay)
 {
   U8 *h, *a, *b;
   I64 ca, cb;
-  flags = flags;
   if (!needle || !hay)
     return 0;
   if (!*needle)

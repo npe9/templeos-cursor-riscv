@@ -1162,7 +1162,7 @@ the host already does), and Thumb/ARM mode to freeze in P0.
 4. **M4** Big-endian: every byte-order assumption not caught by the oracle's identical-byte rows
    surfaces here first.
 
-**m68k status (2026-12-01): K1, K2, K3 and K4 done** (user decision 2026-11-30: m68k's ladder goes ahead
+**m68k status (2026-12-01): K1-K5 and the prompt done** (user decision 2026-11-30: m68k's ladder goes ahead
 of the remaining x86-64/arm64 K5 items).
 * `Kernel/Kernel_m68k.PRJ` = `Drv/M68kVirtConf.HH` (QEMU `-M virt -cpu m68040 -m 512M`, RAM at 0,
   the image at 0x80000) + the neutral core + `Drv/GoldfishTty.HC` (the console; 32-bit accesses
@@ -1176,7 +1176,7 @@ of the remaining x86-64/arm64 K5 items).
   The m68k caller pushes argument 0 FIRST, so the LAST argument is nearest the return address.
 * **M4 (big-endian) was the first wall**: the AOT emitter refused every initialised global.
   Initialised data is now written in target order (docs/MULTIARCH.md M12, `x_glblinit.hc`).
-* `make m68k-kernel-smoke` (in `cross-exec-oracle`; `run_kernel_smoke.sh --arch m68k`, TOP_RUNG=4)
+* `make m68k-kernel-smoke` (in `cross-exec-oracle`; `run_kernel_smoke.sh --arch m68k`)
   boots K2: banner from HolyC's own TTY driver, RTC date check (ns since the epoch between 2020
   and 2100), CPUId = 68040, `K2: fails=0`, ORACLE 4b32; a control with PUT_CHAR moved goes red
   for the banner alone. It booted on the first run.
@@ -1202,8 +1202,40 @@ of the remaining x86-64/arm64 K5 items).
   goes red with "Missing expression"; `M68kCallOnStack` without `movea.l a0,sp` goes red as a
   TRAP (arguments are on the stack here, so the old-sp reload reads garbage), not as the
   stack-used bit that the register-argument arms show.
-* Next: K5 (the guest back end, BackStk for m68k, and the prompt). The guest compiler needs M12b's
-  and M12c's rules in its own code generator, or host- and guest-compiled code disagree.
+* **K5 and the prompt (2026-12-01).** `Compiler/BackStk_m68k.HC` lowers the neutral back end's
+  primitives to 68040 code: A = d0:d1, B = d2:d3, the logical r0/r8 in d4:d5/d6:d7, r9 in a3:a4,
+  RBP = a6, all (hi, lo). 64-bit multiply is three `mulu.l`; divide and modulo, I64->F64 and
+  F64->I64 are asm helpers in the image (`M68BsDivMod`, `M68BsI2F`, `M68BsF2I`: no 64-bit
+  divide and no unsigned convert exist, M3). Calls use the host's convention (arguments on the
+  stack, arg 0 deepest, the caller pops; a varargs callee gets argc and an argv pointer), so
+  guest code calls host-compiled kernel functions and back. `Compiler/AsmStk_m68k.HC` is the
+  host's `M68AsmStmt` ported form for form. The K5 image's 41 answers equal x86-64's line for
+  line; all 120 enc rows of tests/isa/m68k.tsv assemble on the arm to GNU as's bytes; the 27
+  planted prototypes match; the control goes red for `KTRAP vec=4`; the prompt answers as on the
+  other arms (its unmapped read is 0x60000000 here, `REPL_UNMAPPED`); the K5 and prompt images
+  import the same 15 names as x86-64's. Mutation: `addx.l` -> `add.l` in the 64-bit add turns
+  6 of the 41 lines red.
+  It needed four fixes, none in the back end:
+  1. **Arity is ABI on m68k.** The callee finds its arguments from the END of the block, so a
+     prototype with one parameter more than the definition shifts every argument. `extern Bool
+     PrsStmt(..., lb_continue)` (CExts.HC) had a fifth the definition lacks, and every ExePutS
+     answered 0; StrMatch/StrIMatch and a stub `ArcEntryGet` were the same class. The host now
+     refuses a prototype and definition that disagree on a target whose callee counts from the
+     end (`holyc_target.args_from_end`, m68k only; `HOLYC_STRICT_PROTOS=0` warns instead). On
+     the other targets it is opt-in (`HOLYC_STRICT_PROTOS=1`), because the RISC-V images still
+     carry three such pairs: the port's `Blink`, `U` and `Dr` under upstream prototypes in
+     KernelC.HH / CompilerB.HH with other parameter lists (and return types).
+  2. **M12d** (docs/MULTIARCH.md): a named member of a scalar-typed class (`U16 class CICType
+     { U8 raw_type, mode; }`) is mirrored on a big-endian target. Without it `type.raw_type` read
+     the MODE, every narrow local was accessed as 8 bytes, and the U8 at fp-1 overwrote the
+     saved a6 (`KTRAP vec=3`).
+  3. `PrsVarInit` copied a global's initial value with `MemCpy(dst,&r,size)`, the first bytes of
+     the I64, which are the HIGH ones here. Now a store at the variable's width.
+  4. The guest assembler (above).
+  **Open:** `BSACodeDone` flushes nothing (a real 68040 needs `cpusha` before running JIT code;
+  QEMU does not model the I-cache). The guest code generator still lacks M12b/M12c/M12d's rules
+  for code IT compiles (they are applied by the host only).
+* Next: the guest-side M12b/M12c/M12d rules, then x87 intrinsics, the T4 stepper, K6.
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more
@@ -1758,7 +1790,7 @@ also run by cross-exec-oracle):
 | **arm64** | **done** (77 doc, 127 enc) | **done** (`ISA arm64;`); register 31 is XZR/SP by context (arm64-register-form-cannot-name-sp) | **first cut done**: the stub is `exec_arm64.S`'s blob, MMU on | **guest assembler done** (every enc row, on the arm, in K5); stepper session next | the best non-RISC-V target to do first |
 | **arm32** | **done** (66 doc, 122 enc) | **done**, ARM mode only; Thumb is out of scope, and an error | **first cut done** (integer + APSR); F64 pane still needs `vldr`/`vmov` | after its guest set | condition codes become a pane field |
 | **x86-64** | **done** after X1 (55 doc, 146 enc) | **done**, GNU's encoding choices; `x86_enc.c` NOT used (differs from GNU on 45/99 rows) | **first cut done**; the context includes RFLAGS | **guest assembler done** (every enc row, on the arm, in K5); stepper session next | the stock TempleOS `Asm.HC`/`UAsm.HC` (x86) are a **reference to read**, not code to reuse blindly |
-| **m68k** | **done** (57 doc, 116 enc) | **done**; every branch names its size (M2) | **first cut done**; the stub prints numbers, so byte order never crosses | after M12 plus its guest set | the sanity-check arm; T1-T3 matter more than T4 |
+| **m68k** | **done** (57 doc, 116 enc) | **done**; every branch names its size (M2) | **first cut done**; the stub prints numbers, so byte order never crosses | **guest assembler done** (every enc row, on the arm, in K5) | the sanity-check arm; T1-T3 matter more than T4 |
 
 **Overall order:**
 1. T0. **Done** (first cut).

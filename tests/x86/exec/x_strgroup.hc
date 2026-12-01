@@ -78,16 +78,16 @@ I64 main()
   // ── StrMatch / StrIMatch ────────────────────────────────────────────────────────────────
   hay = "hello world";
   // 0x04000 found mid-string, 0x08000 absent, 0x10000 case-folded match
-  if (StrMatch("world", hay, 0) == hay + 6)
+  if (StrMatch("world", hay) == hay + 6)
     res = res + 16384;
-  if (StrMatch("xyz", hay, 0) == 0)
+  if (StrMatch("xyz", hay) == 0)
     res = res + 32768;
-  if (StrIMatch("WORLD", hay, 0) == hay + 6)
+  if (StrIMatch("WORLD", hay) == hay + 6)
     res = res + 65536;
   // 0x20000 THE BEHAVIOUR CHANGE: an empty needle matches at the start, as stock x86 _STRMATCH
   // does (Kernel/StrA.HC:222). The RISC-V assembly this replaces tested the haystack first and
   // returned 0 -- it was the outlier among the port's definers (3ao).
-  if (StrMatch("", hay, 0) == hay && StrIMatch("", hay, 0) == hay)
+  if (StrMatch("", hay) == hay && StrIMatch("", hay) == hay)
     res = res + 131072;
 
   return res;

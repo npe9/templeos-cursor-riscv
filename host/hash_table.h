@@ -125,6 +125,7 @@ typedef struct CHashFun {
   I64 param_default[16];
   bool is_varargs;          // `...`: hidden argc/argv parameters follow the fixed ones
   bool param_typed;         // parameter types known: convert call arguments per the mask
+  bool param_declared;      // param_cnt/is_varargs come from a source declaration (parser.c)
   unsigned param_f64_mask;  // bit i: parameter i is F64
   /* PARAMETER i's DECLARED WIDTH as an RT_* code (0 = not recorded: beyond 16, or a function
    * whose parameters were never parsed, such as a runtime registration). A POINTER is

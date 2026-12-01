@@ -16,7 +16,7 @@
 # red, and red ONLY for a missing banner. A control that goes red for another reason (a compile
 # error, a trap, no ORACLE) fails this gate.
 # K1's ratchet: the image's import trailer equals <tests>/kernel_<rung>_imports.txt -- x86-64 pins
-# its K2, K3 and K4 images, arm64 its K3 and K4 images, m68k its K2, K3 and K4 images.
+# its K2-K5 and prompt images, arm64 its K3-K5 and prompt images, m68k its K2-K5 and prompt images.
 #
 # K3 (every arm): <tests>/kernel_k3.hc runs the ISA-NEUTRAL tests/kernel/k3_body.hc on the image's
 # OWN runtime -- the trap vector and fault recovery (Kernel/Arch/<isa>/ArchTrap.HC), the context
@@ -99,9 +99,8 @@ case "$ARCH" in
     ASM_OTHER=arm64
     K3CTRL='KTRAP vec=6' ;;
   m68k)
-    # The ladder's third arm (docs/SELF_HOST_PER_ISA.md 5.5), at K4: TOP_RUNG stops the gate after
-    # K4, its control and the K2/K3/K4 import pins, and the OK line says so. Raise it as each rung
-    # lands. No MMU in the harness, so K3's fault is an access fault on unassigned memory.
+    # The ladder's third arm (docs/SELF_HOST_PER_ISA.md 5.5), through K5 and the prompt. No MMU
+    # in the harness, so K3's fault (and the prompt's) is an access fault on unassigned memory.
     NAME=m68k-kernel-smoke; TDIR="$ROOT/tests/m68k/kernel"; PFX="${M68K_PREFIX:-m68k-elf-}"
     QEMU="${QEMU_SYSTEM_M68K:-qemu-system-m68k}"
     HARNESS_S="$ROOT/tests/m68k/harness/exec_m68k.S"; GCCFLAGS=""
@@ -109,8 +108,18 @@ case "$ARCH" in
     OBJFMT=elf32-m68k
     QARGS=(-M virt -cpu m68040 -m 512M -nographic)
     BANNER='TempleOS/m68k: HolyC kernel up on m68k-virt, console is the Goldfish TTY'
-    ISA_TSV=m68k; ASM_LINES=(); ASM_OTHER=""; K3CTRL='KTRAP vec=4'
-    TOP_RUNG=4 ;;
+    ISA_TSV=m68k
+    # The same seven asm{} lines as the other arms, in GNU (MIT) 68040 text: a value comes back
+    # in d0:d1 (high:low), and Ad finds its arguments on the stack, the FIRST one deepest.
+    ASM_LINES=('asm { Fa:: ISA m68k; moveq #0,%d0; moveq #5,%d1; rts }' \
+      'asm { Fb:: ISA m68k; moveq #0,%d0; moveq #0,%d1; moveq #10,%d2; L: add.l %d2,%d1; subq.l #1,%d2; bne.s L; rts }' \
+      'asm { Fc:: ISA m68k; moveq #0,%d0; moveq #1,%d1; bra.s Sk; moveq #2,%d1; Sk: rts }' 'extern I64 Ad(I64 a,I64 b);' \
+      'asm { Ad:: ISA m68k; move.l 12(%sp),%d0; move.l 16(%sp),%d1; move.l 4(%sp),%d2; move.l 8(%sp),%d3; add.l %d3,%d1; addx.l %d2,%d0; rts }' \
+      'I64 Ga(){return Fa*Fb+Fc+Ad(30,12);} Ga;' \
+      'asm { Fd:: ISA m68k; frob %d0 }' 'asm { addi a0,a0,1 }' 'asm { Fe:: ISA x86-64; ret }')
+    # 32-bit addresses: 0x4000000000 would be address 0, which is RAM here. K3's unmapped address.
+    REPL_UNMAPPED=0x60000000
+    ASM_OTHER=x86-64; K3CTRL='KTRAP vec=4' ;;
   *) echo "run_kernel_smoke: --arch arm64 | x86-64 | m68k (got '$ARCH')" >&2; exit 2 ;;
 esac
 OUT="$ROOT/build/kernel-smoke/$ARCH${RUN_UNIT:+-run}${REPL:+-repl}"
@@ -225,7 +234,7 @@ pin() {
 # global kept across lines: defined, changed by a function, and through a pointer; then the
 # arm's ASM_LINES (asm{} blocks run by value, and three refused).
 REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d\n",6*7);' \
-  'StrLen("hello")+MemCmp("ab","ab",2);' '1+;' 'I64 Pk(I64 *p){return *p;} Pk(0x4000000000);' \
+  'StrLen("hello")+MemCmp("ab","ab",2);' '1+;' "I64 Pk(I64 *p){return *p;} Pk(${REPL_UNMAPPED:-0x4000000000});" \
   'Sq(7);' 'Nope(1);' 'I64 Sw(I64 a){switch(a){case 1: return 10;} return 0;} Sw(1)+Sw(2);' \
   'I64 Va(I64 a,...){return a*100+argc*10+argv[argc-1];} Va(5,7,3);' 'Va(1,9)+Va(2,4,6,8);' \
   'I64 Pw(I64 a){return a`2;} Pw(3);' \
@@ -379,7 +388,7 @@ repl_session repl "$TDIR/kernel_repl.hc"
 v="$(repl_verdict "$OUT/repl.log")"
 [ -z "$v" ] || { echo "$NAME: FAIL repl -- $v" >&2; sed 's/^/    /' "$OUT/repl.log" >&2; rc=1; }
 check k5control "$TDIR/kernel_k5_control.hc" K5 4b35 "$K3CTRL" || rc=1
-[ "$ARCH" = x86-64 ] && { pin k2 || rc=1; }
+[ "$ARCH" != arm64 ] && { pin k2 || rc=1; }
 pin k3 || rc=1
 pin k4 || rc=1
 pin k5 || rc=1
@@ -405,7 +414,7 @@ if [ "$rc" = 0 ]; then
   echo "  an F64 line the back end refuses by name, a global kept across lines, an unmapped read"
   echo "  recovered back to the prompt, and asm{} blocks of $ARCH text run (a loop, a forward"
   echo "  branch, an extern's arguments) with three wrong blocks refused by name"
-  if [ "$ARCH" = x86-64 ]; then echo "  K1: the K2, K3, K4, K5 and prompt images' import lists equal their pins"
+  if [ "$ARCH" != arm64 ]; then echo "  K1: the K2, K3, K4, K5 and prompt images' import lists equal their pins"
   else echo "  K1: the K3, K4, K5 and prompt images' import lists equal their pins"; fi
 fi
 exit "$rc"

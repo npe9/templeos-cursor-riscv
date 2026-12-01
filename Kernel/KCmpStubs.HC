@@ -60,10 +60,3 @@ U0 Ed(U8 *filename = NULL, I64 edf_dof_flags = 0)
   no_warn edf_dof_flags;
 }
 
-U8 *ArcEntryGet(U8 *src, I64 *_size)
-{
-  no_warn src;
-  if (_size)
-    *_size = 0;
-  return NULL;
-}

@@ -1445,6 +1445,18 @@ pinned). With the mirror off, K4 goes red with the original "Missing expression"
 `tmp_buf[0](I64)=argv[i]` for `%c`, so a multi-character constant prints reversed (`'Compiler'`
 reads `relipmoC`). The GUEST compiler needs M12c's rule for K5, as it needs M12b's.
 
+**M12d, built 2026-12-01: named members of a scalar-typed class on a big-endian target.** The
+kernel also declares classes that ARE an integer, with named parts: `U16 class CICType { U8
+raw_type, mode; }`, `CDate` (time, date), `CBGR24`/`CBGR48`, `CColorROPU16/U32`,
+`CAbsCntsI64`. It writes them as the integer (`type = MDF_DISP + RT_U8`, mode<<8 | raw) and reads
+the member, so member offset o means VALUE bits 8o.. -- on a big-endian arm, offset n-o-w.
+host/parser.c `ParseClass` mirrors each such member's offset once, when the class is declared
+(arrays keep M12c's index mirror; a bit field or a member past the scalar is left alone).
+`HOLYC_SUBW_TRACE=1` lists the 19 members. Found by m68k K5: without it the guest compiler's
+`tmpi->arg1.type.raw_type` read the MODE byte, so every narrow local was accessed as 8 bytes and
+a `U8` at fp-1 overwrote the saved frame pointer. Held by the m68k K5 line `U8 Nw(U8 a,U16 b)`.
+Like M12b/M12c, the guest compiler does not apply it to code it compiles.
+
 **And the probe found an axis this document did not have.** m68k has two register *files* —
 `d0`-`d7` for arithmetic, `a0`-`a7` for memory bases, with `a7` the stack pointer — and they
 are not interchangeable. In the encoding each file is numbered 0-7 in its own field, and the

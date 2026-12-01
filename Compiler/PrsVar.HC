@@ -104,7 +104,14 @@ U0 PrsVarInit(CCmpCtrl *cc,U8 **_dst,CHashClass *tmpc,CArrayDim *tmpad,
 	else if (type!=RT_F64 &&
 	      tmpc->raw_type==RT_F64)
 	  r(F64)=r;
-	MemCpy(dst,&r,tmpc->size);
+	// A store at the variable's width, not the first size bytes of r: those are r's LOW bytes
+	// only on a little-endian arm (on m68k `U8 g=250;` read back 0).
+	switch (tmpc->size) {
+	  case 1: *dst(U8 *)=r; break;
+	  case 2: *dst(U16 *)=r; break;
+	  case 4: *dst(U32 *)=r; break;
+	  default: MemCpy(dst,&r,tmpc->size);
+	}
       }
     }
     dst+=tmpc->size;

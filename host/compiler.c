@@ -131,7 +131,7 @@ const holyc_target holyc_target_rv64 = {
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/3, /*sd_funct3*/3,
   /*lowers_reg_local*/1,   /* the s1-s8 promotion map IS this arm's registers */
   /*stmt_lock_addr*/HOLYC_STMT_LOCK_ADDR,   /* == bootstrap/holy_rt.h's HolyLock word */
-  /*arch_dir*/"riscv", /*insn_align*/4,
+  /*arch_dir*/"riscv", /*insn_align*/4, /*args_from_end*/0,
 };
 const holyc_target holyc_target_rv32 = {
   HOLYC_ARCH_RV32, "rv32", /*xlen*/32, /*ptr_width*/4, /*slot_size*/8,
@@ -141,7 +141,7 @@ const holyc_target holyc_target_rv32 = {
   /* Its OWN ASP directory, not rv64's: an I64 is a register PAIR here (a0:a1 result, (a<i>,
    * s<i+1>) arguments) and `sd`/`ld` do not exist, so an rv64 body is wrong or illegal. Files
    * with no rv32 body yet are one-line includes of Kernel/Arch/riscv/ (see that directory). */
-  /*arch_dir*/"riscv32", /*insn_align*/4,
+  /*arch_dir*/"riscv32", /*insn_align*/4, /*args_from_end*/0,
 };
 /* x86-64. Widths equal rv64's on purpose (see backend/target.h): the frontend's two
  * `xlen == 32` guards then take their existing rv64 side, so adding this target changes
@@ -152,7 +152,7 @@ const holyc_target holyc_target_x86_64 = {
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,   /* only rbx and r12-r15 survive a call once rbp is the FP */
   /*stmt_lock_addr*/0x00C00000ULL,   /* blob 0x00800000 + 4 MiB; -m 256, identity-mapped */
-  /*arch_dir*/"x86_64", /*insn_align*/1,
+  /*arch_dir*/"x86_64", /*insn_align*/1, /*args_from_end*/0,
 };
 /* arm64 (AArch64, AAPCS64). slot_size is 16, not 8: SCTLR_EL1.SA faults a load or store
  * based on an `sp` that is not 16-byte aligned, so the 8-byte eval-stack push the other arms
@@ -163,7 +163,7 @@ const holyc_target holyc_target_arm64 = {
   /*stack_align*/16, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,
   /*stmt_lock_addr*/0x40C00000ULL,   /* blob 0x40800000 + 4 MiB; GiB 1-3 are the harness's NORMAL memory */
-  /*arch_dir*/"arm64", /*insn_align*/4,
+  /*arch_dir*/"arm64", /*insn_align*/4, /*args_from_end*/0,
 };
 /* arm32 (ARM A32, AAPCS). ILP32 like rv32; stack_align is 8, not 16 — AAPCS requires 8-byte
  * alignment at a public interface, and claiming 16 would be inventing a constraint. The arm
@@ -173,7 +173,7 @@ const holyc_target holyc_target_arm32 = {
   /*stack_align*/8, /*little_endian*/1, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,
   /*stmt_lock_addr*/0x40C00000ULL,   /* blob 0x40800000 + 4 MiB; same virt RAM base as arm64 */
-  /*arch_dir*/"arm32", /*insn_align*/4,
+  /*arch_dir*/"arm32", /*insn_align*/4, /*args_from_end*/0,
 };
 
 /* m68k (Motorola 68000) — a PROBE, not a scheduled arm. The only registered target with
@@ -187,7 +187,7 @@ const holyc_target holyc_target_m68k = {
   /*stack_align*/2, /*little_endian*/0, /*ld_funct3*/0, /*sd_funct3*/0,
   /*lowers_reg_local*/0,
   /*stmt_lock_addr*/0x00480000ULL,   /* blob 0x00080000 + 4 MiB; RAM is 0..0x07FFFFFF */
-  /*arch_dir*/"m68k", /*insn_align*/2,
+  /*arch_dir*/"m68k", /*insn_align*/2, /*args_from_end*/1,
 };
 
 /* ── The target TABLE: the one place a target name, a descriptor and a backend meet ───────

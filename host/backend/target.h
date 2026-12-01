@@ -131,6 +131,11 @@ typedef struct holyc_target {
    * multiple of, so the code after it stays on an instruction boundary. 1 on x86-64, 2 on m68k,
    * 4 on rv64/rv32 (no compressed forms are emitted), arm64 and arm32. */
   uint8_t     insn_align;
+  /* 1 when the callee finds its arguments counted from the END of a stack block (m68k: the
+   * caller pushes argument 0 first). There a prototype and a definition that disagree on the
+   * parameter count shift EVERY argument, so host/parser.c makes that an error; elsewhere a
+   * trailing extra is ignored and the check is opt-in (HOLYC_STRICT_PROTOS=1). */
+  uint8_t     args_from_end;
 
   /* Op hooks for forms that are irreducibly different per target (register-pair
    * wide-I64 on ILP32, etc.) land at RV32 P1 — NULL on rv64. Declared later so

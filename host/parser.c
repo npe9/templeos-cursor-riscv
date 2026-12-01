@@ -7040,6 +7040,23 @@ bool ParseClass(Compiler *cc) {
     }
     I64 total = is_union ? (agg > base_off ? agg : base_off) : base_off + agg;
     tmpc->size = total > min_size ? total : min_size;
+    /* M12d: a NAMED member of a scalar-typed class (`U16 class CICType { U8 raw_type, mode; }`)
+     * on a big-endian target. The kernel writes such a value as the integer (`type = MDF_DISP +
+     * RT_U8`, mode<<8|raw) and reads the member (`type.raw_type`): TempleOS means the member at
+     * byte offset o as VALUE bits 8o.., which on a big-endian arm is offset n-o-w. So the member's
+     * offset is mirrored here, once: M12c's value view for subscripts, for names. Arrays keep
+     * M12c's index mirror (an IntegerTypeName union); a member the scalar does not cover, or a bit
+     * field, is left alone. HOLYC_SUBW_TRACE=1 lists each one. */
+    if (min_size && !cc->tgt->little_endian) {
+      for (CMemberLst *m = tmpc->member_lst; m; m = m->next) {
+        if (m->is_array || m->bit_width || m->size <= 0 || m->offset + m->size > min_size) continue;
+        I64 o = min_size - m->offset - m->size;
+        if (getenv("HOLYC_SUBW_TRACE"))
+          fprintf(stderr, "subw: %s.%s offset %lld -> %lld (M12d)\n", class_name, m->str ? m->str : "?",
+                  (long long)m->offset, (long long)o);
+        m->offset = o;
+      }
+    }
 #ifndef BARE_METAL
     // HOLYC_DUMP_CLASS=<name> prints the member table this parse produced. The
     // question it answers: when `offset(C.m)` says "unknown member", was m never
@@ -7789,10 +7806,33 @@ bool ParseFunction(Compiler *cc) {
     }
     param_sym = param_sym->next;
   }
+  /* A SECOND DECLARATION WITH ANOTHER PARAMETER COUNT. A later one silently replaced the
+   * signature, so the calls compiled between the two pass the first one's count. On an arm
+   * that finds argument i from the END of the block (m68k: the caller pushes argument 0 first,
+   * the callee reads it at 4+(n-1-i)*8 with ITS n) every argument is then read from the wrong
+   * slot; on a register arm a trailing extra is ignored, which is how `extern PrsStmt(..,
+   * lb_continue)` over a 4-parameter definition survived until the m68k guest compiler.
+   * Both declarations in this unit only: a REPL redefinition may change the arity. */
+  if (func_hash->param_declared && func_hash->entry_label && LabelInUnit(cc, (CLabel *)func_hash->entry_label) &&
+      (func_hash->param_cnt != param_count || func_hash->is_varargs != has_varargs)) {
+    char amsg[256];
+    const char *aenv = getenv("HOLYC_STRICT_PROTOS");
+    snprintf(amsg, sizeof amsg, "'%s' declared with %d parameter(s)%s and again with %d%s", name,
+             (int)func_hash->param_cnt, func_hash->is_varargs ? " and ..." : "", param_count,
+             has_varargs ? " and ..." : "");
+    // An error where the mismatch is an ABI break (args_from_end); opt-in elsewhere, where the
+    // port still carries such pairs (Blink, U, Dr: RV definitions under upstream prototypes).
+    bool strict = aenv && *aenv ? aenv[0] != '0' : cc->tgt->args_from_end;
+    if (strict)
+      Error(cc, amsg);
+    else if (aenv)
+      fprintf(stderr, "WARN: %s\n", amsg);
+  }
   // Remember per-parameter defaults on the function entry (parameter symbols die with the scope).
   func_hash->param_cnt = param_count;
   func_hash->is_varargs = has_varargs;
   func_hash->param_typed = true;
+  func_hash->param_declared = true;
   func_hash->param_f64_mask = 0;
   for (int i = 0; i < param_count && i < 16; i++)
     if (params[i] && params[i]->data_type == RT_F64 && !params[i]->pointed_to_type) func_hash->param_f64_mask |= 1u << i;
