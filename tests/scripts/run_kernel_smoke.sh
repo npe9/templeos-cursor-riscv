@@ -42,7 +42,9 @@
 # through ExePutS and runs what it emitted. PASS needs "K5: fails=0" (every answer equals its
 # HOST-compiled twin in the same image), ORACLE 4b35, the guest's own Print line
 # "K5 says 42", and every function it planted from prototype text (Compiler/StkPubs.HC) printing
-# the signature the host compiler wrote for that function's definition (HOLYC_PROTOS). Its CONTROL overwrites every emitted buffer with the arm's trap instruction and
+# the signature the host compiler wrote for that function's definition (HOLYC_PROTOS), and
+# "K5 asm rows: equal=<every enc row of tests/isa/<arm>.tsv> refused=0 differ=0" (the GUEST
+# assembler, Compiler/AsmText.HC + AsmStk_<isa>.HC, on the arm, against GNU as's bytes). Its CONTROL overwrites every emitted buffer with the arm's trap instruction and
 # must go red with exactly the arm's K3 KTRAP line.
 #
 # THE PROMPT (every arm): <tests>/kernel_repl.hc is the guest compiler behind a UART line loop
@@ -68,6 +70,16 @@ case "$ARCH" in
     OBJFMT=elf64-littleaarch64
     QARGS=(-M virt -cpu cortex-a57 -m 512M -nographic)
     BANNER='TempleOS/AArch64: HolyC kernel up on arm64-virt, console is the PL011'
+    ISA_TSV=arm64
+    # asm{} at the prompt (Compiler/AsmText.HC + AsmStk_arm64.HC): a constant, a BACKWARD loop,
+    # a FORWARD branch, a body under an extern prototype reading its arguments, all called from
+    # one guest function; then an unknown form, RISC-V text, and another ISA's block, refused.
+    ASM_LINES=('asm { Fa:: ISA arm64; movz x0, #5; ret }' \
+      'asm { Fb:: ISA arm64; movz x0, #0; movz x1, #10; L: add x0, x0, x1; sub x1, x1, #1; cbnz x1, L; ret }' \
+      'asm { Fc:: ISA arm64; movz x0, #1; b Sk; movz x0, #2; Sk: ret }' 'extern I64 Ad(I64 a,I64 b);' \
+      'asm { Ad:: ISA arm64; add x0, x0, x1; ret }' 'I64 Ga(){return Fa*Fb+Fc+Ad(30,12);} Ga;' \
+      'asm { Fd:: ISA arm64; frob x0 }' 'asm { addi a0,a0,1 }' 'asm { Fe:: ISA x86-64; ret }')
+    ASM_OTHER=x86-64
     K3CTRL='KTRAP vec=4' ;;
   x86-64)
     NAME=x86-kernel-smoke; TDIR="$ROOT/tests/x86/kernel"; PFX="${X86_PREFIX:-x86_64-elf-}"
@@ -78,6 +90,13 @@ case "$ARCH" in
     OBJFMT=elf32-i386
     QARGS=(-M q35 -cpu max -m 512 -nographic -serial mon:stdio -display none)
     BANNER='TempleOS/x86-64: HolyC kernel up on x86-64-q35, console is COM1'
+    ISA_TSV=x86-64
+    ASM_LINES=('asm { Fa:: ISA x86-64; movabs rax, 5; ret }' \
+      'asm { Fb:: ISA x86-64; xor eax, eax; movabs rcx, 10; L: add rax, rcx; sub rcx, 1; jne L; ret }' \
+      'asm { Fc:: ISA x86-64; movabs rax, 1; jmp Sk; movabs rax, 2; Sk: ret }' 'extern I64 Ad(I64 a,I64 b);' \
+      'asm { Ad:: ISA x86-64; mov rax, rdi; add rax, rsi; ret }' 'I64 Ga(){return Fa*Fb+Fc+Ad(30,12);} Ga;' \
+      'asm { Fd:: ISA x86-64; frob rax }' 'asm { addi a0,a0,1 }' 'asm { Fe:: ISA arm64; ret }')
+    ASM_OTHER=arm64
     K3CTRL='KTRAP vec=6' ;;
   *) echo "run_kernel_smoke: --arch arm64 | x86-64 (got '$ARCH')" >&2; exit 2 ;;
 esac
@@ -190,13 +209,14 @@ pin() {
 # and argv[] after a fixed argument, then two calls in one expression, so the run-time-sized
 # argument block must be popped exactly), a line the guest BACK END refuses (the power
 # operator: the refusal names the IC, the line answers 0, the next line still answers), and a
-# global kept across lines: defined, changed by a function, and through a pointer.
+# global kept across lines: defined, changed by a function, and through a pointer; then the
+# arm's ASM_LINES (asm{} blocks run by value, and three refused).
 REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d\n",6*7);' \
   'StrLen("hello")+MemCmp("ab","ab",2);' '1+;' 'I64 Pk(I64 *p){return *p;} Pk(0x4000000000);' \
   'Sq(7);' 'Nope(1);' 'I64 Sw(I64 a){switch(a){case 1: return 10;} return 0;} Sw(1)+Sw(2);' \
   'I64 Va(I64 a,...){return a*100+argc*10+argv[argc-1];} Va(5,7,3);' 'Va(1,9)+Va(2,4,6,8);' \
   'I64 Pw(I64 a){return a`2;} Pw(3);' \
-  'I64 gx=40;' 'I64 Ug(){gx++; return gx;} Ug+1;' 'I64 *gp=&gx; *gp+=1; gx;' '0x4B36;')
+  'I64 gx=40;' 'I64 Ug(){gx++; return gx;} Ug+1;' 'I64 *gp=&gx; *gp+=1; gx;' "${ASM_LINES[@]}" '0x4B36;')
 REPL_LAST='ans=19254'
 # repl_session <name> <unit>: the transcript lands in $OUT/<name>.log.
 repl_session() {
@@ -252,6 +272,13 @@ check k5 "$TDIR/kernel_k5.hc" K5 4b35 "" || rc=1
 if ! LC_ALL=C tr -d '\r' <"$OUT/k5.log" | LC_ALL=C grep -aq '^K5 says 42$'; then
   echo "$NAME: FAIL k5 -- the guest-compiled Print line 'K5 says 42' is missing" >&2; rc=1
 fi
+# Every enc row of tests/isa/<arm>.tsv (GNU as holds its bytes) assembled by the GUEST assembler
+# on the arm to the same bytes: as many rows as the table has, none refused, none different.
+ASM_ROWS="$(LC_ALL=C grep -c '^enc' "$ROOT/tests/isa/$ISA_TSV.tsv")"
+if ! LC_ALL=C tr -d '\r' <"$OUT/k5.log" | LC_ALL=C grep -aqx "K5 asm rows: equal=$ASM_ROWS refused=0 differ=0"; then
+  echo "$NAME: FAIL k5 -- want 'K5 asm rows: equal=$ASM_ROWS refused=0 differ=0':" >&2
+  LC_ALL=C tr -d '\r' <"$OUT/k5.log" | LC_ALL=C grep -a '^asmrow\|^K5 asm rows' | head -20 | sed 's/^/    /' >&2; rc=1
+fi
 # Every signature the guest planted from prototype TEXT (Compiler/StkPubs.HC) must be the host
 # compiler's own for the function this image DEFINES (HOLYC_PROTOS), and the lines must be as
 # many as the guest says it planted. A prototype that disagrees with its definition, or names a
@@ -276,7 +303,8 @@ v="$(k5protos)"
 # The prompt: every answer in order, the Print line, ONE fault reported and the prompt still
 # answering after it, and both compile errors reported.
 # A line whose compile failed answers 0 (ExePutS's catch); the faulting line answers nothing.
-REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=10 ans=523 ans=357 ans=0 ans=0 ans=42 ans=42 ans=19254'
+# The asm lines: five definitions answer 0, Ga = 5*55+1+42, each refused block answers 0.
+REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=10 ans=523 ans=357 ans=0 ans=0 ans=42 ans=42 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=19254'
 repl_verdict() {
   local t
   t="$(LC_ALL=C tr -d '\r' <"$1")"
@@ -292,6 +320,9 @@ repl_verdict() {
   LC_ALL=C grep -aq 'Missing expression' <<<"$t" || { echo "no compile error for '1+;'"; return; }
   LC_ALL=C grep -aq 'Undefined identifier' <<<"$t" || { echo "no compile error for 'Nope(1);'"; return; }
   LC_ALL=C grep -aq 'no lowering for IC POWER (not lowered yet)' <<<"$t" || { echo "no back-end refusal for the power operator"; return; }
+  LC_ALL=C grep -aq "no $ARCH encoder for this form (frob with 1 operand(s))" <<<"$t" || { echo "no refusal of the unknown asm form"; return; }
+  LC_ALL=C grep -aq "asm{} on $ARCH: the block must start \`Name::\`" <<<"$t" || { echo "no refusal of the unlabelled (RISC-V) asm block"; return; }
+  LC_ALL=C grep -aq "Fe is $ASM_OTHER code, and this compiler emits $ARCH" <<<"$t" || { echo "no refusal of the other ISA's asm block"; return; }
 }
 repl_session repl "$TDIR/kernel_repl.hc"
 v="$(repl_verdict "$OUT/repl.log")"
@@ -317,10 +348,12 @@ if [ "$rc" = 0 ]; then
   echo "  host-compiled twins (ORACLE 4b35); the $(LC_ALL=C tr -d '\r' <"$OUT/k5.log" | LC_ALL=C grep -ac '^proto ') functions it planted from prototype text"
   echo "  carry the host compiler's signatures; its control (emitted code overwritten by traps)"
   echo "  went red for $K3CTRL"
+  echo "  K5 asm: all $ASM_ROWS enc rows of tests/isa/$ISA_TSV.tsv assembled by the GUEST assembler on the arm to GNU as's bytes"
   echo "  prompt: ${#REPL_LINES[@]} lines typed into the UART of kernel_repl.hc were compiled to $ARCH and run:"
   echo "  answers in order, a function kept across lines, Print, two compile errors, a switch,"
   echo "  an F64 line the back end refuses by name, a global kept across lines, an unmapped read"
-  echo "  recovered back to the prompt"
+  echo "  recovered back to the prompt, and asm{} blocks of $ARCH text run (a loop, a forward"
+  echo "  branch, an extern's arguments) with three wrong blocks refused by name"
   if [ "$ARCH" = x86-64 ]; then echo "  K1: the K2, K3, K4, K5 and prompt images' import lists equal their pins"
   else echo "  K1: the K3, K4, K5 and prompt images' import lists equal their pins"; fi
 fi

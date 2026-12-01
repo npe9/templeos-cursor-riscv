@@ -21,7 +21,7 @@
 // The arm defines, before including this file (after its kernel_up.hc):
 //   K5_ARCH, CMP_ARCH_DIR, KCallOnStack (as K4), and includes, in this order,
 //   /Compiler/StkRegs.HH, /Compiler/CompilerFront.PRJ, /Compiler/BackStk_<isa>.HC,
-//   /Compiler/BackStk.HC.
+//   /Compiler/BackStk.HC, /Kernel/Arch/<isa>/ArchAsmDoc.HC (the enc rows K5AsmRows assembles).
 #include "/Compiler/StkPubs.HC"
 #define K5_PASS   0x4B35
 #define K5_STACK  0x100000
@@ -445,6 +445,65 @@ U0 K5Plant()
     k5_fails |= 2;
   Print("K5 pubs: planted=%d bad=%d\n", bs_pubs_planted, bs_pubs_bad);
 }
+// Every enc row of tests/isa/<arm>.tsv (GNU as holds its bytes), assembled by the GUEST
+// assembler (Compiler/AsmText.HC + the arm's AsmStk_<isa>.HC) on the arm, from the rendered
+// arch_asm_enc_raw. A row that assembles to other bytes fails K5; a row refused is listed by
+// name and counted, and the smoke requires the count it pins.
+I64 k5_asm_equal = 0, k5_asm_refused = 0, k5_asm_differ = 0;
+U0 K5AsmRows()
+{
+  U8 *s = arch_asm_enc_raw;
+  U8 *bar;
+  U8 *nl;
+  U8 *code;
+  U8 hex[128];
+  U8 got[160];
+  U8 text[256];
+  U8 err[256];
+  I64 n, i, hl, tl;
+  ArchAsmDocInit;
+  s = arch_asm_enc_raw;
+  while (*s) {
+    bar = s;
+    while (*bar && *bar != '|')
+      bar++;
+    nl = bar;
+    while (*nl && *nl != '\n')
+      nl++;
+    hl = bar - s;
+    tl = nl - bar - 1;
+    if (!*bar || hl >= 128 || tl >= 256 || tl < 1) {
+      Print("asmrow: malformed record\n");
+      k5_asm_differ++;
+      return;
+    }
+    MemCpy(hex, s, hl);
+    hex[hl] = 0;
+    MemCpy(text, bar + 1, tl);
+    text[tl] = 0;
+    code = AsmTextBlock(text, 1, &n, err);
+    if (!code) {
+      Print("asmrow refused: %s: %s\n", text, err);
+      k5_asm_refused++;
+    } else {
+      got[0] = 0;
+      for (i = 0; i < n && i < 79; i++)
+        CatPrint(got, "%02x", code[i]);
+      Free(code);
+      if (StrCmp(got, hex)) {
+        Print("asmrow DIFFER: %s: got %s want %s\n", text, got, hex);
+        k5_asm_differ++;
+      } else
+        k5_asm_equal++;
+    }
+    s = nl;
+    if (*s)
+      s++;
+  }
+  Print("K5 asm rows: equal=%d refused=%d differ=%d\n", k5_asm_equal, k5_asm_refused, k5_asm_differ);
+  if (k5_asm_differ || !k5_asm_equal)
+    k5_fails |= 4;
+}
 
 U0 K5Body(I64 arg)
 {
@@ -453,6 +512,7 @@ U0 K5Body(I64 arg)
   CInit;
   K5Plant;
   K5Wants;
+  K5AsmRows;
   for (i = 0; i < K5_LINES; i++) {
     got = ExePutS(k5_src[i]);
     if (got == k5_want[i])

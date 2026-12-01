@@ -901,6 +901,9 @@ U0 PrsBinFile(CCmpCtrl *cc)
   Lex(cc);
 }
 
+#ifdef CMP_STK_ASM
+extern U0 StkAsmBlk(CCmpCtrl *cc, I64 cmp_flags);
+#endif
 U0 PrsAsmBlk(CCmpCtrl *cc,I64 cmp_flags)
 {
   CAOTCtrl *aotc=cc->aotc;
@@ -911,6 +914,16 @@ U0 PrsAsmBlk(CCmpCtrl *cc,I64 cmp_flags)
   U8 *next_last_label;
   CCodeMisc *g_lb;
 
+#ifdef CMP_STK_ASM
+  // A BackStk arm (x86-64, arm64) assembles its own GNU text (Compiler/AsmText.HC); below is
+  // RISC-V, which those arms ran as data until 2026-11-30. The block always defines a function,
+  // so it is never Called in place and no RISC-V `ret` is appended (CMain.HC, PrsStmt.HC).
+  StkAsmBlk(cc,cmp_flags);
+#ifdef CMP_RV_ASM
+  g_rv_asm_exports=1;
+#endif
+  return;
+#endif
   aotc->seg_size=64;
   cc->flags|=CCF_ASM_EXPRESSIONS;
 #ifdef CMP_RV_ASM

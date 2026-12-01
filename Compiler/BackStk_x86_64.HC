@@ -38,6 +38,7 @@ extern U0 BSRefuse(CIntermediateCode *tmpi, U8 *why);
 extern U0 BSB(CIntermediateCode *tmpi, I64 b);
 extern U0 BSW32(CIntermediateCode *tmpi, I64 w);
 extern U0 BSW64(CIntermediateCode *tmpi, I64 w);
+#include "/Compiler/AsmText.HC"
 I64 X86Phys(CIntermediateCode *tmpi, I64 which)
 {
   //A machine register named by the neutral code (BS_A/BS_B/BS_P).
@@ -820,3 +821,4 @@ U0 BSACodeDone(U8 *buf, I64 size)
   //x86 keeps the instruction cache coherent with stores.
   no_warn buf, size;
 }
+#include "/Compiler/AsmStk_x86_64.HC"

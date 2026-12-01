@@ -11,4 +11,5 @@ U0 KCallOnStack(I64 top, U0 (*fn)(I64), I64 arg)
 #include "/Compiler/CompilerFront.PRJ"
 #include "/Compiler/BackStk_x86_64.HC"
 #include "/Compiler/BackStk.HC"
+#include "/Kernel/Arch/x86_64/ArchAsmDoc.HC"
 #include "/tests/kernel/k5_body.hc"

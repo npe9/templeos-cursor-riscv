@@ -1681,6 +1681,19 @@ also run by cross-exec-oracle):
 * Gate: the same scripted session as T3 gives the **same transcript** natively.
 * Gate: a guest/host assembly parity row; for every T1 row, guest bytes equal host bytes (the
   G3 shape from §8.6).
+* **Guest assembler DONE on x86-64 and arm64 (2026-11-30); the native stepper session is not.**
+  Not from a generated table: `Compiler/AsmText.HC` ports host/asm_text.c (lines, `;`, `//`,
+  block labels, `.`-relative targets, relaxation passes) and `Compiler/AsmStk_<isa>.HC` ports the
+  host's `asm_stmt` form for form, so both compilers read one text. The language is T2's: a
+  top-level `asm { Name:: ISA <arm>; ... }` defines `Name` (taking over an `extern` prototype, so
+  the body reads its arguments where host-compiled code does). Everything else is refused by
+  name: an unlabelled block, a block in a function, another ISA's block, an unknown form. Before
+  this, the stk arms parsed every asm{} as RISC-V and RAN it (a fault on arm64).
+  Parity gate: the K5 image renders every enc row (`arch_asm_enc_raw` in ArchAsmDoc.HC), the
+  guest assembles each ON the arm, and run_kernel_smoke.sh requires `equal=<all rows>
+  refused=0 differ=0` (159/159 arm64, 160/160 x86-64). Controls: one flipped word (arm64 `ret`)
+  and one flipped SIB byte (x86) went red, 1 and 5 rows. Prompt: a loop, a forward branch and an
+  extern's arguments run by value (`Ga` = 318), three wrong blocks refused.
 
 **T5 — on boards, not just QEMU.**
 * Each port's T3/T4 smoke runs on every board in its matrix, under the no-skips rule.
@@ -1699,9 +1712,9 @@ also run by cross-exec-oracle):
 |---|---|---|---|---|---|
 | **rv64** | done (RVExplore) | done | not needed | **done**, in qemu-integration | T0 splits it; T6 migrates it |
 | **rv32** | share riscv.tsv, mark rv64-only rows (`*W`, `ld`/`sd`) | done (shared) | skip, T4 is near | **blocked on R1-R3**: needs R4 (`Asm_RV.HC` rv32 subset) and an rv32 `ArchAsmCtx` (4-byte context slots), AND an rv32 kernel at a prompt. Corrected 2026-11-24: what boots on rv32 today is `rv32-uart-smoke`, a P0 UART hello, not a kernel. This row said "boots today, the cheapest win" | reuses `ASM_CTX` scheme at XLEN 32 |
-| **arm64** | **done** (77 doc, 127 enc) | **done** (`ISA arm64;`); register 31 is XZR/SP by context (arm64-register-form-cannot-name-sp) | **first cut done**: the stub is `exec_arm64.S`'s blob, MMU on | after A3 | the best non-RISC-V target to do first |
+| **arm64** | **done** (77 doc, 127 enc) | **done** (`ISA arm64;`); register 31 is XZR/SP by context (arm64-register-form-cannot-name-sp) | **first cut done**: the stub is `exec_arm64.S`'s blob, MMU on | **guest assembler done** (every enc row, on the arm, in K5); stepper session next | the best non-RISC-V target to do first |
 | **arm32** | **done** (66 doc, 122 enc) | **done**, ARM mode only; Thumb is out of scope, and an error | **first cut done** (integer + APSR); F64 pane still needs `vldr`/`vmov` | after its guest set | condition codes become a pane field |
-| **x86-64** | **done** after X1 (55 doc, 146 enc) | **done**, GNU's encoding choices; `x86_enc.c` NOT used (differs from GNU on 45/99 rows) | **first cut done**; the context includes RFLAGS | after X4 | the stock TempleOS `Asm.HC`/`UAsm.HC` (x86) are a **reference to read**, not code to reuse blindly |
+| **x86-64** | **done** after X1 (55 doc, 146 enc) | **done**, GNU's encoding choices; `x86_enc.c` NOT used (differs from GNU on 45/99 rows) | **first cut done**; the context includes RFLAGS | **guest assembler done** (every enc row, on the arm, in K5); stepper session next | the stock TempleOS `Asm.HC`/`UAsm.HC` (x86) are a **reference to read**, not code to reuse blindly |
 | **m68k** | **done** (57 doc, 116 enc) | **done**; every branch names its size (M2) | **first cut done**; the stub prints numbers, so byte order never crosses | after M12 plus its guest set | the sanity-check arm; T1-T3 matter more than T4 |
 
 **Overall order:**

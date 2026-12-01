@@ -9,6 +9,9 @@
 // and REG temporaries (measured: r0, r8, r9). The RISC-V sibling is RISCVRegs.HH.
 #ifndef STK_REGS_HH
 #define STK_REGS_HH
+// asm{} on this arm is Compiler/AsmText.HC's `Name:: ISA <arm>;` text, not Asm_RV's RISC-V
+// (Compiler/Asm.HC's PrsAsmBlk hands the block over).
+#define CMP_STK_ASM 1
 #undef REGG_LOCAL_VARS
 #undef REGG_LOCAL_NON_PTR_VARS
 #define REGG_LOCAL_VARS 0

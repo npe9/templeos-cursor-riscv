@@ -35,6 +35,7 @@ extern U0 BSRefuse(CIntermediateCode *tmpi, U8 *why);
 extern U0 BSB(CIntermediateCode *tmpi, I64 b);
 extern U0 BSW32(CIntermediateCode *tmpi, I64 w);
 extern U0 BSW64(CIntermediateCode *tmpi, I64 w);
+#include "/Compiler/AsmText.HC"
 I64 A64Phys(CIntermediateCode *tmpi, I64 which)
 {
   switch (which) {
@@ -726,3 +727,4 @@ U0 BSACodeDone(U8 *buf, I64 size)
   I64 lo = buf(I64) & ~63, hi = (buf(I64) + size + 63) & ~63;
   ArmSyncCode(lo, hi - lo);
 }
+#include "/Compiler/AsmStk_arm64.HC"
