@@ -1,0 +1,21 @@
+# The m68k K3 image's imports (tools/blob_imports.py), pinned by m68k-kernel-smoke. Every name
+# here is one the image does NOT define, and a call to it jumps to address 0. The list must only
+# shrink: K4 removes the compiler names (Lex, LexStmt2Bin, CmpCtrl*, ExePrint, ...). A new
+# name, or a K3 runtime name coming back, goes red. Update this file in the same commit.
+ClassMemberLstDel
+CmpCtrlDel
+CmpCtrlNew
+DocSave
+DocUnlock
+ExeFile
+ExePrint
+GetRAX
+Lex
+LexStmt2Bin
+RVAotLibSync
+RVCmpWireAsmHash
+U
+Ui
+Virtio9pFilesFindMask
+Virtio9pNormSharePath
+Virtio9pReadPath

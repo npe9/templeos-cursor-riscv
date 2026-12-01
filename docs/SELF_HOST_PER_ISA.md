@@ -1162,7 +1162,7 @@ the host already does), and Thumb/ARM mode to freeze in P0.
 4. **M4** Big-endian: every byte-order assumption not caught by the oracle's identical-byte rows
    surfaces here first.
 
-**m68k status (2026-11-30): K1 and K2 done** (user decision 2026-11-30: m68k's ladder goes ahead
+**m68k status (2026-12-01): K1, K2 and K3 done** (user decision 2026-11-30: m68k's ladder goes ahead
 of the remaining x86-64/arm64 K5 items).
 * `Kernel/Kernel_m68k.PRJ` = `Drv/M68kVirtConf.HH` (QEMU `-M virt -cpu m68040 -m 512M`, RAM at 0,
   the image at 0x80000) + the neutral core + `Drv/GoldfishTty.HC` (the console; 32-bit accesses
@@ -1176,12 +1176,23 @@ of the remaining x86-64/arm64 K5 items).
   The m68k caller pushes argument 0 FIRST, so the LAST argument is nearest the return address.
 * **M4 (big-endian) was the first wall**: the AOT emitter refused every initialised global.
   Initialised data is now written in target order (docs/MULTIARCH.md M12, `x_glblinit.hc`).
-* `make m68k-kernel-smoke` (in `cross-exec-oracle`; `run_kernel_smoke.sh --arch m68k`, TOP_RUNG=2)
+* `make m68k-kernel-smoke` (in `cross-exec-oracle`; `run_kernel_smoke.sh --arch m68k`, TOP_RUNG=3)
   boots K2: banner from HolyC's own TTY driver, RTC date check (ns since the epoch between 2020
   and 2100), CPUId = 68040, `K2: fails=0`, ORACLE 4b32; a control with PUT_CHAR moved goes red
-  for the banner alone; the K2 image's 25 imports are pinned
-  (tests/m68k/kernel/kernel_k2_imports.txt). It booted on the first run.
-* Next: K3 (ArchTask/ArchTrap for m68k: the vector table at VBR, context switches, KRtPort).
+  for the banner alone. It booted on the first run.
+* K3: `Kernel/Arch/m68k/ArchTrap.HC` builds a 256-entry table in the heap and points VBR at it;
+  every vector enters one handler, which reads the vector from the frame's format/offset word.
+  The state's address is entry 0 of the table itself (the reset SSP, read only at reset from
+  address 0), so no code is patched. Recovery abandons the frame (no rte). Cause = the
+  format/offset word (illegal = 0x0010, access fault = 0x7008), Tval = a format 7 frame's FA.
+  The harness has no MMU, so K3's fault is a read of unassigned memory (0x60000000): QEMU raises
+  an access fault. `ArchTask.HC`: RVTaskSwitch jumps to [0] with the saved sp; RVCtxSw's frame is
+  the 100 bytes below the pushed return address, which is word 12's low half. KRtPort and
+  KCmpStubs are in the PRJ. K3 needed one compiler fix: **M12b**, the bit-string family on a
+  big-endian target (docs/MULTIARCH.md), without which Spawn never queued a task. The control
+  (first fault unarmed) halts with `KTRAP vec=4` from the image's table; the K2 and K3 images'
+  17 imports are pinned.
+* Next: K4 (the guest front end on m68k). The guest compiler's Bt family will need M12b's rule.
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more

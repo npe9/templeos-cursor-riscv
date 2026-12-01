@@ -260,9 +260,11 @@ arm64-kernel-smoke: holyc-riscv
 x86-kernel-smoke: holyc-riscv
 	@/bin/bash tests/scripts/run_kernel_smoke.sh --arch x86-64
 
-# The same smoke for m68k (K1+K2 so far, TOP_RUNG=2): Kernel_m68k.PRJ boots on -M virt -cpu m68040,
+# The same smoke for m68k (K1-K3 so far, TOP_RUNG=3): Kernel_m68k.PRJ boots on -M virt -cpu m68040,
 # HolyC prints through its own Goldfish TTY driver, GetTSC reads the Goldfish RTC, and the control
 # (tests/m68k/kernel/kernel_boot_control.hc, PUT_CHAR moved to BYTES_READY) goes red for the banner.
+# K3: the image's own vector table at VBR (Kernel/Arch/m68k/ArchTrap.HC) recovers an illegal
+# instruction and an access fault, and the context switches (ArchTask.HC) run tasks.
 m68k-kernel-smoke: holyc-riscv
 	@/bin/bash tests/scripts/run_kernel_smoke.sh --arch m68k
 
@@ -1869,7 +1871,7 @@ help:
 	@echo "  asm-repl-tether-smoke - tethered asm REPL per arm (T3): exact register diffs + a drop-one-register control"
 	@echo "  arm64-kernel-smoke - the AArch64 HolyC kernel boots on -M virt (K2): own PL011 console + a console-moved control"
 	@echo "  x86-kernel-smoke   - the x86-64 HolyC kernel boots on -M q35 (K2): own COM1 console + a console-moved control"
-	@echo "  m68k-kernel-smoke  - the m68k HolyC kernel boots on -M virt -cpu m68040 (K2): own Goldfish TTY console + a console-moved control"
+	@echo "  m68k-kernel-smoke  - the m68k HolyC kernel on -M virt -cpu m68040 (K2+K3): own Goldfish TTY console, own vector table, task switches"
 	@echo "  x86-repl / arm64-repl - boot the HolyC prompt (guest compiler emits the arm's code) on this terminal"
 	@echo "  isa-table-check - tests/isa/<isa>.tsv: every row vs GNU as, encoder catalog covered, docs both ways, ArchAsmDoc.HC fresh"
 	@echo "  raw-bytes-check - every ISA/BYTES; body in Kernel/Arch/<isa>/ against that ISA's GNU as (run by cross-exec-oracle)"

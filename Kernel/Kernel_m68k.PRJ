@@ -16,3 +16,7 @@ kernel_cfg = KCfgNew;
 #include "Drv/GoldfishTty.HC" // the board console, behind KBootRV's console interface
 #include "Drv/GoldfishRtc.HC" // GetTSC over the RTC's nanosecond counter
 #include "KBootRV"            // portable boot init: tables, console, MAlloc/Free over the arena
+#include "Arch/m68k/ArchTask" // the context switches (RVTaskSwitch, RVCtxSw)
+#include "Arch/m68k/ArchTrap" // the vector table at VBR and fault recovery
+#include "KRtPort"             // HolyC bodies of the neutral C-runtime names: Yield, jiffies, UART input
+#include "KCmpStubs"           // the compiler's ISA-neutral stand-ins (HashAddAfter, CallExt*, LastFun, ...)

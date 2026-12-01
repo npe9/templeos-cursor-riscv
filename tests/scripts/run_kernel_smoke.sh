@@ -99,8 +99,9 @@ case "$ARCH" in
     ASM_OTHER=arm64
     K3CTRL='KTRAP vec=6' ;;
   m68k)
-    # The ladder's third arm (docs/SELF_HOST_PER_ISA.md 5.5), at K2: TOP_RUNG stops the gate after
-    # K2, its control and the K2 import pin, and the OK line says so. Raise it as each rung lands.
+    # The ladder's third arm (docs/SELF_HOST_PER_ISA.md 5.5), at K3: TOP_RUNG stops the gate after
+    # K3, its control and the K2/K3 import pins, and the OK line says so. Raise it as each rung
+    # lands. No MMU in the harness, so K3's fault is an access fault on unassigned memory.
     NAME=m68k-kernel-smoke; TDIR="$ROOT/tests/m68k/kernel"; PFX="${M68K_PREFIX:-m68k-elf-}"
     QEMU="${QEMU_SYSTEM_M68K:-qemu-system-m68k}"
     HARNESS_S="$ROOT/tests/m68k/harness/exec_m68k.S"; GCCFLAGS=""
@@ -108,8 +109,8 @@ case "$ARCH" in
     OBJFMT=elf32-m68k
     QARGS=(-M virt -cpu m68040 -m 512M -nographic)
     BANNER='TempleOS/m68k: HolyC kernel up on m68k-virt, console is the Goldfish TTY'
-    ISA_TSV=m68k; ASM_LINES=(); ASM_OTHER=""; K3CTRL=""
-    TOP_RUNG=2 ;;
+    ISA_TSV=m68k; ASM_LINES=(); ASM_OTHER=""; K3CTRL='KTRAP vec=4'
+    TOP_RUNG=3 ;;
   *) echo "run_kernel_smoke: --arch arm64 | x86-64 | m68k (got '$ARCH')" >&2; exit 2 ;;
 esac
 OUT="$ROOT/build/kernel-smoke/$ARCH${RUN_UNIT:+-run}${REPL:+-repl}"
@@ -281,6 +282,19 @@ if [ "${TOP_RUNG:-5}" = 2 ]; then
 fi
 check k3 "$TDIR/kernel_k3.hc" K3 4b33 "" || rc=1
 check k3control "$TDIR/kernel_k3_control.hc" K3 4b33 "$K3CTRL" || rc=1
+if [ "${TOP_RUNG:-5}" = 3 ]; then
+  pin k2 || rc=1
+  pin k3 || rc=1
+  [ "$rc" = 0 ] && {
+    echo "$NAME: OK -- K3 (this arm's top rung so far): the HolyC kernel boots on $QEMU ${QARGS[1]}"
+    echo "  (K2: banner from its own console, ORACLE 4b32; its control went red for the banner alone);"
+    echo "  K3: the image's own vector table recovered an illegal instruction and an access fault,"
+    echo "  jiffies tick, RVTaskSwitch and the kernel Yield switch tasks, throw/catch lands (ORACLE 4b33);"
+    echo "  its control (first fault unarmed) went red for $K3CTRL from that table;"
+    echo "  K1: the K2 and K3 images' import lists equal their pins"
+  }
+  exit "$rc"
+fi
 check k4 "$TDIR/kernel_k4.hc" K4 4b34 "" || rc=1
 check k4control "$TDIR/kernel_k4_control.hc" K4 4b34 "no ORACLE 4b34 (main did not return K4_PASS)" || rc=1
 # K4's IC lines must equal the rv64 twin's: the same front end, two ISAs, one answer.
