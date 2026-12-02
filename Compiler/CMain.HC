@@ -606,7 +606,8 @@ I64 Cmp(U8 *filename,U8 *map_name=NULL,U8 *out_name=NULL,U8 mapfile_drv_let=0)
 I64 ExePutS(U8 *buf,U8 *filename=NULL,
 	I64 ccf_flags=0,CLexHashTableContext *htc=NULL)
 {//JIT Compile and execute text from a puts("").
-  I64 res,type;
+  I64 res,type,prog_tok;
+  U8 *prog_ptr;
   Bool okay=TRUE;
   CCmpCtrl *cc;
   U8 *machine_code;
@@ -634,9 +635,18 @@ I64 ExePutS(U8 *buf,U8 *filename=NULL,
       cc->flags&=~CCF_HAS_MISC_DATA;
       // CMPF_PRS_SEMICOLON: consume ';' so compound ExePutS runs every stmt
       // (stock PopUpPickFile "Cd(...);FileMgr(...);").
+      // INVALID_PTR also comes back for a statement that PARSED and emits no code of its own:
+      // `extern I64 F(I64 a);` and a class declaration. Stopping on it dropped every statement
+      // after an extern, silently (K6, a whole case sent as one block). Stop only when the
+      // lexer made NO progress, which is the spin this guard exists for.
+      prog_ptr=cc->cur_buf_ptr;
+      prog_tok=cc->token;
       machine_code=LexStmt2Bin(cc,&type,CMPF_PRS_SEMICOLON);
-      if (machine_code==INVALID_PTR)
-	break;
+      if (machine_code==INVALID_PTR) {
+	if (cc->cur_buf_ptr==prog_ptr && cc->token==prog_tok)
+	  break;
+	continue;
+      }
       // LexStmt2Bin has TWO failure values, and only one of them means "stop".
       // INVALID_PTR = no statement parsed (above). NULL = the statement parsed but
       // COCCompile emitted no callable code — a bare declaration such as the `I64 i=7;`

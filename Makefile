@@ -120,7 +120,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check raw-bytes-check isa-table-check asm-repl-tether-smoke arm64-kernel-smoke x86-kernel-smoke m68k-kernel-smoke x86-repl arm64-repl arch-imports-check backend-controls repl-arch-gap fixture-literals-check
+.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check raw-bytes-check isa-table-check asm-repl-tether-smoke arm64-kernel-smoke x86-kernel-smoke m68k-kernel-smoke x86-repl arm64-repl k6-parity arch-imports-check backend-controls repl-arch-gap fixture-literals-check
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -209,6 +209,16 @@ cross-exec-oracle:
 	# Atomicity, which no value row can see: on one hart a plain load-then-store passes them all.
 	@$(MAKE) xchg-atomic-check
 	@tests/scripts/run_exec_oracle.sh $(CASE)
+	# K6: the GUEST compiler on each stack arm, held to the answers the run above just recorded
+	# (build/execoracle/.answer.<arm>). Unfiltered only: a CASE= run records a subset.
+	@if [ -z "$(CASE)" ]; then $(MAKE) k6-parity; fi
+
+# K6 of docs/SELF_HOST_PER_ISA.md: each stack arm's prompt image compiles every exec-oracle case
+# and must answer what the host `--target <arm>` answered (tests/scripts/run_k6_parity.sh).
+# Needs build/execoracle/.answer.<arm> from a cross-exec-oracle run; ARMS= narrows it.
+k6-parity: holyc-riscv
+	@chmod +x tests/scripts/run_k6_parity.sh
+	@tests/scripts/run_k6_parity.sh $(CASE)
 
 # Alias kept because docs/MULTIARCH.md sections 3i-3l and this tree's negative-control notes
 # refer to it by name. It runs the x86 arm alone, which is also the fast form for an x86
@@ -1876,6 +1886,7 @@ help:
 	@echo "  isa-table-check - tests/isa/<isa>.tsv: every row vs GNU as, encoder catalog covered, docs both ways, ArchAsmDoc.HC fresh"
 	@echo "  raw-bytes-check - every ISA/BYTES; body in Kernel/Arch/<isa>/ against that ISA's GNU as (run by cross-exec-oracle)"
 	@echo "  arch-imports-check - each arm's REPL-image imports, pinned name by name (tests/arch_imports/)"
+	@echo "  k6-parity       - K6: the guest compiler on x86-64/arm64/m68k answers every exec case as the host --target does (after cross-exec-oracle)"
 	@echo "  x86-exec-oracle - the x86 arm of cross-exec-oracle, alone (the fast form for an x86 control)"
 	@echo "  arch-neutral-check - neutral code must not branch on WHICH ISA it compiles for (a field or a hook, never tgt->arch ==)"
 	@echo "  asm-placement-check - Kernel asm{} lives under Kernel/Arch/<isa>/ or on tests/asm_placement_allow.tsv (a ratchet)"

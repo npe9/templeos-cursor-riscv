@@ -174,6 +174,46 @@ CHashFun *BSPub(U8 *proto, U8 *addr)
   BSPubPrint(f);
   return f;
 }
+// THE HOST'S INTRINSIC NAMES, at the prompt. Kernel/KUtilsPortable.HC and the exec cases declare
+// `_intern IC_PORT_IN_U8 U8 PortInU8(I64 port);` and the like, with the HOST compiler's names
+// (host/holyc_compiler.h, which numbers them 0xC0 up). The guest numbers the same operations in
+// CompilerA.HH under stock names (IC_IN_U8, IC_SWAP_I64, IC_RDTSC...), and the prompt's table
+// has no IC_ names at all, so the declaration alone failed to PARSE ("Invalid lval") even in a
+// source that never calls the function (K6: 12 exec cases stopped there). Each name is planted
+// as a #define of the guest's own code, in the prompt's table only: a #define in a header the
+// host also reads would rename the host's intrinsic (an IC_INVLPG define once did). A call
+// site then reaches the back end, which lowers the IC or REFUSES it by name.
+U0 BSInternName(U8 *host_name, I64 guest_ic)
+{
+  U8 *src = MStrPrint("#define %s %d\n", host_name, guest_ic);
+  ExePutS(src);
+  Free(src);
+}
+
+U0 BSInternNames()
+{
+  BSInternName("IC_PORT_IN_U8", IC_IN_U8);
+  BSInternName("IC_PORT_IN_U16", IC_IN_U16);
+  BSInternName("IC_PORT_IN_U32", IC_IN_U32);
+  BSInternName("IC_PORT_OUT_U8", IC_OUT_U8);
+  BSInternName("IC_PORT_OUT_U16", IC_OUT_U16);
+  BSInternName("IC_PORT_OUT_U32", IC_OUT_U32);
+  BSInternName("IC_XCHG_I64", IC_SWAP_I64);
+  BSInternName("IC_LOCK_BTS", IC_LBTS);
+  BSInternName("IC_LOCK_BTR", IC_LBTR);
+  BSInternName("IC_LOCK_BTC", IC_LBTC);
+  BSInternName("IC_GET_FLAGS", IC_GET_RFLAGS);
+  BSInternName("IC_SET_FLAGS", IC_SET_RFLAGS);
+  BSInternName("IC_INVLPG", IC_INVLPG);
+  BSInternName("IC_GET_TSC", IC_RDTSC);
+  // and KernelA.HH's own first constants, which every kernel source assumes (x_lbit stopped at
+  // an undefined FALSE)
+  BSInternName("NULL", NULL);
+  BSInternName("TRUE", TRUE);
+  BSInternName("FALSE", FALSE);
+  BSInternName("ON", ON);
+  BSInternName("OFF", OFF);
+}
 
 I64 BSPubsInit()
 {
@@ -238,5 +278,6 @@ I64 BSPubsInit()
   BSPub("F64 Tan(F64 d)", &Tan);
   BSPub("F64 ATan(F64 d)", &ATan);
   BSPub("F64 Pow(F64 base,F64 power)", &Pow);
+  BSInternNames;
   return bs_pubs_planted - n0;
 }

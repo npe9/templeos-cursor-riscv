@@ -67,4 +67,7 @@
 #define BS_A		0
 #define BS_B		1
 #define BS_P		2
+// The function whose IC_ENTER/IC_LEAVE is being lowered (BSEnterLeave), for an arm that needs a
+// parameter's TYPE in its prologue: m68k, big-endian, copies a narrow one to its slot's head.
+CHashFun *bs_enter_fun = NULL;
 #endif

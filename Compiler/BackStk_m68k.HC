@@ -27,8 +27,12 @@
 // frame); a guest caller passes the address of its own inline values.
 //
 // BIG-ENDIAN PARAMETERS. A parameter is an 8-byte slot, and the front end reads a narrow one
-// (U8 a) at the slot's address. On a big-endian arm the low byte is at +7, so a narrow access
-// to [rbp+16+...] (only parameters and varargs values live there) is moved to the slot's tail.
+// (U8 a) at the slot's address. On a big-endian arm the low byte is at +7, so the prologue
+// copies each narrow parameter to its slot's HEAD at its own width (M68NarrowParamsToHead), as
+// the host's does (be_m68k.c, M8). Every access -- load, store and `&a` -- is then at the
+// slot's address. Redirecting loads and stores to the tail instead, as this file first did,
+// could not follow `&a`: a read through the pointer got the top byte, 0 for a small value
+// (K6: x_params_addr and x_redef_params disagreed with the host, silently).
 //
 // 64-BIT WORK THE 68040 DOES NOT HAVE. Add/sub/compare are add+addx / sub+subx (Z after subx is
 // the whole 64-bit result's); multiply is three mulu.l; shifts loop one bit per step. Divide,
@@ -332,14 +336,6 @@ I64 M68Base(CIntermediateCode *tmpi, I64 lreg)
   return M68_A1;
 }
 
-I64 M68ParamDisp(I64 lreg, I64 disp, I64 raw)
-{
-  //A narrow access to an 8-byte parameter slot reads the slot's TAIL (big-endian).
-  if ((lreg & 0x3F) == REG_RBP && disp >= 16)
-    return disp + 8 - M68Width(raw);
-  return disp;
-}
-
 U0 BSALoad(CIntermediateCode *tmpi, I64 which, I64 type, I64 lreg, I64 disp)
 {
   I64 hi, lo, an, lh, raw = type & 0xFF;
@@ -394,7 +390,7 @@ U0 BSALoad(CIntermediateCode *tmpi, I64 which, I64 type, I64 lreg, I64 disp)
     break;
     case MDF_DISP :
     an = M68Base(tmpi, lreg);
-    M68LoadRaw(tmpi, hi, lo, raw, an, M68ParamDisp(lreg, disp, raw));
+    M68LoadRaw(tmpi, hi, lo, raw, an, disp);
     break;
     case MDF_STK :
     M68PopR(tmpi, hi);
@@ -423,7 +419,7 @@ U0 BSAStore(CIntermediateCode *tmpi, I64 which, I64 type, I64 lreg, I64 disp)
     break;
     case MDF_DISP :
     an = M68Base(tmpi, lreg);
-    M68StoreRaw(tmpi, hi, lo, raw, an, M68ParamDisp(lreg, disp, raw));
+    M68StoreRaw(tmpi, hi, lo, raw, an, disp);
     break;
     case MDF_STK :
     M68PushR(tmpi, lo);
@@ -972,6 +968,33 @@ U0 M68FrameTail(CIntermediateCode *tmpi, I64 f)
   M68Mv(tmpi, M68_SZL, M68_MDISP, 7, 4, M68_MA, M68_A4, 0);
 }
 
+U0 M68NarrowParamsToHead(CIntermediateCode *tmpi, I64 nargs)
+{
+  //After the frame is up: move.<w> (16+8i+8-w,a6),(16+8i,a6) for each parameter narrower
+  //than its slot, so the value is where the front end addresses it.
+  CMemberLst *tmpm;
+  I64 i = 0, w, sz;
+  if (!bs_enter_fun)
+    return;
+  tmpm = bs_enter_fun->member_lst_and_root;
+  while (tmpm && i < nargs) {
+    w = 8;
+    if (tmpm->member_class && !tmpm->dim.next)
+      w = M68Width(tmpm->member_class->raw_type);
+    if (w < 8) {
+      if (w == 1)
+        sz = M68_SZB;
+      else if (w == 2)
+        sz = M68_SZW;
+      else
+        sz = M68_SZL;
+      M68Mv(tmpi, sz, M68_MDISP, M68_A6, 16 + 8 * i, M68_MDISP, M68_A6, 16 + 8 * i + 8 - w);
+    }
+    tmpm = tmpm->next;
+    i++;
+  }
+}
+
 U0 BSAEnter(CIntermediateCode *tmpi, I64 nargs, I64 frame)
 {
   //movea.l (sp)+,a1 (the return address); then argument i of n, at sp+8(n-1-i), copied in
@@ -983,6 +1006,7 @@ U0 BSAEnter(CIntermediateCode *tmpi, I64 nargs, I64 frame)
     pushed += 8;
   }
   M68FrameTail(tmpi, M68Frame(frame, 8));
+  M68NarrowParamsToHead(tmpi, nargs);
 }
 
 U0 BSALeave(CIntermediateCode *tmpi, I64 nargs, I64 frame)

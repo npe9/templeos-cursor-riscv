@@ -15,6 +15,42 @@
 #define BS_REPL_LINE 1024
 U8 bs_repl_buf[BS_REPL_LINE];
 I64 bs_repl_lines = 0, bs_repl_faults = 0, bs_repl_last = 0;
+// A BLOCK: STX (0x02) at the start of a line, then raw bytes up to ETX (0x03), compiled by ONE
+// ExePutS. A whole source file -- multi-line functions, // comments, #define -- goes in this
+// way; a typed line cannot carry one (BSReplGetLine drops control bytes and stops at
+// BS_REPL_LINE). The guest answers "block n=<bytes> sum=<byte sum>" BEFORE compiling, so a
+// driver can tell a short or damaged transfer from a program that compiled differently.
+// K6 (docs/SELF_HOST_PER_ISA.md) loads each exec-oracle case this way.
+// FLOW CONTROL: a '.' after every BS_REPL_ACK bytes, and the sender waits for it before the next
+// chunk. Paced sending without it lost bytes on m68k when the host was loaded.
+#define BS_REPL_BLOCK 0x40000
+#define BS_REPL_ACK   16
+U8 *bs_repl_blk = NULL;
+I64 bs_repl_blk_n = 0;
+U8 *bs_repl_src = NULL;
+//what BSReplEval compiles: bs_repl_buf, or bs_repl_blk for a block
+U0 BSReplGetBlock()
+{
+  //Raw bytes up to ETX into bs_repl_blk (no echo); the count and byte sum are printed.
+  I64 c, sum = 0;
+  if (!bs_repl_blk)
+    bs_repl_blk = MAlloc(BS_REPL_BLOCK);
+  bs_repl_blk_n = 0;
+  while (TRUE) {
+    c = RVUartGetC;
+    if (c == 3)
+      break;
+    if (bs_repl_blk_n < BS_REPL_BLOCK - 1) {
+      bs_repl_blk[bs_repl_blk_n++] = c;
+      sum += c;
+      if (!(bs_repl_blk_n & (BS_REPL_ACK - 1)))
+        PutChars('.');
+    }
+  }
+  bs_repl_blk[bs_repl_blk_n] = 0;
+  Print("block n=%d sum=%d\n", bs_repl_blk_n, sum);
+}
+
 I64 BSReplGetLine()
 {
   //Read one line into bs_repl_buf, echoing it. CR, LF or CR LF ends it; BS/DEL erases.
@@ -26,6 +62,10 @@ I64 BSReplGetLine()
       continue;
     }
     bs_repl_last = c;
+    if (c == 2 && !n) {
+      BSReplGetBlock;
+      return -1;
+    }
     if (c == '\r' || c == '\n') {
       Print("\n");
       bs_repl_buf[n] = 0;
@@ -54,7 +94,7 @@ U0 BSReplEval()
     Print("    cause=%X pc=%X addr=%X\n", RVTrapRecoverCause, RVTrapRecoverEpc, RVTrapRecoverTval);
     return;
   }
-  r = ExePutS(bs_repl_buf);
+  r = ExePutS(bs_repl_src);
   RVTrapRecoverDisarm;
   if (Fs->answer_type == RT_U0)
     Print("\n");
@@ -73,8 +113,13 @@ U0 BSReplMain(I64 arg)
   Print("TempleOS/%s HolyC prompt: the guest compiler emits %s (%d kernel functions)\n", BS_ARCH, BS_ARCH, n);
   while (TRUE) {
     Print("> ");
-    if (!BSReplGetLine)
+    n = BSReplGetLine;
+    if (!n)
       continue;
+    if (n < 0)
+      bs_repl_src = bs_repl_blk;
+    else
+      bs_repl_src = bs_repl_buf;
     bs_repl_lines++;
     BSReplEval;
   }

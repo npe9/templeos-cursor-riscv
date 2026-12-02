@@ -267,7 +267,9 @@ expect_for() {            # <case> <arm> -> the stated hex, or nothing
   awk -F'\t' -v c="$1" -v a="$2" '$1 == c && $2 == a { print $3; exit }' "$DIFFERS"
 }
 
-for a in $ARMS; do : > "$OUT/.agree.$a"; : > "$OUT/.refuse.$a"; done
+# .answer.<arm>: "<case> <hex>" for every case the arm printed an answer for -- the HOST's
+# `--target <arm>` answer, which K6 (tests/scripts/run_k6_parity.sh) holds the guest compiler to.
+for a in $ARMS; do : > "$OUT/.agree.$a"; : > "$OUT/.refuse.$a"; : > "$OUT/.answer.$a"; done
 
 for f in "$CASES"/x_${SEL:+${SEL}}*.hc; do
   [ -f "$f" ] || continue
@@ -301,6 +303,7 @@ for f in "$CASES"/x_${SEL:+${SEL}}*.hc; do
     hex="$(run_arm "$a")" || {
       echo "FAIL $name — $a link error:"; sed 's/^/    /' "$OUT/$a.link" | head -4
       fail=$((fail + 1)); line="$line | $a LINK"; continue; }
+    [ -n "$hex" ] && echo "${name%.hc} $hex" >> "$OUT/.answer.$a"
     stated="$(expect_for "$name" "$a")"
     want="$rv_hex"
     if [ -n "$stated" ]; then

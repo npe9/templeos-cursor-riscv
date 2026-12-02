@@ -450,6 +450,7 @@ U0 BSEnterLeave(CCmpCtrl *cc, CIntermediateCode *tmpi, Bool enter)
 {
   CHashFun *fun = cc->htc.fun;
   I64 frame = tmpi->ic_data, nargs = 0;
+  bs_enter_fun = fun;
   if (frame < 0)
     frame = -frame;
   if (fun) {

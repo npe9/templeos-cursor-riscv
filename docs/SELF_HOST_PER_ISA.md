@@ -805,6 +805,35 @@ each rung lands with a wired gate.
 
 The old A1-A4 below map onto these as A1 = K2, A2 = K3, and A3 = K5 plus T4.
 
+**K6 status (2026-12-02): measured, gated, 29/60 on every stack arm.** `make k6-parity`
+(`tests/scripts/run_k6_parity.sh`, run by `cross-exec-oracle` after the oracle) boots each arm's
+prompt image fresh per case, sends the case as one BLOCK (STX..ETX, acked every 16 bytes,
+`Compiler/StkRepl.HC`), types `Print("K6 %X\n",main);`, and compares with the host
+`--target <arm>` answer the oracle just wrote to `build/execoracle/.answer.<arm>`. Driver:
+`tools/k6_parity.py`. Floor `tests/k6_parity_floor.tsv`; reasons for an expected difference in
+`tests/k6_parity_differs.tsv` (a listed case that agrees fails as STALE). Control: x86's XOR
+lowered as OR turns x_compound and x_float red and drops the arm below its floor.
+Two rewrites of the source, reported per case: `#include "/Kernel/..."` is inlined (no file
+system at the prompt), and a bare prototype `T F(a);` becomes `extern` (the guest, like stock
+TempleOS, parses it as a definition with an EMPTY body; calls bind to that body).
+Fixed on the way: `ExePutS` stopped at the first statement that emits no code, so everything
+after an `extern` in one ExePutS was dropped silently (Compiler/CMain.HC); the prompt now plants
+the host's intrinsic names (`IC_PORT_IN_U8`... as the guest's own codes) and NULL/TRUE/FALSE/
+ON/OFF (Compiler/StkPubs.HC); m68k copies a narrow parameter to its slot's HEAD in the prologue,
+as the host does, instead of redirecting accesses to the tail, which `&param` could not follow
+(x_params_addr, x_redef_params read 0).
+What stops the other 31, the same on all three arms:
+* FRONT END, host dialect the guest lacks: C prefix casts `(U64)x` (15 cases, 11 of them inside
+  Kernel/KUtilsPortable.HC), a call through a pointer variable `fp(a)` (3), a local redeclared
+  in a sibling block (x_pair_wide), STI/CLI statements (x_rflags), kernel classes absent at the
+  prompt (`CTask`, x_try), harness-only `_extern _CALL` / `__imp_` (x_callptr, x_import_call).
+* BACK END, named refusals: OUT_U8, RDTSC, INVLPG, LBTS, SWAP_U64 (xchg), and CALL_INDIRECT2 of a
+  varargs call with more fixed arguments than registers (m68k: ENTER body > IC_BODY_SIZE; m68k
+  also refuses a bit string's address, M12b).
+* KNOWN (differs.tsv): the host narrows a return value to its declared type and the guest does
+  not (x_narrow); a host AOT layout assertion (x_far_data); the guest LEXER reads
+  `4611686018427387904.0` as 0xC3A999999999999A (x_f64_conv).
+
 **arm64 status (2026-11-25): K1, K2, K3 and K4 done.**
 * `Kernel/KernelCore.PRJ` is the neutral core, moved verbatim out of `Kernel_RV.PRJ` (its lines
   17-167). The rv64 REPL image is byte-identical across the move.
@@ -1243,7 +1272,7 @@ of the remaining x86-64/arm64 K5 items).
   Done since: the guest-side M12b/M12c/M12d rules (7758ad29); `BSACodeDone` and `Call` issue
   `cpusha bc` (M68kSyncCode, d06bbcf4). That one is checked by its bytes only, since QEMU models no cache.
 * Done since: the x87 intrinsics, as planted functions (above); the T4 native stepper session
-  (section 9, T4). Next: K6.
+  (section 9, T4); K6 measured and gated (above, 29/60).
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more

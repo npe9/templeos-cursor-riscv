@@ -61,6 +61,8 @@ RUN_UNIT=""
 [ "${1:-}" = "--run" ] && { RUN_UNIT="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift 2; }
 REPL=""
 [ "${1:-}" = "--repl" ] && { REPL=1; shift; }
+# --build-repl: build the prompt image only, print its path and exit (tests/scripts/run_k6_parity.sh).
+[ "${1:-}" = "--build-repl" ] && { REPL=build; shift; }
 case "$ARCH" in
   arm64)
     NAME=arm64-kernel-smoke; TDIR="$ROOT/tests/arm64"; PFX="${A64PREFIX:-aarch64-elf-}"
@@ -268,6 +270,7 @@ repl_session() {
 # --repl: build the prompt image and run it on this terminal (Ctrl-A x quits QEMU).
 if [ -n "$REPL" ]; then
   build repl "$TDIR/kernel_repl.hc" || { cat "$OUT/repl.log" "$OUT/repl/compile.log" >&2; exit 1; }
+  [ "$REPL" = build ] && { echo "$OUT/repl/kernel.elf"; exit 0; }
   echo "$NAME: $OUT/repl/kernel.elf -- Ctrl-A x quits" >&2
   exec "$QEMU" "${QARGS[@]}" -kernel "$OUT/repl/kernel.elf"
 fi
