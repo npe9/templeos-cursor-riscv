@@ -12,18 +12,18 @@ I64 main()
 {
   I64 r = 0;
   U8 *hay = "hello world";
-  r += (StrMatch("world", hay, 0) == hay + 6) * 1;
-  r += (StrMatch("xyz", hay, 0) == 0) * 2;
-  r += (StrMatch("hello", hay, 0) == hay) * 4;
-  r += (StrIMatch("WORLD", hay, 0) == hay + 6) * 8;
-  r += (StrIMatch("HELLO", hay, 0) == hay) * 16;
-  r += (StrMatch("WORLD", hay, 0) == 0) * 32;
+  r += (StrMatch("world", hay) == hay + 6) * 1;
+  r += (StrMatch("xyz", hay) == 0) * 2;
+  r += (StrMatch("hello", hay) == hay) * 4;
+  r += (StrIMatch("WORLD", hay) == hay + 6) * 8;
+  r += (StrIMatch("HELLO", hay) == hay) * 16;
+  r += (StrMatch("WORLD", hay) == 0) * 32;
   // case-sensitive: no match
   // An EMPTY NEEDLE matches at the start, as stock x86 _STRMATCH does (StrA.HC:222, JZ @@20 ->
   // MOV RAX,RSI). The RISC-V asm these replaced tested the haystack first and returned 0 -- it
   // was the outlier among the port's definers (MULTIARCH 3ao), and this is where that is pinned.
-  r += (StrMatch("", hay, 0) == hay) * 64;
-  r += (StrIMatch("", hay, 0) == hay) * 128;
+  r += (StrMatch("", hay) == hay) * 64;
+  r += (StrIMatch("", hay) == hay) * 128;
   return r;
   // 0xFF
 }

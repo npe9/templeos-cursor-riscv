@@ -49,7 +49,7 @@
 #
 # THE PROMPT (every arm): <tests>/kernel_repl.hc is the guest compiler behind a UART line loop
 # (Compiler/StkRepl.HC). REPL_LINES are typed into it; repl_verdict requires every answer in
-# order, one fault recovered to the prompt, and both compile errors. `--repl` boots it on this
+# order, one fault recovered to the prompt, and all three compile errors. `--repl` boots it on this
 # terminal instead (make x86-repl / arm64-repl).
 #
 # A missing toolchain or QEMU is a FAILURE, never a skip.
@@ -226,7 +226,7 @@ pin() {
 # The prompt (Compiler/StkRepl.HC in <tests>/kernel_repl.hc): these lines are TYPED into its UART
 # (CR-terminated, as a terminal sends them) once its banner is up, and the session ends at the
 # last line's answer. They cover a function defined on one line and called on later ones, a
-# varargs Print, planted kernel functions, a compile error, a FAULT in a line (an unmapped read)
+# varargs Print, planted kernel functions, a compile error, a call with one argument too many, a FAULT in a line (an unmapped read)
 # followed by more lines, an unplanted kernel function, a switch, a varargs DEFINITION (argc
 # and argv[] after a fixed argument, then two calls in one expression, so the run-time-sized
 # argument block must be popped exactly), a line the guest BACK END refuses (the power
@@ -235,7 +235,7 @@ pin() {
 # arm's ASM_LINES (asm{} blocks run by value, and three refused).
 REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d\n",6*7);' \
   'StrLen("hello")+MemCmp("ab","ab",2);' '1+;' "I64 Pk(I64 *p){return *p;} Pk(${REPL_UNMAPPED:-0x4000000000});" \
-  'Sq(7);' 'Nope(1);' 'I64 Sw(I64 a){switch(a){case 1: return 10;} return 0;} Sw(1)+Sw(2);' \
+  'Sq(7);' 'Nope(1);' 'Sq(1,2);' 'I64 Sw(I64 a){switch(a){case 1: return 10;} return 0;} Sw(1)+Sw(2);' \
   'I64 Va(I64 a,...){return a*100+argc*10+argv[argc-1];} Va(5,7,3);' 'Va(1,9)+Va(2,4,6,8);' \
   'I64 Pw(I64 a){return a`2;} Pw(3);' \
   'I64 gx=40;' 'I64 Ug(){gx++; return gx;} Ug+1;' 'I64 *gp=&gx; *gp+=1; gx;' ${ASM_LINES[@]+"${ASM_LINES[@]}"} '0x4B36;')
@@ -361,10 +361,10 @@ k5protos() {
 v="$(k5protos)"
 [ -z "$v" ] || { echo "$NAME: FAIL k5 planted signatures -- $v" >&2; rc=1; }
 # The prompt: every answer in order, the Print line, ONE fault reported and the prompt still
-# answering after it, and both compile errors reported.
+# answering after it, and all three compile errors reported (one is a call with an argument too many).
 # A line whose compile failed answers 0 (ExePutS's catch); the faulting line answers nothing.
 # The asm lines: five definitions answer 0, Ga = 5*55+1+42, each refused block answers 0.
-REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=10 ans=523 ans=357 ans=0 ans=0 ans=42 ans=42 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=19254'
+REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=0 ans=0 ans=42 ans=42 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=19254'
 repl_verdict() {
   local t
   t="$(LC_ALL=C tr -d '\r' <"$1")"
@@ -381,6 +381,7 @@ repl_verdict() {
     || { echo "not exactly one recovered fault"; return; }
   LC_ALL=C grep -aq 'Missing expression' <<<"$t" || { echo "no compile error for '1+;'"; return; }
   LC_ALL=C grep -aq 'Undefined identifier' <<<"$t" || { echo "no compile error for 'Nope(1);'"; return; }
+  LC_ALL=C grep -aq "Fun 'Sq' wants 1 args, more given" <<<"$t" || { echo "no too-many-arguments error for 'Sq(1,2);'"; return; }
   LC_ALL=C grep -aq 'no lowering for IC POWER (not lowered yet)' <<<"$t" || { echo "no back-end refusal for the power operator"; return; }
   LC_ALL=C grep -aq "no $ARCH encoder for this form (frob with 1 operand(s))" <<<"$t" || { echo "no refusal of the unknown asm form"; return; }
   LC_ALL=C grep -aq "asm{} on $ARCH: the block must start \`Name::\`" <<<"$t" || { echo "no refusal of the unlabelled (RISC-V) asm block"; return; }
@@ -442,7 +443,7 @@ if [ "$rc" = 0 ]; then
   [ -n "$BE_RULES" ] && echo "  K5 big-endian: the guest front end mirrors bit strings (M12b), integer-union subscripts (M12c) and scalar-class members (M12d); with each rule off its line answers the unmirrored byte view and the other two stay ok"
   echo "  K5 asm: all $ASM_ROWS enc rows of tests/isa/$ISA_TSV.tsv assembled by the GUEST assembler on the arm to GNU as's bytes"
   echo "  prompt: ${#REPL_LINES[@]} lines typed into the UART of kernel_repl.hc were compiled to $ARCH and run:"
-  echo "  answers in order, a function kept across lines, Print, two compile errors, a switch,"
+  echo "  answers in order, a function kept across lines, Print, three compile errors (one an extra argument), a switch,"
   echo "  an F64 line the back end refuses by name, a global kept across lines, an unmapped read"
   echo "  recovered back to the prompt, and asm{} blocks of $ARCH text run (a loop, a forward"
   echo "  branch, an extern's arguments) with three wrong blocks refused by name"

@@ -632,8 +632,14 @@ I64 PrsFunCall(CCmpCtrl *cc,CPrsStk *ps,Bool indirect,CHashFun *tmpf)
   if (needs_right_paren) {
     if (cc->token==')')
       Lex(cc);
-    else
+    else {
+      //Too many: an extra argument is an error here as on the host
+      //(host/parser.c "Too many arguments in call"); name the arity.
+      if (cc->token==',' && tmpf->str)
+	PrintErr("Fun '%s' wants %d args, more given.\n",
+	      tmpf->str,tmpf->arg_cnt);
       LexExcept(cc,"Missing ')' at ");
+    }
   }
   tmpcbh1=tmpcbh->coc_next;
   tmpcbh->coc_next=cc->coc.coc_next;

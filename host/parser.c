@@ -1906,6 +1906,23 @@ static bool ParsePrimary(Compiler *cc) {
             free(name);
             return false;
           }
+          /* TOO MANY. A trailing extra is ignored on a register arm, but where arguments are
+           * found from the END of the block (m68k, arm32's stacked ones) the callee reads every
+           * argument from the wrong slot: x_strgroup's `StrMatch(a,b,0)` over a 2-parameter
+           * StrMatch was red only there. An error on every target; HOLYC_STRICT_ARGS=0
+           * downgrades it to a warning for bisecting. */
+          if (func->param_declared && !func->is_varargs && arg_count > func->param_cnt) {
+            char tmsg[192];
+            const char *tenv = getenv("HOLYC_STRICT_ARGS");
+            snprintf(tmsg, sizeof tmsg, "Too many arguments in call: '%s' takes %d, given %d", name,
+                     (int)func->param_cnt, arg_count);
+            if (!(tenv && *tenv && tenv[0] == '0')) {
+              Error(cc, tmsg);
+              free(name);
+              return false;
+            }
+            fprintf(stderr, "WARN: %s:%d: %s\n", cc->lex.filename ? cc->lex.filename : "?", (int)cc->lex.line, tmsg);
+          }
           if (!EmitCallDispatch(cc, func)) {
             free(name);
             return false;

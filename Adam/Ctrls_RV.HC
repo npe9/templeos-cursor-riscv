@@ -116,7 +116,7 @@ U0 DrawCtrlBttn(CDC *_dc, CCtrl *c)
   GrRect(dc, c->left + RV_CTRL_BTTN_BORDER, c->top + RV_CTRL_BTTN_BORDER, c->right - c->left + 1 - RV_CTRL_BTTN_BORDER * 2, c->bottom - c->top + 1 - RV_CTRL_BTTN_BORDER * 2);
   l = StrLen(st);
   dc->color = YELLOW;
-  GrPrint(dc, (c->left + c->right + 1 - l *FONT_WIDTH) >> 1, (c->top + c->bottom + 1 - FONT_HEIGHT) >> 1, "%s", st);
+  GrPrint(dc, (c->left + c->right + 1 - l *FONT_WIDTH) >> 1, (c->top + c->bottom + 1 - FONT_HEIGHT) >> 1, st);
 }
 
 U0 LeftClickCtrlBttn(CCtrl *c, I64, I64, Bool down)
@@ -139,6 +139,7 @@ U0 DrawCtrlSlider(CDC *_dc, CCtrl *c)
   CRVDC *dc = _dc(CRVDC *);
   CCtrlSliderState *s;
   I64 mid, th, lab_y;
+  U8 lab[48];
   if (!dc || !c)
     return;
   s = c->state(CCtrlSliderState *);
@@ -160,7 +161,10 @@ U0 DrawCtrlSlider(CDC *_dc, CCtrl *c)
   dc->color = LTRED;
   GrRect(dc, mid - 4, lab_y - 2, 9, 5);
   dc->color = YELLOW;
-  GrPrint(dc, c->left - 2, c->bottom + 2, "%s%d", s->label, th);
+  //RVGr GrPrint draws a literal string: format first (the "%s%d" form drew
+  //the format itself and dropped the arguments).
+  StrPrint(lab, "%s%d", s->label, th);
+  GrPrint(dc, c->left - 2, c->bottom + 2, lab);
 }
 
 U0 LeftClickCtrlSlider(CCtrl *c, I64, I64 y, Bool down)
