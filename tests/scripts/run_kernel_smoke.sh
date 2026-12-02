@@ -235,7 +235,8 @@ pin() {
 # must copy it to its slot's head in the varargs prologue too: it answered 2, not 902), the power operator (a call to the kernel's Pow), the
 # planted F64 library (Sqrt, Sin, Pow), a line the guest BACK END refuses (`$$`, the
 # current address, IC_RIP: the refusal names the IC, the line answers 0, the next line still answers), and a
-# global kept across lines: defined, changed by a function, and through a pointer; then the
+# global kept across lines: defined, changed by a function, and through a pointer; chained
+# compares (1<x<5: IC_PUSH_CMP, integer, 3-long, F64 and mixed, and an integer chain in a branch); then the
 # arm's ASM_LINES (asm{} blocks run by value, and three refused).
 REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d\n",6*7);' \
   'StrLen("hello")+MemCmp("ab","ab",2);' '1+;' "I64 Pk(I64 *p){return *p;} Pk(${REPL_UNMAPPED:-0x4000000000});" \
@@ -245,7 +246,10 @@ REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d
   'I64 Pw(I64 a){return a`2;} Pw(3);' \
   'I64 Fq(F64 d){return Sqrt(d)*1000000;} Fq(2.0);' 'I64 Fs(){return Sin(0.5)*1000000+Pow(2.0,10.0);} Fs;' \
   'I64 Ri(){return $$;} Ri>0;' \
-  'I64 gx=40;' 'I64 Ug(){gx++; return gx;} Ug+1;' 'I64 *gp=&gx; *gp+=1; gx;' ${ASM_LINES[@]+"${ASM_LINES[@]}"} '0x4B36;')
+  'I64 gx=40;' 'I64 Ug(){gx++; return gx;} Ug+1;' 'I64 *gp=&gx; *gp+=1; gx;' \
+  'I64 Ch(I64 x){return (1<x<5)*1000+(1<x<2)*100+(5>x>=3)*10+(0<x<4<9);} Ch(3)+Ch(2)*10000;' \
+  'I64 Cf(F64 f){return (1.0<f<5.0)*10+(f<2<9);} Cf(1.5)+Cf(0.5)*100;' \
+  'I64 Cb(I64 x){if (1<x<5) return 7; return 8;} Cb(3)*10+Cb(9);' ${ASM_LINES[@]+"${ASM_LINES[@]}"} '0x4B36;')
 REPL_LAST='ans=19254'
 # repl_session <name> <unit>: the transcript lands in $OUT/<name>.log.
 repl_session() {
@@ -383,7 +387,7 @@ v="$(k5protos)"
 # answering after it, and all three compile errors reported (one is a call with an argument too many).
 # A line whose compile failed answers 0 (ExePutS's catch); the faulting line answers nothing.
 # The asm lines: five definitions answer 0, Ga = 5*55+1+42, each refused block answers 0.
-REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=902 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=19254'
+REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=902 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=10011011 ans=111 ans=78 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=19254'
 repl_verdict() {
   local t
   t="$(LC_ALL=C tr -d '\r' <"$1")"

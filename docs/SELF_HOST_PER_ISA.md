@@ -1071,8 +1071,11 @@ hooks, in `make arm64-kernel-smoke` / `x86-kernel-smoke`:
 loudly by name otherwise. (Since lowered: the prompt, globals, `switch`, F64 and calls through
 a pointer or to an extern not yet defined; see below.) `IC_CALL_IMPORT`/`IC_CALL_EXTERN` are
 AOT-only and cannot reach this JIT-only back end (AOT is refused up front).
-Still refused: `IC_HEAP_GLBL`, `IC_RIP` (`$$`), `IC_PUSH_CMP` (a chained comparison,
-`1<x<5`: measured refused on x86-64, 2026-12-02), and `asm{}`. The x87 intrinsics are not ICs on
+Still refused: `IC_HEAP_GLBL`, `IC_RIP` (`$$`), and `asm{}`. Chained comparisons (`1<x<5`,
+`IC_PUSH_CMP`) are lowered since 2026-12-02 as upstream does them: the first compare pushes its
+right operand above its result, the next pops it (the prompt smoke holds integer, 3-long, F64,
+mixed and an integer chain in a branch on all three arms). An F64 chain in a BRANCH condition
+keeps `ICF_PUSH_CMP` on the branch and is refused by name; that refusal is not exercised. The x87 intrinsics are not ICs on
 these arms (2026-12-02): `Sqrt`/`Sqr`/`Abs`/`Floor`/`Ceil`/`Round`/`Trunc`/`Exp`/`Ln`/`Log2`/
 `Log10`/`Pow10`/`Sin`/`Cos`/`Tan`/`ATan`/`Pow` are planted kernel FUNCTIONS (Compiler/StkPubs.HC;
 the ISA's bodies in Kernel/Arch/<isa>/ArchF64.HC and ArchUtils.HC, the rest portable HolyC), and
@@ -1171,7 +1174,7 @@ Not done at this rung:
   lowered, then varargs definitions and more than 8 arguments on arm64 (K5 line 40: ten
   arguments guest to guest, guest to host, and host to guest through a pointer; then the x87
   intrinsics, as planted functions, and `a`b` as a call to `Pow`, 2026-12-02); still refused:
-  `IC_HEAP_GLBL`, `IC_RIP`, `IC_PUSH_CMP`. The prompt smoke's refused line is now `$$`,
+  `IC_HEAP_GLBL`, `IC_RIP` (`IC_PUSH_CMP` lowered 2026-12-02). The prompt smoke's refused line is now `$$`,
   `IC_RIP`).
 * The front end's error print shows a few junk bytes before `ERROR:` and a "Still in boot
   phase" note. The same text appears in K5's log; it is not from the prompt.

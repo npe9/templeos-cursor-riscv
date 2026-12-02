@@ -131,13 +131,40 @@ U0 BSFBits(CIntermediateCode *tmpi, I64 op, I64 mask)
   BSAOp(tmpi, op);
   BSStoreRes(tmpi, BS_A);
 }
+// CHAINED COMPARES (1<x<5, value context; a branch gets the *2 forms instead). The front end
+// emits a<b, IC_PUSH_CMP, (pushed b)<c, &&: the first compare carries ICF_PUSH_CMP, the second
+// ICF_POP_CMP. As upstream (BackB ICCmp, BackLib ICMov MDf_STK): the first pushes its loaded
+// (converted) arg2 on the machine stack ABOVE its own result, IC_PUSH_CMP emits nothing, and the
+// second pops that value as its arg1, whatever arg1 says.
+U0 BSCmpLoad(CIntermediateCode *tmpi)
+{
+  BSLoadArg(tmpi, BS_B, &tmpi->arg2);
+  if (tmpi->ic_flags & ICF_POP_CMP) {
+    BSALoad(tmpi, BS_A, MDF_STK + RT_I64, 0, 0);
+    BSCvtFlag(tmpi, BS_A, ICF_ARG1_TO_F64, ICF_ARG1_TO_INT);
+  } else
+    BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+  if (tmpi->ic_flags & ICF_PUSH_CMP)
+    BSAStore(tmpi, BS_B, MDF_STK + RT_I64, 0, 0);
+}
+
+U0 BSCmpStore(CIntermediateCode *tmpi)
+{
+  //A pushed result goes UNDER the pushed arg2 (the next compare pops arg2 first).
+  if (tmpi->ic_flags & ICF_PUSH_CMP && (tmpi->res.type & MDG_MASK) == MDF_STK) {
+    BSCvtFlag(tmpi, BS_A, ICF_RES_TO_F64, ICF_RES_TO_INT);
+    BSALoad(tmpi, BS_B, MDF_STK + RT_I64, 0, 0);
+    BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0);
+    BSAStore(tmpi, BS_B, MDF_STK + RT_I64, 0, 0);
+  } else
+    BSStoreRes(tmpi, BS_A);
+}
 
 U0 BSFCmpSet(CIntermediateCode *tmpi, I64 cond)
 {
-  BSLoadArg(tmpi, BS_B, &tmpi->arg2);
-  BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+  BSCmpLoad(tmpi);
   BSAFCmpSet(tmpi, cond);
-  BSStoreRes(tmpi, BS_A);
+  BSCmpStore(tmpi);
 }
 
 U0 BSBinaryConst(CIntermediateCode *tmpi, I64 op)
@@ -151,12 +178,11 @@ U0 BSBinaryConst(CIntermediateCode *tmpi, I64 op)
 
 U0 BSCmpSet(CIntermediateCode *tmpi, I64 cond)
 {
-  BSLoadArg(tmpi, BS_B, &tmpi->arg2);
-  BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+  BSCmpLoad(tmpi);
   if (BSUns(tmpi))
     cond += BS_UNS;
   BSACmpSet(tmpi, cond);
-  BSStoreRes(tmpi, BS_A);
+  BSCmpStore(tmpi);
 }
 
 U0 BSLogical(CIntermediateCode *tmpi, I64 op)
@@ -359,6 +385,10 @@ U0 BSSwitch(CIntermediateCode *tmpi, I64 rip, Bool nobound)
 
 U0 BSBranch(CIntermediateCode *tmpi, I64 cond, I64 rip, Bool two)
 {
+  // An F64 chain in a branch keeps ICF_PUSH_CMP (OptLib makes *2 forms of integer ones only);
+  // upstream then pops at the label (CMF_POP_CMP). Not lowered: refuse, never drop the push.
+  if (tmpi->ic_flags & (ICF_PUSH_CMP | ICF_POP_CMP))
+    BSRefuse(tmpi, "a chained compare in a branch (F64 chain)");
   if (cond < BS_Z && BSFCmp(tmpi)) {
     // F64: the IEEE relation as 0/1 in A (B keeps arg2 for a *2 form), then branch on it.
     BSLoadArg(tmpi, BS_B, &tmpi->arg2);
@@ -486,6 +516,14 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     case IC_END_EXP :
     case IC_CALL_END2 :
     case IC_HOLYC_TYPECAST :
+    break;
+    case IC_PUSH_CMP :
+    // The value is already on the machine stack (BSCmpLoad); upstream converts it in place.
+    if (tmpi->res.type & MDG_MASK && tmpi->ic_flags & (ICF_RES_TO_F64 | ICF_RES_TO_INT)) {
+      BSALoad(tmpi, BS_A, MDF_STK + RT_I64, 0, 0);
+      BSCvtFlag(tmpi, BS_A, ICF_RES_TO_F64, ICF_RES_TO_INT);
+      BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0);
+    }
     break;
     case IC_LABEL :
     lb = tmpi->ic_data;
