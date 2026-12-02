@@ -20,7 +20,7 @@
 // and the calling convention sees only an 8-byte slot. A NULL default is written 0: the
 // guest table has no kernel macros either (NULL there is an "Invalid lval", and the extern
 // is left with NO members).
-#define BS_PUBS_KERNEL 29
+#define BS_PUBS_KERNEL 46
 I64 bs_pubs_planted = 0, bs_pubs_bad = 0;
 U8 *BSPubRt(CHashClass *c)
 {
@@ -217,5 +217,26 @@ I64 BSPubsInit()
   BSPub("U8 LBtr(U8 *bit_field,I64 bit)", &LBtr);
   BSPub("U8 LBtc(U8 *bit_field,I64 bit)", &LBtc);
   BSPub("U8 LBEqu(U8 *bit_field,I64 bit,I64 val)", &LBEqu);
+  //The F64 library: ordinary functions on these arms, not intrinsics (upstream's x87
+  //_intern ICs). Sqrt/Sqr/Abs and Floor/Trunc/Round are this ISA's bodies
+  //(Kernel/Arch/<isa>/ArchF64.HC, ArchUtils.HC); the rest is portable HolyC
+  //(KMathPortable.HC, KUtilsPortable.HC). Pow is also what a`b calls (BackStk.HC BSPower).
+  BSPub("F64 Sqrt(F64 d)", &Sqrt);
+  BSPub("F64 Sqr(F64 d)", &Sqr);
+  BSPub("F64 Abs(F64 d)", &Abs);
+  BSPub("F64 Floor(F64 d)", &Floor);
+  BSPub("F64 Ceil(F64 d)", &Ceil);
+  BSPub("F64 Round(F64 d)", &Round);
+  BSPub("F64 Trunc(F64 d)", &Trunc);
+  BSPub("F64 Exp(F64 d)", &Exp);
+  BSPub("F64 Ln(F64 d)", &Ln);
+  BSPub("F64 Log2(F64 d)", &Log2);
+  BSPub("F64 Log10(F64 d)", &Log10);
+  BSPub("F64 Pow10(F64 d)", &Pow10);
+  BSPub("F64 Sin(F64 d)", &Sin);
+  BSPub("F64 Cos(F64 d)", &Cos);
+  BSPub("F64 Tan(F64 d)", &Tan);
+  BSPub("F64 ATan(F64 d)", &ATan);
+  BSPub("F64 Pow(F64 base,F64 power)", &Pow);
   return bs_pubs_planted - n0;
 }

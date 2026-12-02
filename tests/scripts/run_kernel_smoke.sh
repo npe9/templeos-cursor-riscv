@@ -229,8 +229,9 @@ pin() {
 # varargs Print, planted kernel functions, a compile error, a call with one argument too many, a FAULT in a line (an unmapped read)
 # followed by more lines, an unplanted kernel function, a switch, a varargs DEFINITION (argc
 # and argv[] after a fixed argument, then two calls in one expression, so the run-time-sized
-# argument block must be popped exactly), a line the guest BACK END refuses (the power
-# operator: the refusal names the IC, the line answers 0, the next line still answers), and a
+# argument block must be popped exactly), the power operator (a call to the kernel's Pow), the
+# planted F64 library (Sqrt, Sin, Pow), a line the guest BACK END refuses (`$$`, the
+# current address, IC_RIP: the refusal names the IC, the line answers 0, the next line still answers), and a
 # global kept across lines: defined, changed by a function, and through a pointer; then the
 # arm's ASM_LINES (asm{} blocks run by value, and three refused).
 REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d\n",6*7);' \
@@ -238,6 +239,8 @@ REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d
   'Sq(7);' 'Nope(1);' 'Sq(1,2);' 'I64 Sw(I64 a){switch(a){case 1: return 10;} return 0;} Sw(1)+Sw(2);' \
   'I64 Va(I64 a,...){return a*100+argc*10+argv[argc-1];} Va(5,7,3);' 'Va(1,9)+Va(2,4,6,8);' \
   'I64 Pw(I64 a){return a`2;} Pw(3);' \
+  'I64 Fq(F64 d){return Sqrt(d)*1000000;} Fq(2.0);' 'I64 Fs(){return Sin(0.5)*1000000+Pow(2.0,10.0);} Fs;' \
+  'I64 Ri(){return $$;} Ri>0;' \
   'I64 gx=40;' 'I64 Ug(){gx++; return gx;} Ug+1;' 'I64 *gp=&gx; *gp+=1; gx;' ${ASM_LINES[@]+"${ASM_LINES[@]}"} '0x4B36;')
 REPL_LAST='ans=19254'
 # repl_session <name> <unit>: the transcript lands in $OUT/<name>.log.
@@ -364,7 +367,7 @@ v="$(k5protos)"
 # answering after it, and all three compile errors reported (one is a call with an argument too many).
 # A line whose compile failed answers 0 (ExePutS's catch); the faulting line answers nothing.
 # The asm lines: five definitions answer 0, Ga = 5*55+1+42, each refused block answers 0.
-REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=0 ans=0 ans=42 ans=42 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=19254'
+REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=19254'
 repl_verdict() {
   local t
   t="$(LC_ALL=C tr -d '\r' <"$1")"
@@ -382,7 +385,7 @@ repl_verdict() {
   LC_ALL=C grep -aq 'Missing expression' <<<"$t" || { echo "no compile error for '1+;'"; return; }
   LC_ALL=C grep -aq 'Undefined identifier' <<<"$t" || { echo "no compile error for 'Nope(1);'"; return; }
   LC_ALL=C grep -aq "Fun 'Sq' wants 1 args, more given" <<<"$t" || { echo "no too-many-arguments error for 'Sq(1,2);'"; return; }
-  LC_ALL=C grep -aq 'no lowering for IC POWER (not lowered yet)' <<<"$t" || { echo "no back-end refusal for the power operator"; return; }
+  LC_ALL=C grep -aq 'no lowering for IC RIP (not lowered yet)' <<<"$t" || { echo "no back-end refusal for \$\$ (IC_RIP)"; return; }
   LC_ALL=C grep -aq "no $ARCH encoder for this form (frob with 1 operand(s))" <<<"$t" || { echo "no refusal of the unknown asm form"; return; }
   LC_ALL=C grep -aq "asm{} on $ARCH: the block must start \`Name::\`" <<<"$t" || { echo "no refusal of the unlabelled (RISC-V) asm block"; return; }
   LC_ALL=C grep -aq "Fe is $ASM_OTHER code, and this compiler emits $ARCH" <<<"$t" || { echo "no refusal of the other ISA's asm block"; return; }

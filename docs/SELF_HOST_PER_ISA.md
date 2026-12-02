@@ -1038,8 +1038,13 @@ hooks, in `make arm64-kernel-smoke` / `x86-kernel-smoke`:
 loudly by name otherwise. (Since lowered: the prompt, globals, `switch`, F64 and calls through
 a pointer or to an extern not yet defined; see below.) `IC_CALL_IMPORT`/`IC_CALL_EXTERN` are
 AOT-only and cannot reach this JIT-only back end (AOT is refused up front).
-Still refused: `IC_HEAP_GLBL`, the x87 intrinsics (`IC_SQRT`, `IC_SIN`,
-`IC_POWER`, ...), and `asm{}`.
+Still refused: `IC_HEAP_GLBL`, `IC_RIP` (`$$`), `IC_PUSH_CMP` (a chained comparison,
+`1<x<5`: measured refused on x86-64, 2026-12-02), and `asm{}`. The x87 intrinsics are not ICs on
+these arms (2026-12-02): `Sqrt`/`Sqr`/`Abs`/`Floor`/`Ceil`/`Round`/`Trunc`/`Exp`/`Ln`/`Log2`/
+`Log10`/`Pow10`/`Sin`/`Cos`/`Tan`/`ATan`/`Pow` are planted kernel FUNCTIONS (Compiler/StkPubs.HC;
+the ISA's bodies in Kernel/Arch/<isa>/ArchF64.HC and ArchUtils.HC, the rest portable HolyC), and
+`a`b` lowers to a call to the kernel's `Pow` (BackStk.HC `BSPower`), as the host compiler does.
+Held by three prompt lines: `a`2`=9, `Sqrt(2.0)*1e6`, `Sin(0.5)*1e6+Pow(2.0,10.0)`.
 
 **Calls through a pointer, and to an extern (2026-11-26).** `BSACall` takes where the target
 comes from: the target itself (`IC_CALL`), a pointer at that address (`IC_CALL_INDIRECT2`, an
@@ -1131,9 +1136,10 @@ list is pinned like the others (`kernel_repl_imports.txt`, the same 15 as K5).
 Not done at this rung:
 * The refused IC list above (since then: globals, `switch`, F64 and pointer/extern calls are
   lowered, then varargs definitions and more than 8 arguments on arm64 (K5 line 40: ten
-  arguments guest to guest, guest to host, and host to guest through a pointer); still
-  refused: the x87 intrinsics, `asm{}`. The prompt smoke's refused line is now `a`2`,
-  `IC_POWER`).
+  arguments guest to guest, guest to host, and host to guest through a pointer; then the x87
+  intrinsics, as planted functions, and `a`b` as a call to `Pow`, 2026-12-02); still refused:
+  `IC_HEAP_GLBL`, `IC_RIP`, `IC_PUSH_CMP`. The prompt smoke's refused line is now `$$`,
+  `IC_RIP`).
 * The front end's error print shows a few junk bytes before `ERROR:` and a "Still in boot
   phase" note. The same text appears in K5's log; it is not from the prompt.
 * There is no ^C: the UART is polled with no RX interrupt.
@@ -1236,7 +1242,7 @@ of the remaining x86-64/arm64 K5 items).
   4. The guest assembler (above).
   Done since: the guest-side M12b/M12c/M12d rules (7758ad29); `BSACodeDone` and `Call` issue
   `cpusha bc` (M68kSyncCode, d06bbcf4). That one is checked by its bytes only, since QEMU models no cache.
-* Next: x87 intrinsics, the T4 stepper, K6.
+* Done since: the x87 intrinsics, as planted functions (above). Next: the T4 stepper, K6.
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more

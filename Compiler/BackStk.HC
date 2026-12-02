@@ -284,6 +284,31 @@ U0 BSIncDec(CIntermediateCode *tmpi, I64 sign, Bool post)
   BSStoreRes(tmpi, BS_A);
 }
 
+U0 BSPower(CIntermediateCode *tmpi)
+{
+  //a`b is a call to the kernel's Pow (Kernel/KMathPortable.HC), the function the host
+  //compiler calls for the same operator (host/parser.c ParseExp): an ordinary function, not
+  //an intrinsic. OptPass012 makes both operands F64; arg2 (the exponent) is on top, so it is
+  //loaded first. No CALL_START saved the live temporaries for this call, so it saves the
+  //front end's three (r0, r8, r9: StkRegs.HH) itself; A, B and the call's own registers are
+  //no logical register's home on any arm.
+  BSLoadArg(tmpi, BS_B, &tmpi->arg2);
+  BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+  BSAPushLogical(tmpi, REG_RAX);
+  BSAPushLogical(tmpi, REG_R8);
+  BSAPushLogical(tmpi, 9);
+  //Slot 0 is the first argument: push the exponent, then the base.
+  BSAStore(tmpi, BS_B, MDF_STK + RT_I64, 0, 0);
+  BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0);
+  BSACall(tmpi, &Pow, 2, -1, BS_CALL_IMM);
+  BSAAddSp(tmpi, 16);
+  BSAFromRet(tmpi);
+  BSAPopLogical(tmpi, 9);
+  BSAPopLogical(tmpi, REG_R8);
+  BSAPopLogical(tmpi, REG_RAX);
+  BSStoreRes(tmpi, BS_A);
+}
+
 U0 BSDeref(CIntermediateCode *tmpi)
 {
   I64 pt = tmpi->arg1_type_pointed_to;
@@ -704,6 +729,9 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
       BSFIncDec(tmpi, -1, FALSE);
     else
       BSIncDec(tmpi, -1, FALSE);
+    break;
+    case IC_POWER :
+    BSPower(tmpi);
     break;
     case IC_DEREF :
     BSDeref(tmpi);
