@@ -1792,7 +1792,11 @@ also run by cross-exec-oracle):
     layout and the wrapper text. The wrapper is `jump P; <line>; store; unpark; ret; P: park;
     load; jump back`, so the line sits at a fixed offset from the entry and a fault reports its
     offset in the line, as the stub does. The caller's callee-saved registers are parked on the
-    caller's stack; after a fault (recovery restores only sp/fp/ra) `AsmStkUnpark` reloads them.
+    caller's stack; after a fault (recovery restores only sp/fp/ra) `AsmStkUnpark` reloads them
+    (and the caller's rflags on x86). **No gate exercises the unpark:** the code after a step
+    keeps nothing in those registers, so a bare `ret` there would probably pass the session too.
+  * A refused line prints `A refused` and leaves the context as it was (checked by hand on all
+    three arms; not a gate row).
   * Two forms were missing for the wrapper, and each went through the section 4 steps
     (host, guest, tsv row, catalog): arm64 `mrs/msr nzcv` (tpidr_el1, the stub's scratch, holds
     the kernel's trap state), and m68k `move.w %ccr,<ea>` / `move.w <ea>,%ccr`. On m68k every

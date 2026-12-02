@@ -58,7 +58,8 @@ U0 AsmStkWrap(U8 *dst, U8 *name, U8 *line, I64 control)
 }
 // After a fault in the line: recovery put back rsp and rbp only, so reload rbx and r12..r15 from
 // where the wrapper pushed them (park[0] = the caller's rsp after its pushes: rflags at +0, then
-// r15, r14, r13, r12, rbp, rbx).
+// r15, r14, r13, r12, rbp, rbx). The caller's rflags too: the fault left the LINE's in force
+// (DF, say), and recovery does not iretq.
 asm {
 	AsmStkUnpark::
 	ISA x86-64;
@@ -68,6 +69,9 @@ asm {
 	mov r13, [rax+24]
 	mov r12, [rax+32]
 	mov rbx, [rax+48]
+	mov rcx, [rax]
+	push rcx
+	popfq
 	ret
 }
 _extern AsmStkUnpark U0 AsmStkUnpark(I64 *park);

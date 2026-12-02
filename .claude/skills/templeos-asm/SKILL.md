@@ -98,8 +98,10 @@ asm-tether arm64: 33 registers (x0 ... x30 sp nzcv). Empty line or EOF quits.
 ### The same session natively (T4: x86-64, arm64, m68k)
 
 `tools/asm_tether.py <arm> --native build/kernel-smoke/<arm>-repl/repl/kernel.elf [--script F]`
-drives the arm's HolyC prompt instead of the stub (build the image with `make <arm>-repl`, or
-`run_kernel_smoke.sh --arch <arm> --repl </dev/null`). Each line is typed as
+drives the arm's HolyC prompt instead of the stub. The image is built by `make <arm>-kernel-smoke`
+into `build/kernel-smoke/<arm>/repl/`, or alone by
+`bash tests/scripts/run_kernel_smoke.sh --arch <arm> --repl </dev/null` into
+`build/kernel-smoke/<arm>-repl/repl/`. That command then execs QEMU; stdin from /dev/null ends it. Each line is typed as
 `AsmStkStep("<line>")`. The GUEST assembler assembles it, and `Compiler/StkAsmStep.HC` runs it
 with the context and prints the stub's `S`/`F` lines. The per-arm wrapper and register list are
 in `Kernel/Arch/<isa>/ArchAsmStk.HC`. Each step takes several seconds, because it compiles a
