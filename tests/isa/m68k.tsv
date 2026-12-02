@@ -56,6 +56,7 @@ doc	seq	sne slt sge scc scs	s<cc> <ea>	compare	-	set byte on condition	dst.b = c
 doc	nop	-	nop	system	-	no operation (synchronizes the pipeline)	none
 doc	illegal	-	illegal	system	-	illegal instruction	raise the illegal-instruction exception
 doc	stop	-	stop #imm16	system	-	load %sr and stop until an interrupt (supervisor)	sr = imm16, halt until an interrupt above the mask
+doc	cpusha	-	cpusha dc or ic or bc	system	-	push and invalidate every cache line (supervisor)	write back dirty data lines, invalidate the named caches (dc, ic, bc = both)
 doc	pflush	-	pflush (An)	system	-	flush an ATC entry (supervisor)	invalidate the translation for the address in An
 doc	fmove.d	fmove.l	fmove.<fmt> <ea>,FPn or FPn,<ea> or <ea>,%fpcr	fp	-	FP move (converting) / FP control register move	dst = (fmt)src
 doc	fadd.x	-	fadd.x FPm,FPn	fp	-	extended add	FPn = FPn + FPm
@@ -115,6 +116,9 @@ enc	027cf8ff	andi.w #0xf8ff,%sr
 enc	4e71	nop
 enc	4e722000	stop #0x2000
 enc	f509	pflush (%a1)
+enc	f4f8	cpusha %bc
+enc	f478	cpusha %dc
+enc	f4b8	cpusha %ic
 enc	4e7a2001	movec %dfc,%d2
 enc	4e7b3001	movec %d3,%dfc
 enc	4e7a0002	movec %cacr,%d0

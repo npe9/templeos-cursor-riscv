@@ -203,6 +203,20 @@ I64 M68AsCtrlReg(U8 *s)
   return -1;
 }
 
+// The cache set a cpusha operand names (dc 1, ic 2, bc 3), or -1.
+I64 M68AsCaches(U8 *s)
+{
+  if (*s == '%')
+    s++;
+  if (AsmTextEq(s, "dc"))
+    return 1;
+  if (AsmTextEq(s, "ic"))
+    return 2;
+  if (AsmTextEq(s, "bc"))
+    return 3;
+  return -1;
+}
+
 U0 M68AsMoveSz(I64 sz, I64 dmode, I64 dreg, I64 src_ea)
 {
   M68AsW(sz | ((dreg & 7) << 9) | (dmode << 6) | src_ea);
@@ -401,6 +415,8 @@ I64 BSAAsmStmt(CAsmText *a, U8 *stmt, U8 *out)
       M68AsW(0x4ED0 | o0.rn);
   } else if (!StrCmp(base, "pflush") && n == 1 && o0.kind == M68K_AIND && !sz)
     M68AsW(0xF508 | o0.rn);
+  else if (!StrCmp(base, "cpusha") && n == 1 && !sz && o0.kind == M68K_OTHER && M68AsCaches(op[0]) >= 0)
+    M68AsW(0xF438 | M68AsCaches(op[0]) << 6);
   else if (!StrCmp(base, "tas") && n == 1 && o0.kind == M68K_AIND && !sz)
     M68AsW(0x4AD0 | o0.rn);
   else if (!StrCmp(base, "clr") && n == 1 && sz == 'b' && o0.kind == M68K_AIND)

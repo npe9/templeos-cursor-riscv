@@ -145,9 +145,22 @@ asm {
 	moveq #0,d0
 	rts
 }
+// M68kSyncCode(): make freshly written code visible to instruction fetch. The 68040's data
+// cache is copyback, so the new bytes may sit in it while the instruction cache holds stale
+// lines: `cpusha bc` writes back every dirty data line and invalidates both caches. Whole
+// caches, not a range (cpushl per 16-byte line would be the ranged form); supervisor only, and
+// 68040/060 only (an F-line trap on the 68020/030). QEMU models no cache, so nothing here is
+// held by behaviour, only by GNU as agreeing on the bytes (make raw-bytes-check).
+asm {
+	M68kSyncCode::
+	ISA m68k;
+	cpusha bc
+	rts
+}
 _extern M68kTrapEntry U0 M68kTrapEntry();
 _extern M68kSetVbr U0 M68kSetVbr(U8 *table);
 _extern M68kGetVbr U8 *M68kGetVbr();
+_extern M68kSyncCode U0 M68kSyncCode();
 U0 M68kTrapPanic(CM68kTrap *st)
 {
   //The exception nothing recovers: say what it was, then stop.

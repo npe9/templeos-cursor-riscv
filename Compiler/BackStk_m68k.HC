@@ -1083,11 +1083,11 @@ U0 BSATrapFill(U8 *buf, I64 size)
 
 U0 BSACodeDone(U8 *buf, I64 size)
 {
-  //OPEN, as for Call (Kernel/Arch/m68k/ArchCall.HC): a 68040's copyback data cache and its
-  //instruction cache would need cpusha; QEMU models neither, and the harness has no cpusha
-  //form yet (a host encoder plus a catalog row first).
+  //Push the copyback data cache and invalidate the instruction cache (cpusha bc, whole caches:
+  //Kernel/Arch/m68k/ArchTrap.HC). QEMU models neither cache, so only the bytes are checked.
   no_warn buf;
   no_warn size;
+  M68kSyncCode;
 }
 // THE HELPERS. Each keeps every register except A (d0:d1) and the FP registers. The host
 // back end's sequences (be_m68k.c KDivMod, KConvertSlot), as text for host/asm_text.c.

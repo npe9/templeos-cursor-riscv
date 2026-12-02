@@ -7,14 +7,17 @@
 //   see them where the ISA needs that.
 // Held by tests/x86/exec/x_callptr.hc on every arm.
 // The argument is (hi, lo) above the return address, so the 32-bit pointer is the LOW word at
-// 8(sp); the result is the pair d0:d1, which the callee sets. OPEN: a 68020/030 I-cache or a
-// 68040 one would need flushing (CINVA is privileged); the 68000 has none and QEMU models none.
+// 8(sp); the result is the pair d0:d1, which the callee sets. Before the jump, `cpusha bc`
+// pushes the 68040's copyback data cache and invalidates its instruction cache (as
+// M68kSyncCode, ArchTrap.HC): supervisor only, 68040/060 only, and QEMU models no cache, so
+// only the bytes are checked.
 asm {
 	Call::
 	ISA m68k;
 	move.l 8(sp),d1
 	beq.s null		// NULL: d1 is already 0
 	move.l d1,a0
+	cpusha bc
 	jsr (a0)
 	rts
 	null:

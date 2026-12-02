@@ -591,6 +591,25 @@ static void M68MovecDfcToD(U8 *b, U8 **p, I64 *r, int dn) { M68MovecToD(b, p, r,
 static void M68MovecDToDfc(U8 *b, U8 **p, I64 *r, int dn) { M68MovecFromD(b, p, r, dn, K_CR_DFC); }
 /* The control register a movec operand names, or -1. */
 static int M68AsmCtrlReg(const char *s);
+/* cpusha <caches>: the 68040 push-and-invalidate of EVERY line (scope 11) of the named caches,
+ * 0xF438 | caches<<6 (bit 5 = push, bits 4-3 = scope) with dc=1, ic=2, bc=3. Written code reaches the instruction stream only
+ * through it: the data cache may still hold the new bytes (copyback) and the instruction cache
+ * the old ones, so a code emitter ends with `cpusha %bc` (BSACodeDone, Call). QEMU models no
+ * cache, so only GNU as checks this form, never behaviour. Supervisor only. */
+#define K_CACHES_DC 1u
+#define K_CACHES_IC 2u
+#define K_CACHES_BC 3u
+static void M68CpushA(U8 *b, U8 **p, I64 *r, U32 caches) {
+  M68W(b, p, r, 0xF438u | ((caches & 3u) << 6));
+}
+/* The cache set a cpusha operand names (dc/ic/bc), or -1. */
+static int M68AsmCaches(const char *s) {
+  if (*s == '%') s++;
+  if (AsmTextEq(s, "dc")) return (int)K_CACHES_DC;
+  if (AsmTextEq(s, "ic")) return (int)K_CACHES_IC;
+  if (AsmTextEq(s, "bc")) return (int)K_CACHES_BC;
+  return -1;
+}
 /* lea (bd32,PC),An — the PC-relative address form, ALWAYS in the 68020 full-extension-word
  * shape with a 32-bit base displacement. The displacement's base is the EXTENSION word's
  * address, i.e. the instruction + 2, in both this form and the short one — measured against
@@ -744,6 +763,9 @@ static int M68Catalog(void) {
   CatBegin(); M68OriSr(CB, 0x0700);       rc |= CatEnd("ori.w #0x0700,%sr", 0);
   CatBegin(); M68AndiSr(CB, 0xF8FF);      rc |= CatEnd("andi.w #0xf8ff,%sr", 0);
   CatBegin(); M68Nop(CB);                 rc |= CatEnd("nop", 0);
+  CatBegin(); M68CpushA(CB, K_CACHES_BC);  rc |= CatEnd("cpusha %bc", 0);
+  CatBegin(); M68CpushA(CB, K_CACHES_DC);  rc |= CatEnd("cpusha %dc", 0);
+  CatBegin(); M68CpushA(CB, K_CACHES_IC);  rc |= CatEnd("cpusha %ic", 0);
   CatBegin(); M68Stop(CB, 0x2000);        rc |= CatEnd("stop #0x2000", 0);
   CatBegin(); M68PflushInd(CB, K_A1);     rc |= CatEnd("pflush (%a1)", 0);
   CatBegin(); M68MovecDfcToD(CB, K_SCR0HI); rc |= CatEnd("movec %dfc,%d2", 0);
@@ -2710,6 +2732,8 @@ static int M68AsmStmt(AsmText *a, char *stmt, U8 *out, char *err, int errcap) {
   else if ((IS("jsr", 1) || IS("jmp", 1)) && o0.kind == M68E_AIND && !sz)
     { if (base[1] == 's') M68JsrInd(B, o0.reg); else M68JmpInd(B, o0.reg); }
   else if (IS("pflush", 1) && o0.kind == M68E_AIND && !sz) M68PflushInd(B, o0.reg);
+  else if (IS("cpusha", 1) && !sz && o0.kind == M68E_OTHER && M68AsmCaches(op[0]) >= 0)
+    M68CpushA(B, (U32)M68AsmCaches(op[0]));
   else if (IS("tas", 1) && o0.kind == M68E_AIND && !sz) M68Tas(B, o0.reg);
   else if (IS("clr", 1) && sz == 'b' && o0.kind == M68E_AIND) M68ClrB(B, o0.reg);
   else if (n == 1 && (base[0] == 'b') && (sz == 's' || sz == 'w' || sz == 'l') &&
