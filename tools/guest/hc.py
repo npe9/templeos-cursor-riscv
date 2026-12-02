@@ -165,7 +165,9 @@ def cmd_start(a):
     for f in (s['sock'], s['mon'], s['log'], s['pidfile']):
         if os.path.exists(f):
             os.unlink(f)
-    argv = ['qemu-system-' + a.arch, '-M', a.machine, '-m', a.mem, '-bios', 'none', '-kernel', elf,
+    # -bios none is a RISC-V form: x86 q35 (SeaBIOS) and the other arms refuse it.
+    bios = ['-bios', 'none'] if a.arch.startswith('riscv') else []
+    argv = ['qemu-system-' + a.arch, '-M', a.machine, '-m', a.mem] + bios + ['-kernel', elf,
             '-display', 'none',
             '-chardev', 'socket,id=s0,path=%s,server=on,wait=off,logfile=%s' % (s['sock'], s['log']),
             '-serial', 'chardev:s0',
