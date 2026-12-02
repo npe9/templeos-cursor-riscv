@@ -393,6 +393,25 @@ repl_verdict() {
 repl_session repl "$TDIR/kernel_repl.hc"
 v="$(repl_verdict "$OUT/repl.log")"
 [ -z "$v" ] || { echo "$NAME: FAIL repl -- $v" >&2; sed 's/^/    /' "$OUT/repl.log" >&2; rc=1; }
+# T4 (docs/SELF_HOST_PER_ISA.md section 9): the T3 scripted session, NATIVELY on the same prompt
+# image. tools/asm_tether.py --native types each line of tests/tether/<arm>.script as
+# AsmStkStep("<line>") (Compiler/StkAsmStep.HC): the GUEST assembler assembles it, the stepper
+# runs it with the register context, and the same checker asserts the exact changed set.
+# CONTROL: AsmStkBoot(1) drops one register on store; the script must go red NAMING it.
+case "$ARCH" in arm64) NATIVE_DROP=x1 ;; x86-64) NATIVE_DROP=rcx ;; m68k) NATIVE_DROP=d1 ;; esac
+NATIVE_STEPS=""
+if python3 -I "$ROOT/tools/asm_tether.py" "$ISA_TSV" --native "$OUT/repl/kernel.elf" \
+     --script "$ROOT/tests/tether/$ISA_TSV.script" >"$OUT/native.log" 2>&1; then
+  NATIVE_STEPS="$(sed -n 's/.*OK -- \([0-9]*\) step(s).*/\1/p' "$OUT/native.log")"
+else
+  echo "$NAME: FAIL T4 native asm session:" >&2; sed 's/^/    /' "$OUT/native.log" >&2; rc=1
+fi
+if python3 -I "$ROOT/tools/asm_tether.py" "$ISA_TSV" --native "$OUT/repl/kernel.elf" \
+     --script "$ROOT/tests/tether/$ISA_TSV.script" --control >"$OUT/native.control.log" 2>&1; then
+  echo "$NAME: CONTROL FAIL T4 -- a stepper that drops $NATIVE_DROP passes the script" >&2; rc=1
+elif ! grep -q "FAIL .*expected .*\b$NATIVE_DROP=" "$OUT/native.control.log"; then
+  echo "$NAME: CONTROL FAIL T4 -- red WITHOUT naming $NATIVE_DROP:" >&2; sed 's/^/    /' "$OUT/native.control.log" >&2; rc=1
+fi
 check k5control "$TDIR/kernel_k5_control.hc" K5 4b35 "$K3CTRL" || rc=1
 # The big-endian rules (docs/MULTIARCH.md M12b/c/d) in the GUEST front end, big-endian arms only:
 # kernel_k5_no_m12<r>.hc turns ONE rule off (Compiler/PrsExp.HC CMP_NO_M12<R>). Its own k5 line
@@ -450,6 +469,9 @@ if [ "$rc" = 0 ]; then
   echo "  an F64 line the back end refuses by name, a global kept across lines, an unmapped read"
   echo "  recovered back to the prompt, and asm{} blocks of $ARCH text run (a loop, a forward"
   echo "  branch, an extern's arguments) with three wrong blocks refused by name"
+  echo "  T4: the T3 asm session (tests/tether/$ISA_TSV.script, $NATIVE_STEPS steps) ran NATIVELY through the"
+  echo "  guest assembler with the same changed registers; its control (AsmStkBoot(1) drops"
+  echo "  $NATIVE_DROP on store) went red naming $NATIVE_DROP"
   if [ "$ARCH" != arm64 ]; then echo "  K1: the K2, K3, K4, K5 and prompt images' import lists equal their pins"
   else echo "  K1: the K3, K4, K5 and prompt images' import lists equal their pins"; fi
 fi

@@ -496,6 +496,16 @@ static void M68MoveSrToD(U8 *b, U8 **p, I64 *r, int dn) {
 static void M68MoveDToSr(U8 *b, U8 **p, I64 *r, int dn) {
   M68W(b, p, r, 0x46C0u | (U32)EA_D(dn));
 }
+/* MOVE from/to CCR (68010+): only the condition codes, so neither needs supervisor mode. The asm
+ * stepper (Compiler/StkAsmStep.HC) saves the flags with `move.w %ccr,-(%sp)` because every MOVE of
+ * a register to memory SETS them: the flags must reach memory before any register does. ea is a
+ * no-extension effective address, mode << 3 | reg (M68AsmEaNoExt). */
+static void M68MoveCcrToEa(U8 *b, U8 **p, I64 *r, int ea) {
+  M68W(b, p, r, 0x42C0u | (U32)(ea & 63));
+}
+static void M68MoveEaToCcr(U8 *b, U8 **p, I64 *r, int ea) {
+  M68W(b, p, r, 0x44C0u | (U32)(ea & 63));
+}
 static void M68OriSr(U8 *b, U8 **p, I64 *r, U32 imm16) {
   M68W(b, p, r, 0x007Cu); M68W(b, p, r, imm16 & 0xFFFFu);
 }
@@ -760,6 +770,8 @@ static int M68Catalog(void) {
    * ori/andi forms by one bit of their first word, so each gets its own row. */
   CatBegin(); M68MoveSrToD(CB, K_SCR0LO); rc |= CatEnd("move.w %sr,%d3", 0);
   CatBegin(); M68MoveDToSr(CB, K_SCR0LO); rc |= CatEnd("move.w %d3,%sr", 0);
+  CatBegin(); M68MoveCcrToEa(CB, EA_D(K_SCR0LO)); rc |= CatEnd("move.w %ccr,%d3", 0);
+  CatBegin(); M68MoveEaToCcr(CB, EA_D(K_SCR0LO)); rc |= CatEnd("move.w %d3,%ccr", 0);
   CatBegin(); M68OriSr(CB, 0x0700);       rc |= CatEnd("ori.w #0x0700,%sr", 0);
   CatBegin(); M68AndiSr(CB, 0xF8FF);      rc |= CatEnd("andi.w #0xf8ff,%sr", 0);
   CatBegin(); M68Nop(CB);                 rc |= CatEnd("nop", 0);
@@ -2778,6 +2790,15 @@ static int M68AsmStmt(AsmText *a, char *stmt, U8 *out, char *err, int errcap) {
     if (base[0] == 'a') M68AndiSr(B, (U32)o0.v); else M68OriSr(B, (U32)o0.v);
   } else if (IS("move", 2) && sz == 'w' && o0.kind == M68E_OTHER && AsmTextEq(op[0], "%sr") && D1) M68MoveSrToD(B, o1.reg);
   else if (IS("move", 2) && sz == 'w' && D0 && o1.kind == M68E_OTHER && AsmTextEq(op[1], "%sr")) M68MoveDToSr(B, o0.reg);
+  else if (IS("move", 2) && sz == 'w' && o0.kind == M68E_OTHER && AsmTextEq(op[0], "%ccr")) {
+    int ea = M68AsmEaNoExt(&o1);
+    if (ea < 0 || (ea >> 3) == 1) M68_ASM_FAIL("move.w %%ccr takes %%dN, (%%aN), (%%aN)+ or -(%%aN)");
+    M68MoveCcrToEa(B, ea);
+  } else if (IS("move", 2) && sz == 'w' && o1.kind == M68E_OTHER && AsmTextEq(op[1], "%ccr")) {
+    int ea = M68AsmEaNoExt(&o0);
+    if (ea < 0 || (ea >> 3) == 1) M68_ASM_FAIL("move.w to %%ccr takes %%dN, (%%aN), (%%aN)+ or -(%%aN)");
+    M68MoveEaToCcr(B, ea);
+  }
   else if (IS("movec", 2) && !sz && o0.kind == M68E_OTHER && M68AsmCtrlReg(op[0]) >= 0 && D1)
     M68MovecToD(B, (U32)M68AsmCtrlReg(op[0]), o1.reg);
   else if (IS("movec", 2) && !sz && D0 && o1.kind == M68E_OTHER && M68AsmCtrlReg(op[1]) >= 0)

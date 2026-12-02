@@ -1,0 +1,107 @@
+// StkAsmStep.HC -- the NATIVE asm stepper on the stack arms (x86-64, arm64, m68k): T4 of
+// docs/SELF_HOST_PER_ISA.md section 9. ISA-NEUTRAL. The same session T3 runs tethered
+// (tools/asm_tether.py, a stub that runs host-assembled bytes) runs here on the arm itself: the
+// GUEST assembler (Compiler/AsmText.HC + AsmStk_<isa>.HC) assembles each line, wrapped in a
+// load and a store of the register context, and the stepper calls it.
+//
+// It speaks the tether's protocol over the prompt, so the host checks a native session with the
+// T3 script and the T3 checker (tools/asm_tether.py --native):
+//   AsmStkBoot(control);   ->  "TETHER <isa>" "REGS <name>..." "S <hex>..."
+//   AsmStkStep("line");    ->  "S <hex>..."                    the context after the line
+//                          or  "F <cause> <pc - line>" "S ..."  a fault; the context from BEFORE
+//                          or  "A refused" "S ..."             the guest assembler refused it
+// THE REGISTER LIST IS THE ARM'S ArchAsmStk.HC (ASM_STK_NAMES); the host names slots by it.
+//
+// How a line runs: AsmStkWrap (the arm's half) writes
+//     asm { _AsmStk<n>:: ISA <arm>; <jump to P>; <the line>; <store>; <unpark>; ret;
+//           P: <park the caller>; <load>; <jump to the line> }
+// ExePutS defines it (each step a new name, so a refused line can never rerun the last one),
+// `&_AsmStk<n>` gives its address, and the stepper calls it with the recovery point armed. The
+// line is at a fixed offset from the entry (ASM_STK_LINE_OFF), so a fault reports its offset in
+// the line as the stub does.
+//
+// The wrapper parks the caller's callee-saved registers on the caller's stack and the caller's sp
+// in asm_stk_park[0]; the line runs on asm_stk_stack. A fault never reaches the unpark, and
+// recovery restores only ra, sp and fp, so the fault path calls AsmStkUnpark (the arm's half) to
+// put the rest back from the same stack before anything else runs.
+//
+// CONTROL (the T3 control, without a rebuild): AsmStkBoot(1) has the wrapper skip storing one
+// register (ASM_STK_CONTROL_SLOT: x1 / rcx / d1), so the script must go red naming it.
+#define ASM_STK_SLOTS_MAX 40
+#define ASM_STK_STACK_SZ 8192
+#define ASM_STK_SCRATCH_SZ 4096
+I64 asm_stk_ctx[ASM_STK_SLOTS_MAX];
+I64 asm_stk_park[4];
+U8 asm_stk_stack[ASM_STK_STACK_SZ];
+U8 asm_stk_scratch[ASM_STK_SCRATCH_SZ];
+I64 asm_stk_n = 0, asm_stk_control = 0, asm_stk_addr = 0;
+U8 *asm_stk_src = NULL;
+// The arm's half reads the arrays above (their addresses go into the wrapper text).
+#include "/Kernel/Arch/Target/ArchAsmStk"
+U0 AsmStkState()
+{
+  I64 i;
+  Print("S");
+  for (i = 0; i < ASM_STK_SLOTS; i++)
+    Print(" %X", asm_stk_ctx[i]);
+  Print("\n");
+}
+
+U0 AsmStkBoot(I64 control = 0)
+{
+  //Zero the context, point the scratch register at memory a line may use and sp at the top of
+  //the stepper's stack, and print the banner, the register list and the state.
+  I64 i;
+  for (i = 0; i < ASM_STK_SLOTS_MAX; i++)
+    asm_stk_ctx[i] = 0;
+  asm_stk_ctx[ASM_STK_SCRATCH_SLOT] = asm_stk_scratch;
+  asm_stk_ctx[ASM_STK_FLAGS_SLOT] = ASM_STK_FLAGS_BOOT;
+  // 256-aligned, as the stub's is: x86's `sub rsp, 16` row expects PF from a low byte of 0xF0
+  asm_stk_ctx[ASM_STK_SP_SLOT] = (asm_stk_stack(I64) + ASM_STK_STACK_SZ) & ~255;
+  asm_stk_control = control;
+  Print("TETHER %s\nREGS %s\n", ASM_STK_ISA, ASM_STK_NAMES);
+  AsmStkState;
+}
+
+U0 AsmStkStep(U8 *line)
+{
+  //Assemble `line` (the guest assembler), run it with the context, print the context after it.
+  //Everything the fault path needs is in globals: after recovery, only sp/fp/ra are trusted.
+  U8 name[32];
+  U0 (*fn)();
+  asm_stk_n++;
+  StrPrint(name, "_AsmStk%d", asm_stk_n);
+  asm_stk_src = MAlloc(StrLen(line) + 8192);
+  AsmStkWrap(asm_stk_src, name, line, asm_stk_control);
+  ExePutS(asm_stk_src);
+  StrPrint(asm_stk_src, "&%s;", name);
+  asm_stk_addr = 0;
+  if (HashFind(name, Fs->hash_table, HTT_FUN))
+    asm_stk_addr = ExePutS(asm_stk_src);
+  Free(asm_stk_src);
+  if (!asm_stk_addr) {
+    Print("A refused\n");
+    AsmStkState;
+    return;
+  }
+  if (RVTrapRecoverArm) {
+    RVTrapRecoverDisarm;
+    AsmStkUnpark(asm_stk_park);
+    Print("F %X %X\n", RVTrapRecoverCause, RVTrapRecoverEpc - asm_stk_addr - ASM_STK_LINE_OFF);
+    AsmStkState;
+    return;
+  }
+  fn = asm_stk_addr;
+  fn();
+  RVTrapRecoverDisarm;
+  AsmStkState;
+}
+
+I64 AsmStkPubs()
+{
+  //Plant the two stepper calls at the prompt. Returns the number planted (2).
+  I64 n0 = bs_pubs_planted;
+  BSPub("U0 AsmStkBoot(I64 control=0)", &AsmStkBoot);
+  BSPub("U0 AsmStkStep(U8 *line)", &AsmStkStep);
+  return bs_pubs_planted - n0;
+}

@@ -1242,7 +1242,8 @@ of the remaining x86-64/arm64 K5 items).
   4. The guest assembler (above).
   Done since: the guest-side M12b/M12c/M12d rules (7758ad29); `BSACodeDone` and `Call` issue
   `cpusha bc` (M68kSyncCode, d06bbcf4). That one is checked by its bytes only, since QEMU models no cache.
-* Done since: the x87 intrinsics, as planted functions (above). Next: the T4 stepper, K6.
+* Done since: the x87 intrinsics, as planted functions (above); the T4 native stepper session
+  (section 9, T4). Next: K6.
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more
@@ -1763,7 +1764,8 @@ also run by cross-exec-oracle):
 * Gate: the same scripted session as T3 gives the **same transcript** natively.
 * Gate: a guest/host assembly parity row; for every T1 row, guest bytes equal host bytes (the
   G3 shape from §8.6).
-* **Guest assembler DONE on x86-64 and arm64 (2026-11-30); the native stepper session is not.**
+* **Guest assembler DONE on x86-64 and arm64 (2026-11-30)**, m68k 2026-12-01; the native stepper
+  session is DONE too (below).
   Not from a generated table: `Compiler/AsmText.HC` ports host/asm_text.c (lines, `;`, `//`,
   block labels, `.`-relative targets, relaxation passes) and `Compiler/AsmStk_<isa>.HC` ports the
   host's `asm_stmt` form for form, so both compilers read one text. The language is T2's: a
@@ -1776,6 +1778,37 @@ also run by cross-exec-oracle):
   refused=0 differ=0` (159/159 arm64, 160/160 x86-64). Controls: one flipped word (arm64 `ret`)
   and one flipped SIB byte (x86) went red, 1 and 5 rows. Prompt: a loop, a forward branch and an
   extern's arguments run by value (`Ga` = 318), three wrong blocks refused.
+* **Native stepper session DONE on x86-64, arm64 and m68k (2026-12-02).** The T3 session,
+  `tests/tether/<arm>.script` unchanged in its steps, runs ON the arm through the guest assembler
+  and gives the same changed-register sets: 40 steps on arm64, 25 on x86-64, 24 on m68k, the
+  deliberate fault included. Not the T0 stepper "unchanged": that one wraps an UNLABELLED
+  `asm{}` around fixed RISC-V context addresses, which the stack arms refuse by design. Instead:
+  * `Compiler/StkAsmStep.HC` (neutral) speaks the tether's protocol at the HolyC prompt:
+    `AsmStkBoot(control)` prints `TETHER`/`REGS`/`S`, and `AsmStkStep("line")` prints `S` (or `F`
+    then `S`). Each step ExePutS's `asm { _AsmStk<n>:: ISA <arm>; ... }` (a new name per step,
+    so a refused line can never rerun the last one), takes `&_AsmStk<n>`, and calls it with the
+    recovery point armed.
+  * `Kernel/Arch/<isa>/ArchAsmStk.HC` holds the register list (the stub's REGS line), the slot
+    layout and the wrapper text. The wrapper is `jump P; <line>; store; unpark; ret; P: park;
+    load; jump back`, so the line sits at a fixed offset from the entry and a fault reports its
+    offset in the line, as the stub does. The caller's callee-saved registers are parked on the
+    caller's stack; after a fault (recovery restores only sp/fp/ra) `AsmStkUnpark` reloads them.
+  * Two forms were missing for the wrapper, and each went through the section 4 steps
+    (host, guest, tsv row, catalog): arm64 `mrs/msr nzcv` (tpidr_el1, the stub's scratch, holds
+    the kernel's trap state), and m68k `move.w %ccr,<ea>` / `move.w <ea>,%ccr`. On m68k every
+    MOVE of a register to memory sets the flags, so the flags must reach memory first:
+    `move.w %ccr,-(%sp)`.
+  * Gate: `run_kernel_smoke.sh` runs `tools/asm_tether.py <arm> --native <prompt image> --script`
+    on each arm (the T3 checker, unchanged apart from its transport). Control:
+    `AsmStkBoot(1)` drops x1/rcx/d1 on store, and the smoke requires red NAMING that register.
+  * **One substitution, stated:** the T3 scripts pinned the stub's absolute stack (`sp=409ffff0`,
+    `rsp=9ffff0`). Natively the stack is a kernel global (the stub's 0x40900000-0x40a00000 is
+    inside the arm64 kernel image), so those rows now read `sp=@sp-10`: 0x10 below sp at boot,
+    for the stub and the stepper alike. The offset is still exact. The native stack is
+    256-aligned so x86's PF row holds.
+  * Not yet: a fault's own register state (both report the context from BEFORE the line, as T3),
+    FP registers, arm32 (no guest compiler), and the HolyC panes (`RVAsmReplUi.HC`); the presenter
+    is still `tools/asm_tether.py`.
 
 **T5 — on boards, not just QEMU.**
 * Each port's T3/T4 smoke runs on every board in its matrix, under the no-skips rule.
@@ -1794,10 +1827,10 @@ also run by cross-exec-oracle):
 |---|---|---|---|---|---|
 | **rv64** | done (RVExplore) | done | not needed | **done**, in qemu-integration | T0 splits it; T6 migrates it |
 | **rv32** | share riscv.tsv, mark rv64-only rows (`*W`, `ld`/`sd`) | done (shared) | skip, T4 is near | **blocked on R1-R3**: needs R4 (`Asm_RV.HC` rv32 subset) and an rv32 `ArchAsmCtx` (4-byte context slots), AND an rv32 kernel at a prompt. Corrected 2026-11-24: what boots on rv32 today is `rv32-uart-smoke`, a P0 UART hello, not a kernel. This row said "boots today, the cheapest win" | reuses `ASM_CTX` scheme at XLEN 32 |
-| **arm64** | **done** (77 doc, 127 enc) | **done** (`ISA arm64;`); register 31 is XZR/SP by context (arm64-register-form-cannot-name-sp) | **first cut done**: the stub is `exec_arm64.S`'s blob, MMU on | **guest assembler done** (every enc row, on the arm, in K5); stepper session next | the best non-RISC-V target to do first |
+| **arm64** | **done** (77 doc, 127 enc) | **done** (`ISA arm64;`); register 31 is XZR/SP by context (arm64-register-form-cannot-name-sp) | **first cut done**: the stub is `exec_arm64.S`'s blob, MMU on | **done**: guest assembler (every enc row, on the arm, in K5) and the T3 session natively (`AsmStkStep`) | the best non-RISC-V target to do first |
 | **arm32** | **done** (66 doc, 122 enc) | **done**, ARM mode only; Thumb is out of scope, and an error | **first cut done** (integer + APSR); F64 pane still needs `vldr`/`vmov` | after its guest set | condition codes become a pane field |
-| **x86-64** | **done** after X1 (55 doc, 146 enc) | **done**, GNU's encoding choices; `x86_enc.c` NOT used (differs from GNU on 45/99 rows) | **first cut done**; the context includes RFLAGS | **guest assembler done** (every enc row, on the arm, in K5); stepper session next | the stock TempleOS `Asm.HC`/`UAsm.HC` (x86) are a **reference to read**, not code to reuse blindly |
-| **m68k** | **done** (57 doc, 116 enc) | **done**; every branch names its size (M2) | **first cut done**; the stub prints numbers, so byte order never crosses | **guest assembler done** (every enc row, on the arm, in K5) | the sanity-check arm; T1-T3 matter more than T4 |
+| **x86-64** | **done** after X1 (55 doc, 146 enc) | **done**, GNU's encoding choices; `x86_enc.c` NOT used (differs from GNU on 45/99 rows) | **first cut done**; the context includes RFLAGS | **done**: guest assembler (every enc row, on the arm, in K5) and the T3 session natively (`AsmStkStep`) | the stock TempleOS `Asm.HC`/`UAsm.HC` (x86) are a **reference to read**, not code to reuse blindly |
+| **m68k** | **done** (57 doc, 116 enc) | **done**; every branch names its size (M2) | **first cut done**; the stub prints numbers, so byte order never crosses | **done**: guest assembler (every enc row, on the arm, in K5) and the T3 session natively (`AsmStkStep`) | the sanity-check arm; T1-T3 matter more than T4 |
 
 **Overall order:**
 1. T0. **Done** (first cut).

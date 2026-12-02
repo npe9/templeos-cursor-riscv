@@ -10,6 +10,7 @@
 #include "/Compiler/BackStk_arm64.HC"
 #include "/Compiler/BackStk.HC"
 #include "/Compiler/StkPubs.HC"
+#include "/Compiler/StkAsmStep.HC"
 #include "/Compiler/StkRepl.HC"
 #define REPL_STACK 0x100000
 I64 main()

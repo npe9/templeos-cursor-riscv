@@ -1,0 +1,85 @@
+// ArchAsmStk.HC (m68k) -- this ISA's half of the native asm stepper, Compiler/StkAsmStep.HC
+// (T4, docs/SELF_HOST_PER_ISA.md section 9). The list is the T3 stub's
+// (tests/tether/tether_m68k.S): d0..d7, a0..a6, sp, ccr. Each is one 8-byte I64 slot of
+// asm_stk_ctx, the register in its LOW half (+4, big-endian) and ccr in the low word (+6), so the
+// neutral half prints the same numbers as the stub, whose slots are 4 bytes.
+//
+// The wrapper, as text for the GUEST assembler (every form is an enc row of tests/isa/m68k.tsv):
+//   entry  bra.w P                                 the line is at +4 (ASM_STK_LINE_OFF)
+//   L      <the line>
+//          move.w %ccr,-(%sp)                      FIRST: every move of a register to memory
+//          move.l %a0,-(%sp)                       sets the flags, so they go before anything
+//          a0 = &ctx; store d0..d7, a1..a6; the pushed a0 and ccr via d0 (already stored)
+//          store sp (back where the line left it)
+//          a0 = &park; sp = park; pop a6..a2, d7..d2; rts
+//   P      push d2..d7, a2..a6 on the caller's stack; park = sp
+//          a0 = &ctx; sp; ccr pushed on the LINE's stack; d0..d7 and a1..a6 (move sets the
+//          flags, so ccr is popped after them); movea a0 last (movea sets none); bra.w L
+// The caller's sr is not saved: a line writes only the ccr half (move to %sr is supervisor-only,
+// and a line that does that is stepping the kernel, not a register).
+#define ASM_STK_ISA "m68k"
+#define ASM_STK_NAMES "d0 d1 d2 d3 d4 d5 d6 d7 a0 a1 a2 a3 a4 a5 a6 sp ccr"
+#define ASM_STK_SLOTS 17
+#define ASM_STK_SP_SLOT 15
+#define ASM_STK_FLAGS_SLOT 16
+#define ASM_STK_FLAGS_BOOT 0
+#define ASM_STK_SCRATCH_SLOT 10
+// a2 points at scratch memory, as in the stub
+#define ASM_STK_CONTROL_SLOT 1
+#define ASM_STK_LINE_OFF 4
+U0 AsmStkWrap(U8 *dst, U8 *name, U8 *line, I64 control)
+{
+  I64 i;
+  StrPrint(dst, "asm {\n%s::\nISA m68k;\nbra.w AsmStkP\nAsmStkL:\n%s\n", name, line);
+  CatPrint(dst, "move.w %%ccr,-(%%sp)\nmove.l %%a0,-(%%sp)\nmove.l #0x%X,%%a0\n", asm_stk_ctx);
+  for (i = 0; i < 8; i++)
+    if (!(control && i == ASM_STK_CONTROL_SLOT))
+      CatPrint(dst, "move.l %%d%d,%d(%%a0)\n", i, i * 8 + 4);
+  // CONTROL: d1 is never stored, so its change is lost
+  for (i = 1; i < 7; i++)
+    CatPrint(dst, "move.l %%a%d,%d(%%a0)\n", i, (8 + i) * 8 + 4);
+  CatPrint(dst, "move.l (%%sp)+,%%d0\nmove.l %%d0,%d(%%a0)\n", 8 * 8 + 4);
+  CatPrint(dst, "move.w (%%sp)+,%%d0\nmove.w %%d0,%d(%%a0)\n", ASM_STK_FLAGS_SLOT * 8 + 6);
+  CatPrint(dst, "move.l %%sp,%d(%%a0)\n", ASM_STK_SP_SLOT * 8 + 4);
+  CatPrint(dst, "move.l #0x%X,%%a0\nmove.l 4(%%a0),%%sp\n", asm_stk_park);
+  for (i = 6; i >= 2; i--)
+    CatPrint(dst, "move.l (%%sp)+,%%a%d\n", i);
+  for (i = 7; i >= 2; i--)
+    CatPrint(dst, "move.l (%%sp)+,%%d%d\n", i);
+  StrCat(dst, "rts\nAsmStkP:\n");
+  for (i = 2; i < 8; i++)
+    CatPrint(dst, "move.l %%d%d,-(%%sp)\n", i);
+  for (i = 2; i < 7; i++)
+    CatPrint(dst, "move.l %%a%d,-(%%sp)\n", i);
+  CatPrint(dst, "move.l #0x%X,%%a0\nmove.l %%sp,4(%%a0)\n", asm_stk_park);
+  CatPrint(dst, "move.l #0x%X,%%a0\n", asm_stk_ctx);
+  CatPrint(dst, "move.l %d(%%a0),%%sp\n", ASM_STK_SP_SLOT * 8 + 4);
+  CatPrint(dst, "move.w %d(%%a0),%%d0\nmove.w %%d0,-(%%sp)\n", ASM_STK_FLAGS_SLOT * 8 + 6);
+  for (i = 0; i < 8; i++)
+    CatPrint(dst, "move.l %d(%%a0),%%d%d\n", i * 8 + 4, i);
+  for (i = 1; i < 7; i++)
+    CatPrint(dst, "movea.l %d(%%a0),%%a%d\n", (8 + i) * 8 + 4, i);
+  CatPrint(dst, "move.w (%%sp)+,%%ccr\nmovea.l %d(%%a0),%%a0\nbra.w AsmStkL\n}\n", 8 * 8 + 4);
+}
+// After a fault in the line: recovery put back sp, fp and the return address only, so reload
+// d2..d7 and a2..a6 from where the wrapper pushed them. The argument is an I64 on the stack
+// (hi, lo), so the pointer is the low word at 8(%sp); park's sp is its low word (+4). Pushed
+// order d2..d7, a2..a6: a6 at +0, a5 +4, a4 +8, a3 +12, a2 +16, d7 +20 ... d2 +40.
+asm {
+	AsmStkUnpark::
+	ISA m68k;
+	move.l 8(%sp),%a0
+	move.l 4(%a0),%a1
+	movea.l 4(%a1),%a5
+	movea.l 8(%a1),%a4
+	movea.l 12(%a1),%a3
+	movea.l 16(%a1),%a2
+	move.l 20(%a1),%d7
+	move.l 24(%a1),%d6
+	move.l 28(%a1),%d5
+	move.l 32(%a1),%d4
+	move.l 36(%a1),%d3
+	move.l 40(%a1),%d2
+	rts
+}
+_extern AsmStkUnpark U0 AsmStkUnpark(I64 *park);

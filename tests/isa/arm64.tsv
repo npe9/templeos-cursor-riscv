@@ -78,8 +78,8 @@ doc	scvtf	-	scvtf Dd, Xn	fp	-	signed integer to F64	Dd = (F64)Xn, rounded per FP
 doc	fcvtzs	-	fcvtzs Xd, Dn	fp	-	F64 to signed integer, toward zero	Xd = trunc(Dn), saturating
 doc	fcvtms	-	fcvtms Xd, Dn	fp	-	F64 to signed integer, toward -inf	Xd = floor(Dn), saturating, NaN gives 0
 doc	fcvtas	-	fcvtas Xd, Dn	fp	-	F64 to signed integer, nearest, ties away	Xd = round(Dn), saturating, NaN gives 0
-doc	mrs	-	mrs Xt, sysreg	system	-	read system register	Xt = sysreg (daif, cntvct_el0, midr_el1, mpidr_el1, id_aa64pfr0_el1, id_aa64isar0_el1, cntfrq_el0, currentel, spsr_el1, elr_el1, sp_el0, esr_el1, far_el1, vbar_el1, tpidr_el1, sctlr_el1, cntv_tval_el0, cntv_ctl_el0, cntv_cval_el0)
-doc	msr	-	msr sysreg, Xt or msr daifset/daifclr, #imm4	system	0..15	write system register / PSTATE field	sysreg = Xt, daifset/daifclr set/clear interrupt mask bits (writable sysregs: spsr_el1, elr_el1, sp_el0, esr_el1, far_el1, vbar_el1, tpidr_el1, sctlr_el1, cntv_tval_el0, cntv_ctl_el0, cntv_cval_el0, an ID register is a compile error)
+doc	mrs	-	mrs Xt, sysreg	system	-	read system register	Xt = sysreg (daif, cntvct_el0, midr_el1, mpidr_el1, id_aa64pfr0_el1, id_aa64isar0_el1, cntfrq_el0, currentel, spsr_el1, elr_el1, sp_el0, esr_el1, far_el1, vbar_el1, tpidr_el1, sctlr_el1, cntv_tval_el0, cntv_ctl_el0, cntv_cval_el0, nzcv)
+doc	msr	-	msr sysreg, Xt or msr daifset/daifclr, #imm4	system	0..15	write system register / PSTATE field	sysreg = Xt, daifset/daifclr set/clear interrupt mask bits (writable sysregs: spsr_el1, elr_el1, sp_el0, esr_el1, far_el1, vbar_el1, tpidr_el1, sctlr_el1, cntv_tval_el0, cntv_ctl_el0, cntv_cval_el0, nzcv, an ID register is a compile error)
 doc	yield	-	yield	system	-	hint: spin-wait	no architectural effect
 doc	wfi	-	wfi	system	-	wait for interrupt	idle until an interrupt or wake event
 doc	isb	-	isb	barrier	-	instruction synchronization barrier	flush the pipeline, later instructions see prior context changes
@@ -166,6 +166,8 @@ enc	29e33bd5	mrs x9, cntv_ctl_el0
 enc	2ae31bd5	msr cntv_ctl_el0, x10
 enc	49e33bd5	mrs x9, cntv_cval_el0
 enc	4ae31bd5	msr cntv_cval_el0, x10
+enc	09423bd5	mrs x9, nzcv
+enc	0a421bd5	msr nzcv, x10
 enc	e0039fd6	eret
 enc	4bfd5fc8	ldaxr x11, [x10]
 enc	4cfd0bc8	stlxr w11, x12, [x10]

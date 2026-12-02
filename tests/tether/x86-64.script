@@ -7,7 +7,7 @@ mov [rbx], rcx             => none          // a store changes no register...
 mov rdx, [rbx]             => rdx=8         // ...and this proves it reached memory
 jmp . + 12; movabs rsi, 1  => none          // the branch skips the movabs (10 bytes): rsi stays 0
 cmp rax, 5                 => rflags=46     // ZF and PF (0 has even parity)
-sub rsp, 16                => rsp=9ffff0, rflags=6  // the line has its own rsp; 0xf0 has even parity
+sub rsp, 16                => rsp=@rsp-10, rflags=6  // the line has its own rsp; 0xf0 has even parity
 ud2                        => FAULT         // the stub survives a fault...
 lea rdi, [rdx+8]           => rdi=10        // ...and the context from before it is intact
 # THE SWEEP: one distinct value into every carried GPR (sp moved above), each expected alone,

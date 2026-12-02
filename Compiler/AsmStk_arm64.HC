@@ -149,8 +149,8 @@ I64 A64AsCond(U8 *s)
     return 3;
   return -1;
 }
-U8 *a64as_sysreg = "midr_el1\0mpidr_el1\0id_aa64pfr0_el1\0id_aa64isar0_el1\0cntfrq_el0\0currentel\0sctlr_el1\0spsr_el1\0elr_el1\0sp_el0\0esr_el1\0far_el1\0vbar_el1\0tpidr_el1\0cntv_tval_el0\0cntv_ctl_el0\0cntv_cval_el0\0\0";
-I64 a64as_sysreg_enc[17] = {0xD5380000, 0xD53800A0, 0xD5380400, 0xD5380600, 0xD53BE000, 0xD5384240, 0xD5381000, 0xD5384000, 0xD5384020, 0xD5384100, 0xD5385200, 0xD5386000, 0xD538C000, 0xD538D080, 0xD53BE300, 0xD53BE320, 0xD53BE340};
+U8 *a64as_sysreg = "midr_el1\0mpidr_el1\0id_aa64pfr0_el1\0id_aa64isar0_el1\0cntfrq_el0\0currentel\0sctlr_el1\0spsr_el1\0elr_el1\0sp_el0\0esr_el1\0far_el1\0vbar_el1\0tpidr_el1\0cntv_tval_el0\0cntv_ctl_el0\0cntv_cval_el0\0nzcv\0\0";
+I64 a64as_sysreg_enc[18] = {0xD5380000, 0xD53800A0, 0xD5380400, 0xD5380600, 0xD53BE000, 0xD5384240, 0xD5381000, 0xD5384000, 0xD5384020, 0xD5384100, 0xD5385200, 0xD5386000, 0xD538C000, 0xD538D080, 0xD53BE300, 0xD53BE320, 0xD53BE340, 0xD53B4200};
 #define A64AS_SYSREG_RO	6	//the first 6 are read-only
 I64 A64AsSysReg(U8 *name)
 {

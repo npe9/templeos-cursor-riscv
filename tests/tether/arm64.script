@@ -6,7 +6,7 @@ str x1, [x19]              => none          // a store changes no register...
 ldr x2, [x19]              => x2=8          // ...and this proves it reached memory
 b . + 8; movz x3, #1       => none          // the branch skips the movz: x3 stays 0
 cmp x0, #5                 => nzcv=60000000 // Z and C: 5 - 5 borrows nothing
-sub sp, sp, #16            => sp=409ffff0   // the line has its own sp
+sub sp, sp, #16            => sp=@sp-10     // the line has its own sp (0x10 below where it started)
 brk #0                     => FAULT         // the stub survives a fault...
 add x4, x2, x1             => x4=10         // ...and the context from before it is intact
 # THE SWEEP: one distinct value into every carried GPR (sp moved above), each expected alone,

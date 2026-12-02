@@ -13,7 +13,7 @@
 #   * Kernel/Arch/m68k/ArchAsmDoc.HC is generated from this file (tools/isa_render.py) and must match it.
 # The prose (summary, semantics) is written from the architecture manual, NOT checked by any tool.
 
-doc	move.l	move.b move.w	move.<sz> <ea>,<ea>	move	-	move data	dst = src, sets N Z, clears V C
+doc	move.l	move.b move.w	move.<sz> <ea>,<ea>	move	-	move data (also move.w %ccr,<ea> and move.w <ea>,%ccr: the condition codes, 68010+)	dst = src, sets N Z, clears V C (to %ccr: ccr = src)
 doc	movea.l	-	movea.l <ea>,An	move	-	move to an address register	An = src, flags unchanged
 doc	moveq	-	moveq #imm8,Dn	move	-128..127	move quick (sign-extended byte)	Dn = sext(imm8)
 doc	movec	-	movec Rn,ctrl or movec ctrl,Rn	system	-	move to/from a control register (supervisor)	ctrl = Rn or Rn = ctrl (e.g. dfc, vbr, cacr)
@@ -111,6 +111,10 @@ enc	4ed2	jmp (%a2)
 enc	4afc	illegal
 enc	40c3	move.w %sr,%d3
 enc	46c3	move.w %d3,%sr
+enc	42c3	move.w %ccr,%d3
+enc	44c3	move.w %d3,%ccr
+enc	42e7	move.w %ccr,-(%sp)
+enc	44df	move.w (%sp)+,%ccr
 enc	007c0700	ori.w #0x0700,%sr
 enc	027cf8ff	andi.w #0xf8ff,%sr
 enc	4e71	nop

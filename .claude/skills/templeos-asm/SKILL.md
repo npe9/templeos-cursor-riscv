@@ -95,6 +95,16 @@ asm-tether arm64: 33 registers (x0 ... x30 sp nzcv). Empty line or EOF quits.
   and **exact** means any extra changed register fails. See `tests/tether/<isa>.script`.
 * QEMU only, for now. Boards are T5.
 
+### The same session natively (T4: x86-64, arm64, m68k)
+
+`tools/asm_tether.py <arm> --native build/kernel-smoke/<arm>-repl/repl/kernel.elf [--script F]`
+drives the arm's HolyC prompt instead of the stub (build the image with `make <arm>-repl`, or
+`run_kernel_smoke.sh --arch <arm> --repl </dev/null`). Each line is typed as
+`AsmStkStep("<line>")`. The GUEST assembler assembles it, and `Compiler/StkAsmStep.HC` runs it
+with the context and prints the stub's `S`/`F` lines. The per-arm wrapper and register list are
+in `Kernel/Arch/<isa>/ArchAsmStk.HC`. Each step takes several seconds, because it compiles a
+~100-line block on an emulated core. A script value can be `@sp-10`, meaning relative to sp at boot.
+
 ## 4. Add an instruction form
 
 1. Encode it only through a **named helper** in the backend that calls the writer (A64W, A32W,

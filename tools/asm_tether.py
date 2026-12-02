@@ -18,6 +18,18 @@ not list is a failure, so `none` asserts something. `//` starts a comment, and s
 start of a line (not elsewhere: `#5` is an immediate).
 
 The register names come from the stub's own REGS line, so the stub is the only list.
+
+A value may name a register's value at boot instead of a number: `sp=@sp-10` is 0x10 below where
+sp started. Only the base is symbolic, the offset is exact; it lets one script hold for the stub
+and for the native stepper, whose stack is wherever the kernel image put it.
+
+    tools/asm_tether.py arm64 --native ELF --script FILE [--control]
+                                              T4: the same session NATIVELY. ELF is the arm's
+                                              prompt image (run_kernel_smoke.sh --repl builds it);
+                                              each line goes to the GUEST assembler through
+                                              AsmStkStep (Compiler/StkAsmStep.HC), and --control
+                                              boots it with AsmStkBoot(1), which drops one register
+                                              on store
 """
 import os
 import re
@@ -153,23 +165,93 @@ class Tether:
         self.p.wait()
 
 
+# qemu argv for the arm's PROMPT image (tests/scripts/run_kernel_smoke.sh QARGS)
+NATIVE_QEMU = {
+    'arm64': ['qemu-system-aarch64', '-M', 'virt', '-cpu', 'cortex-a57', '-m', '512M', '-nographic'],
+    'x86-64': ['qemu-system-x86_64', '-M', 'q35', '-cpu', 'max', '-m', '512', '-nographic', '-serial',
+               'mon:stdio', '-display', 'none'],
+    'm68k': ['qemu-system-m68k', '-M', 'virt', '-cpu', 'm68040', '-m', '512M', '-nographic'],
+}
+NATIVE_BOOT_TIMEOUT = 240.0
+NATIVE_STEP_TIMEOUT = 60.0     # a step compiles a ~100-line asm block on an emulated core
+
+
+class Native(Tether):
+    """T4: the same protocol, from the GUEST's stepper at its HolyC prompt. Each line is typed as
+    AsmStkStep("<line>"); the guest assembles it, runs it and prints the S (and F) lines."""
+
+    def __init__(self, isa, elf, control=False):
+        self.isa = isa
+        self.p = subprocess.Popen(NATIVE_QEMU[isa] + ['-kernel', elf], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.buf = b''
+        try:
+            self.read_until(rb'HolyC prompt:[^\n]*\n', NATIVE_BOOT_TIMEOUT, 'prompt banner')
+            self.read_until(rb'> ', NATIVE_BOOT_TIMEOUT, 'first prompt')
+            self.send('AsmStkBoot(%d);' % (1 if control else 0))
+            self.read_until(rb'TETHER \S+\r?\n', NATIVE_STEP_TIMEOUT, 'boot banner')
+            m = self.read_until(rb'REGS ([^\r\n]*)\r?\n', NATIVE_STEP_TIMEOUT, 'REGS line')
+            self.names = m.group(1).decode().split()
+            self.regs = self.read_state()
+            if len(self.regs) != len(self.names):
+                raise TetherError('the stepper names %d registers and prints %d' % (len(self.names), len(self.regs)))
+        except BaseException:
+            self.close()
+            raise
+
+    def send(self, cmd):
+        self.p.stdin.write(cmd.encode() + b'\r')
+        self.p.stdin.flush()
+        # skip the prompt's echo of the line, so nothing in it can be read as a reply
+        self.read_until(re.escape(cmd.encode()) + rb'\r?\n', NATIVE_STEP_TIMEOUT, 'echo of the line')
+
+    def read_state(self):
+        m = self.read_until(rb'S((?: [0-9a-fA-F]+)+)\r?\n', NATIVE_STEP_TIMEOUT, 'state line')
+        return [int(x, 16) for x in m.group(1).split()]
+
+    def step(self, line):
+        self.send('AsmStkStep("%s");' % line.replace('\\', '\\\\').replace('"', '\\"'))
+        m = self.read_until(rb'(F ([0-9a-fA-F]+) ([0-9a-fA-F]+)\r?\n|A refused\r?\n)?S((?: [0-9a-fA-F]+)+)\r?\n',
+                            NATIVE_STEP_TIMEOUT, 'reply to the line')
+        new = [int(x, 16) for x in m.group(4).split()]
+        diff = {self.names[i]: (o, n) for i, (o, n) in enumerate(zip(self.regs, new)) if o != n}
+        self.regs = new
+        if m.group(1) and m.group(1).startswith(b'A'):
+            raise TetherError('the GUEST assembler refused the line (its message is in the guest log)')
+        fault = (int(m.group(2), 16), int(m.group(3), 16)) if m.group(1) else None
+        return fault, diff
+
+
 def show(diff):
     return ', '.join('%s=%x' % (k, v[1]) for k, v in diff.items()) or 'none'
 
 
-def parse_expect(text):
+def parse_value(v, boot):
+    """`hex`, or `@reg`, `@reg+hex`, `@reg-hex`: relative to that register's value at boot."""
+    v = v.strip()
+    m = re.fullmatch(r'@(\w+)(?:([+-])([0-9a-fA-F]+))?', v)
+    if not m:
+        return int(v, 16)
+    if m.group(1) not in boot:
+        raise ValueError('no register %s' % m.group(1))
+    off = int(m.group(3), 16) if m.group(3) else 0
+    return boot[m.group(1)] + (off if m.group(2) == '+' else -off)
+
+
+def parse_expect(text, boot):
     text = text.strip()
     if text in ('none', 'FAULT'):
         return text
     out = {}
     for part in text.split(','):
         k, _, v = part.strip().partition('=')
-        out[k.strip()] = int(v.strip(), 16)
+        out[k.strip()] = parse_value(v, boot)
     return out
 
 
 def run_script(isa, tether, path):
     bad, steps = [], 0
+    boot = dict(zip(tether.names, tether.regs))
     for n, raw in enumerate(open(path, encoding='utf-8'), 1):
         line = raw.split('//', 1)[0].strip()     # `#` is an immediate on three of the arms
         if not line or line.startswith('#'):
@@ -179,13 +261,13 @@ def run_script(isa, tether, path):
             continue
         asm, want = (s.strip() for s in line.split('=>', 1))
         try:
-            want = parse_expect(want)
+            want = parse_expect(want, boot)
         except ValueError:
             bad.append('%s:%d: cannot read the expectation %r' % (path, n, want))
             continue
         steps += 1
         try:
-            fault, diff = tether.step(assemble(isa, asm))
+            fault, diff = tether.step(asm if isinstance(tether, Native) else assemble(isa, asm))
         except TetherError as e:
             bad.append('%s:%d: %s -- %s' % (os.path.basename(path), n, asm, e))
             if str(e).startswith('HANG'):
@@ -218,9 +300,16 @@ def main(argv):
     script = argv[argv.index('--script') + 1] if '--script' in argv else None
     out = argv[argv.index('--out') + 1] if '--out' in argv else os.path.join(ROOT, 'build', 'tether', isa)
     control = '--control' in argv
+    native = argv[argv.index('--native') + 1] if '--native' in argv else None
+    if native and isa not in NATIVE_QEMU:
+        print('asm-tether %s: no native stepper on this arm' % isa, file=sys.stderr)
+        return 2
     try:
-        elf = build(isa, out + ('-control' if control else ''), control)
-        t = Tether(isa, elf)
+        if native:
+            t = Native(isa, native, control)
+        else:
+            elf = build(isa, out + ('-control' if control else ''), control)
+            t = Tether(isa, elf)
     except (TetherError, OSError) as e:
         print('asm-tether %s: %s' % (isa, e), file=sys.stderr)
         return 1
@@ -240,7 +329,7 @@ def main(argv):
             if not line:
                 break
             try:
-                fault, diff = t.step(assemble(isa, line))
+                fault, diff = t.step(line if native else assemble(isa, line))
             except TetherError as e:
                 print('  ' + str(e))
                 if str(e).startswith('HANG'):

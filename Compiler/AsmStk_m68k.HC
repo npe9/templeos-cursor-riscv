@@ -506,6 +506,23 @@ I64 BSAAsmStmt(CAsmText *a, U8 *stmt, U8 *out)
     M68AsW(0x40C0 | o1.rn);
   else if (!StrCmp(base, "move") && n == 2 && sz == 'w' && d0 && o1.kind == M68K_OTHER && AsmTextEq(op[1], "%sr"))
     M68AsW(0x46C0 | o0.rn);
+  else if (!StrCmp(base, "move") && n == 2 && sz == 'w' && o0.kind == M68K_OTHER && AsmTextEq(op[0], "%ccr")) {
+    //MOVE from CCR (68010+), to a no-extension ea that is not An: the host's M68MoveCcrToEa
+    dst = M68AsEaNoExt(&o1);
+    if (dst < 0 || dst >> 3 == 1) {
+      StrPrint(a->err, "move.w %%ccr takes %%dN, (%%aN), (%%aN)+ or -(%%aN)");
+      return -1;
+    }
+    M68AsW(0x42C0 | dst);
+  } else if (!StrCmp(base, "move") && n == 2 && sz == 'w' && o1.kind == M68K_OTHER && AsmTextEq(op[1], "%ccr")) {
+    //MOVE to CCR: the host's M68MoveEaToCcr
+    src = M68AsEaNoExt(&o0);
+    if (src < 0 || src >> 3 == 1) {
+      StrPrint(a->err, "move.w to %%ccr takes %%dN, (%%aN), (%%aN)+ or -(%%aN)");
+      return -1;
+    }
+    M68AsW(0x44C0 | src);
+  }
   else if (!StrCmp(base, "movec") && n == 2 && !sz && o0.kind == M68K_OTHER && M68AsCtrlReg(op[0]) >= 0 && d1) {
     M68AsW(0x4E7A);
     M68AsW((o1.rn << 12) | M68AsCtrlReg(op[0]));

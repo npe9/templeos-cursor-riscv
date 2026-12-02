@@ -333,6 +333,7 @@ static const struct { const char *name; U32 enc; int rw; } kA64IdReg[] = {
   { "cntv_tval_el0",    0xD53BE300u, 1 },
   { "cntv_ctl_el0",     0xD53BE320u, 1 },
   { "cntv_cval_el0",    0xD53BE340u, 1 },
+  { "nzcv",             0xD53B4200u, 1 },   /* the flags, as a register (the asm stepper carries them) */
 };
 #define A64_SYSREG_N ((int)(sizeof kA64IdReg / sizeof kA64IdReg[0]))
 static int A64IdRegFind(const char *name) {
