@@ -1234,10 +1234,9 @@ of the remaining x86-64/arm64 K5 items).
   3. `PrsVarInit` copied a global's initial value with `MemCpy(dst,&r,size)`, the first bytes of
      the I64, which are the HIGH ones here. Now a store at the variable's width.
   4. The guest assembler (above).
-  **Open:** `BSACodeDone` flushes nothing (a real 68040 needs `cpusha` before running JIT code;
-  QEMU does not model the I-cache). The guest code generator still lacks M12b/M12c/M12d's rules
-  for code IT compiles (they are applied by the host only).
-* Next: the guest-side M12b/M12c/M12d rules, then x87 intrinsics, the T4 stepper, K6.
+  Done since: the guest-side M12b/M12c/M12d rules (7758ad29); `BSACodeDone` and `Call` issue
+  `cpusha bc` (M68kSyncCode, d06bbcf4). That one is checked by its bytes only, since QEMU models no cache.
+* Next: x87 intrinsics, the T4 stepper, K6.
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more
