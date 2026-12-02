@@ -1075,7 +1075,9 @@ Still refused: `IC_HEAP_GLBL`, `IC_RIP` (`$$`), and `asm{}`. Chained comparisons
 `IC_PUSH_CMP`) are lowered since 2026-12-02 as upstream does them: the first compare pushes its
 right operand above its result, the next pops it (the prompt smoke holds integer, 3-long, F64,
 mixed and an integer chain in a branch on all three arms). An F64 chain in a BRANCH condition
-keeps `ICF_PUSH_CMP` on the branch and is refused by name; that refusal is not exercised. The x87 intrinsics are not ICs on
+was not refused, as this said, but silently wrong: `if (1.0<f<5.0)` was always false, and a
+link that jumped leaked a stack slot. Compiler/OptLib.HC now keeps an F64 chain in value form
+there (OptCmpChainF64; [limit #40](HOLYC_STRUCT_LIMITS.md) has the host side, still wrong). The x87 intrinsics are not ICs on
 these arms (2026-12-02): `Sqrt`/`Sqr`/`Abs`/`Floor`/`Ceil`/`Round`/`Trunc`/`Exp`/`Ln`/`Log2`/
 `Log10`/`Pow10`/`Sin`/`Cos`/`Tan`/`ATan`/`Pow` are planted kernel FUNCTIONS (Compiler/StkPubs.HC;
 the ISA's bodies in Kernel/Arch/<isa>/ArchF64.HC and ArchUtils.HC, the rest portable HolyC), and

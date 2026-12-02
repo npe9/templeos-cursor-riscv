@@ -229,6 +229,19 @@ Bool OptFixupUnaryOp(CIntermediateCode *tmpi, CIntermediateCode *tmpi1, Bool *is
     return FBO1_NOT_CONST;
 }
 extern CIntermediateCode *OptBrNotZero(CCmpCtrl *cc, CIntermediateCode *tmpi);
+Bool OptCmpChainF64(CIntermediateCode *tmpi)
+{
+  //A chained compare (1.0<f<5.0) is an AND_AND the front end marks ICF_POP_CMP, nested to the
+  //left for a longer chain. TRUE when any link compares F64.
+  I64 guard = 64;
+  while (tmpi && tmpi->ic_code == IC_AND_AND && tmpi->ic_flags & ICF_POP_CMP && --guard > 0) {
+    if (tmpi->t.arg2_tree && tmpi->t.arg2_tree->ic_flags & ICF_USE_F64)
+      return TRUE;
+    tmpi = tmpi->t.arg1_tree;
+  }
+  return tmpi && tmpi->ic_flags & ICF_USE_F64;
+}
+
 CIntermediateCode *OptBrZero(CCmpCtrl *cc, CIntermediateCode *tmpi)
 {
   CCodeMisc *lb_true, *lb_false;
@@ -258,6 +271,11 @@ CIntermediateCode *OptBrZero(CCmpCtrl *cc, CIntermediateCode *tmpi)
     tmpi->ic_code = IC_BR_OR_OR_ZERO;
     break;
     case IC_AND_AND :
+    // An F64 chain keeps its VALUE form (0/1, then this BR_ZERO). Split into branches, the
+    // ordered links do not merge (the NaN rule above), so a link's pushed arg2 was left on the
+    // stack when it jumped, and IC_PUSH_CMP, now after an I64 BR_ZERO, converted the F64 again.
+    if (OptCmpChainF64(tmpii))
+      break;
     tmpi->ic_code = IC_BR_AND_AND_ZERO;
     break;
     case IC_AND :
@@ -397,6 +415,9 @@ CIntermediateCode *OptBrNotZero(CCmpCtrl *cc, CIntermediateCode *tmpi)
     tmpi->ic_code = IC_BR_OR_OR_NOT_ZERO;
     break;
     case IC_AND_AND :
+    // An F64 chain keeps its value form (see OptBrZero).
+    if (OptCmpChainF64(tmpii))
+      break;
     tmpi->ic_code = IC_BR_AND_AND_NOT_ZERO;
     break;
     case IC_AND :

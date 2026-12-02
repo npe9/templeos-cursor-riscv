@@ -385,8 +385,9 @@ U0 BSSwitch(CIntermediateCode *tmpi, I64 rip, Bool nobound)
 
 U0 BSBranch(CIntermediateCode *tmpi, I64 cond, I64 rip, Bool two)
 {
-  // An F64 chain in a branch keeps ICF_PUSH_CMP (OptLib makes *2 forms of integer ones only);
-  // upstream then pops at the label (CMF_POP_CMP). Not lowered: refuse, never drop the push.
+  // OptLib makes *2 forms of integer chains and keeps an F64 chain in VALUE form
+  // (OptCmpChainF64), so no branch should carry these flags. Upstream pops at a CMF_POP_CMP
+  // label instead; that is not lowered here, so refuse rather than drop the push.
   if (tmpi->ic_flags & (ICF_PUSH_CMP | ICF_POP_CMP))
     BSRefuse(tmpi, "a chained compare in a branch (F64 chain)");
   if (cond < BS_Z && BSFCmp(tmpi)) {

@@ -2349,3 +2349,31 @@ first probe (`(MkCs+k - arr)*1000 + MkCs()+k - arr`) returned `0x3e90` (16016) w
 PrsVarLst re-parses a local's initialiser from just after the type, so
 `I64 (*fp)(I64 a)=&F;` is read as the call `(*fp)(I64 a)` and gives "Missing expression".
 Spell it `I64 (*fp)(I64 a); fp=&F;`. A global with an initialiser is fine.
+
+## 40. A chained compare that is 3-long or MIXES F64 and integer answers wrong — OPEN, and SILENT
+
+MEASURED 2026-12-02 through the exec oracle (`EXEC_CASES=` a scratch directory,
+`ARMS=x86-64`), each `F(f){if (<chain>) return 1; return 0;}` called on four values whose
+right answers are in the last column:
+
+| chain | calls | rv64 host | x86-64 host | right |
+|-------|-------|-----------|-------------|-------|
+| `-1.0<f<0.0<f+2.0` | -0.5, 0.5, -3.0, -1.75 | 0001 | REFUSED | 1000 |
+| `f<2<9` | 0.5, 3.0, -1.0, 2.0 | 0010 | 0010 | 1010 |
+| `1<f<5.0` | 3.0, 0.5, 9.0, 4.5 | 1101 | 1101 | 1001 |
+| `1.0<f<5.0`, `1.0<f<5` | | right | right | |
+
+The two mixed rows fit a compare on the F64's raw BITS as an integer (0.5's bits are > 2 and
+> 1). VALUE context (`return f<2<9;`) answers the same on the host: 0001/REFUSED, 0010, 1101.
+The `&&` spelling answers right on both host arms (1000, 1010, 1001). The rv64 GUEST compiler
+(repl-cmp) is wrong as well, differently: `if (1.0<f<5.0)` called on 3.0, 0.5, 9.0, 1.0 answers
+1010 (1000 is right) and prints `IC opcode 64 (PUSH_CMP) not implemented for RISC-V` (measured
+before the OptLib change below, which that image shares; not re-measured).
+
+**Fixed on the stack arms' guest compiler** (x86-64, arm64, m68k; 2026-12-02). Compiler/OptLib.HC
+keeps an F64 chain in value form in a branch (OptCmpChainF64). The cause was this port's NaN
+rule there: an ordered F64 compare does not merge into its branch, but the `&&` the chain is
+made of was still split into branches. So a link that jumped left its pushed operand on the
+stack, and `IC_PUSH_CMP`, now after an I64 `BR_ZERO`, converted the pushed F64 a second time.
+The prompt smoke holds every row above plus `==`, `!` and the sp drift (Kl).
+**Spelling that works on the host (measured):** `a<f && f<b`.
