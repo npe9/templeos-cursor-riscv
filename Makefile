@@ -210,8 +210,9 @@ cross-exec-oracle:
 	@$(MAKE) xchg-atomic-check
 	@tests/scripts/run_exec_oracle.sh $(CASE)
 	# K6: the GUEST compiler on each stack arm, held to the answers the run above just recorded
-	# (build/execoracle/.answer.<arm>). Unfiltered only: a CASE= run records a subset.
-	@if [ -z "$(CASE)" ]; then $(MAKE) k6-parity; fi
+	# (build/execoracle/.answer.<arm>). Unfiltered corpus runs only: a CASE= run records a subset,
+	# and an EXEC_CASES= probe directory is not the corpus K6 compiles.
+	@if [ -z "$(CASE)" ] && [ -z "$$EXEC_CASES" ]; then $(MAKE) k6-parity; fi
 
 # K6 of docs/SELF_HOST_PER_ISA.md: each stack arm's prompt image compiles every exec-oracle case
 # and must answer what the host `--target <arm>` answered (tests/scripts/run_k6_parity.sh).

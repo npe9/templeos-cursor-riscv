@@ -178,7 +178,11 @@ def run_case(arm, elf, path, expect, extern_protos, logdir):
     note = (' [' + ','.join(notes) + ']') if notes else ''
     k6 = re.search(r'^K6 ([0-9A-Fa-f]+)$', out, re.M)
     ref = re.search(r'BackStk \S+: no lowering for IC (\S+) \(([^)]*)\)', out)
-    if k6 and not ref:
+    # The BLOCK's own output (before the typed K6 line) must be clean: a compile error part way
+    # down the file can leave an earlier main() defined, and its answer would then be judged.
+    blk = out.split('Print("K6 %X', 1)[0]
+    berr = re.search(r'ERROR:\S*\s*(.{0,80})|Except:(\S+)', blk.replace('\n', ' '))
+    if k6 and not ref and not berr:
         got = int(k6.group(1), 16)
         if expect is None:
             return name, 'NOEXPECT', '%X%s' % (got, note)

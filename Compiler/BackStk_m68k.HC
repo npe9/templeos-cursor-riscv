@@ -1058,6 +1058,7 @@ U0 BSAEnterVa(CIntermediateCode *tmpi, I64 n, I64 frame)
   M68FrameTail(tmpi, M68Frame(frame, 16));
   //move.l d5,8(sp)
   M68Mv(tmpi, M68_SZL, M68_MDISP, 7, 8, M68_MD, M68_D5, 0);
+  M68NarrowParamsToHead(tmpi, n);
 }
 
 U0 BSALeaveVa(CIntermediateCode *tmpi, I64 frame)

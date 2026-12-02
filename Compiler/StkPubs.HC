@@ -198,7 +198,10 @@ U0 BSInternNames()
   BSInternName("IC_PORT_OUT_U8", IC_OUT_U8);
   BSInternName("IC_PORT_OUT_U16", IC_OUT_U16);
   BSInternName("IC_PORT_OUT_U32", IC_OUT_U32);
-  BSInternName("IC_XCHG_I64", IC_SWAP_I64);
+  //NOT IC_XCHG_I64: the host's is an ATOMIC exchange returning the old value; the guest's
+  //nearest, IC_SWAP_I64, is stock SwapI64(I64 *n1,I64 *n2), a non-atomic swap of two pointees
+  //(stock's exchange is the asm _LXCHG_I64). The guest has no IC for it, so the name stays
+  //undefined and a declaration of it fails loudly, rather than meaning something else.
   BSInternName("IC_LOCK_BTS", IC_LBTS);
   BSInternName("IC_LOCK_BTR", IC_LBTR);
   BSInternName("IC_LOCK_BTC", IC_LBTC);

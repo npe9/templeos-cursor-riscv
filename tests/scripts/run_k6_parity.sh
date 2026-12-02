@@ -25,7 +25,15 @@
 #   tests/scripts/run_k6_parity.sh x_call      cases whose name contains x_call (floor not checked)
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-ARMS="${ARMS:-x86-64 arm64 m68k}"
+# Only the STACK arms have a prompt image (Compiler/BackStk.HC). ARMS is shared with
+# run_exec_oracle.sh, so `ARMS=arm32 make cross-exec-oracle` reaches here with none of them: K6
+# has nothing to measure on that run, which is said, not failed.
+want=""
+for a in ${ARMS:-x86-64 arm64 m68k}; do
+  case "$a" in x86-64|arm64|m68k) want="$want $a" ;; esac
+done
+ARMS="${want# }"
+[ -n "$ARMS" ] || { echo "k6-parity: no stack arm in this run's ARMS -- K6 measures x86-64, arm64 and m68k only"; exit 0; }
 SEL="${1:-}"
 CASES="$ROOT/tests/x86/exec"
 FLOOR="$ROOT/tests/k6_parity_floor.tsv"
@@ -50,11 +58,11 @@ for a in $ARMS; do
   [ -f "$elf" ] || { echo "k6-parity: FAIL $a -- prompt image build failed ($OUT/$a.build.log)" >&2; rc=1; continue; }
   python3 -I "$ROOT/tools/k6_parity.py" "$a" "$elf" "${files[@]}" --expect "$ANS/.answer.$a" \
     --extern-protos --log "$OUT/$a" >"$OUT/$a.txt" 2>&1
-  # A DISAGREE that tests/k6_parity_differs.tsv states a reason for is KNOWN; a stated case that
-  # AGREES is STALE.
-  awk -F'\t' -v a="$a" 'FNR==NR { if ($0 !~ /^#/ && ($2==a || $2=="*")) d[$1]=1; next }
+  # A DISAGREE whose guest answer is the one tests/k6_parity_differs.tsv states (with its reason) is
+  # KNOWN; any other value stays a DISAGREE, and a stated case that AGREES is STALE.
+  awk -F'\t' -v a="$a" 'FNR==NR { if ($0 !~ /^#/ && ($2==a || $2=="*")) d[$1]=$3; next }
        { split($0, f, " ") }
-       f[2]=="DISAGREE" && (f[1] in d) { sub(/DISAGREE/, "KNOWN   ") }
+       f[2]=="DISAGREE" && (f[1] in d) && f[4]==d[f[1]] { sub(/DISAGREE/, "KNOWN   ") }
        f[2]=="AGREE" && (f[1] in d) { sub(/AGREE/, "STALE") }
        { print }' "$DIFFERS" "$OUT/$a.txt" >"$OUT/$a.cls"
   mv "$OUT/$a.cls" "$OUT/$a.txt"

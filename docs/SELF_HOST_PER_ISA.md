@@ -821,17 +821,21 @@ after an `extern` in one ExePutS was dropped silently (Compiler/CMain.HC); the p
 the host's intrinsic names (`IC_PORT_IN_U8`... as the guest's own codes) and NULL/TRUE/FALSE/
 ON/OFF (Compiler/StkPubs.HC); m68k copies a narrow parameter to its slot's HEAD in the prologue,
 as the host does, instead of redirecting accesses to the tail, which `&param` could not follow
-(x_params_addr, x_redef_params read 0).
+(x_params_addr, x_redef_params read 0), in the varargs prologue too (`Vn(U8 a,...)` answered 2,
+not 902; now a prompt line).
 What stops the other 31, the same on all three arms:
-* FRONT END, host dialect the guest lacks: C prefix casts `(U64)x` (15 cases, 11 of them inside
+* FRONT END, host dialect the guest lacks: C prefix casts `(U64)x` (14 cases, 10 of them inside
   Kernel/KUtilsPortable.HC), a call through a pointer variable `fp(a)` (3), a local redeclared
   in a sibling block (x_pair_wide), STI/CLI statements (x_rflags), kernel classes absent at the
-  prompt (`CTask`, x_try), harness-only `_extern _CALL` / `__imp_` (x_callptr, x_import_call).
-* BACK END, named refusals: OUT_U8, RDTSC, INVLPG, LBTS, SWAP_U64 (xchg), and CALL_INDIRECT2 of a
+  prompt (`CTask`, x_try), harness-only `_extern _CALL` / `__imp_` (x_callptr, x_import_call), and the host's
+  `IC_XCHG_I64` (x_xchg): an ATOMIC exchange the guest has no IC for (stock's `IC_SWAP_I64` is a
+  non-atomic swap of two pointees, so it is deliberately NOT planted as that).
+* BACK END, named refusals: OUT_U8, RDTSC, INVLPG, LBTS, and CALL_INDIRECT2 of a
   varargs call with more fixed arguments than registers (m68k: ENTER body > IC_BODY_SIZE; m68k
   also refuses a bit string's address, M12b).
-* KNOWN (differs.tsv): the host narrows a return value to its declared type and the guest does
-  not (x_narrow); a host AOT layout assertion (x_far_data); the guest LEXER reads
+* KNOWN (differs.tsv, each row stating the guest's exact answer): the host narrows a return
+  value to its declared type and the guest does not -- the rv64 guest neither, so it is not
+  BackStk's (x_narrow); a host AOT layout assertion (x_far_data); the guest LEXER reads
   `4611686018427387904.0` as 0xC3A999999999999A (x_f64_conv).
 
 **arm64 status (2026-11-25): K1, K2, K3 and K4 done.**

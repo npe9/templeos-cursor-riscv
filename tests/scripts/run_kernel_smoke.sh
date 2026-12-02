@@ -231,7 +231,8 @@ pin() {
 # varargs Print, planted kernel functions, a compile error, a call with one argument too many, a FAULT in a line (an unmapped read)
 # followed by more lines, an unplanted kernel function, a switch, a varargs DEFINITION (argc
 # and argv[] after a fixed argument, then two calls in one expression, so the run-time-sized
-# argument block must be popped exactly), the power operator (a call to the kernel's Pow), the
+# argument block must be popped exactly), a NARROW fixed parameter before `...` (big-endian m68k
+# must copy it to its slot's head in the varargs prologue too: it answered 2, not 902), the power operator (a call to the kernel's Pow), the
 # planted F64 library (Sqrt, Sin, Pow), a line the guest BACK END refuses (`$$`, the
 # current address, IC_RIP: the refusal names the IC, the line answers 0, the next line still answers), and a
 # global kept across lines: defined, changed by a function, and through a pointer; then the
@@ -240,6 +241,7 @@ REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d
   'StrLen("hello")+MemCmp("ab","ab",2);' '1+;' "I64 Pk(I64 *p){return *p;} Pk(${REPL_UNMAPPED:-0x4000000000});" \
   'Sq(7);' 'Nope(1);' 'Sq(1,2);' 'I64 Sw(I64 a){switch(a){case 1: return 10;} return 0;} Sw(1)+Sw(2);' \
   'I64 Va(I64 a,...){return a*100+argc*10+argv[argc-1];} Va(5,7,3);' 'Va(1,9)+Va(2,4,6,8);' \
+  'I64 Vn(U8 a,...){return a*10+argc;} Vn(0x5A,1,2);' \
   'I64 Pw(I64 a){return a`2;} Pw(3);' \
   'I64 Fq(F64 d){return Sqrt(d)*1000000;} Fq(2.0);' 'I64 Fs(){return Sin(0.5)*1000000+Pow(2.0,10.0);} Fs;' \
   'I64 Ri(){return $$;} Ri>0;' \
@@ -257,7 +259,18 @@ repl_session() {
     LC_ALL=C grep -aq 'HolyC prompt:\|TRAP halted\|^KTRAP ' "$OUT/$n.log" && break
     sleep 0.25
   done
-  printf '%s\r' "${REPL_LINES[@]}" >&3
+  # One line per prompt: a burst of every line overran m68k's UART input and lost the tail
+  # (the last line never echoed). Each send waits for one more "> " than before it.
+  local ln k
+  for ln in "${REPL_LINES[@]}"; do
+    k="$(LC_ALL=C tr -d '\r' <"$OUT/$n.log" | LC_ALL=C grep -ac '^> ')"
+    printf '%s\r' "$ln" >&3
+    for _ in $(seq 1 120); do
+      [ "$(LC_ALL=C tr -d '\r' <"$OUT/$n.log" | LC_ALL=C grep -ac '^> ')" -gt "$k" ] && break
+      LC_ALL=C grep -aq 'TRAP halted\|^KTRAP ' "$OUT/$n.log" && break 2
+      sleep 0.1
+    done
+  done
   for _ in $(seq 1 240); do
     LC_ALL=C tr -d '\r' <"$OUT/$n.log" | LC_ALL=C grep -aq "^$REPL_LAST\$\|TRAP halted\|^KTRAP " && break
     sleep 0.25
@@ -370,7 +383,7 @@ v="$(k5protos)"
 # answering after it, and all three compile errors reported (one is a call with an argument too many).
 # A line whose compile failed answers 0 (ExePutS's catch); the faulting line answers nothing.
 # The asm lines: five definitions answer 0, Ga = 5*55+1+42, each refused block answers 0.
-REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=19254'
+REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=902 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=19254'
 repl_verdict() {
   local t
   t="$(LC_ALL=C tr -d '\r' <"$1")"
