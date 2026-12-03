@@ -84,6 +84,113 @@ U0 ICCmp(CIntermediateCode *tmpi, CICType t1, I64 r1, I64 d1, CICType t2, I64 r2
     ICMov(tmpi, t1, r1, d1, MDF_REG + RT_I64, dest_reg, 0, rip);
   }
 }
+/* A value-form compare as its IC's flags say, as BackStk's BSCmpLoad/BSCmpStore (limit #40).
+ * ICF_USE_F64 picks the F64 compare (ic_class is the RESULT's class, so `a<b` on two F64s can be
+ * I64 there); ARGn_TO_F64/_TO_INT convert an operand and RES_TO_* the 0/1 result.
+ * Chained compare (1<x<5, value form; a branch on an integer chain gets the *2 forms): the link
+ * marked ICF_PUSH_CMP parks its converted arg2 on the machine stack, IC_PUSH_CMP converts it in
+ * place (RVPushCmp), and the next link (ICF_POP_CMP) loads its own arg2 FIRST (it is above the
+ * parked word) and then pops the parked value as arg1, whatever arg1 names. */
+U0 RVCvtReg(CIntermediateCode *tmpi, U8 r, I64 to_f64, I64 to_int)
+{
+  if (tmpi->ic_flags & to_f64) {
+    RVFcvtDL(tmpi, RV_FREG_FT0, r);
+    RVFmvXD(tmpi, r, RV_FREG_FT0);
+  } else if (tmpi->ic_flags & to_int) {
+    RVFmvDX(tmpi, RV_FREG_FT0, r);
+    RVFcvtLD(tmpi, r, RV_FREG_FT0, RV_RM_RTZ);
+  }
+}
+
+U0 RVCmpValue(CIntermediateCode *tmpi, U8 cmp_type, I64 rip)
+{
+  Bool is_unsigned = tmpi->ic_class->raw_type & RTF_UNSIGNED;
+  ICMov(tmpi, MDF_REG + RT_I64, RV_REG_T1, 0, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip);
+  RVCvtReg(tmpi, RV_REG_T1, ICF_ARG2_TO_F64, ICF_ARG2_TO_INT);
+  if (tmpi->ic_flags & ICF_POP_CMP) {
+    RVLd(tmpi, RV_REG_T0, RV_REG_SP, 0);
+    RVAddi(tmpi, RV_REG_SP, RV_REG_SP, 8);
+  } else
+    ICMov(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, rip);
+  RVCvtReg(tmpi, RV_REG_T0, ICF_ARG1_TO_F64, ICF_ARG1_TO_INT);
+  if (tmpi->ic_flags & ICF_PUSH_CMP) {
+    RVAddi(tmpi, RV_REG_SP, RV_REG_SP, -8);
+    RVSd(tmpi, RV_REG_T1, RV_REG_SP, 0);
+  }
+  if (tmpi->ic_flags & ICF_USE_F64)
+    ICFCmp(tmpi, MDF_REG + RT_I64, RV_REG_A0, 0, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_REG + RT_I64, RV_REG_T1, 0, rip, cmp_type);
+  else
+    ICCmp(tmpi, MDF_REG + RT_I64, RV_REG_A0, 0, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_REG + RT_I64, RV_REG_T1, 0, rip, cmp_type, is_unsigned);
+  if (!tmpi->res.type.mode)
+    return;
+  RVCvtReg(tmpi, RV_REG_A0, ICF_RES_TO_F64, ICF_RES_TO_INT);
+  if (tmpi->ic_flags & ICF_PUSH_CMP && tmpi->res.type & MDF_STK) {
+    //A pushed result goes UNDER the parked arg2 (the next link pops arg2 first).
+    RVLd(tmpi, RV_REG_T1, RV_REG_SP, 0);
+    RVSd(tmpi, RV_REG_A0, RV_REG_SP, 0);
+    RVAddi(tmpi, RV_REG_SP, RV_REG_SP, -8);
+    RVSd(tmpi, RV_REG_T1, RV_REG_SP, 0);
+  } else
+    ICMov(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, MDF_REG + RT_I64, RV_REG_A0, 0, rip);
+}
+
+U0 RVCvtRes(CIntermediateCode *tmpi, I64 rip)
+{
+  //After an IC stored its result: apply RES_TO_F64/_TO_INT where the result now is. A chain
+  //nested in a middle operand, 0.5<(1.0<f<3.0)<1.5, makes the inner && a 1.0 this way.
+  if (!tmpi->res.type.mode || !(tmpi->ic_flags & (ICF_RES_TO_F64 | ICF_RES_TO_INT)))
+    return;
+  if (tmpi->res.type & MDF_REG)
+    RVCvtReg(tmpi, tmpi->res.reg, ICF_RES_TO_F64, ICF_RES_TO_INT);
+  else if (tmpi->res.type & MDF_STK) {
+    RVLd(tmpi, RV_REG_T0, RV_REG_SP, 0);
+    RVCvtReg(tmpi, RV_REG_T0, ICF_RES_TO_F64, ICF_RES_TO_INT);
+    RVSd(tmpi, RV_REG_T0, RV_REG_SP, 0);
+  } else {
+    ICMov(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, rip);
+    RVCvtReg(tmpi, RV_REG_T0, ICF_RES_TO_F64, ICF_RES_TO_INT);
+    ICMov(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, MDF_REG + RT_I64, RV_REG_T0, 0, rip);
+  }
+}
+
+Bool RVParkAbove(CIntermediateCode *tmpi)
+{
+  //A 3+-long chain is ((a<b && b<c) && c<d): when its first && runs, the middle link has
+  //already parked c (the IC_PUSH_CMP right after this &&), so an operand of this && that is on
+  //the stack lies UNDER the parked word.
+  CIntermediateCode *n;
+  if (!(tmpi->ic_flags & ICF_POP_CMP) || !((tmpi->arg1.type | tmpi->arg2.type) & MDF_STK))
+    return FALSE;
+  n = tmpi->next;
+  while (n && n->ic_code && n->ic_code <= IC_NOP2)
+    n = n->next;
+  return n && n->ic_code == IC_PUSH_CMP;
+}
+
+U0 RVAndAndChain(CIntermediateCode *tmpi, I64 rip)
+{
+  Bool park = RVParkAbove(tmpi);
+  if (park) {
+    RVLd(tmpi, RV_REG_T2, RV_REG_SP, 0);
+    RVAddi(tmpi, RV_REG_SP, RV_REG_SP, 8);
+  }
+  ICAndAnd(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip);
+  RVCvtRes(tmpi, rip);
+  if (park) {
+    RVAddi(tmpi, RV_REG_SP, RV_REG_SP, -8);
+    RVSd(tmpi, RV_REG_T2, RV_REG_SP, 0);
+  }
+}
+
+U0 RVPushCmp(CIntermediateCode *tmpi)
+{
+  //IC_PUSH_CMP: the value is already parked on the machine stack (RVCmpValue); convert in place.
+  if (tmpi->res.type.mode && tmpi->ic_flags & (ICF_RES_TO_F64 | ICF_RES_TO_INT)) {
+    RVLd(tmpi, RV_REG_T0, RV_REG_SP, 0);
+    RVCvtReg(tmpi, RV_REG_T0, ICF_RES_TO_F64, ICF_RES_TO_INT);
+    RVSd(tmpi, RV_REG_T0, RV_REG_SP, 0);
+  }
+}
 /* Branch Operations */
 U0 ICBranch(CIntermediateCode *tmpi, CCodeMisc *label, CICType t1, I64 r1, I64 d1, CICType t2, I64 r2, I64 d2, I64 rip, I64 rip2, U8 branch_type, Bool is_unsigned)
 {

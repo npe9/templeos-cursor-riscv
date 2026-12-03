@@ -77,6 +77,15 @@ feed() {
      "BpClr(FnAddr(\"Dt\"));",
      "#include \"/Arch/Target/NoSuch\"",
      "20+3;",
+     "I64 Ck(F64 f){return (-1.0<f<0.0<f+2.0)*100+(f<2<9)*10+(1<f<5.0);}",
+     "I64 Ci(I64 i){return (0.5<i<2.5)*10+(-3<i<0<7);}",
+     "I64 Cn(F64 a,F64 b){return a<b;}",
+     "I64 Ce(F64 f){return 0.5<(1.0<f<3.0)<1.5;}",
+     "I64 Cd(F64 f){return (f>0.0)+((f>0.0)+((f>0.0)+(0.0<f<1.0<2.0)));}",
+     "I64 Cb(F64 f){if (1 < f < 5.0) return 1; return 0;}",
+     "Ck(-0.5)*1000000+Ck(3.0)*1000+Ck(-1.5);",
+     "Ci(1)*1000+Ci(-1)*100+Cn(-1.0,-0.5)*10+Cn(-0.5,-1.0)+7000;",
+     "Ce(2.0)*100000+Ce(4.0)*10000+Cd(4.0)*1000+Cd(0.5)*100+Cb(3.0)*10+Cb(9.0);",
      "q",
     );
     select(undef,undef,undef,5);
@@ -125,6 +134,23 @@ need "Bp set at"                   # Bp() ran
 need "#include Arch/Target/: no file A:/Arch/riscv/NoSuch.HC.Z"
 if ! printf '%s\n' "$out" | grep -qx 'ans=23'; then
   echo "FAIL kernel-repl-exepubs smoke — the REPL did not answer 20+3 after the refused include" >&2
+  fail=1
+fi
+# HolyC limit #40 on the rv64 guest: chained compares in value and branch form, F64, mixed
+# int/F64 and 3-long links, a chain nested in a middle operand, a 3-long chain under stacked
+# temporaries, and a plain F64 compare of negatives. Answers worked out by arithmetic:
+#   Ck(-0.5)=110 Ck(3.0)=1 Ck(-1.5)=10; Ci(1)=10 Ci(-1)=1; Cn(-1,-0.5)=1 Cn(-0.5,-1)=0;
+#   Ce(2.0)=1 Ce(4.0)=0; Cd(4.0)=3 Cd(0.5)=4; Cb(3.0)=1 Cb(9.0)=0.
+# Before the fix (3da44fe0..56cb409f) the IC_PUSH_CMP warning printed and the lines answered
+# otherwise; the chain's parked word, the operand/result conversions and ICF_USE_F64 are RVCmpValue.
+for want in 110001010 17110 103410; do
+  if ! printf '%s\n' "$out" | grep -qx "ans=$want"; then
+    echo "FAIL kernel-repl-exepubs smoke — chained compare (limit #40): no ans=$want" >&2
+    fail=1
+  fi
+done
+if printf '%s\n' "$out" | grep -qF "not implemented for RISC-V"; then
+  echo "FAIL kernel-repl-exepubs smoke — an IC the RISC-V back end does not lower" >&2
   fail=1
 fi
 # Every advertised dbg pub must run without trapping. The trap-recover path prints

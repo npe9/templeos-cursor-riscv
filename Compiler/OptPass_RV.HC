@@ -507,72 +507,28 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
     break;
     /* Comparison Operations */
     case IC_EQU_EQU :
-    if (tmpi->ic_class->raw_type == RT_F64) {
-      ICFCmp(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip2, 0);
-    } else {
-      ICCmp(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip2, 0, FALSE);
-    }
-    break;
     case IC_NOT_EQU :
-    if (tmpi->ic_class->raw_type == RT_F64) {
-      ICFCmp(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip2, 1);
-    } else {
-      ICCmp(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip2, 1, FALSE);
-    }
-    break;
     case IC_LESS :
-    
-    {
-      Bool is_unsigned = tmpi->ic_class->raw_type & RTF_UNSIGNED;
-      if (tmpi->ic_class->raw_type == RT_F64) {
-        ICFCmp(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip2, 2);
-      } else {
-        ICCmp(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip2, 2, is_unsigned);
-      }
-    }
-    break;
-    case IC_GREATER :
-    
-    {
-      Bool is_unsigned = tmpi->ic_class->raw_type & RTF_UNSIGNED;
-      if (tmpi->ic_class->raw_type == RT_F64) {
-        ICFCmp(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip2, 4);
-      } else {
-        ICCmp(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip2, 4, is_unsigned);
-      }
-    }
-    break;
-    case IC_LESS_EQU :
-    
-    {
-      Bool is_unsigned = tmpi->ic_class->raw_type & RTF_UNSIGNED;
-      if (tmpi->ic_class->raw_type == RT_F64) {
-        ICFCmp(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip2, 5);
-      } else {
-        ICCmp(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip2, 5, is_unsigned);
-      }
-    }
-    break;
     case IC_GREATER_EQU :
-    
-    {
-      Bool is_unsigned = tmpi->ic_class->raw_type & RTF_UNSIGNED;
-      if (tmpi->ic_class->raw_type == RT_F64) {
-        ICFCmp(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip2, 3);
-      } else {
-        ICCmp(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip2, 3, is_unsigned);
-      }
-    }
+    case IC_GREATER :
+    case IC_LESS_EQU :
+    // cmp_type order 0..5 is the IC order (EQU, NOT_EQU, LESS, GREATER_EQU, GREATER, LESS_EQU).
+    RVCmpValue(tmpi, code - IC_EQU_EQU, rip2);
+    break;
+    case IC_PUSH_CMP :
+    RVPushCmp(tmpi);
     break;
     /* Boolean Operations */
     case IC_AND_AND :
-    ICAndAnd(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip2);
+    RVAndAndChain(tmpi, rip2);
     break;
     case IC_OR_OR :
     ICOrOr(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip2);
+    RVCvtRes(tmpi, rip2);
     break;
     case IC_XOR_XOR :
     ICXorXor(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip2);
+    RVCvtRes(tmpi, rip2);
     break;
     /* Branches — label->addr is function-local; pass rip not rip2. */
     case IC_BR_ZERO :
@@ -1384,7 +1340,8 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
     RVAuipc(tmpi, i, 0);
     RVLd(tmpi, i, i, 12);
     RVJal(tmpi, RV_REG_ZERO, 12);
-    call_rip = tmpi->ic_cnt; //patch offset of the .dword within this IC
+    call_rip = tmpi->ic_cnt;
+    //patch offset of the .dword within this IC
     ICU64(tmpi, 0);
     if (buf && cc->flags & CCF_AOT_COMPILE && tmpi->ic_data) {
       tmpie = CAlloc(sizeof(CAOTImportExport));

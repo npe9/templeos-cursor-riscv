@@ -2350,7 +2350,7 @@ PrsVarLst re-parses a local's initialiser from just after the type, so
 `I64 (*fp)(I64 a)=&F;` is read as the call `(*fp)(I64 a)` and gives "Missing expression".
 Spell it `I64 (*fp)(I64 a); fp=&F;`. A global with an initialiser is fine.
 
-## 40. A chained compare that is 3-long or MIXES F64 and integer answers wrong — FIXED on the host and the stack arms; rv64 guest not re-measured
+## 40. A chained compare that is 3-long or MIXES F64 and integer answers wrong — FIXED on the host, the stack arms and the rv64 guest
 
 MEASURED 2026-12-02 through the exec oracle (`EXEC_CASES=` a scratch directory,
 `ARMS=x86-64`), each `F(f){if (<chain>) return 1; return 0;}` called on four values whose
@@ -2388,3 +2388,64 @@ does), and the links are ANDed. So a U64 link is now unsigned, as a lone compare
 tests/x86/exec/x_chain_f64.hc (every row above, a 3-long integer chain, a middle operand with
 a side effect evaluated once, a nested chain); codegen-bytediff changed only
 tests/exec/cases/e_chain_cmp.hc (its `1 < r < 5 < 9` is 3-long).
+
+**Fixed on the rv64 guest** (repl-cmp, 2026-12-03; Compiler/BackC_RV.HC RVCmpValue, RVPushCmp,
+RVAndAndChain). Re-measured before the fix, on the image built from 56cb409f: every chain in
+VALUE form was wrong, integer ones too (`return 1<i<5;` on 3, 0, 9, 1 answered 1010; 1000 is
+right), and every chain printed `IC opcode 64 (PUSH_CMP) not implemented for RISC-V`. Only an
+integer chain in a branch was right (OptLib's *2 forms). Three causes, all in the RISC-V back end:
+- No chain plumbing: nothing parked the middle operand. Now the link marked ICF_PUSH_CMP parks
+  its converted arg2 on the machine stack, IC_PUSH_CMP converts it in place, and the ICF_POP_CMP
+  link loads its own arg2 first and pops the parked value as arg1 -- BackStk's BSCmpLoad /
+  BSCmpStore, the same contract. In a 3+-long chain under stacked temporaries the first `&&`
+  finds the next link's parked word above its stacked operand (RVAndAndChain lifts it).
+- The F64 compare was chosen by `ic_class->raw_type`, the RESULT's class. A compare of two F64s
+  is often class I64, so it compared the raw bits as integers: `a<b` on (-1.0,-0.5),
+  (-0.5,-1.0), (-1.0,1.0) answered 011 (101 is right) -- wrong for any negative double, chain
+  or not. Now ICF_USE_F64 decides, as BSFCmp does.
+- No conversion flags at all: nothing in `*_RV.HC` read ICF_ARG1/ARG2/RES_TO_F64/_TO_INT. A
+  compare now applies all of them (`i<f` with i=2, f=1.5 answered 1), and so do `&&`, `||` and
+  `^^` for their result (a chain nested in a middle operand makes the inner `&&` a 1.0). Other
+  ICs still ignore them: limit #41.
+
+Measured after (hc.py on repl-cmp): every function of tests/x86/exec/x_chain_f64.hc (C1, C2, C3,
+V, Mi, N, Se, E) answers right, as do `==`/`!=` F64 chains in a branch, a 3-long integer chain in
+a branch, and 3- and 4-long chains three temporaries deep. Gate: `make repl-cmp`
+(tests/scripts/run_kernel_repl_exepubs_smoke.sh) asserts ans=110001010, 17110 and 103410 and that
+no IC is reported unimplemented; the image built from 56cb409f answers 0, 7001 and 4411 there.
+**Still wrong on the rv64 guest:** a chain with a CALL among its operands (`0.5<x<H(1.0,2.0)`,
+`F(7, 1<x<G(2,3), 9)`): the parked word is on the machine stack across the call -- limit #42.
+
+## 41. The rv64 guest ignores F64/integer CONVERSION flags outside compares — OPEN, and SILENT
+
+MEASURED 2026-12-03 on repl-cmp: `I64 A1(I64 i, F64 f){return (i+f)*10;}` called as A1(2,1.5)
+returns 4624633867356078080, the bits of 15.0: the 2 was added as its bit pattern (a denormal)
+and the F64 result was returned as bits instead of 35. `(f+i)*10` is the same. The front end
+marks such operands ICF_ARG1/ARG2_TO_F64 (and results ICF_RES_TO_INT/_TO_F64); the stack arms'
+BackStk applies every one and refuses an IC whose flag it did not apply. The RISC-V back end
+applies them only in compares and `&&`/`||`/`^^` (limit #40's fix, RVCvtReg/RVCvtRes); every
+other IC drops them silently. **Spelling that works:** `ToF64(i)+f`, `ToI64(...)`.
+**Fix plan:** apply the flags centrally around each IC (the operands into scratch registers no
+handler uses, the result where the handler stored it), then refuse leftovers as BackStk does.
+
+## 42. On the rv64 guest a value on the evaluation stack does not survive a CALL — OPEN, and SILENT
+
+MEASURED 2026-12-03 in a function body, on the image built from 56cb409f: `G(G(2,x),1)` with
+`G(a,b)=a+b`, x=3, answers 5 (6 is right); `a*2+(a*3+(a*4+G(a,1)))` with a=1 answers
+4367733564 (11). On the image with limit #40's fix both are still wrong, and
+`F(7,G(2,x),9)` with `F(a,b,c)=a*100+b*10+c` answers 2280652958 (759); at the prompt (no
+function) `F(7,G(2,3),9);` answers 759. Cause: Compiler/OptPass_RV.HC
+IC_CALL_START resets sp to the frame base (`addi sp, s0, -fsz`, an older workaround for an
+"eval-SP is often junk" symptom), so a pushed call argument, a stacked temporary or a parked
+chain operand below the call is overwritten by the call's own arguments. **Spelling that
+works:** call first into a local (`I64 g=G(2,x); F(7,g,9)` answers 759). **Fix plan:** drop the
+reset (or reset to the frame base minus the words OptPass6 has stacked at that CALL_START) and
+find the junk-sp symptom it hid; gate with the three lines above.
+
+## 43. `r += 10` on an initialised register local FAULTS in a guest-compiled function — OPEN
+
+MEASURED 2026-12-03 on the image built from 56cb409f: `I64 Du(){I64 r=0; r+=10; return r;}`
+then `Du;` stops with a load access fault at `ld t0, 0x0(t2)` / `addi t0,t0,0xA` (t2 = 0): the
+compound assignment reads `r` through an address it never computed, though `r` lives in s1.
+`if (f>1.0) r+=10;` does the same. Not investigated further.
+
