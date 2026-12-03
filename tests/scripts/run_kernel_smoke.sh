@@ -82,6 +82,11 @@ case "$ARCH" in
       'asm { Ad:: ISA arm64; add x0, x0, x1; ret }' 'I64 Ga(){return Fa*Fb+Fc+Ad(30,12);} Ga;' \
       'asm { Fd:: ISA arm64; frob x0 }' 'asm { addi a0,a0,1 }' 'asm { Fe:: ISA x86-64; ret }')
     ASM_OTHER=x86-64
+    # The keep check's probe (below): AAPCS64's callee-saved x19..x28 get 0x51..0x5A, then f(), then
+    # each is stored to o[]. f in x0, o in x1.
+    KEEP_NAMES='x19 x20 x21 x22 x23 x24 x25 x26 x27 x28'; KEEP_WANT=10
+    KEEP_ASM='asm { Kk:: ISA arm64; stp x29, x30, [sp, #-16]!; stp x19, x20, [sp, #-16]!; stp x21, x22, [sp, #-16]!; stp x23, x24, [sp, #-16]!; stp x25, x26, [sp, #-16]!; stp x27, x28, [sp, #-16]!; stp x1, x0, [sp, #-16]!; movz x19, #0x51; movz x20, #0x52; movz x21, #0x53; movz x22, #0x54; movz x23, #0x55; movz x24, #0x56; movz x25, #0x57; movz x26, #0x58; movz x27, #0x59; movz x28, #0x5A; blr x0; ldp x1, x0, [sp], #16; str x19, [x1]; str x20, [x1, #8]; str x21, [x1, #16]; str x22, [x1, #24]; str x23, [x1, #32]; str x24, [x1, #40]; str x25, [x1, #48]; str x26, [x1, #56]; str x27, [x1, #64]; str x28, [x1, #72]; ldp x27, x28, [sp], #16; ldp x25, x26, [sp], #16; ldp x23, x24, [sp], #16; ldp x21, x22, [sp], #16; ldp x19, x20, [sp], #16; ldp x29, x30, [sp], #16; ret }'
+    KEEP_A='movz x0, #5'; KEEP_B='movz x2, #6'; KEEP_FAULT='brk #0'
     K3CTRL='KTRAP vec=4' ;;
   x86-64)
     NAME=x86-kernel-smoke; TDIR="$ROOT/tests/x86/kernel"; PFX="${X86_PREFIX:-x86_64-elf-}"
@@ -99,6 +104,11 @@ case "$ARCH" in
       'asm { Ad:: ISA x86-64; mov rax, rdi; add rax, rsi; ret }' 'I64 Ga(){return Fa*Fb+Fc+Ad(30,12);} Ga;' \
       'asm { Fd:: ISA x86-64; frob rax }' 'asm { addi a0,a0,1 }' 'asm { Fe:: ISA arm64; ret }')
     ASM_OTHER=arm64
+    # The keep check's probe: SysV's callee-saved rbx, r12..r15 (rbp is the frame pointer, which
+    # recovery restores). f in rdi, o in rsi; rsi pushed twice keeps the call 16-aligned.
+    KEEP_NAMES='rbx r12 r13 r14 r15'; KEEP_WANT=5
+    KEEP_ASM='asm { Kk:: ISA x86-64; push rbx; push r12; push r13; push r14; push r15; push rsi; push rsi; movabs rbx, 0x51; movabs r12, 0x52; movabs r13, 0x53; movabs r14, 0x54; movabs r15, 0x55; call rdi; pop rsi; pop rsi; mov [rsi], rbx; mov [rsi+8], r12; mov [rsi+16], r13; mov [rsi+24], r14; mov [rsi+32], r15; pop r15; pop r14; pop r13; pop r12; pop rbx; ret }'
+    KEEP_A='movabs rax, 5'; KEEP_B='movabs rdx, 6'; KEEP_FAULT='ud2'
     K3CTRL='KTRAP vec=6' ;;
   m68k)
     # The ladder's third arm (docs/SELF_HOST_PER_ISA.md 5.5), through K5 and the prompt. No MMU
@@ -121,7 +131,14 @@ case "$ARCH" in
       'asm { Fd:: ISA m68k; frob %d0 }' 'asm { addi a0,a0,1 }' 'asm { Fe:: ISA x86-64; ret }')
     # 32-bit addresses: 0x4000000000 would be address 0, which is RAM here. K3's unmapped address.
     REPL_UNMAPPED=0x60000000
-    ASM_OTHER=x86-64; K3CTRL='KTRAP vec=4' ;;
+    ASM_OTHER=x86-64; K3CTRL='KTRAP vec=4'
+    # The keep check's probe: SysV m68k's callee-saved d2..d7, a2..a5 (a6 is the frame pointer).
+    # Arguments are on the stack, the FIRST deepest: after the ten pushes f's low word is at
+    # 56(sp), o's at 48(sp). A HolyC call keeps only a3..a5 (the back end uses d2..d7 and a2 as
+    # scratch without saving them), so only those three are kept by a step without a fault.
+    KEEP_NAMES='d2 d3 d4 d5 d6 d7 a2 a3 a4 a5'; KEEP_WANT=3
+    KEEP_ASM='asm { Kk:: ISA m68k; move.l %d2,-(%sp); move.l %d3,-(%sp); move.l %d4,-(%sp); move.l %d5,-(%sp); move.l %d6,-(%sp); move.l %d7,-(%sp); move.l %a2,-(%sp); move.l %a3,-(%sp); move.l %a4,-(%sp); move.l %a5,-(%sp); move.l #0x51,%d2; move.l #0x52,%d3; move.l #0x53,%d4; move.l #0x54,%d5; move.l #0x55,%d6; move.l #0x56,%d7; movea.l #0x57,%a2; movea.l #0x58,%a3; movea.l #0x59,%a4; movea.l #0x5A,%a5; movea.l 56(%sp),%a0; jsr (%a0); movea.l 48(%sp),%a0; move.l %d2,4(%a0); move.l %d3,12(%a0); move.l %d4,20(%a0); move.l %d5,28(%a0); move.l %d6,36(%a0); move.l %d7,44(%a0); move.l %a2,52(%a0); move.l %a3,60(%a0); move.l %a4,68(%a0); move.l %a5,76(%a0); movea.l (%sp)+,%a5; movea.l (%sp)+,%a4; movea.l (%sp)+,%a3; movea.l (%sp)+,%a2; move.l (%sp)+,%d7; move.l (%sp)+,%d6; move.l (%sp)+,%d5; move.l (%sp)+,%d4; move.l (%sp)+,%d3; move.l (%sp)+,%d2; rts }'
+    KEEP_A='moveq #5, %d0'; KEEP_B='moveq #6, %d2'; KEEP_FAULT='illegal' ;;
   *) echo "run_kernel_smoke: --arch arm64 | x86-64 | m68k (got '$ARCH')" >&2; exit 2 ;;
 esac
 OUT="$ROOT/build/kernel-smoke/$ARCH${RUN_UNIT:+-run}${REPL:+-repl}"
@@ -259,7 +276,9 @@ REPL_LAST='ans=19254'
 # repl_session <name> <unit>: the transcript lands in $OUT/<name>.log.
 repl_session() {
   local n="$1" d="$OUT/$1" p _
-  build "$1" "$2" || return 1
+  # unit "-": the prompt image repl_session repl built
+  if [ "$2" = - ]; then mkdir -p "$d" && cp "$OUT/repl/kernel.elf" "$d/kernel.elf" || return 1
+  else build "$1" "$2" || return 1; fi
   rm -f "$d/in" && mkfifo "$d/in" || return 1
   "$QEMU" "${QARGS[@]}" -kernel "$d/kernel.elf" <"$d/in" >"$OUT/$n.log" 2>&1 &
   p=$!
@@ -437,6 +456,56 @@ if python3 -I "$ROOT/tools/asm_tether.py" "$ISA_TSV" --native "$OUT/repl/kernel.
 elif ! grep -q "FAIL .*expected .*\b$NATIVE_DROP=" "$OUT/native.control.log"; then
   echo "$NAME: CONTROL FAIL T4 -- red WITHOUT naming $NATIVE_DROP:" >&2; sed 's/^/    /' "$OUT/native.control.log" >&2; rc=1
 fi
+# KEEP and REFUSE: what T4's script cannot see, on the same prompt image.
+# KEEP: a step that faults must hand its caller back the callee-saved registers a step without a
+# fault does. The probe Kk (KEEP_ASM, asm at the prompt) loads 0x51.. into the arm's callee-saved
+# registers, calls f, and stores what they hold after it. Kn runs a good line, Kf a faulting one;
+# Kr prints "KEEP kept=<registers Kn kept>" plus " lost<i>" for each of those Kf did not. A fault
+# leaves the LINE's values in them; only AsmStkUnpark (Kernel/Arch/<isa>/ArchAsmStk.HC), reading
+# what the wrapper parked, puts them back -- and it must run before any call, as the parked block
+# is dead stack after recovery (a Disarm call first lost r12/r13 on x86-64, x20/x21/x23 on arm64).
+# PASS: "KEEP kept=$KEEP_WANT" with no lost register, and two F lines (both Kf steps faulted).
+# CONTROL, same session: AsmStkBoot(2) unparks again from a zeroed parked block;
+# the line must go red, naming a register. REFUSE: a line the guest assembler refuses ("A
+# refused") between two good lines leaves the context exactly as before it, and the NEXT line
+# runs its own text (KEEP_B, which changes the state; a rerun of KEEP_A would not).
+REPL_N=${#REPL_LINES[@]}
+REPL_LINES=('extern U0 Kk(U8 *f,I64 *o);' "$KEEP_ASM" 'I64 kn[10];' 'I64 kf[10];' 'I64 kc=0;' \
+  "U0 Kn(){AsmStkBoot; AsmStkStep(\"$KEEP_A\");}" "U0 Kf(){AsmStkBoot(kc); AsmStkStep(\"$KEEP_FAULT\");}" \
+  'U0 Kr(){I64 i,k=0; Print("KEEP"); for (i=0;i<10;i++) if (kn[i]==0x51+i) {k++; if (kf[i]!=0x51+i) Print(" lost%d",i);} Print(" kept=%d\n",k);}' \
+  'Kk(&Kn,kn); Kk(&Kf,kf); Kr;' 'kc=2; Kk(&Kf,kf); Kr;' \
+  "U0 Ka(){AsmStkBoot; AsmStkStep(\"$KEEP_A\"); Print(\"REFUSE\\n\"); AsmStkStep(\"frob\"); AsmStkStep(\"$KEEP_B\");}" 'Ka;' '0x4B37;')
+REPL_LAST='ans=19255'
+repl_session keep -
+# lost_names "<KEEP line>": the registers its lost<i> name (KEEP_NAMES order)
+lost_names() {
+  local names i s=""
+  read -r -a names <<<"$KEEP_NAMES"
+  while read -r i; do [ -n "$i" ] && s="$s ${names[$i]}"; done < <(LC_ALL=C grep -o 'lost[0-9]' <<<"$1" | cut -c5-)
+  echo "${s# }"
+}
+keep_verdict() {
+  local t k c s
+  t="$(LC_ALL=C tr -d '\r' <"$OUT/keep.log")"
+  LC_ALL=C grep -aq '^KTRAP \|TRAP halted' <<<"$t" && { echo "the image trapped"; return; }
+  LC_ALL=C grep -aqx "$REPL_LAST" <<<"$t" || { echo "no $REPL_LAST: the session did not finish"; return; }
+  [ "$(LC_ALL=C grep -ac '^F ' <<<"$t")" = 2 ] || { echo "not two F lines: a Kf step did not fault"; return; }
+  k="$(LC_ALL=C grep -a '^KEEP' <<<"$t" | sed -n 1p)"; c="$(LC_ALL=C grep -a '^KEEP' <<<"$t" | sed -n 2p)"
+  [ "$k" = "KEEP kept=$KEEP_WANT" ] || { echo "want 'KEEP kept=$KEEP_WANT', got '$k' (lost: $(lost_names "$k"))"; return; }
+  [ -n "$(lost_names "$c")" ] || { echo "CONTROL: AsmStkBoot(2) overwrote the parked registers and none came back wrong: '$c'"; return; }
+  # REFUSE: the S lines after "REFUSE": [0] after KEEP_A, then "A refused" and [1], then [2] after KEEP_B.
+  s="$(awk '/^REFUSE$/{f=1} f' <<<"$t")"
+  LC_ALL=C grep -aqx 'A refused' <<<"$s" || { echo "REFUSE: no 'A refused' for frob"; return; }
+  local s0 s1 s2
+  s0="$(awk '/^TETHER /{n++} n==4' <<<"$t" | LC_ALL=C grep -a '^S ' | sed -n 2p)"
+  s1="$(LC_ALL=C grep -a '^S ' <<<"$s" | sed -n 1p)"; s2="$(LC_ALL=C grep -a '^S ' <<<"$s" | sed -n 2p)"
+  [ -n "$s0" ] && [ "$s1" = "$s0" ] || { echo "REFUSE: the context changed across the refused line: '$s0' -> '$s1'"; return; }
+  [ -n "$s2" ] && [ "$s2" != "$s1" ] || { echo "REFUSE: the line after the refusal did not run its own text: '$s2'"; return; }
+}
+KEEP_CTRL_LOST=""
+v="$(keep_verdict)"
+[ -z "$v" ] || { echo "$NAME: FAIL keep -- $v" >&2; sed 's/^/    /' "$OUT/keep.log" >&2; rc=1; }
+[ -z "$v" ] && KEEP_CTRL_LOST="$(lost_names "$(LC_ALL=C tr -d '\r' <"$OUT/keep.log" | LC_ALL=C grep -a '^KEEP' | sed -n 2p)")"
 check k5control "$TDIR/kernel_k5_control.hc" K5 4b35 "$K3CTRL" || rc=1
 # The big-endian rules (docs/MULTIARCH.md M12b/c/d) in the GUEST front end, big-endian arms only:
 # kernel_k5_no_m12<r>.hc turns ONE rule off (Compiler/PrsExp.HC CMP_NO_M12<R>). Its own k5 line
@@ -489,7 +558,7 @@ if [ "$rc" = 0 ]; then
   echo "  went red for $K3CTRL"
   [ -n "$BE_RULES" ] && echo "  K5 big-endian: the guest front end mirrors bit strings (M12b), integer-union subscripts (M12c) and scalar-class members (M12d); with each rule off its line answers the unmirrored byte view and the other two stay ok"
   echo "  K5 asm: all $ASM_ROWS enc rows of tests/isa/$ISA_TSV.tsv assembled by the GUEST assembler on the arm to GNU as's bytes"
-  echo "  prompt: ${#REPL_LINES[@]} lines typed into the UART of kernel_repl.hc were compiled to $ARCH and run:"
+  echo "  prompt: $REPL_N lines typed into the UART of kernel_repl.hc were compiled to $ARCH and run:"
   echo "  answers in order, a function kept across lines, Print, three compile errors (one an extra argument), a switch,"
   echo "  an F64 line the back end refuses by name, a global kept across lines, an unmapped read"
   echo "  recovered back to the prompt, and asm{} blocks of $ARCH text run (a loop, a forward"
@@ -497,6 +566,9 @@ if [ "$rc" = 0 ]; then
   echo "  T4: the T3 asm session (tests/tether/$ISA_TSV.script, $NATIVE_STEPS steps) ran NATIVELY through the"
   echo "  guest assembler with the same changed registers; its control (AsmStkBoot(1) drops"
   echo "  $NATIVE_DROP on store) went red naming $NATIVE_DROP"
+  echo "  keep: a faulting step handed its caller back the $KEEP_WANT callee-saved registers a good step"
+  echo "  keeps; its control (an unpark from a zeroed parked block) went red naming $KEEP_CTRL_LOST;"
+  echo "  a refused line left the context unchanged and the next line ran its own text"
   if [ "$ARCH" != arm64 ]; then echo "  K1: the K2, K3, K4, K5 and prompt images' import lists equal their pins"
   else echo "  K1: the K3, K4, K5 and prompt images' import lists equal their pins"; fi
 fi

@@ -120,7 +120,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check raw-bytes-check isa-table-check asm-repl-tether-smoke arm64-kernel-smoke x86-kernel-smoke m68k-kernel-smoke x86-repl arm64-repl k6-parity arch-imports-check backend-controls repl-arch-gap fixture-literals-check
+.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check raw-bytes-check isa-table-check asm-repl-tether-smoke arm64-kernel-smoke x86-kernel-smoke m68k-kernel-smoke x86-repl arm64-repl m68k-repl k6-parity arch-imports-check backend-controls repl-arch-gap fixture-literals-check
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -279,14 +279,18 @@ x86-kernel-smoke: holyc-riscv
 m68k-kernel-smoke: holyc-riscv
 	@/bin/bash tests/scripts/run_kernel_smoke.sh --arch m68k
 
-# The HolyC prompt on x86-64 / arm64 (K5): the guest compiler behind a UART line loop
-# (Compiler/StkRepl.HC), booted on this terminal. Ctrl-A x quits QEMU. Gated by the repl check in
-# x86-kernel-smoke / arm64-kernel-smoke.
+# The HolyC prompt on x86-64 / arm64 / m68k (K5): the guest compiler behind a UART line loop
+# (Compiler/StkRepl.HC), booted on this terminal. Ctrl-A x quits QEMU. Gated by the repl, T4 and
+# keep checks in x86-kernel-smoke / arm64-kernel-smoke / m68k-kernel-smoke. The native asm stepper
+# is at the same prompt: AsmStkBoot; AsmStkStep("<line>"); (docs/SELF_HOST_PER_ISA.md section 9).
 x86-repl: holyc-riscv
 	@/bin/bash tests/scripts/run_kernel_smoke.sh --arch x86-64 --repl
 
 arm64-repl: holyc-riscv
 	@/bin/bash tests/scripts/run_kernel_smoke.sh --arch arm64 --repl
+
+m68k-repl: holyc-riscv
+	@/bin/bash tests/scripts/run_kernel_smoke.sh --arch m68k --repl
 
 # One instruction table per arm (docs/SELF_HOST_PER_ISA.md section 9, T1): tests/isa/<isa>.tsv.
 # Every enc row assembles to its bytes under that ISA's GNU as; every --encoder-catalog row is

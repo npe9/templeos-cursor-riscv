@@ -27,6 +27,8 @@
 // a2 points at scratch memory, as in the stub
 #define ASM_STK_CONTROL_SLOT 1
 #define ASM_STK_LINE_OFF 4
+#define ASM_STK_PARK_BYTES 44
+// what the wrapper parks at park[0] (a6..a2, d7..d2): the stepper's control 2 overwrites it
 U0 AsmStkWrap(U8 *dst, U8 *name, U8 *line, I64 control)
 {
   I64 i;

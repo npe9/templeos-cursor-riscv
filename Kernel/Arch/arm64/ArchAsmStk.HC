@@ -27,6 +27,8 @@
 // x19 points at scratch memory, as in the stub
 #define ASM_STK_CONTROL_SLOT 1
 #define ASM_STK_LINE_OFF 4
+#define ASM_STK_PARK_BYTES 96
+// what the wrapper parks at park[0] (x29/x30, x27/x28 .. x19/x20): the stepper's control 2 overwrites it
 U0 AsmStkImm(U8 *dst, I64 r, I64 v)
 {
   //x<r> = v, as movz + three movk (fixed length, whatever v is)

@@ -27,6 +27,12 @@
 //
 // CONTROL (the T3 control, without a rebuild): AsmStkBoot(1) has the wrapper skip storing one
 // register (ASM_STK_CONTROL_SLOT: x1 / rcx / d1), so the script must go red naming it.
+// AsmStkBoot(2), after a fault, zeroes the parked registers (ASM_STK_PARK_BYTES at park[0]) and
+// unparks again from them, as an unpark after the block was overwritten would: the caller's
+// callee-saved registers must then come back wrong, and the keep check in
+// tests/scripts/run_kernel_smoke.sh must go red naming one. That is the
+// bug it was written for: a call between recovery and the unpark overwrote r12/r13 (x86-64)
+// and x20/x21/x23 (arm64) in that dead stack.
 #define ASM_STK_SLOTS_MAX 40
 #define ASM_STK_STACK_SZ 8192
 #define ASM_STK_SCRATCH_SZ 4096
@@ -35,6 +41,8 @@ I64 asm_stk_park[4];
 U8 asm_stk_stack[ASM_STK_STACK_SZ];
 U8 asm_stk_scratch[ASM_STK_SCRATCH_SZ];
 I64 asm_stk_n = 0, asm_stk_control = 0, asm_stk_addr = 0;
+I64 asm_stk_n2 = 0;
+// the control-2 loop index: a global, as no local is trusted after recovery
 U8 *asm_stk_src = NULL;
 // The arm's half reads the arrays above (their addresses go into the wrapper text).
 #include "/Kernel/Arch/Target/ArchAsmStk"
@@ -72,7 +80,7 @@ U0 AsmStkStep(U8 *line)
   asm_stk_n++;
   StrPrint(name, "_AsmStk%d", asm_stk_n);
   asm_stk_src = MAlloc(StrLen(line) + 8192);
-  AsmStkWrap(asm_stk_src, name, line, asm_stk_control);
+  AsmStkWrap(asm_stk_src, name, line, asm_stk_control & 1);
   ExePutS(asm_stk_src);
   StrPrint(asm_stk_src, "&%s;", name);
   asm_stk_addr = 0;
@@ -85,8 +93,17 @@ U0 AsmStkStep(U8 *line)
     return;
   }
   if (RVTrapRecoverArm) {
-    RVTrapRecoverDisarm;
+    // Unpark FIRST, before any other statement: the parked registers are below this frame's sp,
+    // in stack that is dead after recovery, and a call or even an expression's temporaries (arm64
+    // pushes 16 bytes each) overwrite them. CONTROL 2 then unparks again from a zeroed block.
     AsmStkUnpark(asm_stk_park);
+    if (asm_stk_control & 2) {
+      asm_stk_src = asm_stk_park[0];
+      for (asm_stk_n2 = 0; asm_stk_n2 < ASM_STK_PARK_BYTES; asm_stk_n2++)
+        asm_stk_src[asm_stk_n2] = 0;
+      AsmStkUnpark(asm_stk_park);
+    }
+    RVTrapRecoverDisarm;
     Print("F %X %X\n", RVTrapRecoverCause, RVTrapRecoverEpc - asm_stk_addr - ASM_STK_LINE_OFF);
     AsmStkState;
     return;

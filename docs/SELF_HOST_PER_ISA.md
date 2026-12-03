@@ -1149,7 +1149,7 @@ Six lines were added, 22 in all. They call:
 * an unplanted kernel function, which must be a compile error, not a trap.
 
 **The prompt: K5's definition met on x86-64 AND arm64 (2026-11-26).** `make x86-repl` /
-`make arm64-repl` boot a HolyC prompt on the terminal (Ctrl-A x quits QEMU).
+`make arm64-repl` (and, since K5 on m68k, `make m68k-repl`) boot a HolyC prompt on the terminal (Ctrl-A x quits QEMU).
 `tests/<arm>/kernel_repl.hc` is the guest compiler plus `Compiler/StkPubs.HC` behind
 `Compiler/StkRepl.HC`, a neutral UART line loop. It reads a line with echo and backspace, runs
 `ExePutS`, and prints `ans=N`, or a bare newline for a U0 line, as rv64's serial prompt does.
@@ -1830,11 +1830,24 @@ also run by cross-exec-oracle):
     layout and the wrapper text. The wrapper is `jump P; <line>; store; unpark; ret; P: park;
     load; jump back`, so the line sits at a fixed offset from the entry and a fault reports its
     offset in the line, as the stub does. The caller's callee-saved registers are parked on the
-    caller's stack; after a fault (recovery restores only sp/fp/ra) `AsmStkUnpark` reloads them
-    (and the caller's rflags on x86). **No gate exercises the unpark:** the code after a step
-    keeps nothing in those registers, so a bare `ret` there would probably pass the session too.
-  * A refused line prints `A refused` and leaves the context as it was (checked by hand on all
-    three arms; not a gate row).
+    caller's stack; after a fault (recovery restores sp/fp/ra, and on x86 also rbx/r12-r15 as of
+    the arm) `AsmStkUnpark` reloads them (and the caller's rflags on x86). It must run FIRST:
+    after recovery the parked block is dead stack below the stepper's sp, and any call writes
+    there. Until 2026-12-02 `RVTrapRecoverDisarm` ran first and its frame overwrote the parked
+    r12/r13 on x86-64 and x20/x21/x23 on arm64, so every fault in a line handed its caller
+    zeros (and a fault line typed alone at the x86 prompt reset the machine). The T4 session
+    could not see it: the code after a step keeps nothing in those registers (a bare `ret` in
+    m68k's unpark passed all 24 steps, a maximal clobber too). **The keep check** in
+    `run_kernel_smoke.sh` sees it: an asm probe at the prompt loads sentinels into the arm's
+    callee-saved registers and calls a HolyC function that steps a good line, then one that
+    steps a faulting line; every register the good step hands back, the faulting step must too
+    (x86-64 all 5, arm64 all 10, m68k only a3..a5: HolyC on m68k uses d2..d7 and a2 as scratch
+    without saving them, so a non-faulting call already loses those). Its control,
+    `AsmStkBoot(2)`, zeroes the parked block after the unpark and unparks again from it; it must go red
+    naming a register; the old Disarm-first order goes red on x86-64 and arm64.
+  * A refused line prints `A refused` and leaves the context as it was; the keep session's
+    REFUSE row checks that the `S` after it equals the one before, and that the next line
+    runs its own text (a state change a rerun of the previous line could not make).
   * Two forms were missing for the wrapper, and each went through the section 4 steps
     (host, guest, tsv row, catalog): arm64 `mrs/msr nzcv` (tpidr_el1, the stub's scratch, holds
     the kernel's trap state), and m68k `move.w %ccr,<ea>` / `move.w <ea>,%ccr`. On m68k every

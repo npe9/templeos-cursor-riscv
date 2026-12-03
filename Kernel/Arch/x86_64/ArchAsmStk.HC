@@ -24,6 +24,8 @@
 // rbx points at scratch memory, as in the stub
 #define ASM_STK_CONTROL_SLOT 1
 #define ASM_STK_LINE_OFF 5
+#define ASM_STK_PARK_BYTES 56
+// what the wrapper parks at park[0] (rflags, r15..r12, rbp, rbx): the stepper's control 2 overwrites it
 U8 *asm_stk_x86_reg = "rax\0rcx\0rdx\0rbx\0rsp\0rbp\0rsi\0rdi\0r8\0r9\0r10\0r11\0r12\0r13\0r14\0r15\0";
 U8 *AsmStkReg(I64 n)
 {
