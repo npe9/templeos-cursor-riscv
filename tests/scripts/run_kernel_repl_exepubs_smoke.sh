@@ -105,6 +105,23 @@ feed() {
      "I64 Dv(){I64 o=1,x=6,a=5;o|=8;x^=3;a&=4;return o*100+x*10+a;}",
      "F64 Df(){F64 f=1.5;f+=2.0;f*=2.0;return f;}",
      "Du(5)*10000+Dv*10+ToI64(Df);",
+     "F64 Va(I64 i,F64 f){return (i+f)*10;}",
+     "I64 Vb(I64 i,F64 f){I64 r=(i+f)*10;return r;}",
+     "F64 Vc(I64 i,F64 f){return f*i-i;}",
+     "I64 Vd(I64 i,F64 f){I64 a=i;a+=f;return a;}",
+     "F64 Ve(I64 i,F64 f){F64 g=f;g+=i;return g/i;}",
+     "I64 Vu(F64 f){U64 u=3;return u*f;}",
+     "F64 Vfp(F64 x){return x*2;}",
+     "I64 Vip(I64 x){return x*3;}",
+     "F64 Vg(I64 i){return Vfp(i);}",
+     "I64 Vh(F64 f){return Vip(f);}",
+     "I64 Vr(F64 f){return f;}",
+     "F64 Vs(I64 i){return i;}",
+     "F64 Vm(I64 i,F64 f){I64 k=i,*pk=&k;F64 g=f,*pg=&g;return (k+g)*(*pk-*pg)*4;}",
+     "F64 Vn(I64 i,F64 f){return i/f+(i*f-f)*(f+i);}",
+     "ToI64(Va(2,1.5))*1000000+Vb(2,1.5)*10000+ToI64(Vc(2,1.5)*10)*100+Vu(2.5)*10+Vr(7.5);",
+     "ToI64(Ve(2,1.5)*100)*1000000000+ToI64(Vg(3)*10)*10000000+Vh(2.5)*1000000+ToI64(Vs(9)*10)*10000+ToI64(Vm(3,0.5)*10)*10;",
+     "ToI64(Vn(3,1.5)*100)*10+Vd(2,1.5);",
      "q",
     );
     select(undef,undef,undef,5);
@@ -192,6 +209,27 @@ done
 # L above also uses `s+=` in its loop now (it used `s=s+` to dodge this).
 if ! printf '%s\n' "$out" | grep -qx "ans=1004429547"; then
   echo "FAIL kernel-repl-exepubs smoke — op= on a register local (limit #43): no ans=1004429547" >&2
+  fail=1
+fi
+# HolyC limit #41 on the rv64 guest: the front end marks an IC whose operand or result changes
+# between integer and F64 (ICF_ARG1/ARG2/RES_TO_F64/_INT); only compares applied them, so
+# `(i+f)*10` with i=2, f=1.5 multiplied the bits of 3 as an integer and answered 15. Now every IC
+# converts around its lowering (RVCvtArgsIn/Out, as upstream OptPass789A). Values are picked so
+# the unconverted answer differs (Vu(2.5) unconverted is 8). Inside fn bodies:
+#   Va=35 Vb=35 Vc=(3-2)*10=10 Vu=7.5->7 Vr=7 -> 35351077
+#   Ve=(1.5+2)/2*100=175 Vg=Vfp(3.0)*10=60 Vh=Vip(2)=6 Vs=9.0*10=90 Vm=3.5*2.5*4*10=350
+#     -> 175*10^9 + 60*10^7 + 6*10^6 + 90*10^4 + 350*10 = 175606903500
+#   Vn=(2+3*4.5)*100=1550, Vd=2+1.5->3 -> 15503
+# The 978f25e3 image answered Va=15, Vb = the bits of 15.0, Vu=8 and Ve garbage. A conversion an
+# IC leaves unapplied prints "RVCVT ... not applied" at compile time; any such line fails here.
+for want in 35351077 175606903500 15503; do
+  if ! printf '%s\n' "$out" | grep -qx "ans=$want"; then
+    echo "FAIL kernel-repl-exepubs smoke — int/F64 conversion (limit #41): no ans=$want" >&2
+    fail=1
+  fi
+done
+if printf '%s\n' "$out" | grep -qF "RVCVT"; then
+  echo "FAIL kernel-repl-exepubs smoke — an IC left an F64/integer conversion unapplied (limit #41)" >&2
   fail=1
 fi
 if printf '%s\n' "$out" | grep -qF "not implemented for RISC-V"; then

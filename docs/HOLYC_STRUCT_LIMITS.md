@@ -2406,7 +2406,7 @@ integer chain in a branch was right (OptLib's *2 forms). Three causes, all in th
 - No conversion flags at all: nothing in `*_RV.HC` read ICF_ARG1/ARG2/RES_TO_F64/_TO_INT. A
   compare now applies all of them (`i<f` with i=2, f=1.5 answered 1), and so do `&&`, `||` and
   `^^` for their result (a chain nested in a middle operand makes the inner `&&` a 1.0). Other
-  ICs still ignore them: limit #41.
+  ICs ignored them: limit #41 (fixed since).
 
 Measured after (hc.py on repl-cmp): every function of tests/x86/exec/x_chain_f64.hc (C1, C2, C3,
 V, Mi, N, Se, E) answers right, as do `==`/`!=` F64 chains in a branch, a 3-long integer chain in
@@ -2417,17 +2417,33 @@ no IC is reported unimplemented; the image built from 56cb409f answers 0, 7001 a
 `F(7, 1<x<G(2,3), 9)`): the parked word is on the machine stack across the call -- limit #42
 (fixed since: `0.5<x<H(1.0,2.0)` answers right and is gated).
 
-## 41. The rv64 guest ignores F64/integer CONVERSION flags outside compares — OPEN, and SILENT
+## 41. The rv64 guest ignored F64/integer CONVERSION flags outside compares — FIXED 2026-12-03
 
 MEASURED 2026-12-03 on repl-cmp: `I64 A1(I64 i, F64 f){return (i+f)*10;}` called as A1(2,1.5)
-returns 4624633867356078080, the bits of 15.0: the 2 was added as its bit pattern (a denormal)
+returned 4624633867356078080, the bits of 15.0: the 2 was added as its bit pattern (a denormal)
 and the F64 result was returned as bits instead of 35. `(f+i)*10` is the same. The front end
 marks such operands ICF_ARG1/ARG2_TO_F64 (and results ICF_RES_TO_INT/_TO_F64); the stack arms'
 BackStk applies every one and refuses an IC whose flag it did not apply. The RISC-V back end
-applies them only in compares and `&&`/`||`/`^^` (limit #40's fix, RVCvtReg/RVCvtRes); every
-other IC drops them silently. **Spelling that works:** `ToF64(i)+f`, `ToI64(...)`.
-**Fix plan:** apply the flags centrally around each IC (the operands into scratch registers no
-handler uses, the result where the handler stored it), then refuse leftovers as BackStk does.
+applied them only in compares and `&&`/`||`/`^^` (limit #40's fix, RVCvtReg/RVCvtRes); every
+other IC dropped them silently. A census (a warning for each flag left unapplied, over a probe
+of mixed shapes) named the ICs that carry them: ADD, SUB, MUL, DIV (operands), ADD_EQU (arg2),
+MOV (result) and RETURN_VAL (arg1) -- so `I64 r=(i+f)*10`, `return f;` from an I64 function,
+an I64 passed to an F64 parameter and `F64 g=i` were all wrong too.
+
+**Fix (Compiler/OptPass_RV.HC, as upstream OptPass789A):** RVCvtArgsIn, before every IC whose
+lowering does not convert by itself, loads a flagged operand into a scratch register (a7 arg2,
+then a6 arg1; only IC_CALL loads the a-registers, inside its own IC), converts it, and points
+the IC at that register; an unflagged stacked arg2 above a flagged stacked arg1 is loaded too,
+to keep the pop order. arg1 of an op=/assign/inc-dec IC names a place, never a value, and is
+not loaded. RVCvtArgsOut converts the stored result (RVCvtRes) and restores the three args, so
+every pass lowers the same operands (one size per pass, limit #44). RVCvtLeftover then prints
+`RVCVT IC <name> flags <f> not applied` for any flag still unapplied -- a warning rather than a
+throw, since a compile error in a phase3-loaded compiler KTRAPs.
+
+Measured after (hc.py on repl-cmp, all inside fn bodies): (i+f)*10 = 35 as F64 and as I64,
+f*i-i, (g+=i)/i, U64*F64, F64 param fed an I64 and the reverse, returns both ways, operands in
+frame locals through pointers, and a mixed `i/f+(i*f-f)*(f+i)` all answer right. Gate: `make
+repl-cmp` asserts ans=35351077, 175606903500 and 15503 and that no RVCVT line is printed.
 
 ## 42. On the rv64 guest a value on the evaluation stack did not survive a CALL — FIXED 2026-12-03
 

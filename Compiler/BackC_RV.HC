@@ -91,14 +91,19 @@ U0 ICCmp(CIntermediateCode *tmpi, CICType t1, I64 r1, I64 d1, CICType t2, I64 r2
  * marked ICF_PUSH_CMP parks its converted arg2 on the machine stack, IC_PUSH_CMP converts it in
  * place (RVPushCmp), and the next link (ICF_POP_CMP) loads its own arg2 FIRST (it is above the
  * parked word) and then pops the parked value as arg1, whatever arg1 names. */
+#define RV_CVT_FLAGS (ICF_RES_TO_F64 | ICF_RES_TO_INT | ICF_ARG1_TO_F64 | ICF_ARG1_TO_INT | ICF_ARG2_TO_F64 | ICF_ARG2_TO_INT)
+I64 rv_cvt_done = 0;
+//the conversions the current IC applied (ICToRISCV checks, limit #41)
 U0 RVCvtReg(CIntermediateCode *tmpi, U8 r, I64 to_f64, I64 to_int)
 {
   if (tmpi->ic_flags & to_f64) {
     RVFcvtDL(tmpi, RV_FREG_FT0, r);
     RVFmvXD(tmpi, r, RV_FREG_FT0);
+    rv_cvt_done |= to_f64;
   } else if (tmpi->ic_flags & to_int) {
     RVFmvDX(tmpi, RV_FREG_FT0, r);
     RVFcvtLD(tmpi, r, RV_FREG_FT0, RV_RM_RTZ);
+    rv_cvt_done |= to_int;
   }
 }
 

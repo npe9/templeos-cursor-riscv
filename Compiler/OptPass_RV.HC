@@ -342,6 +342,136 @@ U0 ICIdentEmitDump(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 br)
   FileWrite("A:/AsgIdentEm.DD", buf, 16);
 }
 /* Main IC to RISC-V Translation Function */
+/* Limit #41: the F64/integer conversions the front end marks on an IC (ICF_ARGn_TO_F64/_INT,
+ * ICF_RES_TO_*), applied around EVERY IC as upstream OptPass789A does: an operand is loaded
+ * into a scratch register (a6 arg1, a7 arg2: only IC_CALL loads the a-registers, inside its
+ * own IC), converted, and the IC sees that register; the result is converted where it was
+ * stored. The ICs that convert inside their own lowering (value compares, IC_PUSH_CMP, the
+ * &&/||/^^ results) are left alone. The rewritten args are restored after the IC: every
+ * pass re-lowers it and must see the same operands (one size in every pass). */
+CICArg rv_cvt_saved[3];
+Bool RVCvtSelf(I64 code)
+{
+  //ICs whose lowering applies its own conversions (RVCmpValue, RVPushCmp, RVCvtRes).
+  switch (code) {
+    case IC_EQU_EQU :
+    case IC_NOT_EQU :
+    case IC_LESS :
+    case IC_GREATER_EQU :
+    case IC_GREATER :
+    case IC_LESS_EQU :
+    case IC_PUSH_CMP :
+    case IC_AND_AND :
+    case IC_OR_OR :
+    case IC_XOR_XOR :
+    return TRUE;
+  }
+  return FALSE;
+}
+
+Bool RVArg1IsLval(I64 code)
+{
+  //arg1 names the place written (a register var, an address): never load it as a value.
+  switch (code) {
+    case IC_ADD_EQU :
+    case IC_SUB_EQU :
+    case IC_MUL_EQU :
+    case IC_DIV_EQU :
+    case IC_MOD_EQU :
+    case IC_AND_EQU :
+    case IC_OR_EQU :
+    case IC_XOR_EQU :
+    case IC_SHL_EQU :
+    case IC_SHR_EQU :
+    case IC_ASSIGN :
+    case IC_ASSIGN_PP :
+    case IC_ASSIGN_MM :
+    case IC_DEREF_PP :
+    case IC_DEREF_MM :
+    case IC_PP_ :
+    case IC_MM_ :
+    case IC__PP :
+    case IC__MM :
+    return TRUE;
+  }
+  return FALSE;
+}
+
+U0 RVCvtArg(CIntermediateCode *tmpi, CICArg *a, U8 r, I64 to_f64, I64 to_int, I64 rip2)
+{
+  //Load the operand into r (its own type: sign/zero extension, F64 bits), convert, point a at r.
+  I64 rt = a->type.raw_type;
+  ICMov(tmpi, MDF_REG + RT_I64, r, 0, a->type, a->reg, a->disp, rip2);
+  RVCvtReg(tmpi, r, to_f64, to_int);
+  if (tmpi->ic_flags & to_f64)
+    rt = RT_F64;
+  else if (tmpi->ic_flags & to_int)
+    rt = RT_I64;
+  else if (rt != RT_F64) {
+    if (rt & RTF_UNSIGNED)
+      rt = RT_U64;
+    else
+      rt = RT_I64;
+  }
+  a->type = MDF_REG + rt;
+  a->reg = r;
+  a->disp = 0;
+}
+
+Bool RVCvtArgsIn(CIntermediateCode *tmpi, I64 rip2)
+{
+  //Before the IC: convert the flagged operands, arg2 first (on the stack it is above arg1).
+  //An unflagged arg2 on the stack under a flagged stacked arg1 is loaded too, to keep order.
+  I64 f = tmpi->ic_flags;
+  Bool a1, a2;
+  if (!(f & (ICF_ARG1_TO_F64 | ICF_ARG1_TO_INT | ICF_ARG2_TO_F64 | ICF_ARG2_TO_INT)) || RVCvtSelf(tmpi->ic_code))
+    return FALSE;
+  a1 = tmpi->arg1.type.mode && f & (ICF_ARG1_TO_F64 | ICF_ARG1_TO_INT) && !RVArg1IsLval(tmpi->ic_code);
+  a2 = tmpi->arg2.type.mode && f & (ICF_ARG2_TO_F64 | ICF_ARG2_TO_INT);
+  if (a1 && tmpi->arg1.type & MDF_STK && tmpi->arg2.type & MDF_STK)
+    a2 = TRUE;
+  if (!a1 && !a2)
+    return FALSE;
+  MemCpy(rv_cvt_saved, &tmpi->arg1, 3 * sizeof(CICArg));
+  if (a2)
+    RVCvtArg(tmpi, &tmpi->arg2, RV_REG_A7, ICF_ARG2_TO_F64, ICF_ARG2_TO_INT, rip2);
+  if (a1)
+    RVCvtArg(tmpi, &tmpi->arg1, RV_REG_A6, ICF_ARG1_TO_F64, ICF_ARG1_TO_INT, rip2);
+  return TRUE;
+}
+
+U0 RVCvtArgsOut(CIntermediateCode *tmpi, Bool restore, I64 rip2)
+{
+  //After the IC: convert its stored result unless its lowering did, then restore the args.
+  if (!RVCvtSelf(tmpi->ic_code) && !(rv_cvt_done & (ICF_RES_TO_F64 | ICF_RES_TO_INT)))
+    RVCvtRes(tmpi, rip2);
+  if (restore)
+    MemCpy(&tmpi->arg1, rv_cvt_saved, 3 * sizeof(CICArg));
+}
+
+U0 RVCvtLeftover(CIntermediateCode *tmpi)
+{
+  //Every F64/integer conversion the IC carries must have been applied, to an operand or
+  //result the IC has (limit #41; BackStk refuses the same way).
+  I64 i = tmpi->ic_flags & RV_CVT_FLAGS;
+  if (!(tmpi->arg1.type & MDG_MASK))
+    i &= ~(ICF_ARG1_TO_F64 | ICF_ARG1_TO_INT);
+  if (!(tmpi->arg2.type & MDG_MASK))
+    i &= ~(ICF_ARG2_TO_F64 | ICF_ARG2_TO_INT);
+  if (!(tmpi->res.type & MDG_MASK))
+    i &= ~(ICF_RES_TO_F64 | ICF_RES_TO_INT);
+  if (i & ~rv_cvt_done)
+    PrintWarn("RVCVT IC %s flags %X not applied\n", intermediate_code_table[tmpi->ic_code].name, i & ~rv_cvt_done);
+  switch (tmpi->ic_code) {
+    case IC_ADD :
+    case IC_SUB :
+    case IC_MUL :
+    case IC_DIV :
+    if ((tmpi->ic_class->raw_type == RT_F64) != !(tmpi->ic_flags & ICF_USE_INT))
+      PrintWarn("RVCVT IC %s class F64=%d USE_INT=%d\n", intermediate_code_table[tmpi->ic_code].name, tmpi->ic_class->raw_type == RT_F64, ToBool(tmpi->ic_flags & ICF_USE_INT));
+  }
+}
+
 U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2, COptReg *reg_offsets)
 {
   // Translate single IC operation to RISC-V machine code
@@ -354,6 +484,7 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
   CAOTImportExport *tmpie;
   CHashClass *tmpc;
   CICType tdrf;
+  Bool cvt_args;
   /* Match OptPass789A.HC: AOT rip2 is module-absolute (aotc->rip+rip),
    * JIT rip2 is buf+rip. Labels/jmps stay function-local (rip). */
   rip2 = rip;
@@ -362,6 +493,8 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
   else if (buf)
     rip2 += buf;
   tmpi->ic_cnt = 0;
+  rv_cvt_done = 0;
+  cvt_args = RVCvtArgsIn(tmpi, rip2);
   switch (code) {
     /* Data Movement */
     case IC_NOP1 :
@@ -1468,6 +1601,8 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
     // Emit NOP as placeholder
     break;
   }
+  RVCvtArgsOut(tmpi, cvt_args, rip2);
+  RVCvtLeftover(tmpi);
   *_rip2 = rip + tmpi->ic_cnt;
 }
 
