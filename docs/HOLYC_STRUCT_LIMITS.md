@@ -2459,12 +2459,21 @@ answers 230, 4367788001, 2280724508 and 1/1/0 there. Gate: `make repl-cmp` asser
 72309, 81000 and 777 (sp delta + 777). A nested call whose INNER callee is a CALL_IMPORT has no
 gated line (from the REPL `StrLen` and the other pubs arrive as IC_CALL).
 
-## 43. `r += 10` on an initialised register local FAULTS in a guest-compiled function — OPEN
+## 43. `r += 10` on a register local FAULTED in a guest-compiled function — FIXED 2026-12-03
 
 MEASURED 2026-12-03 on the image built from 56cb409f: `I64 Du(){I64 r=0; r+=10; return r;}`
 then `Du;` stops with a load access fault at `ld t0, 0x0(t2)` / `addi t0,t0,0xA` (t2 = 0): the
 compound assignment reads `r` through an address it never computed, though `r` lives in s1.
-`if (f>1.0) r+=10;` does the same. Not investigated further.
+`if (f>1.0) r+=10;` does the same. A register PARAMETER too: `D4(I64 r){r+=10;...}` faulted.
+
+Cause: every compound assignment in Compiler/BackA_RV.HC (ICArithEqu for `+= -= *= /= %= <<= >>=`,
+ICAndEqu/ICOrEqu/ICXorEqu) treated a BY_VAL lval as memory and took its address with `ICLea`.
+A register variable (arg1 in MDF_REG) has no address, so t2 held junk and the read-modify-write
+went through it. A global or a stack local was right, which is why the prompt never showed it.
+Fix: `ICEquInReg` names that case, and `ICEquLoad`/`ICEquStore` read and write the register
+itself (an F64 one through fmv.d.x / fmv.x.d). Gate: `make repl-cmp`
+(tests/scripts/run_kernel_repl_exepubs_smoke.sh) types register locals and a parameter through
+`+= -= *= <<= |= ^= &=` and an F64 `+=`/`*=`, ans=1004429547 (`/= %= >>=` share the path but are not typed there); its loop `L` uses `s+=` again.
 
 ## 44. A forward branch over a CALL landed 16 bytes late on the rv64 guest — FIXED 2026-12-03
 

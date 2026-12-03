@@ -899,21 +899,46 @@ U0 ICRVStoreThru(CIntermediateCode *tmpi, I64 pt, I64 addr_reg, I64 addr_disp, C
     RVSd(tmpi, val_reg, addr_reg, addr_disp);
   }
 }
+// A BY_VAL lval in MDF_REG is a register variable: the value lives in that register and has no
+// address. Taking one (ICLea of a REG) made `r+=10` on a register local fault (limit #43).
+Bool ICEquInReg(CIntermediateCode *tmpi)
+{
+  return (tmpi->ic_flags & ICF_BY_VAL) && !(tmpi->arg1.type & MDF_STK) && (tmpi->arg1.type & MDF_REG);
+}
+// Read the lval into t0 (raw bits; widened from pt in memory).
+U0 ICEquLoad(CIntermediateCode *tmpi, Bool in_reg, U8 addr, I64 pt, I64 rip)
+{
+  if (in_reg)
+    ICMov(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_REG + RT_I64, tmpi->arg1.reg, 0, rip);
+  else
+    ICMov(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_DISP + pt, addr, 0, rip);
+}
+// Write t0 back to the lval (narrowed to pt in memory).
+U0 ICEquStore(CIntermediateCode *tmpi, Bool in_reg, U8 addr, I64 pt, I64 rip)
+{
+  if (in_reg)
+    ICMov(tmpi, MDF_REG + RT_I64, tmpi->arg1.reg, 0, MDF_REG + RT_I64, RV_REG_T0, 0, rip);
+  else
+    ICRVStoreThru(tmpi, pt, addr, 0, MDF_REG + RT_I64, RV_REG_T0, 0, rip);
+}
 /* Soft DocInit for(i) arr[i]&=mask — IC_AND_EQU/OR/XOR. */
 U0 ICAndEqu(CIntermediateCode *tmpi, I64 rip)
 {
   I64 pt = tmpi->arg1_type_pointed_to;
-  U8 addr;
+  U8 addr = 0;
+  Bool in_reg = ICEquInReg(tmpi);
   if (!pt)
     pt = RT_I64;
-  if (tmpi->ic_flags & ICF_BY_VAL && !(tmpi->arg1.type & MDF_STK)) {
+  if (in_reg)
+    addr = 0;
+  else if (tmpi->ic_flags & ICF_BY_VAL && !(tmpi->arg1.type & MDF_STK)) {
     ICLea(tmpi, MDF_REG + RT_I64, RV_REG_T2, 0, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, rip);
     addr = RV_REG_T2;
   } else
     addr = RVLoadToReg(tmpi, RV_REG_T2, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, rip);
-  ICMov(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_DISP + pt, addr, 0, rip);
+  ICEquLoad(tmpi, in_reg, addr, pt, rip);
   ICAnd(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_REG + RT_I64, RV_REG_T0, 0, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip);
-  ICRVStoreThru(tmpi, pt, addr, 0, MDF_REG + RT_I64, RV_REG_T0, 0, rip);
+  ICEquStore(tmpi, in_reg, addr, pt, rip);
   if (tmpi->res.type.mode)
     ICMov(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, MDF_REG + RT_I64, RV_REG_T0, 0, rip);
 }
@@ -921,17 +946,20 @@ U0 ICAndEqu(CIntermediateCode *tmpi, I64 rip)
 U0 ICOrEqu(CIntermediateCode *tmpi, I64 rip)
 {
   I64 pt = tmpi->arg1_type_pointed_to;
-  U8 addr;
+  U8 addr = 0;
+  Bool in_reg = ICEquInReg(tmpi);
   if (!pt)
     pt = RT_I64;
-  if (tmpi->ic_flags & ICF_BY_VAL && !(tmpi->arg1.type & MDF_STK)) {
+  if (in_reg)
+    addr = 0;
+  else if (tmpi->ic_flags & ICF_BY_VAL && !(tmpi->arg1.type & MDF_STK)) {
     ICLea(tmpi, MDF_REG + RT_I64, RV_REG_T2, 0, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, rip);
     addr = RV_REG_T2;
   } else
     addr = RVLoadToReg(tmpi, RV_REG_T2, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, rip);
-  ICMov(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_DISP + pt, addr, 0, rip);
+  ICEquLoad(tmpi, in_reg, addr, pt, rip);
   ICOr(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_REG + RT_I64, RV_REG_T0, 0, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip);
-  ICRVStoreThru(tmpi, pt, addr, 0, MDF_REG + RT_I64, RV_REG_T0, 0, rip);
+  ICEquStore(tmpi, in_reg, addr, pt, rip);
   if (tmpi->res.type.mode)
     ICMov(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, MDF_REG + RT_I64, RV_REG_T0, 0, rip);
 }
@@ -939,17 +967,20 @@ U0 ICOrEqu(CIntermediateCode *tmpi, I64 rip)
 U0 ICXorEqu(CIntermediateCode *tmpi, I64 rip)
 {
   I64 pt = tmpi->arg1_type_pointed_to;
-  U8 addr;
+  U8 addr = 0;
+  Bool in_reg = ICEquInReg(tmpi);
   if (!pt)
     pt = RT_I64;
-  if (tmpi->ic_flags & ICF_BY_VAL && !(tmpi->arg1.type & MDF_STK)) {
+  if (in_reg)
+    addr = 0;
+  else if (tmpi->ic_flags & ICF_BY_VAL && !(tmpi->arg1.type & MDF_STK)) {
     ICLea(tmpi, MDF_REG + RT_I64, RV_REG_T2, 0, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, rip);
     addr = RV_REG_T2;
   } else
     addr = RVLoadToReg(tmpi, RV_REG_T2, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, rip);
-  ICMov(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_DISP + pt, addr, 0, rip);
+  ICEquLoad(tmpi, in_reg, addr, pt, rip);
   ICXor(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_REG + RT_I64, RV_REG_T0, 0, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip);
-  ICRVStoreThru(tmpi, pt, addr, 0, MDF_REG + RT_I64, RV_REG_T0, 0, rip);
+  ICEquStore(tmpi, in_reg, addr, pt, rip);
   if (tmpi->res.type.mode)
     ICMov(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, MDF_REG + RT_I64, RV_REG_T0, 0, rip);
 }
@@ -974,16 +1005,20 @@ U0 ICArithEqu(CIntermediateCode *tmpi, I64 op, I64 rip)
   // IC_ADD_EQU..IC_SHR_EQU (op 0..6): *lval op= arg2. Stock picks the F64 form by
   // !ICF_USE_INT (OptPass6), converting an int lval/rhs like ICFOpEqu does.
   I64 pt = tmpi->arg1_type_pointed_to;
-  U8 addr;
-  Bool uns;
+  U8 addr = 0;
+  Bool uns, in_reg = ICEquInReg(tmpi);
   if (!pt)
     pt = RT_I64;
-  addr = ICEquAddr(tmpi, rip);
+  if (!in_reg)
+    addr = ICEquAddr(tmpi, rip);
   if (!(tmpi->ic_flags & ICF_USE_INT) && op <= 3) {
-    if (pt == RT_F64)
+    if (pt == RT_F64 && in_reg) {
+      ICEquLoad(tmpi, in_reg, addr, pt, rip);
+      RVFmvDX(tmpi, RV_FREG_FT0, RV_REG_T0);
+    } else if (pt == RT_F64)
       RVFld(tmpi, RV_FREG_FT0, addr, 0);
     else {
-      ICMov(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_DISP + pt, addr, 0, rip);
+      ICEquLoad(tmpi, in_reg, addr, pt, rip);
       if (pt & RTF_UNSIGNED)
         RVFcvtDLu(tmpi, RV_FREG_FT0, RV_REG_T0);
       else
@@ -1004,19 +1039,23 @@ U0 ICArithEqu(CIntermediateCode *tmpi, I64 op, I64 rip)
     else
       RVFdivD(tmpi, RV_FREG_FT0, RV_FREG_FT0, RV_FREG_FT1);
     if (pt == RT_F64) {
-      RVFsd(tmpi, RV_FREG_FT0, addr, 0);
+      if (in_reg) {
+        RVFmvXD(tmpi, RV_REG_T0, RV_FREG_FT0);
+        ICEquStore(tmpi, in_reg, addr, pt, rip);
+      } else
+        RVFsd(tmpi, RV_FREG_FT0, addr, 0);
       ICFStore(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, RV_FREG_FT0, rip);
     } else {
       RVFcvtLD(tmpi, RV_REG_T0, RV_FREG_FT0, 1);
       // rtz: HolyC ToI64 truncates
-      ICRVStoreThru(tmpi, pt, addr, 0, MDF_REG + RT_I64, RV_REG_T0, 0, rip);
+      ICEquStore(tmpi, in_reg, addr, pt, rip);
       if (tmpi->res.type.mode)
         ICMov(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, MDF_REG + RT_I64, RV_REG_T0, 0, rip);
     }
     return;
   }
   uns = pt & RTF_UNSIGNED;
-  ICMov(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_DISP + pt, addr, 0, rip);
+  ICEquLoad(tmpi, in_reg, addr, pt, rip);
   if (op == 0)
     ICAddOp(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_REG + RT_I64, RV_REG_T0, 0, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip);
   else if (op == 1)
@@ -1031,7 +1070,7 @@ U0 ICArithEqu(CIntermediateCode *tmpi, I64 op, I64 rip)
     ICShl(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_REG + RT_I64, RV_REG_T0, 0, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip);
   else
     ICShr(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, MDF_REG + RT_I64, RV_REG_T0, 0, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip, !uns);
-  ICRVStoreThru(tmpi, pt, addr, 0, MDF_REG + RT_I64, RV_REG_T0, 0, rip);
+  ICEquStore(tmpi, in_reg, addr, pt, rip);
   if (tmpi->res.type.mode)
     ICMov(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, MDF_REG + RT_I64, RV_REG_T0, 0, rip);
 }

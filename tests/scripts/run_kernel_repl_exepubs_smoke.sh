@@ -93,7 +93,7 @@ feed() {
      "I64 N2(I64 a){return a*2+(a*3+(a*4+G(a,1)));}",
      "I64 N3(I64 x){return F(7,G(2,x),9);}",
      "I64 N4(F64 x){return 0.5<x<H(1.0,2.0);}",
-     "I64 L(I64 x){I64 i,s=0;for(i=0;i<1000;i++)s=s+G(G(i&1,x),1);return s;}",
+     "I64 L(I64 x){I64 i,s=0;for(i=0;i<1000;i++)s+=G(G(i&1,x),1);return s;}",
      "asm { RdSpA:: addi a0,sp,0 ret }",
      "I64 (*rsp)()=RdSpA;",
      "I64 Sb(I64 x){I64 a,b;a=rsp();N1(x)+N2(x)+N3(x)+N4(x)+L(x);b=rsp();return b-a+777;}",
@@ -101,6 +101,10 @@ feed() {
      "N3(3);",
      "L(3);",
      "Sb(3);",
+     "I64 Du(I64 p){I64 r=0,m=7;r+=10;p-=1;m*=3;m<<=1;return r*10000+p*100+m;}",
+     "I64 Dv(){I64 o=1,x=6,a=5;o|=8;x^=3;a&=4;return o*100+x*10+a;}",
+     "F64 Df(){F64 f=1.5;f+=2.0;f*=2.0;return f;}",
+     "Du(5)*10000+Dv*10+ToI64(Df);",
      "q",
     );
     select(undef,undef,undef,5);
@@ -180,6 +184,16 @@ for want in 23139100 72309 81000 777; do
     fail=1
   fi
 done
+# HolyC limit #43 on the rv64 guest: `x op= y` on a REGISTER local or parameter. The back end
+# took the lval's address with ICLea, and a register has none: `r+=10` loaded through junk and
+# faulted. Now ICEquInReg reads and writes the register itself, for every op= (BackA_RV).
+#   Du(5): r=10, p=4, m=7*3<<1=42 -> 100442;  Dv: o=9, x=5, a=4 -> 954;  Df: (1.5+2)*2 = 7
+#   100442*10000 + 954*10 + 7 = 1004429547.  The 0f046fc8 image faulted on `r+=10`.
+# L above also uses `s+=` in its loop now (it used `s=s+` to dodge this).
+if ! printf '%s\n' "$out" | grep -qx "ans=1004429547"; then
+  echo "FAIL kernel-repl-exepubs smoke — op= on a register local (limit #43): no ans=1004429547" >&2
+  fail=1
+fi
 if printf '%s\n' "$out" | grep -qF "not implemented for RISC-V"; then
   echo "FAIL kernel-repl-exepubs smoke — an IC the RISC-V back end does not lower" >&2
   fail=1
