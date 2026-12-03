@@ -2506,10 +2506,15 @@ can: a guest-AOT call within one module has a module-relative target, and an abs
 it KTRAPped phase3 (`RuntimeSeedInit`) on the first try. Gate: `make
 repl-cmp` asserts `L(3)`=81000 (a 1000-iteration loop of `s=s+G(G(i&1,x),1)`).
 
-## 45. `GetRSP()` in a guest-compiled function body returns a0, not sp — OPEN, and SILENT
+## 45. `GetRSP()` / `GetRBP()` in a guest-compiled function body returned a0 — FIXED 2026-12-03
 
-MEASURED 2026-12-03 on repl-cmp: `I64 S8(){return GetRSP();}` disassembles to ENTER and LEAVE
-alone; `I64 S4(I64 x){I64 a; a=GetRSP(); return a&0xFFFF;}` returns x. GetRSP is the
-`_intern IC_GET_RSP` (Compiler/RVExePubs.HC), and OptPass_RV.HC lowers it as a move into `res`;
-in these shapes nothing comes out. **Spelling that works:** `asm { RdSpA:: addi a0,sp,0 ret }`
-then `I64 (*rsp)()=RdSpA;` and call `rsp()`. Not investigated further.
+MEASURED 2026-12-03 on repl-cmp: `I64 S8(){return GetRSP();}` disassembled to ENTER and LEAVE
+alone; `I64 S4(I64 x){I64 a; a=GetRSP(); return a&0xFFFF;}` returned x. GetRBP() was wrong the
+same way (the 540fd3a3 image: GetRSP()-sp = -96656232, GetRBP()-fp = -96646768). Cause: both are
+`_intern` ICs (Compiler/RVExePubs.HC) with NO result operand (res_cnt 0 in CInit); the front end
+puts a CALL_END after them that takes the return register, as after any call. Upstream
+OptPass789A writes RAX; OptPass_RV.HC did an ICMov into the NULL `res`, which emits nothing, so
+CALL_END returned whatever a0 held. **Fix:** IC_GET_RSP/IC_GET_RBP write a0 (`addi a0,sp/s0,0`),
+then `res` only if one exists. Gate: `make repl-cmp` asserts ans=5794441 -- GetRSP() against sp
+read by an asm fn through a pointer (the indirect call itself moves sp by 24: the pushed fn
+pointer and CALL_INDIRECT's ra save), GetRBP() against s0, and 0 <= fp-sp <= 4096.

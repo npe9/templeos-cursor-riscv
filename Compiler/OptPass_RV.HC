@@ -1299,14 +1299,21 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
       ICMov(tmpi, MDF_REG + RT_I64, RV_REG_A0, 0, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, rip2);
     }
     break;
+    /* GetRBP()/GetRSP() are interns with NO res operand (res_cnt 0 in CInit): like upstream
+       OptPass789A they write the return register and the CALL_END after them takes it. An ICMov
+       into the NULL res emitted nothing, so GetRSP() in a fn body returned a0 (limit #45). */
     case IC_GET_RBP :
-    ICMov(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, MDF_REG + RT_I64, RV_REG_FP, 0, rip2);
+    RVMv(tmpi, RV_REG_A0, RV_REG_FP);
+    if (tmpi->res.type.mode)
+      ICMov(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, MDF_REG + RT_I64, RV_REG_A0, 0, rip2);
     break;
     case IC_SET_RBP :
     ICMov(tmpi, MDF_REG + RT_I64, RV_REG_FP, 0, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, rip2);
     break;
     case IC_GET_RSP :
-    ICMov(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, MDF_REG + RT_I64, RV_REG_SP, 0, rip2);
+    RVMv(tmpi, RV_REG_A0, RV_REG_SP);
+    if (tmpi->res.type.mode)
+      ICMov(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, MDF_REG + RT_I64, RV_REG_A0, 0, rip2);
     break;
     case IC_SET_RSP :
     ICMov(tmpi, MDF_REG + RT_I64, RV_REG_SP, 0, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, rip2);

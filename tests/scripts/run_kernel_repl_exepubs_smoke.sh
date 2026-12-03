@@ -101,6 +101,12 @@ feed() {
      "N3(3);",
      "L(3);",
      "Sb(3);",
+     "asm { RdFpA:: addi a0,s0,0 ret }",
+     "I64 (*rfp)()=RdFpA;",
+     "I64 Sr(){I64 a,b;a=GetRSP();b=rsp();return a-b+555;}",
+     "I64 Sf(){I64 a,b;a=GetRBP();b=rfp();return a-b+444;}",
+     "I64 Sq(){I64 d=GetRBP()-GetRSP();return 0<=d<=4096;}",
+     "Sr*10000+Sf*10+Sq;",
      "I64 Du(I64 p){I64 r=0,m=7;r+=10;p-=1;m*=3;m<<=1;return r*10000+p*100+m;}",
      "I64 Dv(){I64 o=1,x=6,a=5;o|=8;x^=3;a&=4;return o*100+x*10+a;}",
      "F64 Df(){F64 f=1.5;f+=2.0;f*=2.0;return f;}",
@@ -193,7 +199,6 @@ done
 #   N1(3)=G(23,1)=231  N2(2)=4+(6+(8+21))=39  N4: 0.5<2<3 =1, 0.5<4<3 =0, 0.5<0 =0 (short-circuit)
 #   N3(3)=F(7,23,9)=72309  L(3)=sum over i<1000 of 100*(i&1)+31 = 81000
 #   Sb: sp after the shapes minus sp before, +777 -- a drift of 8 shows as 785.
-#   (GetRSP() cannot read it: in a guest fn body it compiles to NO call, a0 is returned as is.)
 # The 711e6372 image answered N1=230 N2=4367788001 N3=2280724508, the N4 row 110, and L faulted.
 for want in 23139100 72309 81000 777; do
   if ! printf '%s\n' "$out" | grep -qx "ans=$want"; then
@@ -201,6 +206,18 @@ for want in 23139100 72309 81000 777; do
     fail=1
   fi
 done
+# HolyC limit #45 on the rv64 guest: GetRSP()/GetRBP() in a fn body. Both are interns with no
+# result operand; the back end moved sp/fp into that NULL res, emitted nothing, and the CALL_END
+# after them returned whatever a0 held. Now they write a0, as upstream writes RAX.
+#   Sr: GetRSP() minus the sp an asm fn sees through `rsp()` +555. The indirect call moves sp by
+#     24 before the callee runs (PUSH_REGS of the fn pointer 8 + CALL_INDIRECT's ra save 16,
+#     OptPass_RV IC_CALL_INDIRECT), so 579; a change to that call sequence moves this number.
+#   Sf: GetRBP() minus s0 read the same way +444 = 444 (fp does not move);  Sq: 0 <= fp-sp <= 4096 -> 1
+#   579*10000 + 444*10 + 1 = 5794441.  The 540fd3a3 image answered Sr=-96655677, Sf=-96646324.
+if ! printf '%s\n' "$out" | grep -qx "ans=5794441"; then
+  echo "FAIL kernel-repl-exepubs smoke — GetRSP()/GetRBP() in a fn body (limit #45): no ans=5794441" >&2
+  fail=1
+fi
 # HolyC limit #43 on the rv64 guest: `x op= y` on a REGISTER local or parameter. The back end
 # took the lval's address with ICLea, and a register has none: `r+=10` loaded through junk and
 # faulted. Now ICEquInReg reads and writes the register itself, for every op= (BackA_RV).
