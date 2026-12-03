@@ -23,7 +23,7 @@ I64 SoftOptFoldEmit()
     return -1;
   if (d0 != 6 || d1 != 7)
     return -2;
-  folded = d0 *d1;
+  folded = d0 * d1;
   if (folded != 42)
     return -3;
   soft_opt_bin[0] = 0x02A00513;

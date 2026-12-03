@@ -16,7 +16,11 @@
 // the WHOLE PROJECT's MemSet/MemCpy/StrLen/MemSetI64 return, with stock's Kernel/KUtils.HC in the
 // include closure and the C runtime behind the seam.
 #include "/Kernel/Kernel_RV.PRJ"
-I64 opaque(I64 v) { return v; }
+I64 opaque(I64 v)
+{
+  return v;
+}
+
 I64 main()
 {
   U8 a[8], b[8], dst[32], m[16];
@@ -27,21 +31,21 @@ I64 main()
   MemCpy(a, "abcd", 5);
   MemCpy(b, "abcd", 5);
   r += (MemCmp(a, b, 4) == 0) * 1;
-  r += (MemCmp(a, b, opaque(0)) == 0) * 2;      // zero count never reads
+  r += (MemCmp(a, b, opaque(0)) == 0) * 2; // zero count never reads
   b[2] = 'z';
-  r += (MemCmp(a, b, 4) < 0) * 4;               // 'c' < 'z'
-  r += (MemCmp(b, a, 4) > 0) * 8;               // and the other order
-  r += (MemCmp(a, b, 2) == 0) * 16;             // difference is past the count
+  r += (MemCmp(a, b, 4) < 0) * 4; // 'c' < 'z'
+  r += (MemCmp(b, a, 4) > 0) * 8; // and the other order
+  r += (MemCmp(a, b, 2) == 0) * 16; // difference is past the count
   // Unsigned: 0x80 must compare ABOVE 0x01, which a signed byte load would get backwards.
   a[0] = 0x80;
   b[0] = 0x01;
   r += (MemCmp(a, b, 1) > 0) * 32;
   // StrCat
   dst[0] = 0;
-  r += (StrCat(dst, "ab") == dst) * 64;         // returns dst
+  r += (StrCat(dst, "ab") == dst) * 64; // returns dst
   StrCat(dst, "cd");
   r += (StrLen(dst) == 4 && dst[0] == 'a' && dst[3] == 'd' && dst[4] == 0) * 128;
-  StrCat(dst, "");                              // appending nothing keeps the terminator
+  StrCat(dst, ""); // appending nothing keeps the terminator
   r += (StrLen(dst) == 4 && dst[4] == 0) * 256;
   // MinI64
   r += (MinI64(opaque(3), opaque(7)) == 3) * 512;

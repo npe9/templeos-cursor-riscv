@@ -16,8 +16,8 @@ I64 g_vt_cur;
 I64 g_vt_inited;
 I64 g_vt_head[VT_N];
 I64 g_vt_count[VT_N];
-U8 g_vt_title[VT_N *VT_TITLE_MAX];
-U8 g_vt_buf[VT_N *VT_SCROLL_N *VT_LINE_MAX];
+U8 g_vt_title[VT_N * VT_TITLE_MAX];
+U8 g_vt_buf[VT_N * VT_SCROLL_N * VT_LINE_MAX];
 I64 g_vt_capture;
 I64 g_vt_cap_busy;
 I64 g_vt_cap_len;
@@ -39,12 +39,12 @@ U0 VtPutN(U8 *s, I64 max)
 
 U8 *VtTitlePtr(I64 n)
 {
-  return &g_vt_title[n *VT_TITLE_MAX];
+  return &g_vt_title[n * VT_TITLE_MAX];
 }
 
 U8 *VtBufLine(I64 n, I64 slot)
 {
-  return &g_vt_buf[(n *VT_SCROLL_N + slot) * VT_LINE_MAX];
+  return &g_vt_buf[(n * VT_SCROLL_N + slot) * VT_LINE_MAX];
 }
 
 U0 VtTitleSet(I64 n, U8 *s)

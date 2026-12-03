@@ -17,17 +17,25 @@
 // Arguments come through an opaque call — with literals the compiler folds these away and the case
 // stops exercising any implementation at all, which is how a first version of e_kernel_fabs.hc lied.
 #include "/Kernel/Kernel_RV.PRJ"
-F64 opaque(F64 d) { return d; }
-Bool Near(F64 a, F64 b) { return Abs(a - b) < 1.0e-12; }
+F64 opaque(F64 d)
+{
+  return d;
+}
+
+Bool Near(F64 a, F64 b)
+{
+  return Abs(a - b) < 1.0e-12;
+}
+
 I64 main()
 {
   I64 r = 0;
-  r += Near(Sin(opaque(1.0)),   0.841470984807897) * 1;
-  r += Near(Cos(opaque(1.0)),   0.540302305868140) * 2;
-  r += Near(Tan(opaque(1.0)),   1.557407724654902) * 4;
-  r += Near(ATan(opaque(1.0)),  0.785398163397448) * 8;
+  r += Near(Sin(opaque(1.0)), 0.841470984807897) * 1;
+  r += Near(Cos(opaque(1.0)), 0.540302305868140) * 2;
+  r += Near(Tan(opaque(1.0)), 1.557407724654902) * 4;
+  r += Near(ATan(opaque(1.0)), 0.785398163397448) * 8;
   // |x|>1 takes the reciprocal identity, a different branch.
-  r += Near(ATan(opaque(3.0)),  1.249045772398254) * 16;
+  r += Near(ATan(opaque(3.0)), 1.249045772398254) * 16;
   // Outside [-PI,PI], so this is the range reduction, not the series.
   r += Near(Sin(opaque(10.0)), -0.544021110889370) * 32;
   r += Near(Cos(opaque(-4.0)), -0.653643620863612) * 64;

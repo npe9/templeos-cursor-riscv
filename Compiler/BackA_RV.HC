@@ -716,7 +716,7 @@ U0 ICPostIncDec(CIntermediateCode *tmpi, I64 delta_sign, I64 rip)
   tmpc1 = tmpc - 1;
   pt = tmpi->arg1_type_pointed_to;
   if (tmpc->ptr_stars_cnt && tmpc1->size != 1)
-    step = tmpc1->size *delta_sign;
+    step = tmpc1->size * delta_sign;
   else
     step = delta_sign;
   if (tmpi->ic_flags & ICF_BY_VAL) {
@@ -750,7 +750,7 @@ U0 ICPreIncDec(CIntermediateCode *tmpi, I64 delta_sign, I64 rip)
   tmpc1 = tmpc - 1;
   pt = tmpi->arg1_type_pointed_to;
   if (tmpc->ptr_stars_cnt && tmpc1->size != 1)
-    step = tmpc1->size *delta_sign;
+    step = tmpc1->size * delta_sign;
   else
     step = delta_sign;
   if (tmpi->ic_flags & ICF_BY_VAL) {
@@ -779,7 +779,7 @@ U0 ICDerefPostIncDec(CIntermediateCode *tmpi, I64 delta_sign, I64 rip)
   CHashClass *tmpc1 = tmpi->ic_class;
   CICType t, tptr, tval;
   I64 r, step, pt;
-  step = tmpc1->size *delta_sign;
+  step = tmpc1->size * delta_sign;
   pt = tmpi->arg1_type_pointed_to;
   t = tmpi->res.type.raw_type;
   if (t > pt)
@@ -818,7 +818,7 @@ U0 ICAssignPostIncDec(CIntermediateCode *tmpi, I64 delta_sign, I64 rip)
   CHashClass *tmpc1 = tmpi->ic_class2 - 1;
   I64 r, step, pt;
   CICType tptr, tval;
-  step = tmpc1->size *delta_sign;
+  step = tmpc1->size * delta_sign;
   pt = tmpi->arg1_type_pointed_to;
   /* Stage the derived types (see ICPostIncDec): inline `k + tmpi-><member>`
    * in an ICMov arg is scaled as pointer arithmetic on tmpi by host AOT. */

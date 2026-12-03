@@ -8,7 +8,6 @@ Bool RVUartPutS(U8 *st)
 {
   return RVSifiveUartPutS(st);
 }
-
 // Soft RX ring, same shape as RVUart16550.HC's. It is not optional: RVDocVT's cursor-position
 // probe (ESC[6n) pushes back any byte that is not the reply with RVUartSoftEnqueue, and on the
 // HiFive Unmatched — where this driver is the console — the first keystroke after the REPL banner
@@ -27,10 +26,12 @@ U0 RVUartSoftOn(I64 on = 1)
     RVUartSoftTail = 0;
   }
 }
+
 I64 RVUartSoftGet()
 {
   return RVUartSoft;
 }
+
 U0 RVUartSoftEnqueue(I64 ch)
 {
   I64 nh = (RVUartSoftHead + 1) & (RV_UART_SOFT_CAP - 1);
@@ -39,6 +40,7 @@ U0 RVUartSoftEnqueue(I64 ch)
   RVUartSoftRx[RVUartSoftHead] = ch;
   RVUartSoftHead = nh;
 }
+
 I64 RVUartSoftTryGet()
 {
   I64 ch;
@@ -48,12 +50,14 @@ I64 RVUartSoftTryGet()
   RVUartSoftTail = (RVUartSoftTail + 1) & (RV_UART_SOFT_CAP - 1);
   return ch;
 }
+
 Bool RVUartDataReady()
 {
   if (RVUartSoftHead != RVUartSoftTail)
     return TRUE;
   return RVSifiveUartDataReady;
 }
+
 I64 RVUartGetC()
 {
   I64 ch = RVUartSoftTryGet;
@@ -61,6 +65,7 @@ I64 RVUartGetC()
     return ch;
   return RVSifiveUartGetC;
 }
+
 I64 RVUartTryGet()
 {
   I64 ch = RVUartSoftTryGet;
@@ -70,6 +75,7 @@ I64 RVUartTryGet()
     return -1;
   return RVSifiveUartGetC;
 }
+
 U0 RVUartRxDrain()
 {
   while (RVSifiveUartDataReady)

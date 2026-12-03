@@ -41,7 +41,6 @@ U0 SayNum(U8 *label, I64 v)
   }
   RVUartPutS("\n");
 }
-
 // One number and a trailing space. SayNum ends its own line, so it cannot be reused here.
 U0 SayNumSp(I64 v)
 {
@@ -65,7 +64,6 @@ U0 SayNumSp(I64 v)
 }
 // A deliberately corruptible region for the checksum app to watch.
 U8 cfs_payload_region[64];
-
 U0 CfsBuildSequences()
 {
   // RTS 0: the SDR capture timeline. Signal detected -> configure, capture, mark complete.
@@ -157,6 +155,7 @@ I64 main()
   // bytes -- and requires the two to agree. A ground station parsing this stream would see a
   // conformant CCSDS space packet, which is the whole reason for putting the translated module
   // underneath rather than beside.
+  
   {
     CCfsMsg probe;
     U8 payload[12];
@@ -198,7 +197,7 @@ I64 main()
       // neither.
       SayNum("cfs-sim: sbr_routes=", CFE_SBR_RDATA.RouteIdxTop);
       SayNum("cfs-sim: sbr_collisions=", cfs_sb_collisions);
-            Say("cfs-sim: ccsds_pri=");
+      Say("cfs-sim: ccsds_pri=");
       SayNumSp(raw[0]);
       SayNumSp(raw[1]);
       SayNumSp(raw[2]);
@@ -257,6 +256,7 @@ I64 main()
     // And a COMMAND takes the other branch of the same origination hook: a checksum, no time.
     // This is the ordering bug's witness -- checksum the packet before the payload is in it and
     // ValidateChecksum says no.
+    
     {
       CCfsMsg cprobe;
       I64 cpipe = CfsSbCreatePipe("CMDPROBE", 4);
@@ -268,8 +268,7 @@ I64 main()
         Say("cfs-sim: cmdcsum_FAIL no packet\n");
       } else {
         pvalid = FALSE;
-        if (CFE_MSG_ValidateChecksum(&cprobe.Hdr.Msg, &pvalid) == CFE_SUCCESS && pvalid &&
-            CfsMsgTimeUs(&cprobe) == 0 && CfsMsgId(&cprobe) == CFS_MID_CMD_EPS)
+        if (CFE_MSG_ValidateChecksum(&cprobe.Hdr.Msg, &pvalid) == CFE_SUCCESS && pvalid && CfsMsgTimeUs(&cprobe) == 0 && CfsMsgId(&cprobe) == CFS_MID_CMD_EPS)
           Say("cfs-sim: cmdcsum_ok\n");
         else
           Say("cfs-sim: cmdcsum_FAIL\n");

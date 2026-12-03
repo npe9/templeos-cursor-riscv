@@ -54,6 +54,6 @@ I64 X86TscCalibrate()
     if (!best || t < best)
       best = t;
   }
-  x86_tsc_freq = best *X86_PIT_HZ / X86_PIT_CAL_TICKS;
+  x86_tsc_freq = best * X86_PIT_HZ / X86_PIT_CAL_TICKS;
   return x86_tsc_freq;
 }

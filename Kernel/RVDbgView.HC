@@ -512,7 +512,7 @@ I64 DbgTrapHook(I64 cause, I64 epc, I64 tval)
   // Wait for a human, but not forever. A script that faults with nobody typing would otherwise
   // block here until its harness timeout — the debugger must not turn a fault into a hang.
   // Once a key arrives someone is clearly there, so the loop below blocks as you would expect.
-  deadline = *(I64 *)(CONFIG_CLINT_BASE + CONFIG_CLINT_MTIME_OFF) + DBGV_WAIT_SEC *CONFIG_TIMEBASE_FREQ;
+  deadline = *(I64 *)(CONFIG_CLINT_BASE + CONFIG_CLINT_MTIME_OFF) + DBGV_WAIT_SEC * CONFIG_TIMEBASE_FREQ;
   ch = -1;
   while (*(I64 *)(CONFIG_CLINT_BASE + CONFIG_CLINT_MTIME_OFF) < deadline) {
     ch = RVUartTryGet;

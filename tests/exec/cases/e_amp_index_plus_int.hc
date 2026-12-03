@@ -28,7 +28,6 @@
 // THE WORKAROUNDS, both already required by #4: name the array without the `&`/subscript, or
 // take the base into a local pointer variable first.
 I64 main();
-
 // 56 bytes: not a power of two, and NOT a multiple of 16, so an 8-byte step and a 56-byte step
 // disagree at every N from 1 to 6.
 class W
@@ -46,18 +45,15 @@ class G
 {
   W t[6];
 };
-
 W garr[8];
 G g;
 W *gp;
-
 // Every answer is in BYTES -- a pointer DIFFERENCE scales too, and would hide the thing under
 // test behind a second application of the same rule.
 I64 bytes(W *p, W *base)
 {
   return p(U8 *) - base(U8 *);
 }
-
 // EACH FORM GETS ITS OWN FUNCTION, and the result is EIGHT bytes wide on purpose. The first
 // draft packed nine one-byte answers with eight shifts -- seventy-two bits into sixty-four -- and
 // the top one fell off the end. The value still looked plausible, and reading it as nine fields
@@ -111,7 +107,6 @@ I64 f_amp_index0_plus_ptr()
   p = &gp[0] + 1;
   return bytes(p, garr);
 }
-
 // N = 7 lands exactly on element 1 under an 8-byte step, so the wrong answer is a VALID element
 // address. Divided by 56 because the correct answer, 392, does not fit a byte: 1 today, 7 when
 // fixed.
@@ -124,7 +119,6 @@ I64 f_amp_index0_plus_seven()
 I64 main()
 {
   I64 r;
-
   // Byte 7: the three CORRECT spellings, folded. 7 always.
   r = (f_array_plus() == 56) | (f_amp_index() == 56) << 1 | (f_var_plus() == 56) << 2;
   // Bytes 6..3: the defect, four containers deep -- a file-scope array, a class member array, a

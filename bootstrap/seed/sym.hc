@@ -150,7 +150,7 @@ U8 *SrcmapGet(U8 *name)
   if (!base)
     return 0;
   for (i = 0; i < max; i++) {
-    ent = base + i *SRCMAP_STRIDE;
+    ent = base + i * SRCMAP_STRIDE;
     if (*(I32 *)ent && SymStrEq(ent + 4, name))
       return *(I64 *)(ent + 104);
   }
@@ -166,7 +166,7 @@ U8 *SrcmapFileOf(U8 *name)
   if (!base)
     return 0;
   for (i = 0; i < max; i++) {
-    ent = base + i *SRCMAP_STRIDE;
+    ent = base + i * SRCMAP_STRIDE;
     if (*(I32 *)ent && SymStrEq(ent + 4, name) && ent[36])
       return ent + 36;
   }
@@ -225,7 +225,7 @@ I64 SymCanonInto(U8 *name, U8 *out)
   max = SrcMapMax();
   if (base) {
     for (i = 0; i < max; i++) {
-      ent = base + i *SRCMAP_STRIDE;
+      ent = base + i * SRCMAP_STRIDE;
       if (*(I32 *)ent) {
         nm = ent + 4;
         if (!StrICmp(nm, name)) {

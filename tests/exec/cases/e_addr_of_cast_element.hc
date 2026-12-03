@@ -62,7 +62,6 @@
 // and it is the reason this case exists: the difference between `&x(T *)` and `x(T *)` is one
 // character, both compile, and only one of them is the address of anything.
 I64 main();
-
 // SC_AtsEntryHeader_t's shape -- NASA's own field names and order, so a reader comparing this to
 // sc_tbl.HC is comparing like with like. The trailing U32 stands in for the packet that follows.
 class E
@@ -73,9 +72,7 @@ class E
   U16 TimeTag_LS;
   U32 Tail;
 };
-
 U32 Buf[8];
-
 I64 Fold(I64 r, I64 v)
 {
   return (r * 1000003 + v) & 0xFFFFFFFFFFFF;
@@ -86,13 +83,11 @@ I64 main()
   I64 r = 0;
   E *p;
   I64 i;
-
   i = 0;
   while (i < 8) {
     Buf[i] = 0x11110000 + i * 0x22222222;
     i++;
   }
-
   // ---- 1. THE SHAPE, at a non-zero index ------------------------------------------------------
   p = &Buf[1](E *);
   r = Fold(r, p->Pad);
@@ -100,26 +95,21 @@ I64 main()
   r = Fold(r, p->TimeTag_MS);
   r = Fold(r, p->TimeTag_LS);
   r = Fold(r, p->Tail);
-
   // ---- 2. and the ADDRESS it carries, in bytes from the array base ----------------------------
   r = Fold(r, p(U8 *) - Buf(U8 *));
-
   // ---- 3. A WRITE THROUGH IT, read back as raw words ------------------------------------------
   p->CmdNumber = 0x5A5A;
   p->Tail = 0xDEADBEEF;
   r = Fold(r, Buf[1]);
   r = Fold(r, Buf[2]); // untouched between the two writes -- an overlapping store would move it
   r = Fold(r, Buf[3]);
-
   // ---- 4. index 0 and an odd index ------------------------------------------------------------
   p = &Buf[0](E *);
   r = Fold(r, p->CmdNumber);
   p = &Buf[5](E *);
   r = Fold(r, p->CmdNumber);
-
   // ---- 5. the two sizeofs the parse divides and strides by ------------------------------------
   r = Fold(r, sizeof(U32));
   r = Fold(r, sizeof(E));
-
   return r;
 }

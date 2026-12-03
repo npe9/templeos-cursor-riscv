@@ -16,12 +16,13 @@
 // Arguments still come from an opaque call — with literals the compiler folds the whole thing and
 // the case stops exercising any implementation at all.
 #include "/Kernel/Kernel_RV.PRJ"
-F64 noinline_f64(F64 d) { return d; }   // opaque to the constant folder
+F64 noinline_f64(F64 d)
+{
+  return d;
+} // opaque to the constant folder
 I64 main()
 {
-  F64 n = noinline_f64(-3.25), p = noinline_f64(3.25), z = noinline_f64(0.0),
-      q = noinline_f64(-4.0), h = noinline_f64(-2.5);
-  return (Abs(n) == 3.25) * 1 + (Abs(p) == 3.25) * 2 + (Abs(z) == 0.0) * 4 +
-         (Sqr(q) == 16.0) * 8 + (Floor(h) == -3.0) * 16 + (Trunc(h) == -2.0) * 32;
+  F64 n = noinline_f64(-3.25), p = noinline_f64(3.25), z = noinline_f64(0.0), q = noinline_f64(-4.0), h = noinline_f64(-2.5);
+  return (Abs(n) == 3.25) * 1 + (Abs(p) == 3.25) * 2 + (Abs(z) == 0.0) * 4 + (Sqr(q) == 16.0) * 8 + (Floor(h) == -3.0) * 16 + (Trunc(h) == -2.0) * 32;
   // 0x3f
 }

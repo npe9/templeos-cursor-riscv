@@ -32,7 +32,7 @@ U32 RvEncBit31(I64 k)
   v = 1024;
   v = v * 1024;
   v = v * 1024;
-  v = v *k;
+  v = v * k;
   return v;
 }
 

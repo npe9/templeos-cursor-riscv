@@ -68,10 +68,8 @@
 // doubts that the neighbour is what is being read can zero it and watch exactly one of the
 // fifteen numbers change.
 I64 main();
-
 #define AS_UINT_BAD(arg)  ((arg)(U32))
 #define AS_UINT_SAFE(arg) ((arg) & 0xFFFF)
-
 class R
 {
   U16 a;
@@ -83,11 +81,9 @@ class R
   U8 g;
   U8 h;
 };
-
 R r;
 U16 arr[4];
 U32 wide[2];
-
 I64 Fold(I64 rr, I64 v)
 {
   return (rr * 1000003 + v) & 0xFFFFFFFFFFFF;
@@ -98,7 +94,6 @@ I64 main()
   I64 res = 0;
   U16 loc;
   U16 neighbour; // DECLARED AFTER loc so the frame slot above it is written, not inherited
-
   r.a = 0xFFFF;
   r.b = 0xFFFF;
   r.c = 0x1234;
@@ -115,7 +110,6 @@ I64 main()
   wide[1] = 0;
   loc = 0xFFFF;
   neighbour = 0xFFFF;
-
   // ---- 1. a U16 MEMBER, bad neighbour then zero neighbour ------------------------------------
   res = Fold(res, AS_UINT_BAD(r.a)); // 4294967295 -- r.a and r.b
   res = Fold(res, AS_UINT_BAD(r.c)); // 4660 -- CORRECT, because r.d is zero
@@ -126,23 +120,20 @@ I64 main()
   res = Fold(res, AS_UINT_BAD(loc) != AS_UINT_SAFE(loc)); // 1: they disagree
   // ---- 4. a U8 member: four bytes, three neighbours ------------------------------------------
   res = Fold(res, AS_UINT_BAD(r.e)); // 4294967295
-  res = Fold(res, r.e);              // 255 -- the plain load
-
+  res = Fold(res, r.e); // 255 -- the plain load
   // ---- 5. THE THREE SAFE FORMS, which are what the translation uses --------------------------
-  res = Fold(res, r.a);                 // 65535
-  res = Fold(res, AS_UINT_SAFE(r.a));   // 65535
-  res = Fold(res, (r.a + 0)(U32));      // 65535 -- the sum forces an rvalue before the relabel
-  res = Fold(res, AS_UINT_SAFE(arr[0]));// 65535
-  res = Fold(res, AS_UINT_SAFE(loc));   // 65535
-  res = Fold(res, r.e & 0xFF);          // 255
-
+  res = Fold(res, r.a); // 65535
+  res = Fold(res, AS_UINT_SAFE(r.a)); // 65535
+  res = Fold(res, (r.a + 0)(U32)); // 65535 -- the sum forces an rvalue before the relabel
+  res = Fold(res, AS_UINT_SAFE(arr[0])); // 65535
+  res = Fold(res, AS_UINT_SAFE(loc)); // 65535
+  res = Fold(res, r.e & 0xFF); // 255
   // ---- 6. AND THE NARROWING DIRECTION, which the translation also relies on -------------------
   //
   // `SC_IDX_FROM_UINT(arg)` is `((arg)(U16))`. Relabelling a U32 lvalue as U16 reads the LOW
   // halfword, which on this little-endian target is the correct truncation -- so unlike the
   // widening direction it agrees with C. Pinned because the translation depends on it.
-  res = Fold(res, wide[0](U16));   // 0xBBBB = 48059
+  res = Fold(res, wide[0](U16)); // 0xBBBB = 48059
   res = Fold(res, wide[0] & 0xFFFF); // the same number by the safe route
-
   return res;
 }

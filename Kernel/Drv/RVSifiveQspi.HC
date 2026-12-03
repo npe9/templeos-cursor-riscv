@@ -19,7 +19,6 @@
 #endif
 #define RV_QSPI_FCTRL  0x60   /* bit 0: en — memory-mapped flash reads */
 #define RV_QSPI_FFMT   0x64   /* the instruction format those reads use */
-
 I64 RVQspiBase()
 {
   return CONFIG_SIFIVE_QSPI0_BASE;

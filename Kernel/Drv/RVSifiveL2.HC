@@ -19,7 +19,6 @@
 #define RV_L2_WAYENABLE 0x008
 #define RV_L2_FLUSH64   0x200
 #define RV_L2_FLUSH32   0x240
-
 I64 RVL2Base()
 {
   return CONFIG_SIFIVE_L2_BASE;

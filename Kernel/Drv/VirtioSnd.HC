@@ -78,7 +78,7 @@ I64 VirtioSndFind()
   if (!base || !stride || count <= 0)
     return 0;
   for (i = 0; i < count; i++) {
-    slot = base + i *stride;
+    slot = base + i * stride;
     r = slot;
     if (InU32(r + VMR_MAGIC) == VSND_MAGIC && InU32(r + VMR_DEVICE_ID) == VSND_ID_SOUND)
       return slot;

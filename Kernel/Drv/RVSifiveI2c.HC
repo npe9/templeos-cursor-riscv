@@ -31,7 +31,6 @@
 #define RV_I2C_ADDR_TMP451 0x4C
 #define RV_I2C_ADDR_EEPROM 0x50
 #define RV_I2C_ADDR_PMIC   0x58
-
 I64 RVI2cBase()
 {
   return CONFIG_SIFIVE_I2C0_BASE;
@@ -72,7 +71,7 @@ I64 RVI2cAllowed(I64 addr)
   return 0;
 }
 
-I64 RVI2cRd8(I64 addr, I64 rg)   // `reg` is a HolyC storage-class keyword, not a usable name
+I64 RVI2cRd8(I64 addr, I64 rg) // `reg` is a HolyC storage-class keyword, not a usable name
 {
   // One byte from register `rg` of device `addr`: write the pointer, repeated start, read with NAK+STOP.
   // Returns the byte, or -1 if the bus stalled / the device did not acknowledge, or -2 if refused.
@@ -84,19 +83,19 @@ I64 RVI2cRd8(I64 addr, I64 rg)   // `reg` is a HolyC storage-class keyword, not 
     return -1;
   if (RVI2cWait())
     return -1;
-  RVI2cWrReg(RV_I2C_DATA, (addr << 1) | 0);            // address, writing
+  RVI2cWrReg(RV_I2C_DATA, (addr << 1) | 0); // address, writing
   RVI2cWrReg(RV_I2C_CMD, RV_I2C_CR_STA | RV_I2C_CR_WR);
   if (RVI2cWait())
     return -1;
   if (RVI2cRdReg(RV_I2C_CMD) & RV_I2C_SR_NAK)
     return -1;
-  RVI2cWrReg(RV_I2C_DATA, rg);                        // the register pointer
+  RVI2cWrReg(RV_I2C_DATA, rg); // the register pointer
   RVI2cWrReg(RV_I2C_CMD, RV_I2C_CR_WR);
   if (RVI2cWait())
     return -1;
   if (RVI2cRdReg(RV_I2C_CMD) & RV_I2C_SR_NAK)
     return -1;
-  RVI2cWrReg(RV_I2C_DATA, (addr << 1) | 1);            // repeated start, reading
+  RVI2cWrReg(RV_I2C_DATA, (addr << 1) | 1); // repeated start, reading
   RVI2cWrReg(RV_I2C_CMD, RV_I2C_CR_STA | RV_I2C_CR_WR);
   if (RVI2cWait())
     return -1;

@@ -254,7 +254,7 @@ U0 FsResolve(U8 *name)
 
 U8 *FsSlot(I64 i)
 {
-  return FsBase() + i *MEMFS_STRIDE;
+  return FsBase() + i * MEMFS_STRIDE;
 }
 
 I64 FsSlotUsed(I64 i)
@@ -350,7 +350,7 @@ I64 FsHashBuf(U8 *p, I64 n)
   i = 0;
   while (i < n) {
     h = h ^ (*p & 0xFF);
-    h = h *FS_FNV_PRIME;
+    h = h * FS_FNV_PRIME;
     h = h & 0xFFFFFFFF;
     p++;
     i++;
@@ -365,12 +365,12 @@ U8 *FsLogBase()
 
 U8 *FsLogRec(I64 i)
 {
-  return FsLogBase() + i *FS_LOG_REC;
+  return FsLogBase() + i * FS_LOG_REC;
 }
 
 U8 *FsChBase()
 {
-  return FsLogBase() + FS_LOG_MAX *FS_LOG_REC;
+  return FsLogBase() + FS_LOG_MAX * FS_LOG_REC;
 }
 
 U8 *FsLogHdrBase()

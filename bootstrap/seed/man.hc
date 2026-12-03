@@ -383,7 +383,7 @@ I64 ManSrcCanon(U8 *name)
   if (!base || !name)
     return 0;
   for (i = 0; i < max; i++) {
-    ent = base + i *stride;
+    ent = base + i * stride;
     if (*(I32 *)ent) {
       nm = ent + 4;
       if (!StrICmp(nm, name)) {

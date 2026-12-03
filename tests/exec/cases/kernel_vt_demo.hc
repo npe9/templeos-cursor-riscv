@@ -35,7 +35,7 @@ I64 main()
     return 1;
   // RVVtPresent refuses a grid larger than its shadow; say so here rather than
   // silently painting nothing.
-  if (rows *cols > RV_VT_CELLS_MAX) {
+  if (rows * cols > RV_VT_CELLS_MAX) {
     RVUartPutS("VT demo: rows*cols exceeds RV_VT_CELLS_MAX (8192)\n");
     return 2;
   }

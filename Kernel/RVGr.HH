@@ -8,7 +8,6 @@
 // and the code stay in RVGr.HC.
 #ifndef RVGR_HH
 #define RVGR_HH
-
 class CRVDC
 {
   //32-bpp CDC bridge by default; optional is_u8 ⇒ body is U8 palette (TempleOS CDC).
@@ -57,7 +56,6 @@ class CRVDC
   Bool is_u8;
   // TRUE ⇒ body is U8 palette indices (offscreen + opt-in WinMgr paint DC). Trailing
   // so brush/clip offsets match pre-8bit CRVDC layout.
-
   /* Stock CDC fields that stock code reads directly. A survey of all 204 Demo programs found
    * 16 of them failing to compile on a missing CRVDC member, the most common single cause.
    * Names and meanings follow CDC in Kernel/KernelA.HH:3620; widths are I64 here because RV
@@ -102,7 +100,7 @@ U32 RVDCPenColor(CRVDC *dc)
   idx = dc->color.c0.color;
   if (idx == COLOR_MONO || idx == TRANSPARENT)
     return COLOR_MONO;
-  return RVColor(idx & (COLORS_NUM - 1));   //parenthesised: see RVDCPenIdx in RVGr.HC
+  return RVColor(idx & (COLORS_NUM - 1)); //parenthesised: see RVDCPenIdx in RVGr.HC
 }
 
 I64 PressAKey()
@@ -133,7 +131,6 @@ U0 RVDrawMsNull(CDC *dc, I64 x, I64 y)
   no_warn x;
   no_warn y;
 }
-
 // STOCK CGrGlbls, verbatim from Adam/Gr/GrGlbls.HC — parity plan phase 3.
 //
 // The port's own CGrMsGlbls was 90 bytes and 13 fields; stock is 10,507 bytes. It cost nothing to
@@ -155,44 +152,31 @@ U0 RVDrawMsNull(CDC *dc, I64 x, I64 y)
 // a unit that HashFinds in it would look up NULL. Compiling is not working.
 class CGrGlbls
 {
-  I64	*to_8_bits,*to_8_colors;
-  CDC	*scrn_image,	//Read only.
-	*dc,		//Persistent
-	*dc1,
-	*dc2,		//Updated every refresh
-	*dc_cache,
-	*zoomed_dc;
-  U32	*text_base;	//TextBase Layer. (Similar to 0xB8000 but 32 bits)
-  U16	*win_z_buf;
-
-  #define SPHT_ELEM_CODE	1
+  I64 *to_8_bits, *to_8_colors;
+  CDC *scrn_image, //Read only.
+  *dc, //Persistent
+  *dc1, *dc2, //Updated every refresh
+  *dc_cache, *zoomed_dc;
+  U32 *text_base; //TextBase Layer. (Similar to 0xB8000 but 32 bits)
+  U16 *win_z_buf;
+#define SPHT_ELEM_CODE	1
   CHashTable *sprite_hash;
-
-  U16	*win_uncovered_bitmap;
-  I64	highest_uncovered;
-  U16	*vga_text_cache;
-  I64	pan_text_x,pan_text_y;	//[-7,7]
-  U0	(*fp_final_scrn_update)(CDC *dc);//Mouse cursor is handled here.
-  U0	(*fp_wall_paper)(CTask *task);
-  U0	(*fp_draw_ms)(CDC *dc,I64 x,I64 y);
-  U0	(*fp_draw_grab_ms)(CDC *dc,I64 x,I64 y,Bool closed);
-  U8	*empty_sprite;
-
-  #define GR_PEN_BRUSHES_NUM 64
-  CDC	*pen_brushes[GR_PEN_BRUSHES_NUM],
-	*collision_pen_brushes[GR_PEN_BRUSHES_NUM],
-	*even_pen_brushes[GR_PEN_BRUSHES_NUM],
-	*odd_pen_brushes[GR_PEN_BRUSHES_NUM];
-  I8	circle_lo[GR_PEN_BRUSHES_NUM][GR_PEN_BRUSHES_NUM],
-	circle_hi[GR_PEN_BRUSHES_NUM][GR_PEN_BRUSHES_NUM];
-
-  #define GR_SCRN_ZOOM_MAX	8
-  U8	*scrn_zoom_tables[GR_SCRN_ZOOM_MAX+1];
-  I64	scrn_zoom,sx,sy;
-
+  U16 *win_uncovered_bitmap;
+  I64 highest_uncovered;
+  U16 *vga_text_cache;
+  I64 pan_text_x, pan_text_y; //[-7,7]
+  U0 (*fp_final_scrn_update)(CDC *dc); //Mouse cursor is handled here.
+  U0 (*fp_wall_paper)(CTask *task);
+  U0 (*fp_draw_ms)(CDC *dc, I64 x, I64 y);
+  U0 (*fp_draw_grab_ms)(CDC *dc, I64 x, I64 y, Bool closed);
+  U8 *empty_sprite;
+#define GR_PEN_BRUSHES_NUM 64
+  CDC *pen_brushes[GR_PEN_BRUSHES_NUM], *collision_pen_brushes[GR_PEN_BRUSHES_NUM], *even_pen_brushes[GR_PEN_BRUSHES_NUM], *odd_pen_brushes[GR_PEN_BRUSHES_NUM];
+  I8 circle_lo[GR_PEN_BRUSHES_NUM][GR_PEN_BRUSHES_NUM], circle_hi[GR_PEN_BRUSHES_NUM][GR_PEN_BRUSHES_NUM];
+#define GR_SCRN_ZOOM_MAX	8
+  U8 *scrn_zoom_tables[GR_SCRN_ZOOM_MAX + 1];
+  I64 scrn_zoom, sx, sy;
   //When zoomed, this keeps the mouse centered.
-  Bool	continuous_scroll,
-	hide_row,hide_col;
+  Bool continuous_scroll, hide_row, hide_col;
 };
-
 #endif

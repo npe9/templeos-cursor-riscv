@@ -59,8 +59,7 @@ U0 Clk()
   if (pclk < 0) {
     // A negative answer is the range check failing: the divisor is set to something, but not to
     // anything that makes 115200 out of a credible PCLK. Say the raw number and believe nothing.
-    Print("  pclk  (console divisor)       implausible: divisor implies %d Hz, ignoring it\n",
-          -pclk);
+    Print("  pclk  (console divisor)       implausible: divisor implies %d Hz, ignoring it\n", -pclk);
     Print("        nothing this port runs sets that divisor, so after Stage A it is the ZSBL's\n");
     pclk = 0;
   } else
@@ -81,6 +80,7 @@ U0 Clk()
     // Hoisted for the same reason as the accessors in RVSifivePrci.HC: nested calls in an
     // argument list hand the callee one repeated value. Printed the obvious way, this line
     // claimed corepllcfg was 0x80000000 when a raw Peek of 0x10000004 says 0x820544C2.
+    
     {
       U32 r0, r1, r2, r3;
       r0 = RVPrciRd(RV_PRCI_COREPLLCFG);
@@ -110,8 +110,7 @@ U0 Clk()
       lo = pclk - pclk / 50;
       hi = pclk + pclk / 50;
       if (dpclk < lo || dpclk > hi)
-        Print("  DISAGREE: pclk decodes to %d Hz but the console divisor says %d Hz\n",
-              dpclk, pclk);
+        Print("  DISAGREE: pclk decodes to %d Hz but the console divisor says %d Hz\n", dpclk, pclk);
     }
   }
 #endif
@@ -123,8 +122,7 @@ U0 Clk()
   if (pclk) {
     if (pclk < 128000000 || pclk > 132000000) {
       Print("NOTE: the I2C prescaler (0x0103) is exactly 100 kHz at the 130 MHz PCLK this\n");
-      Print("      board runs. Measured %d Hz, so I2C is actually at %d Hz.\n", pclk,
-            pclk / 1300);
+      Print("      board runs. Measured %d Hz, so I2C is actually at %d Hz.\n", pclk, pclk / 1300);
     }
   }
 }

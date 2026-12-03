@@ -66,8 +66,8 @@ U0 CtrlsUpdate(CTask *task)
   I64 pl, pt;
   if (!TaskValidate(task))
     return;
-  pl = task->win_left *FONT_WIDTH;
-  pt = task->win_top *FONT_HEIGHT;
+  pl = task->win_left * FONT_WIDTH;
+  pt = task->win_top * FONT_HEIGHT;
   task->pix_left = pl;
   task->pix_top = pt;
   task->pix_width = (task->win_right - task->win_left + 1) * FONT_WIDTH;
@@ -116,7 +116,7 @@ U0 DrawCtrlBttn(CDC *_dc, CCtrl *c)
   GrRect(dc, c->left + RV_CTRL_BTTN_BORDER, c->top + RV_CTRL_BTTN_BORDER, c->right - c->left + 1 - RV_CTRL_BTTN_BORDER * 2, c->bottom - c->top + 1 - RV_CTRL_BTTN_BORDER * 2);
   l = StrLen(st);
   dc->color = YELLOW;
-  GrPrint(dc, (c->left + c->right + 1 - l *FONT_WIDTH) >> 1, (c->top + c->bottom + 1 - FONT_HEIGHT) >> 1, st);
+  GrPrint(dc, (c->left + c->right + 1 - l * FONT_WIDTH) >> 1, (c->top + c->bottom + 1 - FONT_HEIGHT) >> 1, st);
 }
 
 U0 LeftClickCtrlBttn(CCtrl *c, I64, I64, Bool down)
@@ -379,8 +379,8 @@ Bool RVCtrlsClick(I64 cx, I64 cy)
   if (!TaskValidate(task))
     return FALSE;
   CtrlsUpdate(task);
-  px = cx *FONT_WIDTH + FONT_WIDTH / 2;
-  py = cy *FONT_HEIGHT + FONT_HEIGHT / 2;
+  px = cx * FONT_WIDTH + FONT_WIDTH / 2;
+  py = cy * FONT_HEIGHT + FONT_HEIGHT / 2;
   c = task->next_ctrl;
   while (c != &task->next_ctrl) {
     if ((c->flags & CTRLF_SHOW) && CtrlInside(c, px, py)) {
@@ -637,9 +637,9 @@ U0 UpdateDerivedViewAnglesCtrl(CCtrl *c)
   s->sx = ClampI64(s->sx, 0, VIEWANGLES_RANGE - 1);
   s->sy = ClampI64(s->sy, 0, VIEWANGLES_RANGE - 1);
   s->sz = ClampI64(s->sz, 0, VIEWANGLES_RANGE - 1);
-  s->ax = 2 * pi *s->sx / VIEWANGLES_RANGE;
-  s->ay = 2 * pi *s->sy / VIEWANGLES_RANGE;
-  s->az = 2 * pi *s->sz / VIEWANGLES_RANGE;
+  s->ax = 2 * pi * s->sx / VIEWANGLES_RANGE;
+  s->ay = 2 * pi * s->sy / VIEWANGLES_RANGE;
+  s->az = 2 * pi * s->sz / VIEWANGLES_RANGE;
 }
 
 U0 LeftClickViewAngles(CCtrl *c, I64 x, I64 y, Bool)

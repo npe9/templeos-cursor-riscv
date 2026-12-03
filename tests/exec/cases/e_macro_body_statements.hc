@@ -27,7 +27,6 @@
 U8 arr[4];
 I64 g;
 U8 *pp;
-
 #define M_ASSIGN(f, s, v)  f[s] = v
 #define M_IF_GLOBAL(s, v)  if (v) arr[s] = 1;
 #define M_IF_SCALAR(x)     if (x) { g = 7; }
@@ -37,66 +36,54 @@ U8 *pp;
 #define M_DO(f, s, v)      do { f[s] = v; } while (0)
 #define M_BLOCK(x)         { g = x; }
 #define M_TERNARY(f, s, v) f[s] = (v) ? 5 : 0
-
 I64 main()
 {
   I64 r = 0;
   I64 k;
-
   pp = arr;
-
   // an assignment through a parameter-subscript, with no `if`: the shape that works
   M_ASSIGN(arr, 0, 11);
   r = r * 100 + arr[0];
   // 11
-
   // an `if` whose body subscripts a GLOBAL array -- the parameter is only the index
   arr[1] = 0;
   M_IF_GLOBAL(1, 1);
   r = r * 100 + arr[1];
   // 1
-
   // an `if` over a scalar parameter, braced body
   g = 0;
   M_IF_SCALAR(1);
   r = r * 100 + g;
   // 7
-
   // an `if` whose body writes through a dereferenced global pointer
   arr[0] = 0;
   M_IF_DEREF(1);
   r = r * 100 + arr[0];
   // 3
-
   // an `if` whose body READS a global subscript
   arr[1] = 4;
   g = 0;
   M_IF_READ(1);
   r = r * 100 + g;
   // 4
-
   // a `while` whose body subscripts a PARAMETER -- this is the one the doc's "must be an
   // expression" claim forbids outright, and it works
   k = 1;
   M_WHILE(arr, 2, k);
   r = r * 100 + arr[2];
   // 9
-
   // `do { ... } while (0)`, which the doc said was "the same parse error, from the `do`"
   M_DO(arr, 3, 6);
   r = r * 100 + arr[3];
   // 6
-
   // a bare block
   g = 0;
   M_BLOCK(8);
   r = r * 100 + g;
   // 8
-
   // and the documented workaround's own shape, a conditional EXPRESSION
   M_TERNARY(arr, 0, 1);
   r = r * 100 + arr[0];
   // 5
-
   return r;
 }

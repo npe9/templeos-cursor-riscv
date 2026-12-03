@@ -22,7 +22,7 @@ U0 C05_Expect(U8 *name, I64 got, I64 want)
 
 I64 C05_Sq(I64 x)
 {
-  return x *x;
+  return x * x;
 }
 
 I64 C05_Add(I64 a, I64 b)

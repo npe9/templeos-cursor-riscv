@@ -118,14 +118,12 @@ I64 main()
   I64 st;
   RVUartInit();
   Say("psp-smoke: start\n");
-
   // 1. Cold boot: nothing in retained DRAM, so this is a POWERON.
   RVCfsPspInit;
   if (RVCfsPspResetType == CFE_PSP_RST_TYPE_POWERON)
     Say("psp-smoke: poweron_ok\n");
   else
     SayNum("psp-smoke: poweron_FAIL type=", RVCfsPspResetType);
-
   // 2. Run Init AGAIN. The signature is now in DRAM, so the SECOND call must read the reset as
   //    a PROCESSOR reset. This is the warm-reset path, and it is the only way to exercise it
   //    here: QEMU zeroes DRAM on every -kernel boot, so a real second boot cannot show it.
@@ -134,15 +132,12 @@ I64 main()
     Say("psp-smoke: warmreset_ok\n");
   else
     SayNum("psp-smoke: warmreset_FAIL type=", RVCfsPspResetType);
-
   // 3. The three retained regions must be inside the configured reserve and not overlap.
-  if (CFE_PSP_GetResetArea(&p, &sz) == CFE_PSP_SUCCESS &&
-      p >= RVCfsPspReserveBase && p + sz <= RVCfsPspReserveBase + CONFIG_CFS_PSP_RESERVE_SIZE)
+  if (CFE_PSP_GetResetArea(&p, &sz) == CFE_PSP_SUCCESS && p >= RVCfsPspReserveBase && p + sz <= RVCfsPspReserveBase + CONFIG_CFS_PSP_RESERVE_SIZE)
     Say("psp-smoke: resetarea_ok\n");
   else
     Say("psp-smoke: resetarea_FAIL\n");
-  if (CFE_PSP_GetVolatileDiskMem(&p, &sz) == CFE_PSP_SUCCESS && sz == 0x200000 &&
-      p >= RVCfsPspReserveBase && p + sz <= RVCfsPspReserveBase + CONFIG_CFS_PSP_RESERVE_SIZE)
+  if (CFE_PSP_GetVolatileDiskMem(&p, &sz) == CFE_PSP_SUCCESS && sz == 0x200000 && p >= RVCfsPspReserveBase && p + sz <= RVCfsPspReserveBase + CONFIG_CFS_PSP_RESERVE_SIZE)
     Say("psp-smoke: ramdisk_ok\n");
   else
     Say("psp-smoke: ramdisk_FAIL\n");
@@ -150,7 +145,6 @@ I64 main()
     Say("psp-smoke: cdssize_ok\n");
   else
     Say("psp-smoke: cdssize_FAIL\n");
-
   // 4. The CDS must round-trip, which is its whole contract.
   for (i = 0; i < 16; i++)
     wbuf[i] = 0xA0 + i;
@@ -170,15 +164,12 @@ I64 main()
     else
       SayNum("psp-smoke: cds_roundtrip_FAIL mismatches=", d);
   }
-
   // 5. And it must REFUSE out of range, both ways round. A store that accepts an offset past
   //    its end is a store that corrupts whatever follows it.
-  if (CFE_PSP_WriteToCDS(wbuf, 0x10000, 1) != CFE_PSP_SUCCESS &&
-      CFE_PSP_WriteToCDS(wbuf, 0xFFF8, 16) != CFE_PSP_SUCCESS)
+  if (CFE_PSP_WriteToCDS(wbuf, 0x10000, 1) != CFE_PSP_SUCCESS && CFE_PSP_WriteToCDS(wbuf, 0xFFF8, 16) != CFE_PSP_SUCCESS)
     Say("psp-smoke: cds_bounds_ok\n");
   else
     Say("psp-smoke: cds_bounds_FAIL\n");
-
   // 6. MemValidateRange is the safety-relevant one: with it stubbed, every address the ground
   //    names is accepted. Assert it accepts DRAM and refuses what is not DRAM.
   st = 0;
@@ -192,7 +183,6 @@ I64 main()
     Say("psp-smoke: memvalidate_ok\n");
   else
     SayNum("psp-smoke: memvalidate_FAIL wrong=", st);
-
   // 7. The time scaling, as a PROPERTY of the conversion and not of a delay.
   //
   //    The obvious test -- Busy(10000) then compare tick deltas -- is a TAUTOLOGY here, and it
@@ -231,7 +221,6 @@ I64 main()
     SayNum("psp-smoke:   synthetic_1kHz_one_second=", RVCfsPspTicksScaleF(1000, 1000));
     SayNum("psp-smoke:   expected=", OS_TIME_TICKS_PER_SECOND);
   }
-
   // 8. And, separately and honestly labelled: the clock must actually MOVE. This is all the
   //    Busy-based check was ever worth, so it says so in its name.
   CFE_PSP_GetTime(&t0);
@@ -242,7 +231,6 @@ I64 main()
     Say("psp-smoke: time_advances_ok\n");
   else
     SayNum("psp-smoke: time_advances_FAIL delta=", d);
-
   SayNum("psp-smoke: ticks_per_sec=", CFE_PSP_GetTimerTicksPerSecond);
   SayNum("psp-smoke: spacecraft_id=", CFE_PSP_GetSpacecraftId);
   Say("psp-smoke: done\n");

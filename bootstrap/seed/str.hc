@@ -529,7 +529,7 @@ I64 ToLower(I64 c)
 //   See source; RISC-V UART REPL may omit full TempleOS behavior.
 I64 SqrI64(I64 x)
 {
-  return x *x;
+  return x * x;
 }
 // ClampI64 -- ClampI64(x,lo,hi)
 // NAME
@@ -619,13 +619,13 @@ I64 Str2I64(U8 *st, I64 radix = 10, U8 **_end_ptr = NULL)
   while (ch = ToUpper (*st++)) {
     if (radix > 10) {
       if ('0' <= ch <= '9')
-        res = res *radix + ch - '0';
+        res = res * radix + ch - '0';
       else if ('A' <= ch <= 'A' + radix - 11)
-        res = res *radix + ch - 'A' + 10;
+        res = res * radix + ch - 'A' + 10;
       else
         break;
     } else if ('0' <= ch <= '0' + radix - 1)
-      res = res *radix + ch - '0';
+      res = res * radix + ch - '0';
     else
       break;
   }

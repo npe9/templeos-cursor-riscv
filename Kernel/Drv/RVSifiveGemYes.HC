@@ -70,11 +70,11 @@ U0 RVSifiveGemDescInit()
   U32 *td = GEM_TX_DESC, *rd = GEM_RX_DESC;
   I64 i;
   for (i = 0; i < RVSIFIVE_GEM_QSZ; i++) {
-    td[i * 2] = GEM_TX_BUF + i *RVSIFIVE_GEM_MTU;
+    td[i * 2] = GEM_TX_BUF + i * RVSIFIVE_GEM_MTU;
     td[i * 2 + 1] = RVSIFIVE_GEM_TX_USED;
     if (i == RVSIFIVE_GEM_QSZ - 1)
       td[i * 2 + 1] = td[i * 2 + 1] | RVSIFIVE_GEM_TX_WRAP;
-    rd[i * 2] = (GEM_RX_BUF + i *RVSIFIVE_GEM_MTU) & ~3;
+    rd[i * 2] = (GEM_RX_BUF + i * RVSIFIVE_GEM_MTU) & ~3;
     rd[i * 2 + 1] = 0;
     if (i == RVSIFIVE_GEM_QSZ - 1)
       rd[i * 2] = rd[i * 2] | RVSIFIVE_GEM_RX_WRAP;

@@ -18,13 +18,13 @@
 // interrupt enable involved, so it can be polled with MIE off. That makes it the one observable
 // that tells a comparator armed on our hart from one armed on a parked hart's.
 asm {
-_RVPLAT_MIP::
+	_RVPLAT_MIP::
 	csrr	a0,mip
 	ret
 }
 _extern _RVPLAT_MIP I64 RVPlatMip();
 asm {
-_RVPLAT_HARTID::
+	_RVPLAT_HARTID::
 	csrr	a0,mhartid
 	ret
 }
@@ -32,14 +32,16 @@ _extern _RVPLAT_HARTID I64 RVPlatHartId();
 // one hex digit per nibble, enough for a hart id and a comparator readback in a failure line
 U0 RVPlatPutHex(I64 v)
 {
-  U8 b[20], *hx = "0123456789abcdef";   // indexing the literal directly miscompiles (audit note)
+  U8 b[20], *hx = "0123456789abcdef"; // indexing the literal directly miscompiles (audit note)
   I64 i;
-  b[0] = '0'; b[1] = 'x';
+  b[0] = '0';
+  b[1] = 'x';
   for (i = 0; i < 16; i++)
     b[2 + i] = hx[(v >> (60 - 4 * i)) & 15];
   b[18] = 0;
   RVUartPutS(b);
 }
+
 I64 main()
 {
   I64 t, t1, id, i, s, deadline;
@@ -100,13 +102,13 @@ I64 main()
     RVUartPutS("plat-smoke: timer_irq_fail (MTIP still set with mtimecmp=-1: not this hart's comparator) hart=");
     RVPlatPutHex(RVPlatHartId);
     RVUartPutS(" cmp=");
-    RVPlatPutHex(*(I64 *)(CONFIG_CLINT_BASE + CONFIG_CLINT_MTIMECMP_OFF));
+    RVPlatPutHex (*(I64 *)(CONFIG_CLINT_BASE + CONFIG_CLINT_MTIMECMP_OFF));
     RVUartPutS(" mip=");
     RVPlatPutHex(RVPlatMip);
     RVUartPutS("\n");
     return 1;
   }
-  RVClintSetMtimecmp(RVClintMtime + CONFIG_TIMEBASE_FREQ / 500);   // 2 ms out
+  RVClintSetMtimecmp(RVClintMtime + CONFIG_TIMEBASE_FREQ / 500); // 2 ms out
   deadline = RVClintMtime + CONFIG_TIMEBASE_FREQ / 5;
   while (!(RVPlatMip & 0x80) && RVClintMtime < deadline)
     ;
@@ -146,11 +148,11 @@ I64 main()
     // (UART0 = 4) standing in for the FU740 (UART0 = 39), and a test keyed on the number would fail
     // on the model with the right context and pass on the board with the wrong one.
     u = CONFIG_UART_BASE;
-    u[2] = 1 | (1 << 16);                       // txen, txcnt=1
+    u[2] = 1 | (1 << 16); // txen, txcnt=1
     deadline = RVSifiveClintMtime + CONFIG_TIMEBASE_FREQ / 50;
     while (!(u[5] & 1) && RVSifiveClintMtime < deadline)
       ;
-    u[4] = 1;                                   // ie.txwm: the UART source is now pending at the PLIC
+    u[4] = 1; // ie.txwm: the UART source is now pending at the PLIC
     RVSifivePlicSetThreshold(0);
     for (i = 1; i < 64; i++)
       RVSifivePlicEnable(i, 1);

@@ -24,7 +24,6 @@
 // fmt: [0] proto (0 = single), [2] dir (0 = rx populated, 1 = tx only), [3] endian (0 = MSB
 // first), [19:16] len. SD wants 8-bit MSB-first single-lane with the rx FIFO populated.
 #define RV_SPI_FMT_8BIT_RX (8 << 16)
-
 I64 RVSpiBase()
 {
   return CONFIG_SIFIVE_QSPI2_BASE;
@@ -52,10 +51,10 @@ U0 RVSpiSetup(I64 div)
   if (!CONFIG_SIFIVE_QSPI2_BASE)
     return;
   RVSpiSpeed(div);
-  RVSpiWr(RV_SPI_SCKMODE, 0);                  // CPOL 0 CPHA 0, which is SD's SPI mode 0
+  RVSpiWr(RV_SPI_SCKMODE, 0); // CPOL 0 CPHA 0, which is SD's SPI mode 0
   RVSpiWr(RV_SPI_CSID, 0);
-  RVSpiWr(RV_SPI_CSDEF, 1);                    // CS idles high
-  RVSpiWr(RV_SPI_CSMODE, RV_SPI_CSMODE_OFF);   // no automatic CS: the card protocol owns it
+  RVSpiWr(RV_SPI_CSDEF, 1); // CS idles high
+  RVSpiWr(RV_SPI_CSMODE, RV_SPI_CSMODE_OFF); // no automatic CS: the card protocol owns it
   RVSpiWr(RV_SPI_FMT, RV_SPI_FMT_8BIT_RX);
 }
 
@@ -67,7 +66,7 @@ I64 RVSpiXfer(I64 out)
   U32 v;
   if (!CONFIG_SIFIVE_QSPI2_BASE)
     return -1;
-  while (RVSpiRd(RV_SPI_TXDATA) & 0x80000000) {          // wait for room, or the write vanishes
+  while (RVSpiRd(RV_SPI_TXDATA) & 0x80000000) { // wait for room, or the write vanishes
     spins++;
     if (spins > 100000)
       return -1;

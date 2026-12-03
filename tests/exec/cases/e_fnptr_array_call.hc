@@ -22,7 +22,6 @@
 //
 // cFE's own command-handler tables were checked and do not use the failing form either.
 I64 main();
-
 I32 a(U8 *p)
 {
   return 10 + *p;
@@ -32,7 +31,6 @@ I32 b(U8 *p)
 {
   return 20 + *p;
 }
-
 // The NULL guard is here because a table of handlers with holes in it is the whole reason such a
 // table exists -- CS's own EventIdMap and callback map both leave the two code-segment rows unset.
 I32 call(I32 (*f)(U8 *), U8 *p)
@@ -48,12 +46,10 @@ I64 main()
   I32 (*fn)(U8 *);
   U8 one = 1;
   I64 r;
-
   map[0] = &a;
   map[1] = &b;
   map[2] = NULL;
   map[3] = &a;
-
   // Byte 3: through a local variable. 11.
   fn = map[0];
   r = call(fn, &one);

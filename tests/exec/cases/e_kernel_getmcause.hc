@@ -2,7 +2,8 @@
 // it); before any trap in this harness it is whatever reset left, so only the after-fault value is
 // asserted, plus agreement with the runtime's own record of the same trap.
 #include "/Kernel/Kernel_RV.PRJ"
-I64 main() {
+I64 main()
+{
   I64 r = 0, *bad = 0x10;
   CTask *adam = 0x86900000;
   MemSet(adam, 0, sizeof(CTask));
@@ -10,11 +11,13 @@ I64 main() {
   RVTrapInit();
   if (RVTrapRecoverArm()) {
     // back here after the fault
-    if (GetMcause() == 5) r |= 1;
-    if (GetMcause() == RVTrapRecoverCause()) r |= 2;
+    if (GetMcause() == 5)
+      r |= 1;
+    if (GetMcause() == RVTrapRecoverCause())
+      r |= 2;
     RVTrapRecoverDisarm();
     return r;
   }
-  r = *bad;   // load from 0x10: load access fault (mcause 5)
+  r = *bad; // load from 0x10: load access fault (mcause 5)
   return 0x100;
 }

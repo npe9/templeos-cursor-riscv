@@ -118,7 +118,6 @@ I64 main()
   RVUartInit();
   RVCfsPspInit;
   Say("osal-smoke: start\n");
-
   // 1. The heap backend walks the kernel's own free list plus the unallocated arena. A fresh
   //    heap has almost all of its 64 MiB free, so "free_bytes is plausible" is a real bound and
   //    not merely non-zero: a backend that returned the free LIST alone would report a nearly
@@ -158,7 +157,6 @@ I64 main()
     Say("osal-smoke: heap_scale_ok\n");
   else
     SayNum("osal-smoke: heap_scale_FAIL free_bytes=", hp.free_bytes);
-
   // 2. Monotonic time must advance and must never go backwards.
   st = 0;
   if (OS_GetMonotonicTime_Impl(&a) != OS_SUCCESS)
@@ -172,7 +170,6 @@ I64 main()
     Say("osal-smoke: monotonic_ok\n");
   else
     SayNum("osal-smoke: monotonic_FAIL wrong=", st);
-
   // 3. Local time must ROUND-TRIP through the offset. This is the only part of the clock that
   //    is settable, and the offset is RAM-only on purpose -- the RTC driver here is read-only.
   a.ticks = 123456789;
@@ -189,7 +186,6 @@ I64 main()
     Say("osal-smoke: localtime_ok\n");
   else
     SayNum("osal-smoke: localtime_FAIL wrong=", st);
-
   // 4. The global lock must actually mask interrupts, and unlocking must restore them. Reading
   //    mstatus.MIE directly is the only way to assert that rather than assume it: a lock that
   //    forgot to mask would leave MIE set and every check above would still pass.
@@ -201,15 +197,14 @@ I64 main()
   before = RVWinCsrrMstatus & 8;
   OS_Lock_Global_Impl(1);
   if (RVWinCsrrMstatus & 8)
-    st++;                        // masked while held, whatever it was before
+    st++; // masked while held, whatever it was before
   OS_Unlock_Global_Impl(1);
   if ((RVWinCsrrMstatus & 8) != before)
-    st++;                        // and restored, not forced on
+    st++; // and restored, not forced on
   if (!st)
     Say("osal-smoke: global_lock_ok\n");
   else
     SayNum("osal-smoke: global_lock_FAIL wrong=", st);
-
   // 5. A task id, which the shared layer uses to attribute every object it creates. Asserting
   //    it is NON-ZERO failed: CTask.task_num is 0 for the boot task, which is legitimate and
   //    not a backend defect. What the shared layer actually needs is a value that is STABLE
@@ -220,7 +215,6 @@ I64 main()
   else
     Say("osal-smoke: taskid_stable_FAIL\n");
   SayNum("osal-smoke: taskid=", OS_TaskGetId_Impl);
-
   // 6. ONE REPRESENTATIVE CALL PER GROUP, and this is the only check here that proves the
   //    backend is IN THE IMAGE BEING RUN.
   //
@@ -279,7 +273,6 @@ I64 main()
     Say("osal-smoke: groups_linked_ok\n");
   else
     SayNum("osal-smoke: groups_linked_FAIL wrong=", st);
-
   Say("osal-smoke: done\n");
   return 0;
 }

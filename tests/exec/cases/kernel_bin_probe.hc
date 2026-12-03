@@ -983,7 +983,7 @@ I64 KernelTrapDispatch(I64 cause)
     *claim_slot = irq;
     en = KERNEL_PLIC_BASE + KERNEL_PLIC_ENABLE_OFF;
     if (irq >= 1 && irq <= 8) {
-      vbase = CONFIG_VIRTIO_MMIO_IRQ_BASE + irq *CONFIG_VIRTIO_MMIO_STRIDE;
+      vbase = CONFIG_VIRTIO_MMIO_IRQ_BASE + irq * CONFIG_VIRTIO_MMIO_STRIDE;
       st = KernelInU32(vbase + KERNEL_VMR_INTERRUPT_STATUS);
       KernelOutU32(vbase + KERNEL_VMR_INTERRUPT_ACK, st);
       *en = *en & ~(1 << irq);
@@ -1413,7 +1413,7 @@ public I64 KernelVirtioProbe()
   stride = CONFIG_VIRTIO_MMIO_SIZE;
   count = CONFIG_VIRTIO_MMIO_COUNT;
   for (i = 0; i < count; i++) {
-    slot = base + i *stride;
+    slot = base + i * stride;
     r = slot;
     magic = *r(U32 *);
     id = *(r + 8)(U32 *);
@@ -1492,7 +1492,7 @@ I64 KernelVBlkFind()
   stride = CONFIG_VIRTIO_MMIO_SIZE;
   count = CONFIG_VIRTIO_MMIO_COUNT;
   for (i = 0; i < count; i++) {
-    slot = base + i *stride;
+    slot = base + i * stride;
     r = slot;
     if (*(r(U32 *)) == KERNEL_VIRTIO_MAGIC && *(r + 8)(U32 *) == KERNEL_VIRTIO_ID_BLK)
       return slot;
@@ -1804,7 +1804,7 @@ I64 KernelDirFindClus(U8 *dirname)
   if (KernelVBlkRead(root, sec))
     return -1;
   for (i = 0; i < 512 / KERNEL_CDIR_SIZE; i++) {
-    ent = sec + i *KERNEL_CDIR_SIZE;
+    ent = sec + i * KERNEL_CDIR_SIZE;
     attr = ent[0] | (ent[1] << 8);
     if (!ent[2] || (attr & KERNEL_RS_ATTR_DELETED))
       continue;
@@ -1839,7 +1839,7 @@ Bool KernelDirFindFile(I64 dclus, U8 *filename, I64 *fclus_out, I64 *fsz_out)
     if (blk && KernelVBlkRead(dclus + blk, sec))
       return FALSE;
     for (i = 0; i < 512 / KERNEL_CDIR_SIZE; i++) {
-      ent = sec + i *KERNEL_CDIR_SIZE;
+      ent = sec + i * KERNEL_CDIR_SIZE;
       attr = ent[0] | (ent[1] << 8);
       if (!ent[2] || (attr & KERNEL_RS_ATTR_DELETED) || (attr & KERNEL_RS_ATTR_DIR))
         continue;
@@ -1927,7 +1927,7 @@ I64 KernelFileWrite(U8 *path, U8 *fbuf, I64 size)
     if (blk && KernelVBlkRead(dclus + blk, sec))
       return -4;
     for (i = 0; i < 512 / KERNEL_CDIR_SIZE; i++) {
-      ent = sec + i *KERNEL_CDIR_SIZE;
+      ent = sec + i * KERNEL_CDIR_SIZE;
       attr = ent[0] | (ent[1] << 8);
       if (!ent[2] || (attr & KERNEL_RS_ATTR_DELETED)) {
         if (slot < 0) {
@@ -1965,7 +1965,7 @@ I64 KernelFileWrite(U8 *path, U8 *fbuf, I64 size)
     return -7;
   if (KernelVBlkRead(dclus + slot_blk, sec))
     return -4;
-  ent = sec + slot *KERNEL_CDIR_SIZE;
+  ent = sec + slot * KERNEL_CDIR_SIZE;
   KernelMemSet(ent, 0, KERNEL_CDIR_SIZE);
   KernelWriteU16(ent, KERNEL_RS_ATTR_CONTIGUOUS);
   KernelMemCpy(ent + 2, filename, KernelStrLen(filename) + 1);
@@ -4341,7 +4341,7 @@ CKernelFifoI64 *KernelFifoI64New(I64 size)
   f = KernelMAllocSoft(sizeof(CKernelFifoI64));
   if (!f)
     return NULL;
-  f->buf = KernelMAllocSoft(size *sizeof(I64));
+  f->buf = KernelMAllocSoft(size * sizeof(I64));
   if (!f->buf) {
     KernelFreeSoft(f(U8 *));
     return NULL;
@@ -4660,7 +4660,7 @@ I64 KernelRandStep()
   I64 res;
   res = kernel_rand_seed;
   // HolyC precedence: ((A*res) ^ ((res&mask)>>16)) + C
-  res = KERNEL_LIN_CONGRUE_A *res ^ (res & 0xFFFFFFFF0000) >> 16 + KERNEL_LIN_CONGRUE_C;
+  res = KERNEL_LIN_CONGRUE_A * res ^ (res & 0xFFFFFFFF0000) >> 16 + KERNEL_LIN_CONGRUE_C;
   if (!(kernel_rand_flags & 1 << KERNEL_RANDf_NONTIMER))
     res ^= kernel_rand_soft_tick;
   kernel_rand_seed = res;
@@ -5696,7 +5696,7 @@ class CKernelMemHcSoft
   I64 alloced_u8s;
   CKernelMemBlk mem_blk_head;
 };
-U8 kernel_makemem_arena[KERNEL_MEM_SOFT_PAGS *KERNEL_MEM_PAG_SIZE];
+U8 kernel_makemem_arena[KERNEL_MEM_SOFT_PAGS * KERNEL_MEM_PAG_SIZE];
 U0 KernelMemBlkQueInit(CKernelMemBlk *head)
 {
   head->next = head->last = head;
@@ -5928,9 +5928,9 @@ class CKernelPhysDevSoft
 {
   CKernelMemRangeSoft mem32_head;
 };
-U8 kernel_phys_code_arena[KERNEL_PHYS_CODE_PAGS *KERNEL_MEM_PAG_SIZE];
-U8 kernel_phys_hi_arena[KERNEL_PHYS_HI_PAGS *KERNEL_MEM_PAG_SIZE];
-U8 kernel_phys_data_arena[KERNEL_PHYS_DATA_PAGS *KERNEL_MEM_PAG_SIZE];
+U8 kernel_phys_code_arena[KERNEL_PHYS_CODE_PAGS * KERNEL_MEM_PAG_SIZE];
+U8 kernel_phys_hi_arena[KERNEL_PHYS_HI_PAGS * KERNEL_MEM_PAG_SIZE];
+U8 kernel_phys_data_arena[KERNEL_PHYS_DATA_PAGS * KERNEL_MEM_PAG_SIZE];
 I64 kernel_phys_pte[KERNEL_PHYS_PTE_N];
 CKernelMemRangeSoft kernel_phys_mr_pool[KERNEL_PHYS_MR_POOL];
 CKernelMemE820Soft kernel_phys_e820[4];
@@ -6240,7 +6240,7 @@ class CKernelHash2BlkPool
   CKernelMemBlk *free_pag_hash[KERNEL_HASH2_FREE_PAG_HASH];
   CKernelMemBlk *free_pag_hash2[KERNEL_MEM_FREE_PAG_HASH2];
 };
-U8 kernel_hash2_arena[KERNEL_HASH2_SOFT_PAGS *KERNEL_MEM_PAG_SIZE];
+U8 kernel_hash2_arena[KERNEL_HASH2_SOFT_PAGS * KERNEL_MEM_PAG_SIZE];
 I64 KernelBsrSoft(I64 n)
 {
   I64 i;
@@ -7864,7 +7864,7 @@ I64 KernelOptPassSoft(CKernelICSoft *ic, I64 n)
       else if (code == KERNEL_IC_SUB)
         stk[sp++] = a - b;
       else if (code == KERNEL_IC_MUL)
-        stk[sp++] = a *b;
+        stk[sp++] = a * b;
       else if (code == KERNEL_IC_LESS)
         stk[sp++] = a < b;
       else if (code == KERNEL_IC_GREATER)
@@ -9155,7 +9155,7 @@ I64 KernelPrsFunDefCallSoft(U8 *buf, I64 use_ic_emit)
   U8 *save_ptr;
   U8 *ap;
   U8 fname[KERNEL_SOFT_IDENT_MAX];
-  U8 anames[KERNEL_SOFT_ARG_MAX *KERNEL_SOFT_IDENT_MAX];
+  U8 anames[KERNEL_SOFT_ARG_MAX * KERNEL_SOFT_IDENT_MAX];
   U8 lname[KERNEL_SOFT_IDENT_MAX];
   I64 save_flags, save_last, n, ch, folded, i, sz, slot, nargs, ai, arg_n;
   I64 (*fp)();
@@ -9199,7 +9199,7 @@ I64 KernelPrsFunDefCallSoft(U8 *buf, I64 use_ic_emit)
         return -52;
       if (KernelLexIdentSoft(&cc))
         return -53;
-      ap = anames + nargs *KERNEL_SOFT_IDENT_MAX;
+      ap = anames + nargs * KERNEL_SOFT_IDENT_MAX;
       i = 0;
       while (kernel_lex_ident[i] && i < KERNEL_SOFT_IDENT_MAX - 1) {
         ap[i] = kernel_lex_ident[i];
@@ -9307,7 +9307,7 @@ I64 KernelPrsFunDefCallSoft(U8 *buf, I64 use_ic_emit)
       folded = KernelOptPassSoft(arg_ic, arg_n);
       if (folded == 0x8000000000000000)
         return -61;
-      ap = anames + ai *KERNEL_SOFT_IDENT_MAX;
+      ap = anames + ai * KERNEL_SOFT_IDENT_MAX;
       if (KernelLocalPlantSoft(ap, folded) < 0)
         return -62;
       ai++;
@@ -9523,7 +9523,7 @@ I64 KernelPrsFunAbiCallSoft(U8 *buf)
   U8 *save_ptr;
   U8 *ap;
   U8 fname[KERNEL_SOFT_IDENT_MAX];
-  U8 anames[KERNEL_SOFT_ARG_MAX *KERNEL_SOFT_IDENT_MAX];
+  U8 anames[KERNEL_SOFT_ARG_MAX * KERNEL_SOFT_IDENT_MAX];
   U8 lname[KERNEL_SOFT_IDENT_MAX];
   I64 save_flags, save_last, n, ch, folded, i, sz, slot, nargs, ai, arg_n;
   I64 argv[KERNEL_SOFT_ARG_MAX];
@@ -9566,7 +9566,7 @@ I64 KernelPrsFunAbiCallSoft(U8 *buf)
       return -53;
     if (KernelLexIdentSoft(&cc))
       return -54;
-    ap = anames + nargs *KERNEL_SOFT_IDENT_MAX;
+    ap = anames + nargs * KERNEL_SOFT_IDENT_MAX;
     i = 0;
     while (kernel_lex_ident[i] && i < KERNEL_SOFT_IDENT_MAX - 1) {
       ap[i] = kernel_lex_ident[i];
@@ -9768,7 +9768,7 @@ I64 KernelPrsFunCocCallSoft(U8 *buf)
   U8 *save_ptr;
   U8 *ap;
   U8 fname[KERNEL_SOFT_IDENT_MAX];
-  U8 anames[KERNEL_SOFT_ARG_MAX *KERNEL_SOFT_IDENT_MAX];
+  U8 anames[KERNEL_SOFT_ARG_MAX * KERNEL_SOFT_IDENT_MAX];
   U8 lname[KERNEL_SOFT_IDENT_MAX];
   I64 save_flags, save_last, n, ch, folded, i, sz, slot, nargs, ai, arg_n;
   I64 next_off, frame, next_lb, lb_done, lb_loop, lb_join, is_while, step_n, si;
@@ -9813,7 +9813,7 @@ I64 KernelPrsFunCocCallSoft(U8 *buf)
         return -52;
       if (KernelLexIdentSoft(&cc))
         return -53;
-      ap = anames + nargs *KERNEL_SOFT_IDENT_MAX;
+      ap = anames + nargs * KERNEL_SOFT_IDENT_MAX;
       i = 0;
       while (kernel_lex_ident[i] && i < KERNEL_SOFT_IDENT_MAX - 1) {
         ap[i] = kernel_lex_ident[i];

@@ -12,13 +12,12 @@
 // Both spellings must increment four times, and the increment must be on the GLOBAL — the wrong
 // codegen incremented the loop counter instead, because what survived was the `for`'s own `i++`.
 I64 glbl;
-
 U0 OwnLine()
 {
   I64 i;
   for (i = 0; i < 4; i++)
-    lock  //Can be used without {}
-      glbl++;
+    lock //Can be used without {}
+    glbl++;
 }
 
 U0 SameLine()
@@ -32,7 +31,8 @@ U0 Braced()
 {
   I64 i;
   for (i = 0; i < 4; i++)
-    lock {
+    lock
+    {
       glbl++;
     }
 }

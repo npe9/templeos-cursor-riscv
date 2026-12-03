@@ -64,7 +64,6 @@
 // produces an infinite loop, and a gate that fails by hanging fails slowly and ambiguously. Step 3
 // pins the same fact as a value instead.
 I64 main();
-
 // SC's index algebra, from Kernel/Cfs/sc/sc_tbl.HC.
 #define IDX_FROM_UINT(a) ((a)(U16))
 #define IDX_AS_UINT(a)   ((a)(U32))
@@ -76,7 +75,6 @@ I64 main();
 // the rest is NASA's. An earlier version of this comment claimed this was sc_cfg.HC's number; it
 // is not, and the difference is why it now says so.
 #define SC_NUMBER_OF_RTS 64
-
 I64 Fold(I64 r, I64 v)
 {
   return (r * 1000003 + v) & 0xFFFFFFFFFFFF;
@@ -89,7 +87,6 @@ I64 main()
   I64 n = 0;
   U16 u;
   I32 w;
-
   // ---- 1. NASA's descending loop, written as a while so the counter is visible after it -------
   i = SC_NUMBER_OF_RTS - 1;
   while (i >= 0) {
@@ -99,29 +96,23 @@ I64 main()
   }
   r = Fold(r, n); // 64
   r = Fold(r, i); // -1
-
   // ---- 2. and -1 through SC's index cast is the invalid-index sentinel ------------------------
   r = Fold(r, IDX_AS_UINT(IDX_FROM_UINT(i)));
-
   // ---- 3. THE UNSIGNED TWIN, as a value. This is NASA's comment --------------------------------
   u = 0;
   u--;
-  r = Fold(r, u);               // 65535, not -1
-  r = Fold(r, (u >= 0) != 0);   // 1 -- the loop would never have ended
-
+  r = Fold(r, u); // 65535, not -1
+  r = Fold(r, (u >= 0) != 0); // 1 -- the loop would never have ended
   // ---- and the sentinel spelled the way sc_state.c spells it ----------------------------------
   r = Fold(r, IDX_FROM_UINT(-1));
   r = Fold(r, (IDX_AS_UINT(IDX_FROM_UINT(-1)) < SC_NUMBER_OF_RTS) != 0); // 0: rejected
-
   // ---- 4. sign extension on widening ----------------------------------------------------------
   i = -2;
   w = i;
   r = Fold(r, w); // -2, not 65534
-
   // ---- 5. signed 16-bit overflow, the form only a real I16 gets right -------------------------
   i = 32767;
   i++;
   r = Fold(r, i); // -32768
-
   return r;
 }

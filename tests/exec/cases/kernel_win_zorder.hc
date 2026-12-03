@@ -16,10 +16,8 @@
 // Painting back-to-front by z fixes it; so does a per-cell win_z_buf clip in GrPlot0. Both are
 // checked here by reading the overlap pixel out of the compose buffer.
 #include "/Kernel/Kernel_RV.PRJ"
-
 #define ZORDER_FRONT_COLOR 0x00FF00FF
 #define ZORDER_BACK_COLOR  0x0000FF00
-
 U0 ZOrderFrontDrawIt(CRVWin *w, CRVDC *dc)
 {
   if (!dc)
@@ -101,11 +99,10 @@ I64 main()
   // A pixel well inside the overlap: cells 25..40 x 20..30 -> +4px off the cell edge.
   px = 30 * FONT_WIDTH + 4;
   py = 25 * FONT_HEIGHT + 4;
-  got = rv_fb.pixels[py *rv_fb.width + px] & 0x00FFFFFF;
+  got = rv_fb.pixels[py * rv_fb.width + px] & 0x00FFFFFF;
   want = ZORDER_FRONT_COLOR;
   h = RVFbHash() & 0xFFFFFFFF;
-  Print("ZOrder front=%d(z=%d) back=%d(z=%d) overlap=(%d,%d) got=0x%06X want=0x%06X hash=0x%08X\n",
-        front, wf->z, back, wb->z, px, py, got, want, h);
+  Print("ZOrder front=%d(z=%d) back=%d(z=%d) overlap=(%d,%d) got=0x%06X want=0x%06X hash=0x%08X\n", front, wf->z, back, wb->z, px, py, got, want, h);
   if (got != want) {
     Print("ZOrder FAIL — the back window painted over the front one\n");
     return 1;

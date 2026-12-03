@@ -3,7 +3,6 @@
 // LongLines, Words, SU, DelTree and JukeSongsPuppet. Bits: nflat + nrec<<8 + (entries with a
 // sub tree)<<16 over a two-level RAM disk.
 #include "/Kernel/Kernel_RV.PRJ"
-
 I64 main()
 {
   // Boot scaffolding: the sequence RVKMain uses, as tools/survey_demo_one.sh writes it.
@@ -42,9 +41,17 @@ I64 main()
   FileWrite("B:/SUB/IN.TXT", "in\n", 3);
   flat = FilesFind("B:/*", 0);
   e = flat;
-  while (e) { nflat++; e = e->next; }
+  while (e) {
+    nflat++;
+    e = e->next;
+  }
   rec = FilesFind("B:/*", FUF_RECURSE);
   e = rec;
-  while (e) { nrec++; if (e->sub) nsub++; e = e->next; }
+  while (e) {
+    nrec++;
+    if (e->sub)
+      nsub++;
+    e = e->next;
+  }
   return nflat + nrec * 0x100 + nsub * 0x10000;
 }

@@ -17,9 +17,9 @@
 I64 main()
 {
   U8 a[(((176 + 15) / 16) * 4)]; // LC_HKWR_NUM_BYTES -- C says 44
-  U8 b[(((176 + 7) / 8) * 4)];   // LC_HKAR_NUM_BYTES -- C says 88
-  I64 q = (176 + 15) / 16;       // C says 11
-  I64 r = 7 / 2;                 // C says 3
+  U8 b[(((176 + 7) / 8) * 4)]; // LC_HKAR_NUM_BYTES -- C says 88
+  I64 q = (176 + 15) / 16; // C says 11
+  I64 r = 7 / 2; // C says 3
   // sizeof(a), sizeof(b), q and r, each as two hex digits, packed into one 64-bit answer.
   return (sizeof(a) << 24) | (sizeof(b) << 16) | (q << 8) | r;
 }

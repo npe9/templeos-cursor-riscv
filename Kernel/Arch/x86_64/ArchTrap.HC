@@ -219,7 +219,7 @@ I64 RVTrapInit()
     x86_trap_state.idt = MAlloc(X86_TRAP_VECS * 16 + 64);
     sel = X86GetCs & 0xFFFF;
     for (i = 0; i < X86_TRAP_VECS; i++) {
-      s = x86_trap_state.slots + i *X86_VEC_SLOT_STRIDE;
+      s = x86_trap_state.slots + i * X86_VEC_SLOT_STRIDE;
       start = 0;
       if (X86VecHasErr(i))
         start = 2;

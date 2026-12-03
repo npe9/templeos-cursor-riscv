@@ -140,7 +140,7 @@ I64 RVFbBytes()
   //Byte size of one XR24 frame (stride × height).
   if (rv_fb.stride <= 0 || rv_fb.height <= 0)
     return 0;
-  return rv_fb.stride *rv_fb.height;
+  return rv_fb.stride * rv_fb.height;
 }
 
 U0 RVFbFlip()
@@ -220,7 +220,7 @@ Bool RVFbPresentSimpleFb()
   src = rv_fb.pixels(U8 *);
   dst = rv_simplefb.base(U8 *);
   for (y = 0; y < rv_fb.height; y++) {
-    MemCpy(dst + y *dst_stride, src + y *rv_fb.stride, row_bytes);
+    MemCpy(dst + y * dst_stride, src + y * rv_fb.stride, row_bytes);
   }
   rv_fb.backend = RV_FB_PRESENT_SIMPLEFB;
   rv_fb.present_ok = TRUE;
@@ -282,7 +282,7 @@ U0 RVFbPutPixel(I64 x, I64 y, U32 color)
     return;
   if (x < 0 || y < 0 || x >= rv_fb.width || y >= rv_fb.height)
     return;
-  rv_fb.pixels[y *rv_fb.width + x] = color;
+  rv_fb.pixels[y * rv_fb.width + x] = color;
 }
 
 U0 RVFbFill(U32 color)
@@ -290,7 +290,7 @@ U0 RVFbFill(U32 color)
   I64 n, i;
   if (!rv_fb.pixels)
     return;
-  n = rv_fb.width *rv_fb.height;
+  n = rv_fb.width * rv_fb.height;
   for (i = 0; i < n; i++)
     rv_fb.pixels[i] = color;
 }
@@ -314,7 +314,7 @@ U0 RVFbFillRect(I64 x, I64 y, I64 w, I64 h, U32 color)
     y2 = rv_fb.height;
   for (yy = y; yy < y2; yy++)
     for (xx = x; xx < x2; xx++)
-      rv_fb.pixels[yy *rv_fb.width + xx] = color;
+      rv_fb.pixels[yy * rv_fb.width + xx] = color;
 }
 
 U0 RVFbBlit(I64 dx, I64 dy, U32 *src, I64 sw, I64 sh, I64 sstride_px = 0)
@@ -334,7 +334,7 @@ U0 RVFbBlit(I64 dx, I64 dy, U32 *src, I64 sw, I64 sh, I64 sstride_px = 0)
       I64 xx = dx + x;
       if (xx < 0 || xx >= rv_fb.width)
         continue;
-      rv_fb.pixels[yy *rv_fb.width + xx] = src[y *sstride + x];
+      rv_fb.pixels[yy * rv_fb.width + xx] = src[y * sstride + x];
     }
   }
 }
@@ -377,7 +377,7 @@ U32 RVFbHash()
   U32 *w;
   if (!rv_fb.pixels)
     return 0;
-  n = (rv_fb.stride *rv_fb.height) >> 2;
+  n = (rv_fb.stride * rv_fb.height) >> 2;
   w = rv_fb.pixels;
   for (i = 0; i < n; i++) {
     h ^= w[i];

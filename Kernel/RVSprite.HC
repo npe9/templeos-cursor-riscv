@@ -59,7 +59,7 @@ I64 SpriteElemSize(CSprite *tmpg)
   i = rv_sprite_elem_base_sizes[t];
   switch (t) {
     case SPT_POLYLINE :
-    i += tmpg->nu.num *sizeof(I32) * 2;
+    i += tmpg->nu.num * sizeof(I32) * 2;
     break;
     case SPT_TEXT :
     case SPT_TEXT_BOX :
@@ -79,10 +79,10 @@ I64 SpriteElemSize(CSprite *tmpg)
     i += tmpg->nu.num * 12;
     break;
     case SPT_MESH :
-    i += tmpg->mu.vertex_cnt * 12 + tmpg->mu.tri_cnt *sizeof(CMeshTri);
+    i += tmpg->mu.vertex_cnt * 12 + tmpg->mu.tri_cnt * sizeof(CMeshTri);
     break;
     case SPT_SHIFTABLE_MESH :
-    i += tmpg->pmu.vertex_cnt * 12 + tmpg->pmu.tri_cnt *sizeof(CMeshTri);
+    i += tmpg->pmu.vertex_cnt * 12 + tmpg->pmu.tri_cnt * sizeof(CMeshTri);
     break;
   }
   return i;
@@ -122,7 +122,7 @@ U0 RVSpriteBlotBitmap(CRVDC *dc, I64 x, I64 y, I64 w, I64 h, U8 *body, I64 width
     dy = y + iy;
     for (ix = 0; ix < w; ix++) {
       dx = x + ix;
-      c = body[iy *width_internal + ix];
+      c = body[iy * width_internal + ix];
       if (c == TRANSPARENT)
         continue;
       dc->color = c;
@@ -233,10 +233,10 @@ U0 Sprite3(CRVDC *dc = NULL, I64 x, I64 y, I64 z, U8 *elems, Bool just_one_elem 
       case SPT_MESH :
       if (tmpg->mu.vertex_cnt < 1 || tmpg->mu.vertex_cnt > 4096 || tmpg->mu.tri_cnt < 0 || tmpg->mu.tri_cnt > 8192)
         break;
-      p2 = p = MAlloc(tmpg->mu.vertex_cnt *sizeof(CD3I32));
+      p2 = p = MAlloc(tmpg->mu.vertex_cnt * sizeof(CD3I32));
       if (!p)
         break;
-      MemCpy(p, &tmpg->mu.u, tmpg->mu.vertex_cnt *sizeof(CD3I32));
+      MemCpy(p, &tmpg->mu.u, tmpg->mu.vertex_cnt * sizeof(CD3I32));
       for (i = 0; i < tmpg->mu.vertex_cnt; i++, p2++) {
         p2->x += x;
         p2->y += y;
@@ -251,10 +251,10 @@ U0 Sprite3(CRVDC *dc = NULL, I64 x, I64 y, I64 z, U8 *elems, Bool just_one_elem 
       x1 = tmpg->pmu.x + x;
       y1 = tmpg->pmu.y + y;
       z1 = tmpg->pmu.z + z;
-      p2 = p = MAlloc(tmpg->pmu.vertex_cnt *sizeof(CD3I32));
+      p2 = p = MAlloc(tmpg->pmu.vertex_cnt * sizeof(CD3I32));
       if (!p)
         break;
-      MemCpy(p, &tmpg->pmu.u, tmpg->pmu.vertex_cnt *sizeof(CD3I32));
+      MemCpy(p, &tmpg->pmu.u, tmpg->pmu.vertex_cnt * sizeof(CD3I32));
       for (i = 0; i < tmpg->pmu.vertex_cnt; i++, p2++) {
         p2->x += x1;
         p2->y += y1;
@@ -299,7 +299,7 @@ U8 *DC2Sprite(CRVDC *tmpb)
   if (!tmpb || !tmpb->body)
     return NULL;
   wi = tmpb->width + 7 & ~7;
-  n = rv_sprite_elem_base_sizes[SPT_BITMAP] + wi *tmpb->height + rv_sprite_elem_base_sizes[SPT_END];
+  n = rv_sprite_elem_base_sizes[SPT_BITMAP] + wi * tmpb->height + rv_sprite_elem_base_sizes[SPT_END];
   tmpg = CAlloc(n)(U8 *) - offset(CSprite.start);
   tmpg->type = SPT_BITMAP;
   tmpg->pwhu.width = tmpb->width;
@@ -309,9 +309,9 @@ U8 *DC2Sprite(CRVDC *tmpb)
   dst = &tmpg->pwhu.u;
   for (y = 0; y < tmpb->height; y++)
     for (x = 0; x < tmpb->width; x++) {
-      c = tmpb->body[y *tmpb->width_internal + x];
+      c = tmpb->body[y * tmpb->width_internal + x];
       idx = RVColorNearestIdx(c);
-      dst[y *wi + x] = idx;
+      dst[y * wi + x] = idx;
     }
   return tmpg(U8 *) + offset(CSprite.start);
 }

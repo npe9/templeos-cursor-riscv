@@ -49,7 +49,7 @@ I64 VirtioConsoleFind()
   if (!base || !stride || count <= 0)
     return 0;
   for (i = 0; i < count; i++) {
-    slot = base + i *stride;
+    slot = base + i * stride;
     r = slot;
     if (InU32(r + VMR_MAGIC) == VCON_MAGIC && InU32(r + VMR_DEVICE_ID) == VCON_ID_CONSOLE)
       return slot;
@@ -105,7 +105,7 @@ U0 VirtioConsoleRxPrime()
   if (!virtio_console_base)
     return;
   for (i = 0; i < VCON_QSZ; i++) {
-    VirtioConsolePutDesc(vq, i, VCON_RX_BUF + i *VCON_BUF_STRIDE, VCON_BUF_STRIDE, VDESC_F_WRITE, 0);
+    VirtioConsolePutDesc(vq, i, VCON_RX_BUF + i * VCON_BUF_STRIDE, VCON_BUF_STRIDE, VDESC_F_WRITE, 0);
     *(U16 *)(vq + 128 + 4 + i * 2) = i;
   }
   *(U16 *)(vq + 130) = VCON_QSZ;
@@ -208,7 +208,7 @@ I64 VirtioConsoleRead(U8 *buf, I64 cap)
   if (n > cap)
     n = cap;
   if (n > 0)
-    MemCpy(buf, VCON_RX_BUF + id *VCON_BUF_STRIDE, n);
+    MemCpy(buf, VCON_RX_BUF + id * VCON_BUF_STRIDE, n);
   aidx = *(U16 *)(vq + 128 + 2);
   *(U16 *)(vq + 128 + 4 + (aidx % VCON_QSZ) * 2) = id;
   *(U16 *)(vq + 128 + 2) = aidx + 1;

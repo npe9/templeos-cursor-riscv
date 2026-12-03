@@ -427,7 +427,7 @@ U0 RVLedPushDigits(I64 v)
   while (n > 0)
     RVUartSoftEnqueue(d[--n]);
 }
-I64 rv_vt_probe_rtt_ms = 0;   // how long the terminal took to answer the last probe that it answered
+I64 rv_vt_probe_rtt_ms = 0; // how long the terminal took to answer the last probe that it answered
 // RVVtProbeBudget -- how long a per-prompt probe may wait
 // DESCRIPTION
 //   QEMU's pty answers a DSR in under a millisecond; a real board behind FTDI, a host OS and a
@@ -441,6 +441,7 @@ public I64 RVVtProbeBudget()
     b = 40;
   return b;
 }
+
 public I64 RVVtProbeSize(I64 ms = 300)
 {
   I64 deadline, ch, r = 0, c = 0, st = 0, t0;
@@ -618,7 +619,7 @@ I64 RVVtPresent()
     return 0;
   rows = rv_winmgr.rows;
   cols = rv_winmgr.cols;
-  if (rows *cols > RV_VT_CELLS_MAX) {
+  if (rows * cols > RV_VT_CELLS_MAX) {
     // A returned 0 otherwise reads as "nothing changed", so an oversized grid would
     // look like a working presenter painting a blank terminal. Say so once.
     if (!rv_vt_oversize) {
@@ -642,7 +643,7 @@ I64 RVVtPresent()
     // -1 = cursor is not on this row at a useful column
     col = 0;
     while (col < cols) {
-      i = row *cols + col;
+      i = row * cols + col;
       cell = grid[i];
       prev = rv_vt_shadow[i];
       if (rv_vt_ready && cell == prev) {
@@ -654,7 +655,7 @@ I64 RVVtPresent()
       // break the run on a longer stretch of unchanged cells.
       run = 0;
       while (col < cols) {
-        i = row *cols + col;
+        i = row * cols + col;
         cell = grid[i];
         prev = rv_vt_shadow[i];
         if (rv_vt_ready && cell == prev) {

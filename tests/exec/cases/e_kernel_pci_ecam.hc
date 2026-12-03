@@ -17,10 +17,15 @@ I64 main()
   if (!RVPcieBase)
     return 0x100;
   v = RVPcieVendor(0, 0, 0);
-  if (v != 0xFFFF && v != 0)                                        r |= 1;
-  if ((RVPcieClass(0, 0, 0) >> 8) == 0x06)                          r |= 2;
-  if (RVPcieVendor(0, 31, 7) == 0xFFFF)                             r |= 4;
-  if (RVPcieCfgAddr(1, 0, 0, 0) - RVPcieCfgAddr(0, 0, 0, 0) == 0x100000) r |= 8;
-  if (RVPcieRd16(0, 0, 0, RV_PCI_OFF_DEVICE) != 0xFFFF)             r |= 16;
+  if (v != 0xFFFF && v != 0)
+    r |= 1;
+  if ((RVPcieClass(0, 0, 0) >> 8) == 0x06)
+    r |= 2;
+  if (RVPcieVendor(0, 31, 7) == 0xFFFF)
+    r |= 4;
+  if (RVPcieCfgAddr(1, 0, 0, 0) - RVPcieCfgAddr(0, 0, 0, 0) == 0x100000)
+    r |= 8;
+  if (RVPcieRd16(0, 0, 0, RV_PCI_OFF_DEVICE) != 0xFFFF)
+    r |= 16;
   return r;
 }

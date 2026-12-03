@@ -125,7 +125,7 @@ I64 Spin(I64 secs)
     return 0;
   }
   n = 0;
-  end = *(I64 *)MEM_MTIME + secs *SYS_TIMEBASE;
+  end = *(I64 *)MEM_MTIME + secs * SYS_TIMEBASE;
   while (*(I64 *)MEM_MTIME < end)
     n++;
   return n;

@@ -50,7 +50,7 @@ Bool TextPrint(CTask *task, I64 x, I64 y, I64 attr, U8 *st)
       continue;
     }
     if (xx >= 0 && yy >= 0 && xx < rv_winmgr.cols && yy < rv_winmgr.rows)
-      rv_winmgr.text_base[yy *rv_winmgr.cols + xx] = (*st & 255) + a;
+      rv_winmgr.text_base[yy * rv_winmgr.cols + xx] = (*st & 255) + a;
     xx++;
     st++;
   }

@@ -31,7 +31,6 @@
 //     (mcause=5, mtval=0x70) for ANY mask, with no StrUtils involved. Bisected: "+f" and "+f+F"
 //     return the file, "+r" alone traps. Pre-existing, in Kernel/BlkDev, not in the added unit.
 #include "/Kernel/Kernel_RV.PRJ"
-
 I64 main()
 {
   // Boot scaffolding: the sequence RVKMain uses, as tools/survey_demo_one.sh writes it.
@@ -64,19 +63,12 @@ I64 main()
   RVYieldInit(&Fs);
   RVKernelInit();
   RVMountRAMDisk('B', 8192);
-
   // Three 60-column lines, one 5-column line.
-  FileWrite("B:/LONG.TXT",
-      "123456789012345678901234567890123456789012345678901234567890\n"
-      "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\n"
-      "short\n"
-      "ABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJ\n", 189);
+  FileWrite("B:/LONG.TXT", "123456789012345678901234567890123456789012345678901234567890\n" "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\n" "short\n" "ABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJ\n", 189);
   FileWrite("B:/SHORT.TXT", "aaa\nbbb\nccc\n", 12);
-
-  at40   = LongLinesFile("B:/LONG.TXT", 40);
-  at100  = LongLinesFile("B:/LONG.TXT", 100);
+  at40 = LongLinesFile("B:/LONG.TXT", 40);
+  at100 = LongLinesFile("B:/LONG.TXT", 100);
   shorty = LongLinesFile("B:/SHORT.TXT", 40);
-
   return (at40 == 3) * 0x100 + (at100 == 0) * 0x200 + (shorty == 0) * 0x400;
   // 0x700 when all three hold.
 }

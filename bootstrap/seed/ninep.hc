@@ -95,7 +95,7 @@ I64 NinepFindMmio()
 {
   I64 i, slot;
   for (i = 0; i < 8; i++) {
-    slot = MEM_VIRTIO + i *MEM_VIRTIO_STRIDE;
+    slot = MEM_VIRTIO + i * MEM_VIRTIO_STRIDE;
     if (*(U32 *)slot == NINEP_MAGIC && *(U32 *)(slot + 8) == NINEP_DEV_ID)
       return slot;
   }

@@ -14,7 +14,7 @@
 #help_index "Term"
 #define RV_LED_HIST 16
 #define RV_LED_MAX 192
-U8 rv_led_hist[RV_LED_HIST *RV_LED_MAX];
+U8 rv_led_hist[RV_LED_HIST * RV_LED_MAX];
 I64 rv_led_hist_n, rv_led_hist_pos;
 // completion hook: fills `out` with the completion of `word`, returns TRUE if it found one
 I64 rv_led_complete_fn;
@@ -43,12 +43,12 @@ U0 RVLedHistAdd(U8 *line)
   if (rv_led_hist_n >= RV_LED_HIST) {
     i = 0;
     while (i < RV_LED_HIST - 1) {
-      StrCpy(rv_led_hist + i *RV_LED_MAX, rv_led_hist + (i + 1) * RV_LED_MAX);
+      StrCpy(rv_led_hist + i * RV_LED_MAX, rv_led_hist + (i + 1) * RV_LED_MAX);
       i++;
     }
     rv_led_hist_n = RV_LED_HIST - 1;
   }
-  StrCpy(rv_led_hist + rv_led_hist_n *RV_LED_MAX, line);
+  StrCpy(rv_led_hist + rv_led_hist_n * RV_LED_MAX, line);
   rv_led_hist_n++;
   rv_led_hist_pos = rv_led_hist_n;
 }
@@ -300,7 +300,7 @@ public I64 RVLineEd(U8 *buf, I64 max, U8 *prompt = NULL)
         else if (ch == 'B' && rv_led_hist_pos < rv_led_hist_n)
           rv_led_hist_pos++;
         if (rv_led_hist_pos < rv_led_hist_n)
-          StrCpy(buf, rv_led_hist + rv_led_hist_pos *RV_LED_MAX);
+          StrCpy(buf, rv_led_hist + rv_led_hist_pos * RV_LED_MAX);
         else
           buf[0] = 0;
         n = StrLen(buf);

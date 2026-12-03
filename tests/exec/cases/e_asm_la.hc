@@ -11,22 +11,23 @@
 // `auipc t0,0x0` then `addi t0,t0,-8`.
 #include "/Kernel/Kernel_RV.PRJ"
 asm {
-LA_FWD::
+	LA_FWD::
 	la	t0,laf_ok
 	jr	t0
 	li	a0,1
 	ret
-laf_ok:
+	laf_ok:
 	li	a0,90
 	ret
 }
+
 asm {
-LA_BACK::
+	LA_BACK::
 	j	lab_go
-lab_tgt:
+	lab_tgt:
 	li	a0,77
 	ret
-lab_go:
+	lab_go:
 	la	t0,lab_tgt
 	jr	t0
 	li	a0,2

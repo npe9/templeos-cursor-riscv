@@ -88,14 +88,14 @@ F64 Ln(F64 x)
     e--;
   }
   t = (x - 1) / (x + 1);
-  t2 = t *t;
+  t2 = t * t;
   s = 0;
   p = t;
   for (k = 1; k < 60; k = k + 2) {
     s = s + p / k;
-    p = p *t2;
+    p = p * t2;
   }
-  return 2 * s + e *RT_LN2;
+  return 2 * s + e * RT_LN2;
 }
 
 F64 Exp(F64 x)
@@ -107,11 +107,11 @@ F64 Exp(F64 x)
   if (x < -700)
     return 0;
   k = ToI64(x / RT_LN2 + (x >= 0 ? 0.5 : -0.5));
-  r = x - k *RT_LN2;
+  r = x - k * RT_LN2;
   s = 1;
   term = 1;
   for (i = 1; i < 30; i++) {
-    term = term *r / i;
+    term = term * r / i;
     s = s + term;
   }
   while (k > 0) {
@@ -136,7 +136,7 @@ F64 Pow(F64 a, F64 b)
   }
   if (a < 0)
     return 0;
-  return Exp(b *Ln(a));
+  return Exp(b * Ln(a));
 }
 
 F64 Log10(F64 x)
@@ -158,16 +158,16 @@ F64 Sin(F64 x)
 {
   F64 t, s, x2;
   I64 i;
-  x = x - 2 * RT_PI *ToI64(x / (2 * RT_PI));
+  x = x - 2 * RT_PI * ToI64(x / (2 * RT_PI));
   if (x > RT_PI)
     x = x - 2 * RT_PI;
   if (x < -RT_PI)
     x = x + 2 * RT_PI;
   t = x;
   s = x;
-  x2 = x *x;
+  x2 = x * x;
   for (i = 1; i < 12; i++) {
-    t = -t *x2 / ((2 * i) * (2 * i + 1));
+    t = -t * x2 / ((2 * i) * (2 * i + 1));
     s = s + t;
   }
   return s;
@@ -191,12 +191,12 @@ F64 ATan(F64 x)
     return RT_PI2 - ATan(1 / x);
   if (x < -1)
     return -RT_PI2 - ATan(1 / x);
-  y = x / (1 + Sqrt(1 + x *x));
-  y2 = y *y;
+  y = x / (1 + Sqrt(1 + x * x));
+  y2 = y * y;
   t = y;
   s = y;
   for (i = 1; i < 40; i++) {
-    t = -t *y2;
+    t = -t * y2;
     s = s + t / (2 * i + 1);
   }
   return 2 * s;

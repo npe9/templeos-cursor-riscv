@@ -45,12 +45,10 @@
 #define RV_PRCI_HFPCLKPLLOUTDIV  0x54
 #define RV_PRCI_HFPCLKPLLSEL     0x58
 #define RV_PRCI_HFPCLKDIV        0x5C
-
 I64 RVPrciBase()
 {
   return CONFIG_SIFIVE_PRCI_BASE;
 }
-
 // The cast form, not `U32 *p; p = CONFIG_SIFIVE_PRCI_BASE + off;`. That obvious spelling is
 // MISCOMPILED by the host compiler: assigning `<integer constant> + <variable>` to an
 // already-declared pointer scales the variable by the pointee size. Disassembled from the host
@@ -109,7 +107,6 @@ Bool RVPrciPllLocked(U32 cfg)
 {
   return (cfg & 0x80000000) != 0;
 }
-
 // Every RVPrciRd below is HOISTED into a local, and that is not style. Nested calls in the
 // argument list of a non-variadic callee are broken in this compiler -- Kernel/RVWinSerial.HC
 // carries the same workaround for RVWinMcausePrint. Written the obvious way,

@@ -19,7 +19,6 @@
 I64 rv_getkey_spin_max = 2000000;
 I64 rv_getkey_timeouts;
 I64 rv_getkey_chars;
-
 I64 GetKey(I64 *_scan_code = NULL, Bool echo = TRUE, Bool raw = FALSE)
 {
   I64 ch = 0, sc = 0, spins = 0;
@@ -54,7 +53,7 @@ I64 GetKey(I64 *_scan_code = NULL, Bool echo = TRUE, Bool raw = FALSE)
 }
 
 Bool KeyAvailable()
-{//TRUE when GetKey would return without waiting — for poll loops that must not block.
+{ //TRUE when GetKey would return without waiting — for poll loops that must not block.
   I64 ch, sc;
   if (RVUartDataReady)
     return TRUE;

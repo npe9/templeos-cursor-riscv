@@ -43,10 +43,14 @@ I64 main()
   a_var = var;
   a_cast = (PB + off)(U32 *);
   a_asg = asg;
-  if (a_init == PB4) r |= 1;   // initializer, with nothing pointer-typed before it
-  if (a_var == PB4)  r |= 2;   // variable base
-  if (a_cast == PB4) r |= 4;   // cast form, and what drivers should use
-  if (a_asg == PB4)  r |= 8;   // assignment + constant base
+  if (a_init == PB4)
+    r |= 1; // initializer, with nothing pointer-typed before it
+  if (a_var == PB4)
+    r |= 2; // variable base
+  if (a_cast == PB4)
+    r |= 4; // cast form, and what drivers should use
+  if (a_asg == PB4)
+    r |= 8; // assignment + constant base
   // The four bits above are the whole rule, and a third real site confirmed it. Diffing the
   // compiler's output across the fix changed exactly two bytes in the platform demo's blob:
   //     old  lui a0,0xc008 ; addi a0,a0,512  -> 0x0C008200

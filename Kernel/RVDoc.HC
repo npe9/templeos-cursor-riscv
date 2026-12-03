@@ -1178,7 +1178,6 @@ CDocEntry *DocEntryNewBase(CDoc *doc, I64 type, I64 de_flags = 0, I64 x = 0, I64
   res->page_line_num = page_line_num;
   return res;
 }
-
 // Lifted VERBATIM from Adam/DolDoc/DocNew.HC. That unit cannot be included — it defines seven names
 // this file already defines (DocNew DocDel DocRst DocLock DocInsEntry DocEntryDel DocEntryNewBase)
 // and the later body would win silently. But Adam/DolDoc/DocChar.HC needs these two: IsEditableText
@@ -1195,8 +1194,7 @@ Bool IsEditableText(CDocEntry *doc_e)
 CDocEntry *DocEntryNewTag(CDoc *doc, CDocEntry *doc_ce, U8 *tag)
 {
   I64 l = StrLen(tag);
-  CDocEntry *res = DocEntryNewBase(doc, doc_ce->type, doc_ce->de_flags,
-                                   doc_ce->x, doc_ce->y, doc_ce->page_line_num);
+  CDocEntry *res = DocEntryNewBase(doc, doc_ce->type, doc_ce->de_flags, doc_ce->x, doc_ce->y, doc_ce->page_line_num);
   res->de_flags = doc_ce->de_flags; //Override
   res->max_col = l;
   res->tag = MAlloc(l + 1, doc->mem_task);
@@ -1204,7 +1202,6 @@ CDocEntry *DocEntryNewTag(CDoc *doc, CDocEntry *doc_ce, U8 *tag)
   MemCpy(&res->settings, &doc_ce->settings, sizeof(CDocSettings));
   return res;
 }
-
 // Lifted VERBATIM from Adam/DolDoc/DocRecalc.HC, for the same reason as the two above: that unit
 // also defines DocRecalc, which this file defines, and the later body would win silently.
 //
@@ -1215,7 +1212,7 @@ CDocEntry *DocEntryNewTag(CDoc *doc, CDocEntry *doc_ce, U8 *tag)
 // Every callee here is already resolved in the image: MAllocIdent, StrNew, QueIns, Free, MemCpy,
 // StrLen and the DocEntryNewBase above.
 CDocEntry *DocSplitTag(CDoc *doc, CDocEntry *doc_e, I64 i, I64 x, I64 y, I64 type_u8)
-{//Split tag at i, insert DOCT_SOFT_NEW_LINE, DOCT_MARKER or DOCT_CURSOR
+{ //Split tag at i, insert DOCT_SOFT_NEW_LINE, DOCT_MARKER or DOCT_CURSOR
   U8 *ptr;
   CDocEntry *doc_e2;
   if (doc_e->type_u8 == DOCT_TEXT && i) {
@@ -1225,8 +1222,8 @@ CDocEntry *DocSplitTag(CDoc *doc, CDocEntry *doc_e, I64 i, I64 x, I64 y, I64 typ
       doc_e2->de_flags = doc_e->de_flags & ~DOCEG_HAS_ALLOC | DOCEF_TAG;
       QueIns(doc_e2, doc_e);
       if (doc->cur_entry == doc_e && doc->cur_col >= i) {
-	doc->cur_entry = doc_e2;
-	doc->cur_col = doc->cur_col - i;
+        doc->cur_entry = doc_e2;
+        doc->cur_col = doc->cur_col - i;
       }
       doc_e->tag[i] = 0;
       ptr = StrNew(doc_e->tag, doc->mem_task);
@@ -1235,8 +1232,7 @@ CDocEntry *DocSplitTag(CDoc *doc, CDocEntry *doc_e, I64 i, I64 x, I64 y, I64 typ
     }
   } else
     doc_e = doc_e->last;
-  doc_e2 = DocEntryNewBase(doc, type_u8 | doc_e->type & 0xFFFFFF00,
-	doc_e->de_flags & ~DOCEG_HAS_ARG, x, y, doc_e->page_line_num);
+  doc_e2 = DocEntryNewBase(doc, type_u8 | doc_e->type & 0xFFFFFF00, doc_e->de_flags & ~DOCEG_HAS_ARG, x, y, doc_e->page_line_num);
   MemCpy(&doc_e2->settings, &doc_e->settings, sizeof(CDocSettings));
   QueIns(doc_e2, doc_e);
   return doc_e2;
@@ -1282,7 +1278,6 @@ U0 DocInsEntry(CDoc *doc, CDocEntry *doc_e)
     DocUnlock(doc);
 }
 Bool DocRecalc(CDoc *doc, I64 recalc_flags = RECALCt_NORMAL);
-
 // The last two MISSING DolDoc names, lifted VERBATIM for the same reason as the three above —
 // Adam/DolDoc/DocNew.HC redefines seven names this file defines and DocRecalcLib.HC six.
 //
@@ -1302,13 +1297,14 @@ U0 DocRemSoftNewLines(CDoc *doc = NULL, CDocEntry *doc_e = NULL)
   if (!doc && !(doc = DocPut))
     return;
   unlock = DocLock(doc);
-  if (!doc_e) doc_e = doc->head.next;
+  if (!doc_e)
+    doc_e = doc->head.next;
   while (doc_e != doc) {
     doc_e2 = doc_e->next;
     if (doc_e->type_u8 == DOCT_SOFT_NEW_LINE) {
       if (doc->cur_entry == doc_e) {
-	doc->cur_entry = doc_e2;
-	doc->cur_col = doc->cur_entry->min_col;
+        doc->cur_entry = doc_e2;
+        doc->cur_col = doc->cur_entry->min_col;
       }
       DocEntryDel(doc, doc_e);
     } else if (saved_ll && doc_e->type_u8 == DOCT_NEW_LINE)
@@ -1320,7 +1316,7 @@ U0 DocRemSoftNewLines(CDoc *doc = NULL, CDocEntry *doc_e = NULL)
 }
 
 public U0 DocCollapse(Bool collapse = TRUE, CDoc *doc = NULL)
-{//Collapse or uncollapse all tree widgets.
+{ //Collapse or uncollapse all tree widgets.
   CDocEntry *doc_e;
   Bool unlock;
   if (!doc && !(doc = DocPut))
@@ -1694,7 +1690,7 @@ I64 RVDocParseInt(U8 *s, I64 *out)
       v = v << 4 + d;
       i++;
     }
-    *out = sign *v;
+    *out = sign * v;
     return i;
   }
   if (s[i] < '0' || s[i] > '9')
@@ -1703,7 +1699,7 @@ I64 RVDocParseInt(U8 *s, I64 *out)
     v = v * 10 + s[i] - '0';
     i++;
   }
-  *out = sign *v;
+  *out = sign * v;
   return i;
 }
 

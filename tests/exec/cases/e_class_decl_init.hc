@@ -33,21 +33,19 @@
 // leave a known non-zero pattern in the frame these functions reuse, so a truncated copy reads
 // 0xAA and not 0x00.
 I64 main();
-
-class S                     // 72 bytes, the shape of MM_SymAddr_t
+class S // 72 bytes, the shape of MM_SymAddr_t
 {
   U64 a;
   U8 n[64];
 };
+
 class P
 {
   U64 h;
   S m;
 };
-
 P g;
 P *gp;
-
 // Leave a recognisable pattern in the frame that the probes below will reuse, so a byte the
 // initialiser did NOT copy reads 0xAA rather than an accidental zero.
 U0 warm()
@@ -55,21 +53,18 @@ U0 warm()
   U8 fill[96];
   MemSet(fill, 0xAA, 96);
 }
-
 // `S d = p->m;` -- exactly the form NASA writes.
 I64 decl_from_ptr()
 {
   S d = gp->m;
   return (d.a == 5) << 2 | (d.n[0] == 88) << 1 | (d.n[63] == 77);
 }
-
 // `S d = v.m;` -- the same, from a plain variable rather than through a pointer.
 I64 decl_from_var()
 {
   S d = g.m;
   return (d.a == 5) << 1 | (d.n[0] == 88);
 }
-
 // And the two-statement form, which IS whole. This is the control: without it a reader cannot
 // tell a broken initialiser from a broken class copy.
 I64 assign_from_ptr()
@@ -82,13 +77,11 @@ I64 assign_from_ptr()
 I64 main()
 {
   I64 r;
-
   MemSet(&g, 0, sizeof(P));
   g.m.a = 5;
-  g.m.n[0] = 88;  // 'X'
+  g.m.n[0] = 88; // 'X'
   g.m.n[63] = 77; // 'M'
   gp = &g;
-
   // Nibble 3: the two-statement form. 7 today, 7 when fixed -- all three fields copied.
   warm();
   r = assign_from_ptr();

@@ -27,7 +27,6 @@
 // tools/cfs/check_psp_reserve.py, because a wrong address here is silent corruption of
 // whichever arena it lands in.
 #include "../cfe/cfe_psp_iodriver.HC"
-
 // PSP return codes, defined HERE because the PSP is the layer that owns them -- and because
 // they are not otherwise available to it. In this translation `CFE_PSP_ERROR` is defined in
 // Kernel/Cfs/mm/mm_utils.HC and `CFE_PSP_ERROR_NOT_IMPLEMENTED` in Kernel/Cfs/mm/mm_dump.HC,
@@ -54,24 +53,20 @@
 #ifndef CFE_PSP_MEM_ANY
 #define CFE_PSP_MEM_ANY    3
 #endif
-
 #define RV_PSP_RESET_AREA_OFF  0x000000
 #define RV_PSP_RESET_AREA_CAP  0x040000
 #define RV_PSP_CDS_OFF         0x040000
 #define RV_PSP_CDS_CAP         0x010000
 #define RV_PSP_RAMDISK_OFF     0x100000
 #define RV_PSP_RAMDISK_CAP     0x200000
-
 // Set once by RVCfsPspInit, so every accessor can refuse instead of writing to address 0 on a
 // platform whose CONFIG_CFS_PSP_RESERVE_BASE is 0 (every board but virt and the FU740 pair).
 I64 rv_psp_reserve = 0;
 U32 rv_psp_reset_type = CFE_PSP_RST_TYPE_POWERON;
 U32 rv_psp_exception_cnt = 0;
-
 // A signature in retained DRAM is what distinguishes a processor reset from a power-on: if it
 // is already there, this DRAM kept its contents and the reset was warm.
 #define RV_PSP_SIGNATURE 0x50535052544F5331
-
 // A minimal signed-decimal writer. The kernel's Print/StrPrint are available, but the panic
 // path must not depend on the formatter: Panic is reached when invariants have already failed,
 // and StrPrint allocates. This touches nothing but the UART.
@@ -134,7 +129,6 @@ U32 RVCfsPspResetType()
 {
   return rv_psp_reset_type;
 }
-
 // --- time ----------------------------------------------------------------------------------
 // OS_time_t.ticks is in OS_TIME_TICKS_PER_SECOND units: 10,000,000 per second, i.e. 100 ns.
 // The CLINT runs at CONFIG_TIMEBASE_FREQ, which across this tree's boards is 10 kHz
@@ -210,7 +204,6 @@ U32 CFE_PSP_GetTimerLow32Rollover()
   // as "a true binary rollover" rather than a count, which is what this counter does.
   return 0;
 }
-
 // --- identity ------------------------------------------------------------------------------
 // A MISSION constant, not a board one: it identifies the spacecraft in every CCSDS packet.
 // It belongs in a mission configuration when there is a mission; until then it is stated here
@@ -218,7 +211,6 @@ U32 CFE_PSP_GetTimerLow32Rollover()
 // The differential driver uses 0x5A5A, and matching it keeps a board transcript comparable
 // with the host one.
 #define RV_PSP_SPACECRAFT_ID 0x5A5A
-
 U32 CFE_PSP_GetSpacecraftId()
 {
   return RV_PSP_SPACECRAFT_ID;
@@ -238,7 +230,6 @@ U8 *CFE_PSP_GetVersionString()
 {
   return "TempleOS-RV PSP 1.6.0";
 }
-
 // --- retained storage ----------------------------------------------------------------------
 I32 CFE_PSP_GetResetArea(U64 *PtrToResetArea, U32 *SizeOfResetArea)
 {
@@ -297,7 +288,6 @@ I32 CFE_PSP_ReadFromCDS(U8 *PtrToDataFromRead, U32 CDSOffset, U32 NumBytes)
   MemCpy(PtrToDataFromRead, src, NumBytes);
   return CFE_PSP_SUCCESS;
 }
-
 // --- memory map ----------------------------------------------------------------------------
 // THE SAFETY-RELEVANT ONE. CS and MM both defer "is this real memory, and of the right kind?"
 // to this function, so with it stubbed every address the ground names is accepted. The
@@ -342,7 +332,6 @@ I32 CFE_PSP_GetCFETextSegmentInfo(U64 *PtrToCFESegment, U32 *SizeOfCFESegment)
     *SizeOfCFESegment = 0;
   return CFE_PSP_ERROR_NOT_IMPLEMENTED;
 }
-
 // --- reset and panic -----------------------------------------------------------------------
 U0 CFE_PSP_Restart(U32 ResetType)
 {
@@ -378,7 +367,6 @@ U0 CFE_PSP_Panic(I32 ErrorCode)
   while (TRUE)
     ;
 }
-
 // --- exceptions ----------------------------------------------------------------------------
 // NOT IMPLEMENTED, and deliberately loud about it. The kernel has the pieces -- RVTrapInit
 // installs mtvec, and RVTrapRecoverArm/Cause/Epc/Tval give a frozen frame -- but wiring cFE's

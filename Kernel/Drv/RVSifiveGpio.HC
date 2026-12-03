@@ -28,7 +28,6 @@
 // the plat gate runs on both and must not reset the machine it is testing.
 #define RV_GPIO_FREE_MASK   0x2019
 I64 rv_gpio_armed = 0;
-
 I64 RVGpioBase()
 {
   return CONFIG_SIFIVE_GPIO_BASE;
@@ -53,22 +52,38 @@ U8 *RVGpioName(I64 pin)
   return "-";
 #endif
   switch (pin) {
-    case 0:  return "J29.1";
-    case 1:  return "PMICNTB";
-    case 2:  return "PMICSHDN";
-    case 3:  return "J8.1";
-    case 4:  return "J8.3";
-    case 5:  return "PCIe_PWREN";
-    case 6:  return "THERM";
-    case 7:  return "UBRDG_RSTN";
-    case 8:  return "PCIe_PERSTN";
-    case 9:  return "ULPI_RSTN";
-    case 10: return "J8.2";
-    case 11: return "UHUB_RSTN";
-    case 12: return "GEMGXL_RST";
-    case 13: return "J8.4";
-    case 14: return "EN_VDD_SD";
-    case 15: return "SD_CD";
+    case 0 :
+    return "J29.1";
+    case 1 :
+    return "PMICNTB";
+    case 2 :
+    return "PMICSHDN";
+    case 3 :
+    return "J8.1";
+    case 4 :
+    return "J8.3";
+    case 5 :
+    return "PCIe_PWREN";
+    case 6 :
+    return "THERM";
+    case 7 :
+    return "UBRDG_RSTN";
+    case 8 :
+    return "PCIe_PERSTN";
+    case 9 :
+    return "ULPI_RSTN";
+    case 10 :
+    return "J8.2";
+    case 11 :
+    return "UHUB_RSTN";
+    case 12 :
+    return "GEMGXL_RST";
+    case 13 :
+    return "J8.4";
+    case 14 :
+    return "EN_VDD_SD";
+    case 15 :
+    return "SD_CD";
   }
   return "-";
 }
@@ -181,5 +196,4 @@ I64 RVGpioRelease(I64 pin)
   g[RV_GPIO_OUTPUT_EN] = g[RV_GPIO_OUTPUT_EN] & ~bit;
   return 1;
 }
-
 #endif

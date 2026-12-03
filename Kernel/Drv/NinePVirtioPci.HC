@@ -158,7 +158,7 @@ I64 NinePVirtioPciSendRecv(I64 req_len)
   OutU16(avail + 2, aidx + 1);
   ninep_pci_avail_idx = aidx + 1;
   InU8(ninep_pci_common + VPCI_COMMON_STATUS);
-  OutU16(notify + q_notify_off *nmult, 0);
+  OutU16(notify + q_notify_off * nmult, 0);
   for (spin = 0; spin < 200000000; spin++)
     if (InU16(used + 2) != old_idx)
       break;

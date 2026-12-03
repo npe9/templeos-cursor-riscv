@@ -14,18 +14,14 @@
 // RegWrite does not persist (no ~/Registry.HC). A value written here is visible to RegFind for
 // the rest of the boot and then gone. Reaching stock behaviour needs the DolDoc tree in
 // ~/Registry.HC.Z plus ExePrint — see docs/DEMO_SURVEY.md.
-
 #define REG_ENTRIES_MAX	64
-
 class CRVRegEntry
 {
-  U8	*branch;
-  U8	*text;
+  U8 *branch;
+  U8 *text;
 };
-
 CRVRegEntry rv_reg_entries[REG_ENTRIES_MAX];
 I64 rv_reg_cnt;
-
 public CRVRegEntry *RegFind(U8 *branch)
 {
   //The entry for a registry branch, or NULL. In-memory only; see the file header.
@@ -70,7 +66,7 @@ public U0 RegExe(U8 *branch)
     return;
 }
 
-public U0 RegWrite(U8 *branch, U8 *fmt, ...)
+public U0 RegWrite(U8 *branch, U8 *fmt,...)
 {
   //Stock: rewrite the branch in ~/Registry.HC so the value survives a reboot. Here it updates the
   //in-memory text only, so a high score lives until power-off.

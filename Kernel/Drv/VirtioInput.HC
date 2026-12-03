@@ -165,7 +165,7 @@ I64 VirtioInputFindAll()
   if (!base || !stride || count <= 0)
     return 0;
   for (i = 0; i < count && n < VIN_DEV_MAX; i++) {
-    slot = base + i *stride;
+    slot = base + i * stride;
     r = slot;
     if (InU32(r + VMR_MAGIC) == VIN_MAGIC && InU32(r + VMR_DEVICE_ID) == VIN_ID_INPUT) {
       virtio_input_bases[n] = slot;

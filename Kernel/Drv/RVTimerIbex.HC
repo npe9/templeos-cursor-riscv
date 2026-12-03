@@ -69,7 +69,7 @@ U0 RVIdleMs(I64 mS)
   if (step <= 0)
     step = 1;
   t0 = RVClintMtime();
-  deadline = t0 + mS *step;
+  deadline = t0 + mS * step;
   while (RVClintMtime() < deadline)
     Yield;
 }

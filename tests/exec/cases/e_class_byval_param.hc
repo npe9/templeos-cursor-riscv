@@ -18,18 +18,19 @@
 // `tag` is the argument AFTER the class in every call, and it is what the truncated bytes read
 // back as. Its value is 5 so that a nibble can tell it apart from the field's real contents.
 I64 main();
-
-class Big                   // 72 bytes
+class Big // 72 bytes
 {
   U64 Offset;
   U8 Name[64];
 };
-class Two                   // 16 bytes -- a register PAIR in the C ABI, not here
+
+class Two // 16 bytes -- a register PAIR in the C ABI, not here
 {
   U64 A;
   U64 B;
 };
-class Half                  // 8 bytes -- fits one register, so it is whole
+
+class Half // 8 bytes -- fits one register, so it is whole
 {
   U32 A;
   U32 B;
@@ -49,23 +50,19 @@ I64 TakeHalf(Half h, I64 tag)
 {
   return (h.A << 8) | (h.B << 4) | tag;
 }
-
 // A by-value copy must not reach the caller, and the first eight bytes really ARE a copy --
 // which is what rules out "the class is silently passed by reference" as the explanation.
 U0 Clobber(Half h)
 {
   h.A = 15;
 }
-
 Big gBig;
 Two gTwo;
 Half gHalf;
-
 I64 main()
 {
   I64 r = 0;
   I64 v;
-
   gBig.Offset = 1;
   gBig.Name[0] = 7;
   v = TakeBig(gBig, 5);
@@ -75,7 +72,6 @@ I64 main()
   // 5 today (the tag), 7 when fixed
   r = (r << 4) | (v & 15);
   // 5 -- the tag itself is intact, so it is the CLASS that is short, not the call
-
   gTwo.A = 2;
   gTwo.B = 3;
   v = TakeTwo(gTwo, 5);
@@ -85,7 +81,6 @@ I64 main()
   // 5 today (the tag), 3 when fixed -- SIXTEEN bytes is already too many
   r = (r << 4) | (v & 15);
   // 5
-
   gHalf.A = 4;
   gHalf.B = 6;
   v = TakeHalf(gHalf, 5);
@@ -95,11 +90,9 @@ I64 main()
   // 6 -- EIGHT bytes is whole, today and when fixed
   r = (r << 4) | (v & 15);
   // 5
-
   gHalf.A = 4;
   Clobber(gHalf);
   r = (r << 4) | gHalf.A;
   // 4 -- the callee's write did not reach the caller, so this is a COPY and not a reference
-
   return r;
 }

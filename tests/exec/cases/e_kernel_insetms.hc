@@ -18,7 +18,6 @@
 // so without RVGrInit GR_WIDTH is 0 and every coordinate clamps to -1 (measured). MsInit is what
 // sets ms.scale to 1.0; MsSet divides by it.
 #include "/Kernel/Kernel_RV.PRJ"
-
 I64 main()
 {
   // Boot scaffolding: the sequence RVKMain uses, as tools/survey_demo_one.sh writes it.
@@ -56,7 +55,6 @@ I64 main()
   text.font = sys_font_std;
   text.aux_font = sys_font_cyrillic;
   MsInit();
-
   InSetMs(0, 100, 50);
   x1 = ms.pos.x;
   y1 = ms.pos.y;
@@ -65,9 +63,6 @@ I64 main()
   y2 = ms.pos.y;
   lb = ms.lb;
   rb = ms.rb;
-
-  return (x1 == 100) * 0x01 + (y1 == 50) * 0x02 +
-         (x2 == 300) * 0x04 + (y2 == 200) * 0x08 +
-         (lb == TRUE) * 0x10 + (rb == FALSE) * 0x20;
+  return (x1 == 100) * 0x01 + (y1 == 50) * 0x02 + (x2 == 300) * 0x04 + (y2 == 200) * 0x08 + (lb == TRUE) * 0x10 + (rb == FALSE) * 0x20;
   // 0x3f when all six hold.
 }

@@ -96,7 +96,7 @@ I64 EvalTerm()
     EvalLex();
     r = EvalPrim();
     if (op == '*')
-      v = v *r;
+      v = v * r;
     else if (op == '/') {
       if (!r) {
         eval_err = 1;
@@ -587,7 +587,7 @@ I64 EvalAsmNum(I64 *out)
         d = *eval_asm_p - 'A' + 10;
       if (d < 0)
         break;
-      v = v *base + d;
+      v = v * base + d;
       eval_asm_p++;
     }
   } else if (*eval_asm_p >= '0' && *eval_asm_p <= '9') {

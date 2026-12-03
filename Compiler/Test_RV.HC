@@ -12,7 +12,7 @@ U0 TestArithmetic()
   // IC_ADD
   I64 d = a - b;
   // IC_SUB
-  I64 e = a *b;
+  I64 e = a * b;
   // IC_MUL
   I64 f = b / a;
   // IC_DIV
@@ -95,7 +95,7 @@ I64 Factorial(I64 n)
     return 1;
     // IC_RETURN_VAL
   }
-  return n *Factorial(n - 1);
+  return n * Factorial(n - 1);
   // IC_MUL, IC_CALL (recursive)
 }
 
@@ -113,7 +113,7 @@ U0 TestFloatingPoint()
   // IC_ADD (F64)
   F64 d = a - b;
   // IC_SUB (F64)
-  F64 e = a *b;
+  F64 e = a * b;
   // IC_MUL (F64)
   F64 f = a / b;
   // IC_DIV (F64)

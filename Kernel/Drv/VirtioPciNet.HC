@@ -117,7 +117,7 @@ I64 VirtioPciNetInit()
     return -5;
   avail = VPCI_NET_RX_VQ + virtio_pci_net_avail_off;
   for (i = 0; i < virtio_pci_net_qsz; i++) {
-    VirtioPciNetPutDesc(VPCI_NET_RX_VQ, i, VPCI_NET_RX_BUF + i *VPCI_NET_BUF_STRIDE, VPCI_NET_BUF_STRIDE, VDESC_F_WRITE, 0);
+    VirtioPciNetPutDesc(VPCI_NET_RX_VQ, i, VPCI_NET_RX_BUF + i * VPCI_NET_BUF_STRIDE, VPCI_NET_BUF_STRIDE, VDESC_F_WRITE, 0);
     OutU16(avail + 4 + 2 * i, i);
   }
   OutU16(avail, 0);
@@ -133,7 +133,7 @@ I64 VirtioPciNetInit()
   virtio_pci_net_notify_mult = nmult;
   virtio_pci_net_rx_notify_off = rx_off;
   virtio_pci_net_tx_notify_off = tx_off;
-  OutU16(notify + rx_off *nmult, 0);
+  OutU16(notify + rx_off * nmult, 0);
   return 0;
 }
 
@@ -168,7 +168,7 @@ I64 VirtioPciNetTx(U8 *pkt, I64 len)
   OutU16(avail, 0);
   OutU16(avail + 4 + 2 * (aidx % virtio_pci_net_qsz), 0);
   OutU16(avail + 2, aidx + 1);
-  OutU16(notify + virtio_pci_net_tx_notify_off *virtio_pci_net_notify_mult, 1);
+  OutU16(notify + virtio_pci_net_tx_notify_off * virtio_pci_net_notify_mult, 1);
   for (spin = 0; spin < 200000000; spin++)
     if (InU16(used + 2) != old_idx)
       break;
@@ -207,12 +207,12 @@ I64 VirtioPciNetRx(U8 *pkt, I64 cap)
   plen = n - 10;
   if (plen > cap)
     plen = cap;
-  buf = VPCI_NET_RX_BUF + id *VPCI_NET_BUF_STRIDE + 10;
+  buf = VPCI_NET_RX_BUF + id * VPCI_NET_BUF_STRIDE + 10;
   for (i = 0; i < plen; i++)
     pkt[i] = buf[i];
   OutU16(avail + 4 + 2 * (InU16(avail + 2) % virtio_pci_net_qsz), id);
   OutU16(avail + 2, InU16(avail + 2) + 1);
-  OutU16(virtio_pci_net_notify + virtio_pci_net_rx_notify_off *virtio_pci_net_notify_mult, 0);
+  OutU16(virtio_pci_net_notify + virtio_pci_net_rx_notify_off * virtio_pci_net_notify_mult, 0);
   virtio_pci_net_rx_pkts++;
   return plen;
 }
@@ -264,7 +264,7 @@ I64 VirtioPciNetRxSelfTest()
   if (!VirtioPciNetPresent())
     return -1;
   id = 0;
-  buf = VPCI_NET_RX_BUF + id *VPCI_NET_BUF_STRIDE;
+  buf = VPCI_NET_RX_BUF + id * VPCI_NET_BUF_STRIDE;
   for (i = 0; i < 10; i++)
     buf[i] = 0;
   for (i = 0; i < 6; i++)

@@ -17,17 +17,14 @@
 // translated cFS accessor that takes a scalar and returns a pointer is in this shape, and NASA
 // writes that pattern constantly.
 I64 main();
-
 class R
 {
   U16 State;
   U16 Extra;
   U32 Tail;
 };
-
 R rtab[4];
 R *rptr;
-
 // The CS shape: a SCALAR in, a typed pointer out. cs_utils.h has nine of these.
 R *by_index(U16 i)
 {
@@ -35,14 +32,12 @@ R *by_index(U16 i)
     return &rtab[i];
   return NULL;
 }
-
 // And the shape #17 is written about: a CLASS POINTER in. Kept in a separate function so that if a
 // future compiler starts refusing it, the refusal lands on one line and names itself.
 U16 via_ptr_arg(R *r)
 {
   return r->State;
 }
-
 // The WORKAROUND, which is what the exercise now does at every such site.
 I64 hoisted()
 {
@@ -50,7 +45,6 @@ I64 hoisted()
   p = by_index(2);
   return p->State;
 }
-
 // THE DEFECT ITSELF IS NOT CALLED HERE. `by_index(2)->State` is a load through zero -- running it
 // would end the case at the trap and the remaining bytes would never print, so there would be
 // nothing to compare. The assertion is therefore the WORKAROUND against a DIRECT index, which is
@@ -63,12 +57,10 @@ I64 hoisted()
 I64 main()
 {
   I64 r;
-
   rtab[0].State = 0x11;
   rtab[1].State = 0x22;
   rtab[2].State = 0x33;
   rtab[3].State = 0x44;
-
   // Byte 3: the hoisted call. 0x33 -- slot 2's State, reached through a local.
   r = hoisted();
   // Byte 2: the same slot read directly. 0x33, and equal to the line above.

@@ -18,8 +18,7 @@ U0 Temp()
   die = RVI2cRd8(RV_I2C_ADDR_TMP451, 0x01);
   if (loc < 0 || die < 0) {
     Print("Temp: no answer from the TMP451 at 0x4C (loc=%d die=%d)\n", loc, die);
-    Print("      ctr=0x%02X sr=0x%02X prer=0x%02X%02X\n", RVI2cRdReg(RV_I2C_CTR),
-          RVI2cRdReg(RV_I2C_CMD), RVI2cRdReg(RV_I2C_PRERHI), RVI2cRdReg(RV_I2C_PRERLO));
+    Print("      ctr=0x%02X sr=0x%02X prer=0x%02X%02X\n", RVI2cRdReg(RV_I2C_CTR), RVI2cRdReg(RV_I2C_CMD), RVI2cRdReg(RV_I2C_PRERHI), RVI2cRdReg(RV_I2C_PRERLO));
     return;
   }
   Print("board %d C   die %d C\n", loc, die);

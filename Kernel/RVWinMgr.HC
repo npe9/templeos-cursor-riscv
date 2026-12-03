@@ -702,7 +702,7 @@ Bool RVWinMgrLiteInit()
   I64 cols = 80, rows = 25, cells;
   if (rv_winmgr.ready)
     return TRUE;
-  cells = cols *rows;
+  cells = cols * rows;
   if (cells > RV_TEXT_BASE_STORE_CELLS)
     return FALSE;
   MemSet(&rv_winmgr, 0, sizeof(CRVWinMgrGlbls));
@@ -749,7 +749,7 @@ Bool RVWinMgrInit()
   I64 cells;
   if (cols < 20 || rows < 10)
     return FALSE;
-  cells = cols *rows;
+  cells = cols * rows;
   MemSet(&rv_winmgr, 0, sizeof(CRVWinMgrGlbls));
   rv_winmgr.cols = cols;
   rv_winmgr.rows = rows;
@@ -836,7 +836,7 @@ U0 RVTextChar(I64 x, I64 y, I64 d)
     return;
   if (x < 0 || y < 0 || x >= rv_winmgr.cols || y >= rv_winmgr.rows)
     return;
-  rv_winmgr.text_base[y *rv_winmgr.cols + x] = d;
+  rv_winmgr.text_base[y * rv_winmgr.cols + x] = d;
 }
 
 U0 RVTextRect(I64 l, I64 r, I64 t, I64 b, I64 d)
@@ -855,7 +855,7 @@ U0 RVTextRect(I64 l, I64 r, I64 t, I64 b, I64 d)
     r = rv_winmgr.cols - 1;
   for (y = t; y <= b; y++)
     for (x = l; x <= r; x++)
-      rv_winmgr.text_base[y *rv_winmgr.cols + x] = d;
+      rv_winmgr.text_base[y * rv_winmgr.cols + x] = d;
 }
 
 U0 RVTextBorder(I64 l, I64 r, I64 t, I64 b, I64 attr, Bool solid)
@@ -895,7 +895,7 @@ U0 RVTextPrint(I64 x, I64 y, I64 attr, U8 *st)
       continue;
     }
     if (x >= 0 && y >= 0 && x < rv_winmgr.cols && y < rv_winmgr.rows)
-      rv_winmgr.text_base[y *rv_winmgr.cols + x] = (*st & 255) + a;
+      rv_winmgr.text_base[y * rv_winmgr.cols + x] = (*st & 255) + a;
     x++;
     st++;
   }
@@ -1664,7 +1664,7 @@ U0 RVWinMgrBlitTextBase()
     marg8 = RVColorNearestIdx(rv_winmgr.wallpaper_bg);
     for (row = 0; row < rows; row++) {
       for (col = 0; col < cols; col++) {
-        cell = rv_winmgr.text_base[row *cols + col];
+        cell = rv_winmgr.text_base[row * cols + col];
         ch = cell & 255;
         fg = (cell >> 8) & 15;
         bg = (cell >> 12) & 15;
@@ -1680,8 +1680,8 @@ U0 RVWinMgrBlitTextBase()
         }
         fgi = fg;
         bgi = bg;
-        px = col *FONT_WIDTH;
-        py = row *FONT_HEIGHT;
+        px = col * FONT_WIDTH;
+        py = row * FONT_HEIGHT;
         glyph = (&sys_font_std[ch])(U8 *);
         for (gy = 0; gy < FONT_HEIGHT; gy++) {
           U8 bits = glyph[gy];
@@ -1695,12 +1695,12 @@ U0 RVWinMgrBlitTextBase()
         }
       }
     }
-    for (py = rows *FONT_HEIGHT; py < paint->height; py++)
+    for (py = rows * FONT_HEIGHT; py < paint->height; py++)
       for (px = 0; px < paint->width; px++)
-        body8[py *stride8 + px] = marg8;
-    for (py = 0; py < rows *FONT_HEIGHT; py++)
-      for (px = cols *FONT_WIDTH; px < paint->width; px++)
-        body8[py *stride8 + px] = marg8;
+        body8[py * stride8 + px] = marg8;
+    for (py = 0; py < rows * FONT_HEIGHT; py++)
+      for (px = cols * FONT_WIDTH; px < paint->width; px++)
+        body8[py * stride8 + px] = marg8;
     return;
   }
   if (!rv_fb.pixels)
@@ -1709,7 +1709,7 @@ U0 RVWinMgrBlitTextBase()
   stride = rv_fb.width;
   for (row = 0; row < rows; row++) {
     for (col = 0; col < cols; col++) {
-      cell = rv_winmgr.text_base[row *cols + col];
+      cell = rv_winmgr.text_base[row * cols + col];
       ch = cell & 255;
       fg = (cell >> 8) & 15;
       bg = (cell >> 12) & 15;
@@ -1726,8 +1726,8 @@ U0 RVWinMgrBlitTextBase()
       }
       fgc = RVColor(fg);
       bgc = RVColor(bg);
-      px = col *FONT_WIDTH;
-      py = row *FONT_HEIGHT;
+      px = col * FONT_WIDTH;
+      py = row * FONT_HEIGHT;
       glyph = (&sys_font_std[ch])(U8 *);
       for (gy = 0; gy < FONT_HEIGHT; gy++) {
         U8 bits = glyph[gy];
@@ -1743,12 +1743,12 @@ U0 RVWinMgrBlitTextBase()
   }
   // Clear any leftover FB margin beyond the text grid.
   margin = rv_winmgr.wallpaper_bg;
-  for (py = rows *FONT_HEIGHT; py < rv_fb.height; py++)
+  for (py = rows * FONT_HEIGHT; py < rv_fb.height; py++)
     for (px = 0; px < rv_fb.width; px++)
-      pix[py *stride + px] = margin;
-  for (py = 0; py < rows *FONT_HEIGHT; py++)
-    for (px = cols *FONT_WIDTH; px < rv_fb.width; px++)
-      pix[py *stride + px] = margin;
+      pix[py * stride + px] = margin;
+  for (py = 0; py < rows * FONT_HEIGHT; py++)
+    for (px = cols * FONT_WIDTH; px < rv_fb.width; px++)
+      pix[py * stride + px] = margin;
 }
 
 U0 RVWinMgrDrawDocSprites()
@@ -1829,8 +1829,8 @@ U0 RVWinMgrDrawIts()
       task = w->task;
       if (!(task && TaskValidate(task) && task->draw_it) && !w->draw_it)
         continue;
-      x1 = w->left *FONT_WIDTH;
-      y1 = w->top *FONT_HEIGHT;
+      x1 = w->left * FONT_WIDTH;
+      y1 = w->top * FONT_HEIGHT;
       x2 = (w->right + 1) * FONT_WIDTH;
       y2 = (w->bottom + 1) * FONT_HEIGHT;
       RVDCClipSet(dc, x1, y1, x2, y2);
@@ -1883,7 +1883,7 @@ U0 RVWinMgrCursorErase()
         px = rv_winmgr.ptr_ox + col;
         if (px < 0 || px >= paint->width)
           continue;
-        body8[py *stride + px] = save[row *RV_CURSOR_W + col] & 255;
+        body8[py * stride + px] = save[row * RV_CURSOR_W + col] & 255;
       }
     }
     rv_winmgr.ptr_save_valid = FALSE;
@@ -1901,7 +1901,7 @@ U0 RVWinMgrCursorErase()
       px = rv_winmgr.ptr_ox + col;
       if (px < 0 || px >= rv_fb.width)
         continue;
-      pix[py *stride + px] = save[row *RV_CURSOR_W + col];
+      pix[py * stride + px] = save[row * RV_CURSOR_W + col];
     }
   }
   rv_winmgr.ptr_save_valid = FALSE;
@@ -1925,9 +1925,9 @@ U0 RVWinMgrCursorSaveUnder(I64 px, I64 py)
       for (col = 0; col < RV_CURSOR_W; col++) {
         x = px + col;
         if (x < 0 || y < 0 || x >= paint->width || y >= paint->height)
-          save[row *RV_CURSOR_W + col] = BLUE;
+          save[row * RV_CURSOR_W + col] = BLUE;
         else
-          save[row *RV_CURSOR_W + col] = body8[y *stride + x];
+          save[row * RV_CURSOR_W + col] = body8[y * stride + x];
       }
     }
     rv_winmgr.ptr_save_valid = TRUE;
@@ -1942,9 +1942,9 @@ U0 RVWinMgrCursorSaveUnder(I64 px, I64 py)
     for (col = 0; col < RV_CURSOR_W; col++) {
       x = px + col;
       if (x < 0 || y < 0 || x >= rv_fb.width || y >= rv_fb.height)
-        save[row *RV_CURSOR_W + col] = RVColor(BLUE);
+        save[row * RV_CURSOR_W + col] = RVColor(BLUE);
       else
-        save[row *RV_CURSOR_W + col] = pix[y *stride + x];
+        save[row * RV_CURSOR_W + col] = pix[y * stride + x];
     }
   }
   rv_winmgr.ptr_save_valid = TRUE;
@@ -1996,8 +1996,8 @@ U0 RVWinMgrDrawCursor()
   I64 px, py;
   if (!rv_winmgr.ready || !rv_winmgr.input_ok)
     return;
-  px = rv_winmgr.ptr_x *FONT_WIDTH;
-  py = rv_winmgr.ptr_y *FONT_HEIGHT;
+  px = rv_winmgr.ptr_x * FONT_WIDTH;
+  py = rv_winmgr.ptr_y * FONT_HEIGHT;
   RVWinMgrDrawCursorAt(px, py);
 }
 
@@ -2017,8 +2017,8 @@ U0 RVWinMgrCursorUpdate()
     rv_winmgr.ptr_x = rv_winmgr.cols - 1;
   if (rv_winmgr.ptr_y >= rv_winmgr.rows)
     rv_winmgr.ptr_y = rv_winmgr.rows - 1;
-  px = rv_winmgr.ptr_x *FONT_WIDTH;
-  py = rv_winmgr.ptr_y *FONT_HEIGHT;
+  px = rv_winmgr.ptr_x * FONT_WIDTH;
+  py = rv_winmgr.ptr_y * FONT_HEIGHT;
   RVWinMgrCursorErase;
   RVWinMgrCursorSaveUnder(px, py);
   RVWinMgrDrawCursorAt(px, py);
@@ -2039,8 +2039,8 @@ U0 RVWinMgrPublishMs()
    * tests, drag and cursor save-under all use. */
   ms.pos_text.x = rv_winmgr.ptr_x;
   ms.pos_text.y = rv_winmgr.ptr_y;
-  ms.pos.x = rv_winmgr.ptr_x *FONT_WIDTH;
-  ms.pos.y = rv_winmgr.ptr_y *FONT_HEIGHT;
+  ms.pos.x = rv_winmgr.ptr_x * FONT_WIDTH;
+  ms.pos.y = rv_winmgr.ptr_y * FONT_HEIGHT;
   ms.lb = rv_winmgr.ptr_lb != 0;
   ms.rb = rv_winmgr.ptr_rb != 0;
   ms.show = TRUE;
@@ -2056,14 +2056,14 @@ U0 RVWinMgrPostMs(I64 msg, I64 cx, I64 cy)
     t = Fs;
   if (!TaskValidate(t))
     return;
-  px = cx *FONT_WIDTH;
-  py = cy *FONT_HEIGHT;
+  px = cx * FONT_WIDTH;
+  py = cy * FONT_HEIGHT;
   for (i = 0; i < RV_WIN_MAX; i++) {
     w = &rv_winmgr.wins[i];
     if (!w->used || w->task != t)
       continue;
-    px -= w->left *FONT_WIDTH;
-    py -= w->top *FONT_HEIGHT;
+    px -= w->left * FONT_WIDTH;
+    py -= w->top * FONT_HEIGHT;
     break;
   }
   if (px < 0)
@@ -2121,8 +2121,8 @@ U0 RVWinMgrRefresh()
   RVWinMgrDrawIts;
   rv_winmgr.ptr_save_valid = FALSE;
   if (rv_winmgr.input_ok) {
-    px = rv_winmgr.ptr_x *FONT_WIDTH;
-    py = rv_winmgr.ptr_y *FONT_HEIGHT;
+    px = rv_winmgr.ptr_x * FONT_WIDTH;
+    py = rv_winmgr.ptr_y * FONT_HEIGHT;
     RVWinMgrCursorSaveUnder(px, py);
     RVWinMgrDrawCursorAt(px, py);
   }
@@ -2891,7 +2891,7 @@ public U0 RVWinTileHorz()
     if (vert < 3)
       vert = 3;
     row = k & 3;
-    top = row *vert + 2;
+    top = row * vert + 2;
     bot = (row + 1) * vert;
     if (bot > rv_winmgr.rows - 2)
       bot = rv_winmgr.rows - 2;
@@ -2933,7 +2933,7 @@ public U0 RVWinTileVert()
     if (horz < 4)
       horz = 4;
     col = k & 3;
-    left = col *horz + 1;
+    left = col * horz + 1;
     right = (col + 1) * horz - 1;
     if (right > rv_winmgr.cols - 2)
       right = rv_winmgr.cols - 2;
@@ -3580,7 +3580,7 @@ U0 RVWinZBufFill(I64 idx)
     b = rv_winmgr.rows - 1;
   for (y = t; y <= b; y++)
     for (x = l; x <= r; x++)
-      zb[y *cols + x] = z;
+      zb[y * cols + x] = z;
 }
 
 public U0 WinZBufUpdate()
@@ -3591,7 +3591,7 @@ public U0 WinZBufUpdate()
   U16 *zb = rv_winmgr.win_z_buf;
   if (!rv_winmgr.ready || !zb)
     return;
-  cells = rv_winmgr.cols *rv_winmgr.rows;
+  cells = rv_winmgr.cols * rv_winmgr.rows;
   MemSet(zb, 0, cells *sizeof(U16));
   z = 1;
   for (pass = 0; pass < 2; pass++) {
@@ -4055,7 +4055,7 @@ I64 RVWinMgrPumpInput(I64 max)
     } else if (ev.type == EV_REL) {
       if (ev.code == REL_X) {
         // REL_X (pixels): Linux +right is positive (TempleOS MsHard: +dx moves +x).
-        px = nx *FONT_WIDTH + ev.value;
+        px = nx * FONT_WIDTH + ev.value;
         nx = px / FONT_WIDTH;
         if (nx < 0)
           nx = 0;
@@ -4063,7 +4063,7 @@ I64 RVWinMgrPumpInput(I64 max)
           nx = rv_winmgr.cols - 1;
       } else if (ev.code == REL_Y) {
         // REL_Y (pixels): +down is positive (TempleOS MsHard negates PS/2 packet Y).
-        py = ny *FONT_HEIGHT + ev.value;
+        py = ny * FONT_HEIGHT + ev.value;
         ny = py / FONT_HEIGHT;
         if (ny < 0)
           ny = 0;

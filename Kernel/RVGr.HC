@@ -46,9 +46,7 @@ U0 RVPaletteSetStd()
   //RV stand-in for Adam PaletteSetStd — refresh index table (no VGA DAC on this path).
   MemCpy(rv_palette_std, rv_palette_std_tpl, COLORS_NUM *sizeof(U32));
 }
-
 #include "RVGr.HH"
-
 CGrGlbls gr;
 // screen DC storage (aliases rv_fb.pixels compose after RVGrInit)
 class CRVTerm
@@ -149,7 +147,7 @@ CRVDC *RVDCNew(I64 width, I64 height)
   dc->height = height;
   dc->is_scrn = FALSE;
   dc->is_u8 = FALSE;
-  n = width *height *sizeof(U32);
+  n = width * height * sizeof(U32);
   dc->body = CAlloc(n);
   if (!dc->body) {
     Free(dc);
@@ -175,7 +173,7 @@ CRVDC *RVDCNew8(I64 width, I64 height)
   dc->height = height;
   dc->is_scrn = FALSE;
   dc->is_u8 = TRUE;
-  n = wi *height;
+  n = wi * height;
   dc->body = CAlloc(n);
   if (!dc->body) {
     Free(dc);
@@ -242,7 +240,7 @@ U0 RVDCFill(CRVDC *dc = NULL, U32 val = 0)
     dc = rv_gr.dc;
   if (!dc || !dc->body)
     return;
-  n = dc->width_internal *dc->height;
+  n = dc->width_internal * dc->height;
   if (dc->is_u8) {
     p8 = dc->body(U8 *);
     if (val == RV_TRANSPARENT)
@@ -304,10 +302,10 @@ U8 RVDCPenIdx(CRVDC *dc)
   idx = dc->color.c0.color;
   if (idx == COLOR_MONO || idx == TRANSPARENT)
     return COLOR_MONO;
-  return idx & (COLORS_NUM - 1);   //PARENTHESES REQUIRED: HolyC binds binary ops LEFT TO RIGHT,
-                                   //so `idx & COLORS_NUM - 1` is `(idx & 16) - 1` = -1, whose low
-                                   //byte is 0xFF = COLOR_MONO. Every pen became the mono sentinel;
-                                   //the scene gate caught it as 5 of 13 hashes moving.
+  return idx & (COLORS_NUM - 1); //PARENTHESES REQUIRED: HolyC binds binary ops LEFT TO RIGHT,
+  //so `idx & COLORS_NUM - 1` is `(idx & 16) - 1` = -1, whose low
+  //byte is 0xFF = COLOR_MONO. Every pen became the mono sentinel;
+  //the scene gate caught it as 5 of 13 hashes moving.
 }
 
 U32 GrPeek(CRVDC *dc = NULL, I64 x, I64 y)
@@ -324,9 +322,9 @@ U32 GrPeek(CRVDC *dc = NULL, I64 x, I64 y)
     //made `dc->color = GrPeek(dc,x,y)` a lossy round trip: the old pen path mapped the pixel back
     //with RVColorNearestIdx, and once the pen became a stock index that turned into the pixel's low
     //nibble. The peek_write scene is what caught it.
-    return dc->body(U8 *)[y *dc->width_internal + x];
+    return dc->body(U8 *)[y * dc->width_internal + x];
   }
-  return dc->body[y *dc->width_internal + x];
+  return dc->body[y * dc->width_internal + x];
 }
 
 Bool RVGrInit(I64 width = RV_FB_W_DEFAULT, I64 height = RV_FB_H_DEFAULT, U32 *pixels = NULL)
@@ -417,11 +415,11 @@ I64 RVBody8ExpandToFB(U8 *body, I64 width, I64 height, I64 wi, I64 dx = 0, I64 d
       sx = dx + x;
       if (sx < 0 || sx >= rv_fb.width)
         continue;
-      c = body[y *wi + x];
+      c = body[y * wi + x];
       if (c == TRANSPARENT)
-        pix[sy *stride + sx] = RV_TRANSPARENT;
+        pix[sy * stride + sx] = RV_TRANSPARENT;
       else
-        pix[sy *stride + sx] = RVColor(c);
+        pix[sy * stride + sx] = RVColor(c);
       n++;
     }
   }
@@ -564,19 +562,19 @@ I64 RVGrBlotMono(CRVDC *dc, I64 x, I64 y, CRVDC *img)
           continue;
       }
       if (src8) {
-        c8 = src8[iy *img->width_internal + ix];
+        c8 = src8[iy * img->width_internal + ix];
         if (!c8)
           continue;
       } else {
-        c = img->body[iy *img->width_internal + ix];
+        c = img->body[iy * img->width_internal + ix];
         if (!c || c == RV_TRANSPARENT)
           continue;
       }
       if (dst8)
-        dst8[dy *dc->width_internal + dx] = pen8;
+        dst8[dy * dc->width_internal + dx] = pen8;
       else {
         dst = dc->body;
-        dst[dy *dc->width_internal + dx] = pen;
+        dst[dy * dc->width_internal + dx] = pen;
       }
       cnt++;
       if (dc->flags & DCF_RECORD_EXTENTS) {
@@ -623,10 +621,10 @@ Bool GrPlot0(CRVDC *dc = NULL, I64 x, I64 y)
   }
   if (dc->is_u8) {
     body8 = dc->body(U8 *);
-    body8[y *dc->width_internal + x] = RVDCPenIdx(dc);
+    body8[y * dc->width_internal + x] = RVDCPenIdx(dc);
   } else {
     body = dc->body;
-    body[y *dc->width_internal + x] = RVDCPenColor(dc);
+    body[y * dc->width_internal + x] = RVDCPenColor(dc);
   }
   return TRUE;
 }
@@ -698,14 +696,14 @@ U0 GrRect(CRVDC *dc = NULL, I64 x, I64 y, I64 w, I64 h)
     c8 = RVDCPenIdx(dc);
     for (yy = y; yy < y2; yy++)
       for (xx = x; xx < x2; xx++)
-        body8[yy *dc->width_internal + xx] = c8;
+        body8[yy * dc->width_internal + xx] = c8;
     return;
   }
   body = dc->body;
   c = RVDCPenColor(dc);
   for (yy = y; yy < y2; yy++)
     for (xx = x; xx < x2; xx++)
-      body[yy *dc->width_internal + xx] = c;
+      body[yy * dc->width_internal + xx] = c;
 }
 
 Bool GrLine(CRVDC *dc = NULL, I64 x1, I64 y1, I64 x2, I64 y2, I64 step = 1, I64 start = 0)
@@ -795,11 +793,11 @@ U0 GrCircle(CRVDC *dc = NULL, I64 cx, I64 cy, I64 rad, I64 step = 1)
     if (i < 0)
       i = 0;
     outer = rad + (t >> 1);
-    r2_lo = i *i;
-    r2_hi = outer *outer;
+    r2_lo = i * i;
+    r2_hi = outer * outer;
     for (yy = -outer; yy <= outer; yy++)
       for (xx = -outer; xx <= outer; xx++) {
-        d2 = xx *xx + yy *yy;
+        d2 = xx * xx + yy * yy;
         if (r2_lo <= d2 && d2 <= r2_hi)
           GrPlot(dc, cx + xx, cy + yy);
       }
@@ -856,13 +854,11 @@ class CRVFFPt
   I16 x;
   I16 y;
 };
-
 /* Points the scanline BFS could not queue because the queue was full and the heap would not
  * grow it. Each one is a HOLE in the fill. It used to happen silently, which made the render
  * depend on heap pressure: growing CRVDC by 32 bytes moved 688 pixels of Demo/Graphics/Blot.HC
  * and nobody could say why. Reset per fill; a smoke can assert it is zero. */
 I64 rv_gr_ff_dropped;
-
 I64 GrFloodFill(CRVDC *dc = NULL, I64 x, I64 y, Bool not_color = FALSE)
 {
   //Adam GrFloodFill shape on 32-bpp CRVDC + optional is_u8 palette body (scanline BFS; no depth_buf).
@@ -894,11 +890,11 @@ I64 GrFloodFill(CRVDC *dc = NULL, I64 x, I64 y, Bool not_color = FALSE)
   body8 = NULL;
   if (u8) {
     body8 = dc->body(U8 *);
-    seed = body8[y *wi + x] & 0xFF;
+    seed = body8[y * wi + x] & 0xFF;
     fill = RVDCPenIdx(dc) & 0xFF;
   } else {
     body = dc->body;
-    seed = body[y *wi + x] & 0xFFFFFFFF;
+    seed = body[y * wi + x] & 0xFFFFFFFF;
     fill = RVDCPenColor(dc);
   }
   if (not_color) {
@@ -914,7 +910,7 @@ I64 GrFloodFill(CRVDC *dc = NULL, I64 x, I64 y, Bool not_color = FALSE)
     if (c2 == fill)
       goto ff_done;
   }
-  n = dc->width *dc->height;
+  n = dc->width * dc->height;
   if (n < 1)
     goto ff_done;
   // Guard against corrupt geometry writing past the body (OOB would inflate res).
@@ -945,7 +941,7 @@ I64 GrFloodFill(CRVDC *dc = NULL, I64 x, I64 y, Bool not_color = FALSE)
     if (xx < 0 || yy < 0 || xx >= dc->width || yy >= dc->height)
       continue;
     // Already filled / not a seed match — skip (dedupe queue).
-    idx = yy *wi + xx;
+    idx = yy * wi + xx;
     if (u8)
       px = body8[idx] & 0xFF;
     else
@@ -956,7 +952,7 @@ I64 GrFloodFill(CRVDC *dc = NULL, I64 x, I64 y, Bool not_color = FALSE)
     // Expand left to run start
     x0 = xx;
     while (x0 > 0) {
-      idx = yy *wi + (x0 - 1);
+      idx = yy * wi + (x0 - 1);
       if (u8)
         px = body8[idx] & 0xFF;
       else
@@ -968,7 +964,7 @@ I64 GrFloodFill(CRVDC *dc = NULL, I64 x, I64 y, Bool not_color = FALSE)
     }
     x1 = xx;
     while (x1 + 1 < dc->width) {
-      idx = yy *wi + (x1 + 1);
+      idx = yy * wi + (x1 + 1);
       if (u8)
         px = body8[idx] & 0xFF;
       else
@@ -979,7 +975,7 @@ I64 GrFloodFill(CRVDC *dc = NULL, I64 x, I64 y, Bool not_color = FALSE)
       x1++;
     }
     for (xx = x0; xx <= x1; xx++) {
-      idx = yy *wi + xx;
+      idx = yy * wi + xx;
       if (u8)
         px = body8[idx] & 0xFF;
       else
@@ -1142,23 +1138,23 @@ I64 GrBlot(CRVDC *dc = NULL, I64 x, I64 y, CRVDC *img)
           continue;
       }
       if (src8) {
-        c8 = src8[iy *img->width_internal + ix];
+        c8 = src8[iy * img->width_internal + ix];
         if (skip_tr && c8 == TRANSPARENT)
           continue;
         if (dst8)
-          dst8[dy *dc->width_internal + dx] = c8;
+          dst8[dy * dc->width_internal + dx] = c8;
         else if (c8 == TRANSPARENT)
-          dst[dy *dc->width_internal + dx] = RV_TRANSPARENT;
+          dst[dy * dc->width_internal + dx] = RV_TRANSPARENT;
         else
-          dst[dy *dc->width_internal + dx] = RVColor(c8);
+          dst[dy * dc->width_internal + dx] = RVColor(c8);
       } else {
-        c = src[iy *img->width_internal + ix];
+        c = src[iy * img->width_internal + ix];
         if (skip_tr && c == RV_TRANSPARENT)
           continue;
         if (dst8)
-          dst8[dy *dc->width_internal + dx] = RVColorNearestIdx(c);
+          dst8[dy * dc->width_internal + dx] = RVColorNearestIdx(c);
         else
-          dst[dy *dc->width_internal + dx] = c;
+          dst[dy * dc->width_internal + dx] = c;
       }
       cnt++;
       if (dc->flags & DCF_RECORD_EXTENTS) {
@@ -1262,8 +1258,8 @@ U0 RVTermClear()
   I64 pw, ph;
   if (!rv_gr.dc)
     return;
-  pw = rv_term.cols *FONT_WIDTH;
-  ph = rv_term.rows *FONT_HEIGHT;
+  pw = rv_term.cols * FONT_WIDTH;
+  ph = rv_term.rows * FONT_HEIGHT;
   rv_gr.dc->color = rv_term.bg;
   GrRect(rv_gr.dc, rv_term.ox, rv_term.oy, pw, ph);
   rv_term.cur_r = 0;
@@ -1280,13 +1276,13 @@ U0 RVTermScroll()
     return;
   }
   body = rv_fb.pixels;
-  pw = rv_term.cols *FONT_WIDTH;
-  ph = rv_term.rows *FONT_HEIGHT;
+  pw = rv_term.cols * FONT_WIDTH;
+  ph = rv_term.rows * FONT_HEIGHT;
   for (y = FONT_HEIGHT; y < ph; y++) {
     I64 dy = rv_term.oy + y - FONT_HEIGHT;
     I64 sy = rv_term.oy + y;
     for (x = 0; x < pw; x++)
-      body[dy *rv_fb.width + (rv_term.ox + x)] = body[sy *rv_fb.width + (rv_term.ox + x)];
+      body[dy * rv_fb.width + (rv_term.ox + x)] = body[sy * rv_fb.width + (rv_term.ox + x)];
   }
   rv_gr.dc->color = rv_term.bg;
   GrRect(rv_gr.dc, rv_term.ox, rv_term.oy + (rv_term.rows - 1) * FONT_HEIGHT, pw, FONT_HEIGHT);
@@ -1313,8 +1309,8 @@ U0 RVTermPutChar(I64 ch)
   if (rv_term.cur_c >= rv_term.cols) {
     RVTermPutChar('\n');
   }
-  px = rv_term.ox + rv_term.cur_c *FONT_WIDTH;
-  py = rv_term.oy + rv_term.cur_r *FONT_HEIGHT;
+  px = rv_term.ox + rv_term.cur_c * FONT_WIDTH;
+  py = rv_term.oy + rv_term.cur_r * FONT_HEIGHT;
   // Cell background then glyph
   rv_gr.dc->color = rv_term.bg;
   GrRect(rv_gr.dc, px, py, FONT_WIDTH, FONT_HEIGHT);
@@ -1380,9 +1376,9 @@ CRVDC *DCCopy(CRVDC *dc)
   if (!res)
     return NULL;
   if (dc->is_u8)
-    n = dc->width_internal *dc->height;
+    n = dc->width_internal * dc->height;
   else
-    n = dc->width_internal *dc->height *sizeof(U32);
+    n = dc->width_internal * dc->height * sizeof(U32);
   MemCpy(res->body, dc->body, n);
   res->color = dc->color;
   res->color2 = dc->color2;
@@ -1435,13 +1431,13 @@ CRVDC *DCExt(CRVDC *dc, I64 x1, I64 y1, I64 x2, I64 y2)
     dst8 = res->body(U8 *);
     for (y = 0; y < h; y++)
       for (x = 0; x < w; x++)
-        dst8[y *res->width_internal + x] = src8[(y1 + y) * dc->width_internal + (x1 + x)];
+        dst8[y * res->width_internal + x] = src8[(y1 + y) * dc->width_internal + (x1 + x)];
   } else {
     src = dc->body;
     dst = res->body;
     for (y = 0; y < h; y++)
       for (x = 0; x < w; x++)
-        dst[y *res->width_internal + x] = src[(y1 + y) * dc->width_internal + (x1 + x)];
+        dst[y * res->width_internal + x] = src[(y1 + y) * dc->width_internal + (x1 + x)];
   }
   res->x0 = x1;
   res->y0 = y1;
@@ -1468,7 +1464,7 @@ CRVDC *DCDiff(CRVDC *base, CRVDC *update)
     u8 = update->body(U8 *);
     while (y1 <= y2) {
       for (x = 0; x < update->width; x++)
-        if (b8[y1 *base->width_internal + x] != u8[y1 *update->width_internal + x])
+        if (b8[y1 * base->width_internal + x] != u8[y1 * update->width_internal + x])
           goto df_y2;
       y1++;
     }
@@ -1476,21 +1472,21 @@ CRVDC *DCDiff(CRVDC *base, CRVDC *update)
     df_y2:
     while (y1 < y2) {
       for (x = 0; x < update->width; x++)
-        if (b8[y2 *base->width_internal + x] != u8[y2 *update->width_internal + x])
+        if (b8[y2 * base->width_internal + x] != u8[y2 * update->width_internal + x])
           goto df_x1;
       y2--;
     }
     df_x1:
     while (x1 < x2) {
       for (y = y1; y <= y2; y++)
-        if (b8[y *base->width_internal + x1] != u8[y *update->width_internal + x1])
+        if (b8[y * base->width_internal + x1] != u8[y * update->width_internal + x1])
           goto df_x2;
       x1++;
     }
     df_x2:
     while (x1 < x2) {
       for (y = y1; y <= y2; y++)
-        if (b8[y *base->width_internal + x2] != u8[y *update->width_internal + x2])
+        if (b8[y * base->width_internal + x2] != u8[y * update->width_internal + x2])
           goto df_done;
       x2--;
     }
@@ -1499,7 +1495,7 @@ CRVDC *DCDiff(CRVDC *base, CRVDC *update)
     u = update->body;
     while (y1 <= y2) {
       for (x = 0; x < update->width; x++)
-        if (b[y1 *base->width_internal + x] != u[y1 *update->width_internal + x])
+        if (b[y1 * base->width_internal + x] != u[y1 * update->width_internal + x])
           goto df32_y2;
       y1++;
     }
@@ -1507,21 +1503,21 @@ CRVDC *DCDiff(CRVDC *base, CRVDC *update)
     df32_y2:
     while (y1 < y2) {
       for (x = 0; x < update->width; x++)
-        if (b[y2 *base->width_internal + x] != u[y2 *update->width_internal + x])
+        if (b[y2 * base->width_internal + x] != u[y2 * update->width_internal + x])
           goto df32_x1;
       y2--;
     }
     df32_x1:
     while (x1 < x2) {
       for (y = y1; y <= y2; y++)
-        if (b[y *base->width_internal + x1] != u[y *update->width_internal + x1])
+        if (b[y * base->width_internal + x1] != u[y * update->width_internal + x1])
           goto df32_x2;
       x1++;
     }
     df32_x2:
     while (x1 < x2) {
       for (y = y1; y <= y2; y++)
-        if (b[y *base->width_internal + x2] != u[y *update->width_internal + x2])
+        if (b[y * base->width_internal + x2] != u[y * update->width_internal + x2])
           goto df_done;
       x2--;
     }
@@ -1539,19 +1535,19 @@ U8 *DCBody8(CRVDC *dc)
   if (!dc || !dc->body)
     return NULL;
   wi = dc->width + 7 & ~7;
-  n = wi *dc->height;
+  n = wi * dc->height;
   dst = CAlloc(n);
   if (!dst)
     return NULL;
   if (dc->is_u8) {
     for (y = 0; y < dc->height; y++)
       for (x = 0; x < dc->width; x++)
-        dst[y *wi + x] = dc->body(U8 *)[y *dc->width_internal + x];
+        dst[y * wi + x] = dc->body(U8 *)[y * dc->width_internal + x];
     return dst;
   }
   for (y = 0; y < dc->height; y++)
     for (x = 0; x < dc->width; x++)
-      dst[y *wi + x] = RVColorNearestIdx(dc->body[y *dc->width_internal + x]);
+      dst[y * wi + x] = RVColorNearestIdx(dc->body[y * dc->width_internal + x]);
   return dst;
 }
 
@@ -1569,11 +1565,11 @@ CRVDC *DCFromBody8(U8 *body, I64 width, I64 height)
     return NULL;
   for (y = 0; y < height; y++)
     for (x = 0; x < width; x++) {
-      c = body[y *wi + x];
+      c = body[y * wi + x];
       if (c == TRANSPARENT)
-        dc->body[y *dc->width_internal + x] = RV_TRANSPARENT;
+        dc->body[y * dc->width_internal + x] = RV_TRANSPARENT;
       else
-        dc->body[y *dc->width_internal + x] = RVColor(c);
+        dc->body[y * dc->width_internal + x] = RVColor(c);
     }
   return dc;
 }
@@ -1591,7 +1587,7 @@ U8 *DCSave(CRVDC *dc, I64 *_size = NULL, I64 dcsf_flags = 0)
   if (!body8)
     return NULL;
   wi = dc->width + 7 & ~7;
-  body_size = wi *dc->height;
+  body_size = wi * dc->height;
   flags = 0;
   if (dcsf_flags & DCSF_COMPRESSED) {
     arc = CompressBuf(body8, body_size);
@@ -1644,7 +1640,7 @@ CRVDC *DCLoad(U8 *src, I64 *_size = NULL)
   if (hdr->magic != RVGR_MAGIC || hdr->width < 1 || hdr->height < 1)
     return NULL;
   body = src + sizeof(CRVGRHdr);
-  body_size = hdr->width_internal *hdr->height;
+  body_size = hdr->width_internal * hdr->height;
   if (hdr->flags & DCF_COMPRESSED) {
     arc = body(CArcCompress *);
     payload_size = arc->compressed_size;
@@ -1856,7 +1852,7 @@ I64 ScrnCastFrame(CRVDC *update = NULL)
     return 0;
   diff = DCDiff(rv_scrncast_base, update);
   if (diff) {
-    n = diff->width *diff->height;
+    n = diff->width * diff->height;
     DCDel(diff);
   }
   next = DCCopy(update);

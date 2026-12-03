@@ -12,10 +12,15 @@ I64 main()
     buf[i] = i;
     i++;
   }
-  if (Peek(buf) == 0)                        r |= 1;
-  if (Peek(buf + 5) == 5)                    r |= 2;
-  if (PeekU32(buf + 4) == 0x07060504)        r |= 4;    // little-endian, and 4 bytes not 8
-  if (PeekU64(buf + 8) == 0x0F0E0D0C0B0A0908) r |= 8;
-  if (Peek(buf + 31) == 31)                  r |= 16;
+  if (Peek(buf) == 0)
+    r |= 1;
+  if (Peek(buf + 5) == 5)
+    r |= 2;
+  if (PeekU32(buf + 4) == 0x07060504)
+    r |= 4; // little-endian, and 4 bytes not 8
+  if (PeekU64(buf + 8) == 0x0F0E0D0C0B0A0908)
+    r |= 8;
+  if (Peek(buf + 31) == 31)
+    r |= 16;
   return r;
 }

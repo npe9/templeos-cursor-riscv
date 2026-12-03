@@ -117,6 +117,7 @@ I64 main()
     //   GpioRd(pin)      level read back            GpioWr(pin,val)  drive it (1 done, 0 refused)
     //   GpioArm;         permit ONE guarded write   GpioRelease(pin) stop driving
     //   PowerOff;        PMICSHDN, and the board switches off
+    
     {
       CHashFun *gp;
       RVExePubFunNew("Gpio", &Gpio, cmp.internal_types[RT_U0], 0);
@@ -138,12 +139,14 @@ I64 main()
       RVExePubFunNew("EthInit", &RVSifiveGemInit, cmp.internal_types[RT_I64], 0);
       RVExePubFunNew("EthTx", &RVSifiveGemTxProbe, cmp.internal_types[RT_I64], 0);
       RVExePubFunNew("EthRx", &EthRx, cmp.internal_types[RT_U0], 0);
+      
       {
         CHashFun *sp;
         sp = RVExePubFunNew("SdRd", &SdRd, cmp.internal_types[RT_U0], 1);
         if (sp)
           RVExePubAddArg(sp, "blk", cmp.internal_types[RT_I64], 0, 0);
       }
+      
       {
         CHashFun *wp;
         // Pwm(ch,duty): which channel reaches which LED or fan header is undocumented on this
@@ -193,6 +196,7 @@ I64 main()
           RVExePubAddArg(wp, "times", cmp.internal_types[RT_I64], 0, 10);
         }
       }
+      
       {
         CHashFun *dp;
         dp = RVExePubFunNew("Dump", &Dump, cmp.internal_types[RT_U0], 2);

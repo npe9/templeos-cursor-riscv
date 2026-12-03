@@ -12,8 +12,7 @@
 #define RV_DRV_SD_SPI_HC
 #define RV_SD_SLOW_DIV 155   /* ~400 kHz for identification */
 #define RV_SD_FAST_DIV 4     /* ~12.5 MHz once the card is up */
-I64 rv_sd_ready, rv_sd_hc;   /* hc: block-addressed (SDHC/SDXC) rather than byte-addressed */
-
+I64 rv_sd_ready, rv_sd_hc; /* hc: block-addressed (SDHC/SDXC) rather than byte-addressed */
 I64 RVSdXfer(I64 b)
 {
   return RVSpiXfer(b);
@@ -39,13 +38,13 @@ I64 RVSdCmd(I64 cmd, U32 arg, I64 crc)
   I64 i, r;
   RVSdXfer(0xFF);
   RVSdXfer(0x40 | (cmd & 0x3F));
-  RVSdXfer((arg >> 24) & 0xFF);
-  RVSdXfer((arg >> 16) & 0xFF);
-  RVSdXfer((arg >> 8) & 0xFF);
+  RVSdXfer ((arg >> 24) & 0xFF);
+  RVSdXfer ((arg >> 16) & 0xFF);
+  RVSdXfer ((arg >> 8) & 0xFF);
   RVSdXfer(arg & 0xFF);
   RVSdXfer(crc);
   i = 0;
-  while (i < 16) {                    // R1 arrives within a few byte times; 0xFF means "not yet"
+  while (i < 16) { // R1 arrives within a few byte times; 0xFF means "not yet"
     r = RVSdXfer(0xFF);
     if (!(r & 0x80))
       return r;
@@ -66,25 +65,25 @@ I64 RVSdInit()
   RVSpiSetup(RV_SD_SLOW_DIV);
   RVSpiCsOff();
   i = 0;
-  while (i < 10) {                    // 80 clocks with CS high: the card needs them to wake
+  while (i < 10) { // 80 clocks with CS high: the card needs them to wake
     RVSdXfer(0xFF);
     i++;
   }
   RVSpiCsOn();
-  r = RVSdCmd(0, 0, 0x95);            // CMD0 GO_IDLE_STATE
+  r = RVSdCmd(0, 0, 0x95); // CMD0 GO_IDLE_STATE
   if (r != 1) {
     RVSpiCsOff();
     return 0;
   }
-  r = RVSdCmd(8, 0x1AA, 0x87);        // CMD8 SEND_IF_COND
+  r = RVSdCmd(8, 0x1AA, 0x87); // CMD8 SEND_IF_COND
   if (r == 1) {
     RVSdXfer(0xFF);
     RVSdXfer(0xFF);
     RVSdXfer(0xFF);
-    RVSdXfer(0xFF);                   // the R7 tail
+    RVSdXfer(0xFF); // the R7 tail
   }
   i = 0;
-  while (i < 20000) {                 // ACMD41 until the card leaves idle
+  while (i < 20000) { // ACMD41 until the card leaves idle
     RVSdCmd(55, 0, 0x65);
     r = RVSdCmd(41, 0x40000000, 0x77);
     if (!r)
@@ -95,7 +94,7 @@ I64 RVSdInit()
     RVSpiCsOff();
     return 0;
   }
-  r = RVSdCmd(58, 0, 0xFD);           // CMD58 READ_OCR: bit 30 is the block-addressing flag
+  r = RVSdCmd(58, 0, 0xFD); // CMD58 READ_OCR: bit 30 is the block-addressing flag
   if (!r) {
     ocr = RVSdXfer(0xFF);
     rv_sd_hc = (ocr >> 6) & 1;
@@ -104,7 +103,7 @@ I64 RVSdInit()
     RVSdXfer(0xFF);
   }
   if (!rv_sd_hc)
-    RVSdCmd(16, 512, 0xFF);           // byte-addressed cards need the block length said out loud
+    RVSdCmd(16, 512, 0xFF); // byte-addressed cards need the block length said out loud
   RVSpiCsOff();
   RVSpiSpeed(RV_SD_FAST_DIV);
   rv_sd_ready = 1;
@@ -122,14 +121,14 @@ I64 RVSdReadBlk(I64 blk, U8 *buf)
     RVSpiCsOff();
     return -1;
   }
-  r = RVSdCmd(17, rv_sd_hc ? blk : blk * 512, 0xFF);   // CMD17 READ_SINGLE_BLOCK
+  r = RVSdCmd(17, rv_sd_hc ? blk : blk * 512, 0xFF); // CMD17 READ_SINGLE_BLOCK
   if (r) {
     RVSpiCsOff();
     return -1;
   }
   i = 0;
   tok = 0xFF;
-  while (i < 100000) {                // wait for the 0xFE data token
+  while (i < 100000) { // wait for the 0xFE data token
     tok = RVSdXfer(0xFF);
     if (tok != 0xFF)
       break;
@@ -144,7 +143,7 @@ I64 RVSdReadBlk(I64 blk, U8 *buf)
     buf[i] = RVSdXfer(0xFF);
     i++;
   }
-  RVSdXfer(0xFF);                     // the two CRC bytes, which SPI mode lets us ignore
+  RVSdXfer(0xFF); // the two CRC bytes, which SPI mode lets us ignore
   RVSdXfer(0xFF);
   RVSpiCsOff();
   return 0;

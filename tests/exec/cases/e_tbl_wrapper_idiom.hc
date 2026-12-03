@@ -27,7 +27,6 @@
 // a `W *`, declared inside W's own body, which is what NASA's `struct CS_TableWrapper` tag
 // exists for.
 I64 main();
-
 // The shape of CS_TableWrapper_t as far as these two idioms care: a size that is NOT a power of
 // two, so a byte distance and a scaled distance cannot coincide, and a function pointer member
 // that takes its own class.
@@ -46,25 +45,20 @@ class G
 {
   W Tbl[6];
 };
-
 G g;
-
 // The shape of CS_Def_Tables_Table_Entry_t: 42 bytes, two-byte alignment, no padding anywhere.
 class E
 {
   U16 State;
   U8 Name[40];
 };
-
 E earr[4];
 U8 *eraw;
-
 // NASA's CS_GetTableId, verbatim in shape.
 I64 tbl_id(W *w)
 {
   return w - g.Tbl;
 }
-
 // The two update handlers. Each writes its own signature into the object it was handed, so the
 // transcript can tell WHICH pointer arrived -- a call that passed the wrong `tw` would still
 // return.
@@ -77,7 +71,6 @@ U0 handler_b(W *w)
 {
   w->mark = 0xB0 + tbl_id(w);
 }
-
 // The odd-stride walk, in the shape the validation callbacks use it: the array arrives as an
 // untyped pointer (NASA casts a `void *TblPtr`), is assigned to a typed one, and walked with
 // `++Entry`. The State of each slot is read back THROUGH the walked pointer, so a 48-byte stride
@@ -86,7 +79,6 @@ I64 odd_stride()
 {
   E *e;
   I64 r;
-
   e = eraw;
   r = e->State; // slot 0
   ++e;
@@ -97,7 +89,6 @@ I64 odd_stride()
   r = r << 4 | (e - earr);
   return r;
 }
-
 // NASA's CS_CallTableUpdateHandler, verbatim in shape -- including the NULL guard, because four
 // of CS's six wrappers have no update handler at all.
 U0 call_handler(W *w)
@@ -109,12 +100,10 @@ U0 call_handler(W *w)
 I64 main()
 {
   I64 r;
-
   MemSet(&g, 0, sizeof(G));
   g.Tbl[0].handler = &handler_a;
   g.Tbl[3].handler = &handler_b;
   // Tbl[5] deliberately keeps a NULL handler.
-
   // Byte 3: the pointer difference. 5 if it is scaled by sizeof(W), 200 if it is not.
   r = tbl_id(&g.Tbl[5]);
   // Byte 2: sizeof(W) is 40, so an UNSCALED difference would be 200, not 5 -- stated here so a
@@ -129,7 +118,6 @@ I64 main()
   r = r << 8 | g.Tbl[0].mark;
   r = r << 8 | g.Tbl[3].mark;
   r = r << 8 | g.Tbl[5].mark;
-
   // The low four nibbles: the odd-stride walk. 0x1232 -- the States of slots 0, 1 and 2, then a
   // scaled pointer difference of 2. The States are deliberately non-zero and all different, so a
   // stride that landed inside a zeroed Name would read 0 rather than the neighbouring State.

@@ -22,7 +22,6 @@
 #define RV_PCI_OFF_CLASS    0x08   /* [31:24] class, [23:16] subclass, [15:8] prog-if, [7:0] rev */
 #define RV_PCI_OFF_HDRTYPE  0x0E   /* bit 7 = multifunction */
 #define RV_PCI_OFF_SECBUS   0x19   /* type-1 header: the bus behind this bridge */
-
 I64 RVPcieBase()
 {
   return CONFIG_PCIE_ECAM_BASE;
@@ -121,13 +120,20 @@ U8 *RVPcieClassName(I64 cls)
 {
   //Only the classes this board actually shows, plus the ones worth recognising on sight.
   switch (cls >> 8) {
-    case 0x01: return "Mass storage";
-    case 0x02: return "Network";
-    case 0x03: return "Display";
-    case 0x04: return "Multimedia";
-    case 0x06: return "Bridge";
-    case 0x0C: return "Serial bus";
-    case 0x0D: return "Wireless";
+    case 0x01 :
+    return "Mass storage";
+    case 0x02 :
+    return "Network";
+    case 0x03 :
+    return "Display";
+    case 0x04 :
+    return "Multimedia";
+    case 0x06 :
+    return "Bridge";
+    case 0x0C :
+    return "Serial bus";
+    case 0x0D :
+    return "Wireless";
   }
   return "-";
 }

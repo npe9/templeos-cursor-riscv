@@ -28,7 +28,6 @@
 // L1-HANG for exactly that reason.
 #help_index "InFile;Help System/Training;Mouse"
 I64 in_plot_l, in_plot_r;
-
 Bool InSetMsPlot(I64 mS, I64 x, I64 y, I64 z)
 {
   MsSet(x, y, z, in_plot_l, in_plot_r);
@@ -36,19 +35,19 @@ Bool InSetMsPlot(I64 mS, I64 x, I64 y, I64 z)
   return TRUE;
 }
 
-public U0 InSetMs(I64 mS=7, I64 x=I64_MAX, I64 y=I64_MAX, I64 z=I64_MAX,
-		I64 l=I64_MAX, I64 r=I64_MAX)
-{//Move mouse to spot at certain speed.
-  if (!(0<=x<GR_WIDTH))
-    x=ms.pos.x;
-  if (!(0<=y<GR_HEIGHT))
-    y=ms.pos.y;
-  if (z==I64_MAX)
-    z=ms.pos.z;
-  if (!(FALSE<=l<=TRUE))
-    l=ms.lb;
-  if (!(FALSE<=r<=TRUE))
-    r=ms.rb;
-  in_plot_l=l; in_plot_r=r;
-  Line(mS,ms.pos.x,ms.pos.y,ms.pos.z,x,y,z,&InSetMsPlot);
+public U0 InSetMs(I64 mS = 7, I64 x = I64_MAX, I64 y = I64_MAX, I64 z = I64_MAX, I64 l = I64_MAX, I64 r = I64_MAX)
+{ //Move mouse to spot at certain speed.
+  if (!(0 <= x < GR_WIDTH))
+    x = ms.pos.x;
+  if (!(0 <= y < GR_HEIGHT))
+    y = ms.pos.y;
+  if (z == I64_MAX)
+    z = ms.pos.z;
+  if (!(FALSE <= l <= TRUE))
+    l = ms.lb;
+  if (!(FALSE <= r <= TRUE))
+    r = ms.rb;
+  in_plot_l = l;
+  in_plot_r = r;
+  Line(mS, ms.pos.x, ms.pos.y, ms.pos.z, x, y, z, &InSetMsPlot);
 }

@@ -30,7 +30,7 @@
 // between tiles of different geometry, so a multi-pane view would repaint in full every time
 U32 rv_dt_cell[RV_DT_CELLS];
 // what this render wants on screen
-U32 rv_dt_shadow[RV_DT_TILES *RV_DT_CELLS];
+U32 rv_dt_shadow[RV_DT_TILES * RV_DT_CELLS];
 // per tile: what the terminal is already showing
 I64 rv_dt_trow[RV_DT_TILES], rv_dt_tcol[RV_DT_TILES], rv_dt_trows[RV_DT_TILES], rv_dt_tcols[RV_DT_TILES], rv_dt_tused[RV_DT_TILES];
 I64 rv_dt_rows, rv_dt_cols, rv_dt_bytes;
@@ -76,7 +76,7 @@ U0 RVDocTextCellSet(I64 row, I64 col, I64 ch, I64 attr)
   /* a frame owns its edge cells: content is clipped to the interior, never over the border */
   if (row < rv_dt_clip_top || col < rv_dt_clip_left || row > rv_dt_clip_bot || col > rv_dt_clip_right)
     return;
-  i = row *rv_dt_cols + col;
+  i = row * rv_dt_cols + col;
   if (i < 0 || i >= RV_DT_CELLS)
     return;
   rv_dt_cell[i] = (ch & 255) + ((attr & 255) << 8);
@@ -250,13 +250,13 @@ I64 RVDocTextRender(CDoc *doc, I64 row0, I64 col0, I64 rows, I64 cols, I64 sx = 
     rows = RV_DT_ROWS_MAX;
   if (cols > RV_DT_COLS_MAX)
     cols = RV_DT_COLS_MAX;
-  n = rows *cols;
+  n = rows * cols;
   if (n > RV_DT_CELLS)
     return 0;
   rv_dt_rows = rows;
   rv_dt_cols = cols;
   tile = RVDocTextTile(row0, col0, rows, cols, &fresh);
-  base = tile *RV_DT_CELLS;
+  base = tile * RV_DT_CELLS;
   i = 0;
   while (i < n) {
     rv_dt_cell[i] = ' ' + (dft_attr << 8);
@@ -296,7 +296,7 @@ I64 RVDocTextRender(CDoc *doc, I64 row0, I64 col0, I64 rows, I64 cols, I64 sx = 
     c = 0;
     run = 0;
     while (c < cols) {
-      i = r *cols + c;
+      i = r * cols + c;
       cell = rv_dt_cell[i];
       if (cell == rv_dt_shadow[base + i]) {
         run = 0;

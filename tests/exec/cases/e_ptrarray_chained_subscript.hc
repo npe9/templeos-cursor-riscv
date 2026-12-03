@@ -71,7 +71,6 @@
 // environments. That is the evidence that the postfix-loop change is surgical, and it is worth
 // more than any number of green cases.
 I64 main();
-
 // TWELVE BYTES, deliberately not eight: an eight-byte class agrees with the OLD broken stride by
 // accident, and that accident made the first version of the parser fix look complete.
 class C
@@ -81,7 +80,6 @@ class C
   U32 c;
   U32 d;
 };
-
 // The three storage classes, each with the three pointee widths cFS uses.
 class H
 {
@@ -89,13 +87,11 @@ class H
   U8 *brows[2];
   C *crows[2];
 };
-
 // And the two CONTROLS, spelled identically to the broken form and always correct.
 class G
 {
   U32 Grid[2][4];
 };
-
 U32 store[16];
 U8 raw[16];
 C objs[8];
@@ -105,7 +101,6 @@ C *gc[2];
 H h;
 G g;
 U32 flat[2][8];
-
 I64 Fold(I64 r, I64 v)
 {
   return (r * 1000003 + v) & 0xFFFFFFFFFFFF;
@@ -120,7 +115,6 @@ I64 main()
   C *lc[2];
   U32 *q32;
   C *qc;
-
   for (i = 0; i < 16; i++) {
     store[i] = 1000 + i;
     raw[i] = 50 + i;
@@ -157,22 +151,19 @@ I64 main()
   lb[1] = raw;
   lc[0] = objs;
   lc[1] = objs;
-
   // The class's size is folded first: if it ever stops being 12, the two controls stop being
   // controls and every expected value below moves. Better a failure here than a silent one there.
   res = Fold(res, sizeof(C));
-
   // ---- 1. GLOBAL arrays of pointers -----------------------------------------------------------
   for (i = 0; i < 4; i++) {
-    res = Fold(res, gw[0][i]);      // 1000 1001 1002 1003
+    res = Fold(res, gw[0][i]); // 1000 1001 1002 1003
   }
   for (i = 0; i < 4; i++) {
-    res = Fold(res, gb[1][i]);      // 50 51 52 53
+    res = Fold(res, gb[1][i]); // 50 51 52 53
   }
   for (i = 0; i < 4; i++) {
-    res = Fold(res, gc[0][i].c);    // 9000 9001 9002 9003
+    res = Fold(res, gc[0][i].c); // 9000 9001 9002 9003
   }
-
   // ---- 2. MEMBER arrays of pointers -- the shape cFS uses, and the one that needed more ------
   for (i = 0; i < 4; i++) {
     res = Fold(res, h.wrows[1][i]);
@@ -183,7 +174,6 @@ I64 main()
   for (i = 0; i < 4; i++) {
     res = Fold(res, h.crows[1][i].c);
   }
-
   // ---- 3. LOCAL arrays of pointers, recorded by a third path ---------------------------------
   for (i = 0; i < 4; i++) {
     res = Fold(res, lw[0][i]);
@@ -194,7 +184,6 @@ I64 main()
   for (i = 0; i < 4; i++) {
     res = Fold(res, lc[0][i].c);
   }
-
   // ---- 4. THE HOISTED-ROW SPELLING, and the EQUALITY is the assertion ------------------------
   //
   // This form was correct throughout the defect, so on its own it proves nothing about the fix.
@@ -202,20 +191,18 @@ I64 main()
   // sc_global.HC accessors were rewritten twice over.
   q32 = h.wrows[1];
   for (i = 0; i < 4; i++) {
-    res = Fold(res, q32[i] == h.wrows[1][i]);        // 1 1 1 1
+    res = Fold(res, q32[i] == h.wrows[1][i]); // 1 1 1 1
   }
   qc = h.crows[1];
   for (i = 0; i < 4; i++) {
-    res = Fold(res, qc[i].c == h.crows[1][i].c);     // 1 1 1 1
+    res = Fold(res, qc[i].c == h.crows[1][i].c); // 1 1 1 1
   }
-
   // ---- 5. THE TWO CONTROLS: true two-dimensional arrays ---------------------------------------
   for (i = 0; i < 4; i++) {
-    res = Fold(res, flat[1][i]);    // 2000 2001 2002 2003
+    res = Fold(res, flat[1][i]); // 2000 2001 2002 2003
   }
   for (i = 0; i < 4; i++) {
-    res = Fold(res, g.Grid[1][i]);  // 400 401 402 403
+    res = Fold(res, g.Grid[1][i]); // 400 401 402 403
   }
-
   return res;
 }

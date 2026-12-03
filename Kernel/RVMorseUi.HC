@@ -10,26 +10,84 @@
 #help_index "Dbg"
 #define RV_MORSE_UNIT_MS 500   /* a dot you can read across a room; 160 was too quick to catch */
 #define RV_MORSE_MAX     64
-
 U8 *MorsePattern(I64 c)
 {
   //Dots and dashes for A-Z and 0-9; anything else blinks nothing.
   if (c >= 'a' && c <= 'z')
     c = c - 'a' + 'A';
   switch (c) {
-    case 'A': return ".-";      case 'B': return "-...";    case 'C': return "-.-.";
-    case 'D': return "-..";     case 'E': return ".";       case 'F': return "..-.";
-    case 'G': return "--.";     case 'H': return "....";    case 'I': return "..";
-    case 'J': return ".---";    case 'K': return "-.-";     case 'L': return ".-..";
-    case 'M': return "--";      case 'N': return "-.";      case 'O': return "---";
-    case 'P': return ".--.";    case 'Q': return "--.-";    case 'R': return ".-.";
-    case 'S': return "...";     case 'T': return "-";       case 'U': return "..-";
-    case 'V': return "...-";    case 'W': return ".--";     case 'X': return "-..-";
-    case 'Y': return "-.--";    case 'Z': return "--..";
-    case '0': return "-----";   case '1': return ".----";   case '2': return "..---";
-    case '3': return "...--";   case '4': return "....-";   case '5': return ".....";
-    case '6': return "-....";   case '7': return "--...";   case '8': return "---..";
-    case '9': return "----.";
+    case 'A' :
+    return ".-";
+    case 'B' :
+    return "-...";
+    case 'C' :
+    return "-.-.";
+    case 'D' :
+    return "-..";
+    case 'E' :
+    return ".";
+    case 'F' :
+    return "..-.";
+    case 'G' :
+    return "--.";
+    case 'H' :
+    return "....";
+    case 'I' :
+    return "..";
+    case 'J' :
+    return ".---";
+    case 'K' :
+    return "-.-";
+    case 'L' :
+    return ".-..";
+    case 'M' :
+    return "--";
+    case 'N' :
+    return "-.";
+    case 'O' :
+    return "---";
+    case 'P' :
+    return ".--.";
+    case 'Q' :
+    return "--.-";
+    case 'R' :
+    return ".-.";
+    case 'S' :
+    return "...";
+    case 'T' :
+    return "-";
+    case 'U' :
+    return "..-";
+    case 'V' :
+    return "...-";
+    case 'W' :
+    return ".--";
+    case 'X' :
+    return "-..-";
+    case 'Y' :
+    return "-.--";
+    case 'Z' :
+    return "--..";
+    case '0' :
+    return "-----";
+    case '1' :
+    return ".----";
+    case '2' :
+    return "..---";
+    case '3' :
+    return "...--";
+    case '4' :
+    return "....-";
+    case '5' :
+    return ".....";
+    case '6' :
+    return "-....";
+    case '7' :
+    return "--...";
+    case '8' :
+    return "---..";
+    case '9' :
+    return "----.";
   }
   return "";
 }
@@ -47,10 +105,10 @@ I64 MorseSchedule(I64 c, U8 *slots, I64 cap)
         break;
       i++;
     }
-    slots[n++] = 0;          // one unit of gap after every element
+    slots[n++] = 0; // one unit of gap after every element
     p++;
   }
-  slots[n++] = 0;            // ...and two more make the three-unit letter gap
+  slots[n++] = 0; // ...and two more make the three-unit letter gap
   slots[n++] = 0;
   return n;
 }
@@ -73,7 +131,6 @@ U0 Led(I64 r = 0, I64 g = 0, I64 b = 0)
   RVPwmSet(RV_LED_GREEN, g);
   RVPwmSet(RV_LED_BLUE, b);
 }
-
 // Not `Blink`: that is upstream's Bool Blink(F64 Hz) (KernelC.HH), a different function.
 U0 LedBlink(I64 ch = 1, I64 times = 10)
 {
@@ -111,9 +168,7 @@ U0 Morse(I64 c1 = 'T', I64 c2 = 'E', I64 c3 = 'M', I64 reps = 3, I64 unit = RV_M
     longest = n2;
   if (n3 > longest)
     longest = n3;
-  Print("Morse: green %c=%s  red %c=%s  blue %c=%s   (%d units of %d ms, %d times)\n",
-        c1, MorsePattern(c1), c2, MorsePattern(c2), c3, MorsePattern(c3),
-        longest, unit, reps);
+  Print("Morse: green %c=%s  red %c=%s  blue %c=%s   (%d units of %d ms, %d times)\n", c1, MorsePattern(c1), c2, MorsePattern(c2), c3, MorsePattern(c3), longest, unit, reps);
   r = 0;
   while (r < reps) {
     i = 0;

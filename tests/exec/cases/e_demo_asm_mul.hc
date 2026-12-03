@@ -11,14 +11,18 @@
 #include "/Kernel/Kernel_RV.PRJ"
 #define RV_NO_DEMO_AUTORUN
 #include "/Demo/Asm/MulByHand.HC"
-I64 opaque(I64 v) { return v; }
+I64 opaque(I64 v)
+{
+  return v;
+}
+
 I64 main()
 {
   U128 p;
   I64 r = 0;
   r += (MulU8(opaque(2), opaque(7)) == 14) * 1;
-  r += (MulU8(opaque(100), opaque(10)) == 1000) * 2;      // 1000 > 255: the 16-bit result matters
-  r += (MulU8(opaque(255), opaque(255)) == 65025) * 4;    // widest 8x8
+  r += (MulU8(opaque(100), opaque(10)) == 1000) * 2; // 1000 > 255: the 16-bit result matters
+  r += (MulU8(opaque(255), opaque(255)) == 65025) * 4; // widest 8x8
   r += (MulU8(opaque(0), opaque(200)) == 0) * 8;
   r += (MulU8(opaque(1), opaque(37)) == 37) * 16;
   // 128-bit: the high half is the whole point, so check both halves.

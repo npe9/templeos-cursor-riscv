@@ -97,7 +97,7 @@ I64 VirtioNetFind()
   if (!base || !stride || count <= 0)
     return 0;
   for (i = 0; i < count; i++) {
-    slot = base + i *stride;
+    slot = base + i * stride;
     r = slot;
     if (InU32(r + VMR_MAGIC) == VNET_MAGIC && InU32(r + VMR_DEVICE_ID) == VNET_ID_NET)
       return slot;
@@ -152,7 +152,7 @@ I64 VirtioNetInit()
   // See tests/exec/cases/e_ptr_assign_const_base.hc.
   avail = (VNET_RX_VQ + 128)(CVnetAvail *);
   for (i = 0; i < VNET_QSZ; i++) {
-    desc[i].addr = VNET_RX_BUF + i *VNET_BUF_STRIDE;
+    desc[i].addr = VNET_RX_BUF + i * VNET_BUF_STRIDE;
     desc[i].len = VNET_BUF_STRIDE;
     desc[i].flags = VDESC_F_WRITE;
     desc[i].next = 0;
@@ -294,7 +294,7 @@ I64 VirtioNetRx(U8 *pkt, I64 cap)
   plen = n - 10;
   if (plen > cap)
     plen = cap;
-  buf = VNET_RX_BUF + id *VNET_BUF_STRIDE + 10;
+  buf = VNET_RX_BUF + id * VNET_BUF_STRIDE + 10;
   for (i = 0; i < plen; i++)
     pkt[i] = buf[i];
   avail->ring[avail->idx % VNET_QSZ] = id;
@@ -431,7 +431,7 @@ I64 VirtioNetRxSelfTest()
   if (!virtio_net_base)
     return -1;
   id = 0;
-  buf = VNET_RX_BUF + id *VNET_BUF_STRIDE;
+  buf = VNET_RX_BUF + id * VNET_BUF_STRIDE;
   for (i = 0; i < 10; i++)
     buf[i] = 0;
   for (i = 0; i < 6; i++)

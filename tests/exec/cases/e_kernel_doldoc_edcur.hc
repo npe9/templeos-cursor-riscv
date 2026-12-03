@@ -30,9 +30,9 @@ I64 main()
     return 0;
   doc->cur_entry = doc_e;
   doc->cur_col = doc_e->min_col;
-  ch = EdCurU8(doc);                  // 'I'
+  ch = EdCurU8(doc); // 'I'
   EdCursorRight(doc);
-  second = EdCurU8(doc);              // '6'
+  second = EdCurU8(doc); // '6'
   moved = doc->cur_entry != doc_e || doc->cur_col != doc_e->min_col;
   // Termination, not a value: with a no-op EdCursorRight this never returns.
   EdGoToFun(doc, TRUE, TRUE);

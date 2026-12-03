@@ -1694,8 +1694,8 @@ I64 OptPass789A(CCmpCtrl *cc, COptReg *reg_offsets, U8 *buf, CDbgInfo **_dbg)
     } else if (cm->type == CMT_FLOAT_CONSTS) {
       cm->addr = rip;
       if (buf && cm->float_consts)
-        MemCpy(buf + rip, cm->float_consts, cm->num_consts *sizeof(F64));
-      rip += cm->num_consts *sizeof(F64);
+        MemCpy(buf + rip, cm->float_consts, cm->num_consts * sizeof(F64));
+      rip += cm->num_consts * sizeof(F64);
     } else if (cm->type == CMT_JMP_TABLE) {
       cm->addr = rip;
       if (buf && cm->jmp_table) {
@@ -1708,7 +1708,7 @@ I64 OptPass789A(CCmpCtrl *cc, COptReg *reg_offsets, U8 *buf, CDbgInfo **_dbg)
           p += sizeof(I64);
         }
       }
-      rip += cm->range *sizeof(I64);
+      rip += cm->range * sizeof(I64);
     }
     cm = cm->next;
   }

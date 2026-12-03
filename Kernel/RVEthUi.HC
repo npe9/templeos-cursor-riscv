@@ -25,15 +25,14 @@ U0 Eth()
   // Four specific-address slots at 0x88, 0x90, 0x98, 0xA0 (bottom) with their tops 4 bytes up.
   // Do NOT assume slot 1: on this board U-Boot leaves the address in SLOT 3 and slot 1 reads zero,
   // so a reader hardwired to SA1B reports a controller with no MAC. Print whichever slots are set.
+  
   {
     I64 slot = 0, found = 0;
     while (slot < 4) {
       lo = RVSifiveGemRd(RVSIFIVE_GEM_SA1B + slot * 8);
       hi = RVSifiveGemRd(RVSIFIVE_GEM_SA1T + slot * 8);
       if (lo || (hi & 0xFFFF)) {
-        Print("  MAC %02X:%02X:%02X:%02X:%02X:%02X   (slot %d, programmed by firmware from the board EEPROM)\n",
-              lo & 0xFF, (lo >> 8) & 0xFF, (lo >> 16) & 0xFF, (lo >> 24) & 0xFF,
-              hi & 0xFF, (hi >> 8) & 0xFF, slot + 1);
+        Print("  MAC %02X:%02X:%02X:%02X:%02X:%02X   (slot %d, programmed by firmware from the board EEPROM)\n", lo & 0xFF, (lo >> 8) & 0xFF, (lo >> 16) & 0xFF, (lo >> 24) & 0xFF, hi & 0xFF, (hi >> 8) & 0xFF, slot + 1);
         found++;
       }
       slot++;
@@ -102,9 +101,7 @@ U0 EthRx()
     return;
   }
   Print("EthRx: %d bytes\n", n);
-  Print("  dst %02X:%02X:%02X:%02X:%02X:%02X  src %02X:%02X:%02X:%02X:%02X:%02X  type %02X%02X\n",
-        pkt[0], pkt[1], pkt[2], pkt[3], pkt[4], pkt[5],
-        pkt[6], pkt[7], pkt[8], pkt[9], pkt[10], pkt[11], pkt[12], pkt[13]);
+  Print("  dst %02X:%02X:%02X:%02X:%02X:%02X  src %02X:%02X:%02X:%02X:%02X:%02X  type %02X%02X\n", pkt[0], pkt[1], pkt[2], pkt[3], pkt[4], pkt[5], pkt[6], pkt[7], pkt[8], pkt[9], pkt[10], pkt[11], pkt[12], pkt[13]);
   Print("  ");
   i = 14;
   while (i < n && i < 30) {
@@ -130,8 +127,7 @@ U0 EthAb()
   Eth;
   Print("EthAb: this RESETS the GEM and re-lays its rings, taking the interface away from\n");
   Print("       whatever firmware configured. Everything else in Eth() is a read.\n");
-  Print("  DMA arena 0x%08X + 0x%X (descriptors, TX buffers, RX buffers), L2 %s\n", base, len,
-        RVL2Base ? "present" : "absent — no flush possible, so run B is not a real B");
+  Print("  DMA arena 0x%08X + 0x%X (descriptors, TX buffers, RX buffers), L2 %s\n", base, len, RVL2Base ? "present" : "absent — no flush possible, so run B is not a real B");
   RVSifiveGemInit;
   a_rc = RVSifiveGemTxProbe;
   a_d1 = RVSifiveGemTxDescW1;

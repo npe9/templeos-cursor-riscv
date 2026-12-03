@@ -28,7 +28,7 @@ U8 *RVRedSeaRawFileRead(U8 *dirname, U8 *filename, I64 *sz_out)
       return NULL;
     dclus = -1;
     for (i = 0; i < BLK_SIZE / CDIR_SIZE; i++) {
-      d = sec + i *CDIR_SIZE - offset(CDirEntry.start);
+      d = sec + i * CDIR_SIZE - offset(CDirEntry.start);
       if (!(d->attr & RS_ATTR_DIR) || !d->name[0])
         continue;
       if (!StrCmp(d->name, dirname)) {
@@ -44,7 +44,7 @@ U8 *RVRedSeaRawFileRead(U8 *dirname, U8 *filename, I64 *sz_out)
   fclus = -1;
   fsz = 0;
   for (i = 0; i < BLK_SIZE / CDIR_SIZE; i++) {
-    d = sec + i *CDIR_SIZE - offset(CDirEntry.start);
+    d = sec + i * CDIR_SIZE - offset(CDirEntry.start);
     if ((d->attr & RS_ATTR_DIR) || !d->name[0])
       continue;
     if (!StrCmp(d->name, filename)) {
@@ -65,10 +65,10 @@ U8 *RVRedSeaRawFileRead(U8 *dirname, U8 *filename, I64 *sz_out)
       Free(buf);
       return NULL;
     }
-    take = fsz - i *BLK_SIZE;
+    take = fsz - i * BLK_SIZE;
     if (take > BLK_SIZE)
       take = BLK_SIZE;
-    MemCpy(buf + i *BLK_SIZE, sec, take);
+    MemCpy(buf + i * BLK_SIZE, sec, take);
   }
   if (sz_out)
     *sz_out = fsz;

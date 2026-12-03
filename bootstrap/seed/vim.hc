@@ -1326,7 +1326,7 @@ U0 VDoOpMotion(I64 op, I64 mot, I64 cnt)
   I64 y1, x1, y2, x2, linewise, tot;
   tot = cnt;
   if (VOpCnt > 1)
-    tot = VOpCnt *cnt;
+    tot = VOpCnt * cnt;
   y1 = VCy;
   x1 = VCx;
   linewise = 0;

@@ -5,13 +5,13 @@
 F64 LowPass1(F64 a, F64 y0, F64 y, F64 dt = 1.0)
 {
   //First order low pass filter
-  dt = Exp(-a *dt);
-  return y0 *dt + y * (1.0 - dt);
+  dt = Exp(-a * dt);
+  return y0 * dt + y * (1.0 - dt);
 }
 
 U0 ODERstPtrs(CMathODE *ode)
 {
-  I64 s = ode->n_internal *sizeof(F64);
+  I64 s = ode->n_internal * sizeof(F64);
   F64 *ptr = ode->array_base;
   ode->state_internal = ptr;
   ptr(I64) += s;
@@ -45,7 +45,7 @@ public CMathODE *ODENew(I64 n, F64 max_tolerance = 1e-6, I64 flags = 0)
   //You can min_tolerance and it will
   //dynamically adjust tolerance to utilize
   //the CPU.
-  I64 s = n *sizeof(F64);
+  I64 s = n * sizeof(F64);
   CMathODE *ode = CAlloc(sizeof(CMathODE));
   ode->t_scale = 1.0;
   ode->flags = flags;
@@ -133,7 +133,7 @@ U0 ODEState2Internal(CMathODE *ode)
     // Remalloc only when size changes (TempleOS remallocs every call; RV avoids
     // Free+MAlloc churn that can NULL-out state under heap pressure).
     if (need_internal != ode->n_internal || !ode->array_base) {
-      new_base = MAlloc(12 * need_internal *sizeof(F64), ode->mem_task);
+      new_base = MAlloc(12 * need_internal * sizeof(F64), ode->mem_task);
       if (!new_base) {
         // Keep prior array; still refresh mass pointers + copy below if possible.
         if (!ode->array_base)
@@ -160,7 +160,7 @@ U0 ODEState2Internal(CMathODE *ode)
     }
   }
   if (ode->state_internal && ode->state && ode->n > 0)
-    MemCpy(ode->state_internal, ode->state, ode->n *sizeof(F64));
+    MemCpy(ode->state_internal, ode->state, ode->n * sizeof(F64));
 }
 
 U0 ODEInternal2State(CMathODE *ode)
@@ -168,7 +168,7 @@ U0 ODEInternal2State(CMathODE *ode)
   CMass *tmpm;
   I64 guard = 0;
   if (ode->state && ode->state_internal && ode->n > 0)
-    MemCpy(ode->state, ode->state_internal, ode->n *sizeof(F64));
+    MemCpy(ode->state, ode->state_internal, ode->n * sizeof(F64));
   if (ode->flags & ODEF_HAS_MASSES) {
     if (!ode->state_internal)
       return;
@@ -326,7 +326,7 @@ U0 ODECalcSprings(CMathODE *ode)
       e2 = tmps->end2;
       d = D3Norm(D3Sub(&p, &e2->state->x, &e1->state->x));
       tmps->displacement = d - tmps->rest_len;
-      tmps->f = tmps->displacement *tmps->const;
+      tmps->f = tmps->displacement * tmps->const;
       if (tmps->f > 0 && tmps->flags & SSF_NO_TENSION)
         tmps->f = 0;
       else if (tmps->f < 0 && tmps->flags & SSF_NO_COMPRESSION)
@@ -352,10 +352,10 @@ U0 ODECalcDrag(CMathODE *ode)
       if (!(tmpm->flags & MSF_INACTIVE) && tmpm->drag_profile_factor && (dd = D3NormSqr(&tmpm->state->DxDt))) {
         d = ode->drag_v;
         if (ode->drag_v2)
-          d += ode->drag_v2 *Sqrt(dd);
+          d += ode->drag_v2 * Sqrt(dd);
         if (ode->drag_v3)
-          d += dd *ode->drag_v3;
-        D3SubEqu(&tmpm->DstateDt->DxDt, D3Mul(&p, d *tmpm->drag_profile_factor, &tmpm->state->DxDt));
+          d += dd * ode->drag_v3;
+        D3SubEqu(&tmpm->DstateDt->DxDt, D3Mul(&p, d * tmpm->drag_profile_factor, &tmpm->state->DxDt));
       }
       tmpm = tmpm->next;
     }
@@ -467,7 +467,7 @@ U0 ODEOneStep(CMathODE *ode)
   I64 i;
   ODECallDerivative(ode, ode->t, ode->state_internal, ode->DstateDt);
   for (i = 0; i < ode->n_internal; i++)
-    ode->state_internal[i] += ode->h *ode->DstateDt[i];
+    ode->state_internal[i] += ode->h * ode->DstateDt[i];
   ode->t += ode->h;
 }
 
@@ -484,13 +484,13 @@ U0 ODERK4OneStep(CMathODE *ode)
   xh = ode->t + hh;
   ODECallDerivative(ode, ode->t, ode->state_internal, ode->DstateDt);
   for (i = 0; i < n; i++)
-    yt[i] = ode->state_internal[i] + hh *DstateDt[i];
+    yt[i] = ode->state_internal[i] + hh * DstateDt[i];
   ODECallDerivative(ode, xh, yt, dyt);
   for (i = 0; i < n; i++)
-    yt[i] = ode->state_internal[i] + hh *dyt[i];
+    yt[i] = ode->state_internal[i] + hh * dyt[i];
   ODECallDerivative(ode, xh, yt, dym);
   for (i = 0; i < n; i++) {
-    yt[i] = ode->state_internal[i] + ode->h *dym[i];
+    yt[i] = ode->state_internal[i] + ode->h * dym[i];
     dym[i] += dyt[i];
   }
   ode->t += ode->h;
@@ -540,24 +540,24 @@ U0 ODECashKarp(CMathODE *ode)
   outstate = ode->tmp6;
   stateerr = ode->tmp7;
   for (i = 0; i < n; i++)
-    tmpstate[i] = state[i] + ODEb21 *h *DstateDt[i];
-  ODECallDerivative(ode, ode->t + ODEa2 *h, tmpstate, ak2);
+    tmpstate[i] = state[i] + ODEb21 * h * DstateDt[i];
+  ODECallDerivative(ode, ode->t + ODEa2 * h, tmpstate, ak2);
   for (i = 0; i < n; i++)
-    tmpstate[i] = state[i] + h * (ODEb31 *DstateDt[i] + ODEb32 *ak2[i]);
-  ODECallDerivative(ode, ode->t + ODEa3 *h, tmpstate, ak3);
+    tmpstate[i] = state[i] + h * (ODEb31 *DstateDt[i] + ODEb32 * ak2[i]);
+  ODECallDerivative(ode, ode->t + ODEa3 * h, tmpstate, ak3);
   for (i = 0; i < n; i++)
-    tmpstate[i] = state[i] + h * (ODEb41 *DstateDt[i] + ODEb42 *ak2[i] + ODEb43 *ak3[i]);
-  ODECallDerivative(ode, ode->t + ODEa4 *h, tmpstate, ak4);
+    tmpstate[i] = state[i] + h * (ODEb41 *DstateDt[i] + ODEb42 * ak2[i] + ODEb43 * ak3[i]);
+  ODECallDerivative(ode, ode->t + ODEa4 * h, tmpstate, ak4);
   for (i = 0; i < n; i++)
-    tmpstate[i] = state[i] + h * (ODEb51 *DstateDt[i] + ODEb52 *ak2[i] + ODEb53 *ak3[i] + ODEb54 *ak4[i]);
-  ODECallDerivative(ode, ode->t + ODEa5 *h, tmpstate, ak5);
+    tmpstate[i] = state[i] + h * (ODEb51 *DstateDt[i] + ODEb52 * ak2[i] + ODEb53 * ak3[i] + ODEb54 * ak4[i]);
+  ODECallDerivative(ode, ode->t + ODEa5 * h, tmpstate, ak5);
   for (i = 0; i < n; i++)
-    tmpstate[i] = state[i] + h * (ODEb61 *DstateDt[i] + ODEb62 *ak2[i] + ODEb63 *ak3[i] + ODEb64 *ak4[i] + ODEb65 *ak5[i]);
-  ODECallDerivative(ode, ode->t + ODEa6 *h, tmpstate, ak6);
+    tmpstate[i] = state[i] + h * (ODEb61 *DstateDt[i] + ODEb62 * ak2[i] + ODEb63 * ak3[i] + ODEb64 * ak4[i] + ODEb65 * ak5[i]);
+  ODECallDerivative(ode, ode->t + ODEa6 * h, tmpstate, ak6);
   for (i = 0; i < n; i++)
-    outstate[i] = state[i] + h * (ODEc1 *DstateDt[i] + ODEc3 *ak3[i] + ODEc4 *ak4[i] + ODEc6 *ak6[i]);
+    outstate[i] = state[i] + h * (ODEc1 *DstateDt[i] + ODEc3 * ak3[i] + ODEc4 * ak4[i] + ODEc6 * ak6[i]);
   for (i = 0; i < n; i++)
-    stateerr[i] = h * (ODEdc1 *DstateDt[i] + ODEdc3 *ak3[i] + ODEdc4 *ak4[i] + ODEdc5 *ak5[i] + ODEdc6 *ak6[i]);
+    stateerr[i] = h * (ODEdc1 *DstateDt[i] + ODEdc3 * ak3[i] + ODEdc4 * ak4[i] + ODEdc5 * ak5[i] + ODEdc6 * ak6[i]);
 }
 #define SAFETY 0.9
 #define PGROW  (-0.2)
@@ -579,7 +579,7 @@ public U0 ODERK5OneStep(CMathODE *ode)
     errmax /= ode->tolerance_internal;
     if (errmax <= 1.0 || ode->h == ode->h_min || ++adapt_guard > 32)
       break;
-    tmp = ode->h *SAFETY *errmax`PSHRNK;
+    tmp = ode->h * SAFETY * errmax`PSHRNK;
     if (tmp < 0.1 * ode->h)
       ode->h *= 0.1;
     else
@@ -587,7 +587,7 @@ public U0 ODERK5OneStep(CMathODE *ode)
   }
   ode->t += ode->h;
   if (errmax > ERRCON)
-    ode->h *= SAFETY *errmax`PGROW;
+    ode->h *= SAFETY * errmax`PGROW;
   else
     ode->h *= 5.0;
   ode->h = Clamp(ode->h, ode->h_min, ode->h_max);
@@ -620,7 +620,7 @@ public U0 ODEsUpdate(CTask *task)
       d = 1.0 / 30.0;
     else
       d = 1.0 / winmgr.fps;
-    timeout_time = start_time + (task->last_ode_time / d + 0.1) / (winmgr.last_ode_time / d + 0.1) * ode_alloced_factor *d;
+    timeout_time = start_time + (task->last_ode_time / d + 0.1) / (winmgr.last_ode_time / d + 0.1) * ode_alloced_factor * d;
     ode = task->next_ode;
     ode_guard = 0;
     while (ode && ode != &task->next_ode) {
@@ -638,7 +638,7 @@ public U0 ODEsUpdate(CTask *task)
         ode->flags |= ODEF_STARTED;
       }
       d -= ode->base_t + t_initial;
-      t_desired = ode->t_scale *d + t_initial;
+      t_desired = ode->t_scale * d + t_initial;
       if (ode->flags & ODEF_PAUSED)
         ode->base_t += t_desired - ode->t;
       //Slip
@@ -659,7 +659,7 @@ public U0 ODEsUpdate(CTask *task)
               ode->flags &= ~ODEF_BUSY;
               break;
             }
-            MemCpy(ode->initial_state, ode->state_internal, ode->n_internal *sizeof(F64));
+            MemCpy(ode->initial_state, ode->state_internal, ode->n_internal * sizeof(F64));
             while (ode->t < t_desired) {
               ode->h_max = t_desired - ode->t;
               ODECallDerivative(ode, ode->t, ode->state_internal, ode->DstateDt);

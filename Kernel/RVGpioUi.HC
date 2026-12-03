@@ -19,13 +19,9 @@ U0 Gpio()
   i = 0;
   while (i < RV_GPIO_PINS) {
     if (RVGpioIe(i))
-      Print("  %2d %-12s ie=1 in=%d oe=%d out=%d%s\n",
-            i, RVGpioName(i), RVGpioRd(i), RVGpioOe(i), RVGpioOut(i),
-            RVGpioGuarded(i) ? "  [guarded: GpioArm first]" : "");
+      Print("  %2d %-12s ie=1 in=%d oe=%d out=%d%s\n", i, RVGpioName(i), RVGpioRd(i), RVGpioOe(i), RVGpioOut(i), RVGpioGuarded(i) ? "  [guarded: GpioArm first]" : "");
     else
-      Print("  %2d %-12s ie=0 in=? oe=%d out=%d%s\n",
-            i, RVGpioName(i), RVGpioOe(i), RVGpioOut(i),
-            RVGpioGuarded(i) ? "  [guarded: GpioArm first]" : "");
+      Print("  %2d %-12s ie=0 in=? oe=%d out=%d%s\n", i, RVGpioName(i), RVGpioOe(i), RVGpioOut(i), RVGpioGuarded(i) ? "  [guarded: GpioArm first]" : "");
     i++;
   }
 }

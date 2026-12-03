@@ -11,7 +11,7 @@ I64 SoftPrsAdd(I64 a, I64 b)
 
 I64 SoftPrsMul(I64 a, I64 b)
 {
-  return a *b;
+  return a * b;
 }
 
 I64 SoftPrsFold()

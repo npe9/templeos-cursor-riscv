@@ -47,7 +47,6 @@ class OS_FdSet
 {
   U8 object_ids[(OS_MAX_NUM_OPEN_FILES + 7) / 8];
 };
-
 // OS_MAX_OBJECT_TYPE is the count of id types the shared layer locks independently.
 #define RV_OSAL_IDTYPE_MAX 16
 I64 rv_osal_lock_saved[RV_OSAL_IDTYPE_MAX];
@@ -60,7 +59,6 @@ Bool rv_osal_shutdown = FALSE;
 Bool rv_osal_said_console = FALSE;
 // Offset applied by OS_SetLocalTime_Impl. RAM-only, and deliberately so -- see there.
 I64 rv_osal_time_offset = 0;
-
 // --- printf: 3 ---------------------------------------------------------------
 // CONSOLE. The one category with no gap: the kernel's UART is already the console sink.
 I32 OS_ConsoleCreate_Impl(OS_object_token_t *token)
@@ -69,6 +67,7 @@ I32 OS_ConsoleCreate_Impl(OS_object_token_t *token)
   // already registered (RVConsolePutS), so there is no device to open here.
   return OS_SUCCESS;
 }
+
 U0 OS_ConsoleOutput_Impl(OS_object_token_t *token)
 {
   // NOT YET WIRED, and the reason is an include-order fact rather than a compiler one.
@@ -95,8 +94,7 @@ U0 OS_ConsoleOutput_Impl(OS_object_token_t *token)
   // silently -- which would look exactly like a working console that nobody wrote to.
   if (!rv_osal_said_console) {
     rv_osal_said_console = TRUE;
-    RVUartPutS("OSAL: OS_ConsoleOutput_Impl is not wired -- OS_printf output is DISCARDED "
-               "(see Kernel/Cfs/osalimpl/RVCfsOsal.HC)\n");
+    RVUartPutS("OSAL: OS_ConsoleOutput_Impl is not wired -- OS_printf output is DISCARDED " "(see Kernel/Cfs/osalimpl/RVCfsOsal.HC)\n");
   }
 }
 
@@ -107,7 +105,6 @@ U0 OS_ConsoleWakeup_Impl(OS_object_token_t *token)
   // instead of posting to a utility task -- stated in osapi_printf.HC:29-30. An async console
   // would need a task and a semaphore, and there is no semaphore in this kernel yet.
 }
-
 // --- heap: 1 ---------------------------------------------------------------
 // HEAP. MAlloc/Free and CHeapCtrl exist; this reports on them.
 I32 OS_HeapGetInfo_Impl(OS_heap_prop_t *heap_prop)
@@ -153,7 +150,6 @@ I32 OS_HeapGetInfo_Impl(OS_heap_prop_t *heap_prop)
   heap_prop->largest_free_block = largest;
   return OS_SUCCESS;
 }
-
 // --- common: 2 ---------------------------------------------------------------
 // OSAL lifecycle.
 I32 OS_API_Impl_Init(U32 idtype)
@@ -182,11 +178,11 @@ U0 OS_IdleLoop_Impl()
   while (!rv_osal_shutdown)
     Yield;
 }
+
 U0 OS_ApplicationShutdown_Impl()
 {
   rv_osal_shutdown = TRUE;
 }
-
 // --- idmap: 4 ---------------------------------------------------------------
 // Object-id table locking. Single core, so interrupts-off is honest and cheap.
 U0 OS_Lock_Global_Impl(U32 idtype)
@@ -205,6 +201,7 @@ U0 OS_Lock_Global_Impl(U32 idtype)
   rv_osal_lock_saved[idtype] = RVCritEnter;
   rv_osal_lock_depth[idtype] = 1;
 }
+
 U0 OS_Unlock_Global_Impl(U32 idtype)
 {
   if (idtype >= RV_OSAL_IDTYPE_MAX)
@@ -214,6 +211,7 @@ U0 OS_Unlock_Global_Impl(U32 idtype)
   rv_osal_lock_depth[idtype] = 0;
   RVCritLeave(rv_osal_lock_saved[idtype]);
 }
+
 U0 OS_WaitForStateChange_Impl(U32 idtype, U32 attempts)
 {
   // Called with the global lock HELD, so it must drop it, let another task run, and retake it.
@@ -224,6 +222,7 @@ U0 OS_WaitForStateChange_Impl(U32 idtype, U32 attempts)
   Yield;
   OS_Lock_Global_Impl(idtype);
 }
+
 U32 OS_TaskGetId_Impl()
 {
   // The shared layer wants a stable small integer per task. CTask.task_num is exactly that.
@@ -231,7 +230,6 @@ U32 OS_TaskGetId_Impl()
     return 0;
   return Fs->task_num;
 }
-
 // --- clock: 5 ---------------------------------------------------------------
 // TIME. CLINT mtime via the PSP's scaler; setting the clock has no device behind it.
 I32 OS_GetMonotonicTime_Impl(OS_time_t *time_struct)
@@ -244,6 +242,7 @@ I32 OS_GetMonotonicTime_Impl(OS_time_t *time_struct)
   time_struct->ticks = RVCfsPspTicks100ns;
   return OS_SUCCESS;
 }
+
 I32 OS_GetLocalTime_Impl(OS_time_t *time_struct)
 {
   // No settable clock on this board, so local time IS monotonic time plus whatever offset
@@ -255,6 +254,7 @@ I32 OS_GetLocalTime_Impl(OS_time_t *time_struct)
   time_struct->ticks = RVCfsPspTicks100ns + rv_osal_time_offset;
   return OS_SUCCESS;
 }
+
 I32 OS_SetLocalTime_Impl(OS_time_t *time_struct)
 {
   if (!time_struct)
@@ -262,486 +262,560 @@ I32 OS_SetLocalTime_Impl(OS_time_t *time_struct)
   rv_osal_time_offset = time_struct->ticks - RVCfsPspTicks100ns;
   return OS_SUCCESS;
 }
+
 U0 OS_TimeBaseLock_Impl(OS_object_token_t *token)
 {
 }
+
 U0 OS_TimeBaseUnlock_Impl(OS_object_token_t *token)
 {
 }
-
 // --- timebase: 4 ---------------------------------------------------------------
 // TIMEBASE objects. One hardware timer, one handler -- no object layer exists.
 I32 OS_TimeBaseCreate_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_TimeBaseSet_Impl(OS_object_token_t *token, U32 start_time, U32 interval_time)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_TimeBaseDelete_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_TimeBaseGetInfo_Impl(OS_object_token_t *token, OS_timebase_prop_t *timer_prop)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-
 // --- task: 14 ---------------------------------------------------------------
 // TASKS. Spawn/Kill/Suspend/Yield exist; priorities and affinity do not.
 I32 OS_TaskCreate_Impl(OS_object_token_t *token, U32 flags)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_TaskDelete_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_TaskDetach_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 U0 OS_TaskExit_Impl()
 {
 }
+
 I32 OS_TaskDelay_Impl(U32 millisecond)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_TaskSetPriority_Impl(OS_object_token_t *token, U8 new_priority)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_TaskGetInfo_Impl(OS_object_token_t *token, OS_task_prop_t *task_prop)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_TaskMatch_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_TaskRegister_Impl(U32 global_task_id)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_TaskValidateSystemData_Impl(U8 *sysdata, I64 sysdata_size)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 Bool OS_TaskIdMatchSystemData_Impl(U8 *ref, OS_object_token_t *token, OS_common_record_t *obj)
 {
   return FALSE;
 }
+
 U32 OS_TaskAffinityGetCoresConfigured_Impl()
 {
   return 0;
 }
+
 I32 OS_TaskAffinitySetAffinity_Impl(OS_object_token_t *token, OS_cpuset_t cpuset)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_TaskAffinityGetAffinity_Impl(OS_object_token_t *token, OS_cpuset_t *cpuset)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-
 // --- mutex: 5 ---------------------------------------------------------------
 // MUTEXES. No sync object exists in the kernel; built here on LBts + Yield.
 I32 OS_MutSemCreate_Impl(OS_object_token_t *token, U32 options)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_MutSemDelete_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_MutSemGive_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_MutSemTake_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_MutSemGetInfo_Impl(OS_object_token_t *token, OS_mut_sem_prop_t *mutex_prop)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-
 // --- binsem: 7 ---------------------------------------------------------------
 // BINARY SEMAPHORES.
 I32 OS_BinSemCreate_Impl(OS_object_token_t *token, U32 sem_initial_value, U32 options)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_BinSemDelete_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_BinSemGive_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_BinSemFlush_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_BinSemTake_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_BinSemTimedWait_Impl(OS_object_token_t *token, U32 msecs)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_BinSemGetInfo_Impl(OS_object_token_t *token, OS_bin_sem_prop_t *binsem_prop)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-
 // --- countsem: 6 ---------------------------------------------------------------
 // COUNTING SEMAPHORES.
 I32 OS_CountSemCreate_Impl(OS_object_token_t *token, U32 sem_initial_value, U32 options)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_CountSemDelete_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_CountSemGive_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_CountSemTake_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_CountSemTimedWait_Impl(OS_object_token_t *token, U32 msecs)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_CountSemGetInfo_Impl(OS_object_token_t *token, OS_count_sem_prop_t *count_prop)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-
 // --- condvar: 9 ---------------------------------------------------------------
 // CONDITION VARIABLES.
 I32 OS_CondVarCreate_Impl(OS_object_token_t *token, U32 options)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_CondVarDelete_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_CondVarLock_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_CondVarUnlock_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_CondVarSignal_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_CondVarBroadcast_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_CondVarWait_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_CondVarTimedWait_Impl(OS_object_token_t *token, OS_time_t *abs_wakeup_time)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_CondVarGetInfo_Impl(OS_object_token_t *token, OS_condvar_prop_t *condvar_prop)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-
 // --- rwlock: 7 ---------------------------------------------------------------
 // READER/WRITER LOCKS.
 I32 OS_RwLockCreate_Impl(OS_object_token_t *token, U32 options)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_RwLockDelete_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_RwLockReadGive_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_RwLockWriteGive_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_RwLockReadTake_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_RwLockWriteTake_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_RwLockGetInfo_Impl(OS_object_token_t *token, OS_rwlock_prop_t *rw_prop)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-
 // --- queue: 4 ---------------------------------------------------------------
 // MESSAGE QUEUES. CFifoU8 and TASKf_AWAITING_MSG are the pieces; no sized/bounded/timeout queue exists.
 I32 OS_QueueCreate_Impl(OS_object_token_t *token, U32 flags)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_QueueDelete_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_QueueGet_Impl(OS_object_token_t *token, U8 *data, I64 size, I64 *size_copied, I32 timeout)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_QueuePut_Impl(OS_object_token_t *token, U8 *data, I64 size, U32 flags)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-
 // --- file: 11 ---------------------------------------------------------------
 // FILES. RedSea + FOpen/FBlkRead/FBlkWrite exist; there is no fd table with per-fd offsets.
 I32 OS_FileOpen_Impl(OS_object_token_t *token, U8 *local_path, I32 flags, I32 access_mode)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_GenericClose_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_GenericRead_Impl(OS_object_token_t *token, U8 *buffer, I64 nbytes, OS_time_t abstime)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_GenericWrite_Impl(OS_object_token_t *token, U8 *buffer, I64 nbytes, OS_time_t abstime)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_GenericSeek_Impl(OS_object_token_t *token, I64 offset, U32 whence)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_FileChmod_Impl(U8 *local_path, U32 access_mode)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_FileStat_Impl(U8 *local_path, os_fstat_t *filestat)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_FileRemove_Impl(U8 *local_path)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_FileRename_Impl(U8 *old_path, U8 *new_path)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_FileAllocate_Impl(OS_object_token_t *token, I64 offset, I64 length)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_FileTruncate_Impl(OS_object_token_t *token, I64 length)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-
 // --- dir: 6 ---------------------------------------------------------------
 // DIRECTORIES. DirContextNew is the cursor-shaped reader OS_DirRead wants.
 I32 OS_DirCreate_Impl(U8 *local_path, U32 access)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_DirOpen_Impl(OS_object_token_t *token, U8 *local_path)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_DirClose_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_DirRead_Impl(OS_object_token_t *token, os_dirent_t *dirent)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_DirRewind_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_DirRemove_Impl(U8 *local_path)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-
 // --- filesys: 7 ---------------------------------------------------------------
 // VOLUMES. BlkDevAdd/Let2Drv/DrvMap exist; free space must be summed from the RedSea free list.
 I32 OS_FileSysStartVolume_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_FileSysStopVolume_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_FileSysFormatVolume_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_FileSysCheckVolume_Impl(OS_object_token_t *token, Bool repair)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_FileSysStatVolume_Impl(OS_object_token_t *token, OS_statvfs_t *statbuf)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_FileSysMountVolume_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_FileSysUnmountVolume_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-
 // --- module: 6 ---------------------------------------------------------------
 // MODULE LOAD + SYMBOLS. Load/RVRunBlob exist; the symbol table is a fixed 131-name export list.
 I32 OS_ModuleLoad_Impl(OS_object_token_t *token, U8 *translated_path)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_ModuleUnload_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_ModuleGetInfo_Impl(OS_object_token_t *token, OS_module_prop_t *module_prop)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_SymbolLookup_Impl(U64 *SymbolAddress, U8 *SymbolName)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_ModuleSymbolLookup_Impl(OS_object_token_t *token, U64 *SymbolAddress, U8 *SymbolName)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_SymbolTableDump_Impl(U8 *filename, I64 size_limit)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-
 // --- network: 2 ---------------------------------------------------------------
 // HOST IDENTITY.
 I32 OS_NetworkGetHostName_Impl(U8 *host_name, I64 name_len)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_NetworkGetID_Impl(I32 *IdBuf)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-
 // --- select: 2 ---------------------------------------------------------------
 // SELECT. Needs a socket layer, which does not exist.
 I32 OS_SelectSingle_Impl(OS_object_token_t *token, U32 *StateFlags, OS_time_t abs_timeout)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_SelectMultiple_Impl(OS_FdSet *ReadSet, OS_FdSet *WriteSet, OS_time_t abs_timeout)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-
 // --- shell: 1 ---------------------------------------------------------------
 // SHELL-TO-FILE.
 I32 OS_ShellOutputToFile_Impl(OS_object_token_t *token, U8 *Cmd)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-
 // --- sockets: 16 ---------------------------------------------------------------
 // SOCKETS. There is NO IP/UDP/TCP stack in this tree -- stated in Kernel/Drv/RVSifiveGem.HH and Kernel/NineP/NinePEth.HC. 9P over raw Ethernet is the only working remote transport. All sixteen refuse.
 I32 OS_SocketOpen_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_SocketBindAddress_Impl(OS_object_token_t *token, OS_SockAddr_t *Addr)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_SocketListen_Impl(OS_object_token_t *token)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-I32 OS_SocketAccept_Impl(OS_object_token_t *sock_token, OS_object_token_t *conn_token,
-                         OS_SockAddr_t *Addr, OS_time_t abs_timeout)
+
+I32 OS_SocketAccept_Impl(OS_object_token_t *sock_token, OS_object_token_t *conn_token, OS_SockAddr_t *Addr, OS_time_t abs_timeout)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_SocketConnect_Impl(OS_object_token_t *token, OS_SockAddr_t *Addr, OS_time_t abs_timeout)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_SocketShutdown_Impl(OS_object_token_t *token, I64 Mode)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-I32 OS_SocketRecvFrom_Impl(OS_object_token_t *token, U8 *buffer, I64 buflen,
-                           OS_SockAddr_t *RemoteAddr, OS_time_t abs_timeout)
+
+I32 OS_SocketRecvFrom_Impl(OS_object_token_t *token, U8 *buffer, I64 buflen, OS_SockAddr_t *RemoteAddr, OS_time_t abs_timeout)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
-I32 OS_SocketSendTo_Impl(OS_object_token_t *token, U8 *buffer, I64 buflen,
-                         OS_SockAddr_t *RemoteAddr)
+
+I32 OS_SocketSendTo_Impl(OS_object_token_t *token, U8 *buffer, I64 buflen, OS_SockAddr_t *RemoteAddr)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_SocketGetInfo_Impl(OS_object_token_t *token, OS_socket_prop_t *sock_prop)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_SocketAddrInit_Impl(OS_SockAddr_t *Addr, I64 Domain)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_SocketAddrToString_Impl(U8 *buffer, I64 buflen, OS_SockAddr_t *Addr)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_SocketAddrFromString_Impl(OS_SockAddr_t *Addr, U8 *string)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_SocketAddrGetPort_Impl(U16 *PortNum, OS_SockAddr_t *Addr)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_SocketAddrSetPort_Impl(OS_SockAddr_t *Addr, U16 PortNum)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_SocketGetOption_Impl(OS_object_token_t *token, I64 opt_id, OS_socket_optval_t *optval)
 {
   return OS_ERR_NOT_IMPLEMENTED;
 }
+
 I32 OS_SocketSetOption_Impl(OS_object_token_t *token, I64 opt_id, OS_socket_optval_t *optval)
 {
   return OS_ERR_NOT_IMPLEMENTED;

@@ -100,7 +100,7 @@ U0 RVKernelInit()
 // so a RISC-V program can Spawn tasks that Yield to each other. Slot 0 is the caller ("main").
 #define RV_MAX_TASKS  8
 #define RV_CTX_WORDS  14      // ra, sp, s0..s11
-I64 rv_sched_ctx[RV_MAX_TASKS *RV_CTX_WORDS];
+I64 rv_sched_ctx[RV_MAX_TASKS * RV_CTX_WORDS];
 Bool rv_sched_done[RV_MAX_TASKS];
 I64 rv_sched_n = 1, rv_sched_cur = 0;
 // n starts at 1: slot 0 is the caller
@@ -113,7 +113,7 @@ U0 RVYield()
     if (!rv_sched_done[rv_sched_cur] || rv_sched_cur == prev || rv_sched_cur == start)
       break;
   }
-  RVTaskSwitch(&rv_sched_ctx[prev *RV_CTX_WORDS], &rv_sched_ctx[rv_sched_cur *RV_CTX_WORDS]);
+  RVTaskSwitch(&rv_sched_ctx[prev * RV_CTX_WORDS], &rv_sched_ctx[rv_sched_cur * RV_CTX_WORDS]);
 }
 
 U0 RVTaskExit()
@@ -130,9 +130,9 @@ I64 RVSpawn(U0 (*fn)())
     return -1;
   U8 *stk = CAlloc(16384);
   I64 slot = rv_sched_n;
-  rv_sched_ctx[slot *RV_CTX_WORDS + 0] = fn;
+  rv_sched_ctx[slot * RV_CTX_WORDS + 0] = fn;
   // ra -> entry
-  rv_sched_ctx[slot *RV_CTX_WORDS + 1] = (stk + 16384 - 16) & (~15);
+  rv_sched_ctx[slot * RV_CTX_WORDS + 1] = (stk + 16384 - 16) & (~15);
   // sp -> aligned stack top
   rv_sched_done[slot] = FALSE;
   rv_sched_n++;

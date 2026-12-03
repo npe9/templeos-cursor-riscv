@@ -16,13 +16,15 @@ I64 main()
   try {
     throw('Ab');
   } catch {
-    if (Fs->except_ch == 'Ab') r |= 1;
+    if (Fs->except_ch == 'Ab')
+      r |= 1;
     Fs->catch_except = TRUE;
   }
   try {
     throw('StrPrint');
   } catch {
-    if (Fs->except_ch == 'StrPrint') r |= 2;
+    if (Fs->except_ch == 'StrPrint')
+      r |= 2;
     Fs->catch_except = TRUE;
   }
   return r;

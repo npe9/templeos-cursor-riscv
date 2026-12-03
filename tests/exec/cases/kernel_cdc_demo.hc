@@ -34,8 +34,8 @@ U0 RVWm8DrawIt(CRVWin *w, CRVDC *dc)
   I64 x, y;
   if (!w || !dc)
     return;
-  x = w->left *FONT_WIDTH + 2;
-  y = w->top *FONT_HEIGHT + 2;
+  x = w->left * FONT_WIDTH + 2;
+  y = w->top * FONT_HEIGHT + 2;
   dc->color = CYAN;
   GrRect(dc, x, y, 4, 4);
 }
@@ -338,7 +338,7 @@ I64 main()
         // draw_it CYAN rect at window (20,20) client + (2,2)
         wm8_dx = 20 * FONT_WIDTH + 2;
         wm8_dy = 20 * FONT_HEIGHT + 2;
-        if (saw_fg && saw_bg && wm8_body[wm8_dy *wm8_wi + wm8_dx] == CYAN && rv_fb.pixels[wm8_y *stride + wm8_x] == RVColor(wm8_body[wm8_y *wm8_wi + wm8_x]) && rv_fb.pixels[wm8_dy *stride + wm8_dx] == RVColor(CYAN))
+        if (saw_fg && saw_bg && wm8_body[wm8_dy * wm8_wi + wm8_dx] == CYAN && rv_fb.pixels[wm8_y * stride + wm8_x] == RVColor(wm8_body[wm8_y * wm8_wi + wm8_x]) && rv_fb.pixels[wm8_dy * stride + wm8_dx] == RVColor(CYAN))
           wm8ok = 1;
       }
       if (wm8_idx >= 0) {

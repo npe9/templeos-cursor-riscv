@@ -42,6 +42,7 @@ I64 StrLenX(U8 *s)
     n++;
   return n;
 }
+
 I64 Fold(I64 acc, U8 *s)
 {
   I64 i = 0;
@@ -53,6 +54,7 @@ I64 Fold(I64 acc, U8 *s)
   acc = acc * 31 + StrLenX(s);
   return acc & 0xFFFFFFFF;
 }
+
 I64 main()
 {
   U8 b[160];

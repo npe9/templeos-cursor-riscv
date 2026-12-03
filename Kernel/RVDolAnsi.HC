@@ -76,8 +76,8 @@ U0 DolAnsiEmit(I64 ch)
 #define DOLA_LINK_MAX 16
 #define DOLA_LINK_TEXT 48
 #define DOLA_LINK_TGT 96
-U8 rv_dola_ltext[DOLA_LINK_MAX *DOLA_LINK_TEXT];
-U8 rv_dola_ltgt[DOLA_LINK_MAX *DOLA_LINK_TGT];
+U8 rv_dola_ltext[DOLA_LINK_MAX * DOLA_LINK_TEXT];
+U8 rv_dola_ltgt[DOLA_LINK_MAX * DOLA_LINK_TGT];
 I64 rv_dola_link_n;
 U0 DolAnsiUnderline(I64 on)
 {
@@ -166,8 +166,8 @@ U0 DolAnsiRun(U8 *cmd)
       StrCpy(tgt, text);
     }
     if (rv_dola_link_n < DOLA_LINK_MAX) {
-      StrCpy(rv_dola_ltext + rv_dola_link_n *DOLA_LINK_TEXT, text);
-      StrCpy(rv_dola_ltgt + rv_dola_link_n *DOLA_LINK_TGT, tgt);
+      StrCpy(rv_dola_ltext + rv_dola_link_n * DOLA_LINK_TEXT, text);
+      StrCpy(rv_dola_ltgt + rv_dola_link_n * DOLA_LINK_TGT, tgt);
       rv_dola_link_n++;
     }
     DolAnsiEsc(LTCYAN, -1);
@@ -291,7 +291,7 @@ public U0 Links()
     return;
   }
   while (i < rv_dola_link_n) {
-    "  [%d] %s  ->  %s\n", i + 1, rv_dola_ltext + i *DOLA_LINK_TEXT, rv_dola_ltgt + i *DOLA_LINK_TGT;
+    "  [%d] %s  ->  %s\n", i + 1, rv_dola_ltext + i * DOLA_LINK_TEXT, rv_dola_ltgt + i * DOLA_LINK_TGT;
     i++;
   }
 }

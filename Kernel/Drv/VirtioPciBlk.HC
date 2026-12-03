@@ -168,7 +168,7 @@ I64 VirtioPciBlkReq(I64 type, I64 lba, U8 *buf)
   virtio_pci_blk_avail_idx = aidx + 1;
   // Fence before notify (same as NinePVirtioPci).
   InU8(virtio_pci_blk_common + VPCI_COMMON_STATUS);
-  OutU16(notify + virtio_pci_blk_q_notify_off *virtio_pci_blk_notify_mult, 0);
+  OutU16(notify + virtio_pci_blk_q_notify_off * virtio_pci_blk_notify_mult, 0);
   for (spin = 0; spin < 20000000; spin++)
     if (InU16(used + 2) != old_idx)
       break;

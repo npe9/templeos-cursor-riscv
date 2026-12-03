@@ -28,7 +28,7 @@ U0 DrawIt(CRVDC *dc)
   if (g_img)
     GrBlot(dc, 300, 150, g_img);
   // Outside clip — must not appear (hash stable vs unclipped magenta).
-  dc->color = PURPLE;   //RV_RGB(255,0,255) IS palette 5 exactly
+  dc->color = PURPLE; //RV_RGB(255,0,255) IS palette 5 exactly
   GrRect(dc, 0, 0, 12, 12);
   dc->color = WHITE;
   GrPrint(dc, 40, 190, "GrPlot/Blot/Circle");

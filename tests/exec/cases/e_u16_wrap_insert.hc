@@ -71,7 +71,6 @@
 // 20**, which is the stability that NASA's strictly-greater `SC_CompareAbsTime` buys. A `>=`
 // there would print `2 3 1 0` and change the fold, so the pin covers the comparison too.
 I64 main();
-
 // SC's index algebra, copied from Kernel/Cfs/sc/sc_tbl.HC rather than approximated -- a probe that
 // spells the macro differently from the code it is about proves something about the probe.
 #define SC_IDX_AS_UINT(arg)           ((arg)(U32))
@@ -80,16 +79,13 @@ I64 main();
 #define SC_IDX_DECREMENT(arg)         (--(arg))
 #define SC_IDX_WITHIN_LIMIT(arg, lim) (SC_IDX_AS_UINT(arg) < (lim))
 #define SC_SEQUENCE_IDX_C(i)          (SC_IDX_FROM_UINT(i))
-
 // The two parallel arrays SC_Insert works on, four slots instead of a thousand.
-U16 SeqList[4];  // the time-sorted list: command indices, in execution order
-U32 CmdTime[4];  // execution time per command index
-
+U16 SeqList[4]; // the time-sorted list: command indices, in execution order
+U32 CmdTime[4]; // execution time per command index
 I64 Fold(I64 r, I64 v)
 {
   return (r * 1000003 + v) & 0xFFFFFFFFFFFF;
 }
-
 // NASA's SC_CompareAbsTime, reduced to the comparison -- STRICTLY greater, which is what makes the
 // sort stable. The real one goes through CFE_TIME_Compare; the sign convention is all that is
 // under test here.
@@ -97,7 +93,6 @@ I64 CompareAbsTime(U32 a, U32 b)
 {
   return a > b;
 }
-
 // SC_Insert with the table accessors inlined and the validation dropped. The index arithmetic and
 // the loop structure are NASA's line for line.
 U0 Insert(U16 NewCmdIndex, U32 ListLength)
@@ -106,13 +101,10 @@ U0 Insert(U16 NewCmdIndex, U32 ListLength)
   U32 ListCmdTime;
   U16 TimeBufIndex;
   U16 NextIndex;
-
   if (ListLength > 0)
     NewCmdTime = CmdTime[NewCmdIndex];
-
   // WRAP #1: ListLength is a U32, so `ListLength - 1` is 0xFFFFFFFF here, and the (U16) must mask.
   TimeBufIndex = SC_SEQUENCE_IDX_C(ListLength - 1);
-
   while (SC_IDX_WITHIN_LIMIT(TimeBufIndex, ListLength)) {
     ListCmdTime = CmdTime[SeqList[TimeBufIndex]];
     if (CompareAbsTime(ListCmdTime, NewCmdTime)) {
@@ -125,7 +117,6 @@ U0 Insert(U16 NewCmdIndex, U32 ListLength)
       break;
     }
   }
-
   // WRAP #3: and this brings 65535 back to 0, which is how slot 0 gets written.
   SC_IDX_INCREMENT(TimeBufIndex);
   SeqList[TimeBufIndex] = NewCmdIndex;
@@ -140,27 +131,24 @@ I64 main()
   U16 d;
   U32 len;
   I64 i;
-
   // ---- THE FOUR LVALUE FORMS, each the one a line of SC_Insert performs ----------------------
   a = 0;
-  a--;                     // `SC_IDX_DECREMENT` on 0
+  a--; // `SC_IDX_DECREMENT` on 0
   r = Fold(r, a);
   b = 65535;
-  b++;                     // `SC_IDX_INCREMENT` on 65535
+  b++; // `SC_IDX_INCREMENT` on 65535
   r = Fold(r, b);
   len = 0;
-  c = len - 1;             // `SC_SEQUENCE_IDX_C(ListLength - 1)`, the U32 subtraction
+  c = len - 1; // `SC_SEQUENCE_IDX_C(ListLength - 1)`, the U32 subtraction
   r = Fold(r, c);
-  d = -1(U16);             // the cast on its own, which is what SC_SEQUENCE_IDX_FIRST's sibling
-  r = Fold(r, d);          // SC_ENTRY_OFFSET_INVALID is spelled with
-
+  d = -1(U16); // the cast on its own, which is what SC_SEQUENCE_IDX_FIRST's sibling
+  r = Fold(r, d); // SC_ENTRY_OFFSET_INVALID is spelled with
   // ---- AND THE GUARD 65535 MUST FAIL, which is the half a value check cannot show -----------
   //
   // Both of these must be 0. The first is the empty-list case -- the loop body must not run at
   // all; the second is the mid-walk case against a real list length.
   r = Fold(r, SC_IDX_WITHIN_LIMIT(SC_SEQUENCE_IDX_C(len - 1), len) != 0);
   r = Fold(r, SC_IDX_WITHIN_LIMIT(SC_SEQUENCE_IDX_C(65535), 3) != 0);
-
   // ---- THE SORT ITSELF -----------------------------------------------------------------------
   //
   // Four commands whose times make every branch run: an insert into an EMPTY list (the 65535
@@ -179,6 +167,5 @@ I64 main()
     r = Fold(r, SeqList[i]);
     i++;
   }
-
   return r;
 }

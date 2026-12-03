@@ -37,7 +37,7 @@ extern U0 Uptime();
 // what kept DolDoc dead in the REPL image.
 #ifdef RV_DOC_ED_KEY_MAX
 U8 *RVExePubDolDocAddr()
-{//In-image (Compiler_RV_Body linked with the Kernel): the real global.
+{ //In-image (Compiler_RV_Body linked with the Kernel): the real global.
   return &doldoc;
 }
 #else

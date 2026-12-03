@@ -47,7 +47,7 @@ U0 VtReplCaret(I64 idx)
   g_vt_caret_col = w->left;
   for (y = w->top; y <= w->bottom; y++) {
     for (x = w->left; x <= w->right; x++) {
-      ch = rv_winmgr.text_base[y *rv_winmgr.cols + x] & 255;
+      ch = rv_winmgr.text_base[y * rv_winmgr.cols + x] & 255;
       if (ch > 32) {
         g_vt_caret_row = y;
         g_vt_caret_col = x + 1;
@@ -67,7 +67,7 @@ I64 main()
     RVUartPutS("VT-REPL: LiteInit FAILED\n");
     return 1;
   }
-  if (rows *cols > RV_VT_CELLS_MAX) {
+  if (rows * cols > RV_VT_CELLS_MAX) {
     RVUartPutS("VT-REPL: rows*cols exceeds RV_VT_CELLS_MAX\n");
     return 2;
   }

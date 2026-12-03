@@ -26,8 +26,7 @@ U0 Sd()
     Print("Sd: block 0 would not read\n");
     return;
   }
-  Print("  block 0: %02X %02X %02X %02X ... %02X %02X  %s\n", buf[0], buf[1], buf[2], buf[3],
-        buf[510], buf[511], (buf[510] == 0x55 && buf[511] == 0xAA) ? "(MBR signature)" : "");
+  Print("  block 0: %02X %02X %02X %02X ... %02X %02X  %s\n", buf[0], buf[1], buf[2], buf[3], buf[510], buf[511], (buf[510] == 0x55 && buf[511] == 0xAA) ? "(MBR signature)" : "");
   if (RVSdReadBlk(1, buf)) {
     Print("  block 1 would not read\n");
     return;

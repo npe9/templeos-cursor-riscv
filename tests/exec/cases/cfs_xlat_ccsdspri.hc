@@ -204,7 +204,6 @@ U0 D(I64 v)
     S(one);
   }
 }
-
 // Exactly two upper-case hex digits, matching the oracle's "%02X". Used to dump dwell bytes,
 // where the POINT is to see the bytes that were NOT written: a store that is too wide shows up
 // as a missing poison byte, and only a fixed-width unsigned rendering makes that readable.
@@ -217,7 +216,6 @@ U0 H2(I64 v)
   two[2] = 0;
   S(two);
 }
-
 // Fixed-width upper-case hex, matching the oracle's "%04X" and "%08X". LC's exercise needs both:
 // a watchpoint's extracted value and a float BIT PATTERN are only readable in hex, and
 // fixed-width is what makes a missing or extra nibble visible rather than a shorter number.
@@ -419,20 +417,18 @@ U0 Rcv2(U8 *label, I32 rc, U8 *k1, I64 v1, U8 *k2, I64 v2)
 #define FS_SLOTS      96
 #define FS_SLOT_BYTES 4096
 #define FS_FD_BASE    7
-
 class fs_slot_t
 {
   U8 path[FS_PATH_BYTES];
   U8 data[FS_SLOT_BYTES];
-  I64 len;  // bytes written so far
-  I64 pos;  // current position
-  U32 fd;   // 0 = not open; the slot and its content outlive the handle
+  I64 len; // bytes written so far
+  I64 pos; // current position
+  U32 fd; // 0 = not open; the slot and its content outlive the handle
   I64 inuse;
   I64 isdir; // a slot made by OS_mkdir holds no bytes and lists as a directory
-  I64 mode;  // OS_FILESTAT_MODE_* bits; set on create, changed by OS_chmod
+  I64 mode; // OS_FILESTAT_MODE_* bits; set on create, changed by OS_chmod
   I64 mtime; // a monotonic stamp, in seconds, so OS_FILESTAT_TIME is not vacuous
 };
-
 fs_slot_t fs_slot[FS_SLOTS];
 I64 fs_cur;
 // **THIS GLOBAL IS CALLED fs_wrclock BECAUSE fs_stamp DOES NOT WORK, AND THAT IS A COMPILER
@@ -452,11 +448,9 @@ I64 fs_wrclock = 0; // bumped on every create and write; see OS_stat
 U32 fs_next_fd = FS_FD_BASE;
 U32 fs_fd;
 // 0 is OS_OBJECT_ID_UNDEFINED
-
 #define fs_data fs_slot[fs_cur].data
 #define fs_len  fs_slot[fs_cur].len
 #define fs_pos  fs_slot[fs_cur].pos
-
 // Bind a path to a slot, creating it on first sight. EXHAUSTION IS LOUD -- a silent wrap would
 // present as the new app's bug, which is what every shared-fixture note in docs/ warns about.
 I64 fs_slot_for(U8 *path, I64 *created)
@@ -464,7 +458,6 @@ I64 fs_slot_for(U8 *path, I64 *created)
   U8 *p = path;
   I64 i;
   I64 freeslot = -1;
-
   if (created != NULL)
     *created = 0;
   if (p == NULL)
@@ -492,7 +485,6 @@ I64 fs_slot_for(U8 *path, I64 *created)
     *created = 1;
   return freeslot;
 }
-
 // Route an accessor by handle. AN UNKNOWN HANDLE FALLS THROUGH TO fs_cur deliberately -- that is
 // the legacy behaviour and it is what keeps the literal-handle exercises working.
 //
@@ -504,7 +496,6 @@ I64 fs_slot_for(U8 *path, I64 *created)
 I64 fs_by_fd(U32 filedes)
 {
   I64 i;
-
   if (filedes == 0)
     return -1; // OS_OBJECT_ID_UNDEFINED -- not a file
   for (i = 0; i < FS_SLOTS; i++) {
@@ -513,7 +504,6 @@ I64 fs_by_fd(U32 filedes)
   }
   return fs_cur;
 }
-
 // THE TWO ESCAPES FROM ADOPTION, for the sites adoption cannot reach. fs_bind aims the legacy
 // names at a path's slot before a staging sequence; fs_stage writes a named path directly, for
 // content that has to be visible at more than one path. See the C half for which sites need
@@ -526,7 +516,6 @@ U0 fs_bind(U8 *path)
 U0 fs_stage(U8 *path, U8 *bytes, I64 len)
 {
   I64 s = fs_slot_for(path, NULL);
-
   if (len > FS_SLOT_BYTES)
     len = FS_SLOT_BYTES;
   MemCpy(fs_slot[s].data, bytes, len);
@@ -558,7 +547,6 @@ I32 OS_OpenCreate(U32 *filedes, U8 *path, I32 flags, I32 access_mode)
 {
   I64 s;
   I64 created = 0;
-
   if (fs_open_fail)
     return -1;
   // OS_ERROR
@@ -566,7 +554,6 @@ I32 OS_OpenCreate(U32 *filedes, U8 *path, I32 flags, I32 access_mode)
     return -1;
   // THE PATH NOW CHOOSES THE SLOT, and the slot becomes the one the legacy names see.
   s = fs_slot_for(path, &created);
-
   // **ADOPTION ON FIRST BIND, WHICH IS WHAT MAKES THE UNCHANGED STAGING SITES STILL CORRECT.**
   //
   // About a dozen exercises STAGE a file's content before opening it and then let the code under
@@ -621,11 +608,9 @@ U0 es_obj_mark(U32 object_id);
 // witness, the same way `ci_recv_wrongsock` is for the bind and the receive.
 U32 ci_sock_id;
 I64 ci_sock_closes;
-
 I32 OS_close(U32 filedes)
 {
   I64 s = fs_by_fd(filedes);
-
   if (OS_ObjectIdDefined(ci_sock_id) && OS_ObjectIdEqual(filedes, ci_sock_id))
     ++ci_sock_closes;
   if (s >= 0)
@@ -635,7 +620,6 @@ I32 OS_close(U32 filedes)
   // also an OSAL object a dying task may own -- see es_obj_mark
   return OS_SUCCESS;
 }
-
 // OS_mv -- NEW, and DS is the only thing in the port that calls it. DS_FileCloseDest moves a
 // finished file into a downlink directory, so the simulation RE-KEYS the slot: same bytes, new
 // path. An existing destination is replaced, which is what a real mv does; a source nothing ever
@@ -644,7 +628,6 @@ I32 OS_mv(U8 *src, U8 *dest)
 {
   I64 i;
   I64 from = -1;
-
   if (src == NULL || dest == NULL)
     return -1;
   for (i = 0; i < FS_SLOTS; i++) {
@@ -662,7 +645,6 @@ I32 OS_mv(U8 *src, U8 *dest)
   StrPrintN(fs_slot[from].path, FS_PATH_BYTES, "%s", dest);
   return OS_SUCCESS;
 }
-
 // ---- DIRECTORIES, AND WHY THEY ARE DERIVED RATHER THAN STORED ------------------------------
 //
 // FM is the ninth app and the first to READ a directory, which brings eleven OS_* calls the
@@ -687,7 +669,6 @@ I32 OS_mv(U8 *src, U8 *dest)
 #define FS_DIRS         4
 #define FS_DIR_BASE     0x500 // clear of the file handles, which start at FS_FD_BASE = 7
 #define FS_DIR_READ_MAX 512   // per open handle; a rewind loop that will not terminate
-
 // The accessor macros from OSAL's osapi-dir.h and osapi-file.h. They live here rather than in
 // the OSAL translation because every other simulated OS_* in this driver does, and because a
 // macro body in HolyC cannot subscript a PARAMETER inside an `if` (limit #30) -- none of these
@@ -697,25 +678,21 @@ I32 OS_mv(U8 *src, U8 *dest)
 #define OS_FILESTAT_ISDIR(x) ((x).FileModeBits & OS_FILESTAT_MODE_DIR)
 #define OS_FILESTAT_SIZE(x)  (x).FileSize
 #define OS_FILESTAT_TIME(x)  OS_TimeGetTotalSeconds((x).FileTime)
-
 class fs_dir_t
 {
   U8 pre[FS_PATH_BYTES]; // the directory, always with exactly one trailing '/'
-  I64 cursor;            // 0 -> ".", 1 -> "..", 2+N -> resume the slot scan at N
-  I64 reads;             // runaway guard, reset only by a fresh open
+  I64 cursor; // 0 -> ".", 1 -> "..", 2+N -> resume the slot scan at N
+  I64 reads; // runaway guard, reset only by a fresh open
   U32 id;
   I64 inuse;
 };
-
 fs_dir_t fs_dir[FS_DIRS];
 U32 fs_next_dirid = FS_DIR_BASE;
 I64 fs_diropen_fail = 0; // reach the OS_DirectoryOpen error arm for a dir that EXISTS
-
 // LOOKUP ONLY. Returns -1 for a path no slot holds -- it never creates one.
 I64 fs_find(U8 *path)
 {
   I64 i;
-
   if (path == NULL)
     return -1;
   for (i = 0; i < FS_SLOTS; i++) {
@@ -724,13 +701,11 @@ I64 fs_find(U8 *path)
   }
   return -1;
 }
-
 // Normalise a directory path to exactly one trailing '/', so that a prefix test is a plain
 // string compare and "/ram", "/ram/" and "/ram//" all name the same directory.
 U0 fs_dirprefix(U8 *out, U8 *dir)
 {
   I64 n;
-
   StrPrintN(out, FS_PATH_BYTES, "%s", dir);
   n = StrLen(out);
   while (n > 0 && out[n - 1] == '/')
@@ -740,14 +715,12 @@ U0 fs_dirprefix(U8 *out, U8 *dir)
   out[n] = '/';
   out[n + 1] = 0;
 }
-
 // Is `path` an entry DIRECTLY inside the normalised directory prefix `pre`? Returns the offset
 // of the basename within `path`, or -1. Written without StrNCmp or a character search so that
 // this is the same code as the C half rather than a translation of a different library call.
 I64 fs_under(U8 *path, U8 *pre)
 {
   I64 dl = 0, i;
-
   while (pre[dl] != 0) {
     if (path[dl] != pre[dl])
       return -1;
@@ -761,7 +734,6 @@ I64 fs_under(U8 *path, U8 *pre)
   }
   return dl;
 }
-
 // A directory exists if OS_mkdir made it, or if anything at all lives inside it. The second
 // clause is what lets the exercises list "/ram" without staging a mkdir for every path the
 // earlier apps already created there.
@@ -769,7 +741,6 @@ I64 fs_dir_exists(U8 *dir)
 {
   U8 pre[FS_PATH_BYTES];
   I64 i, s;
-
   if (dir == NULL)
     return 0;
   s = fs_find(dir);
@@ -782,14 +753,12 @@ I64 fs_dir_exists(U8 *dir)
   }
   return 0;
 }
-
 // A dir handle the table does not recognise FAILS -- it does not fall through to a "current"
 // directory. That is trap #11 from the file side, where handle 0 falling through made
 // DS_FileUpdateHeader's whole error arm unreachable.
 I64 fs_dir_by_id(U32 dir_id)
 {
   I64 i;
-
   if (dir_id == 0)
     return -1;
   for (i = 0; i < FS_DIRS; i++) {
@@ -802,7 +771,6 @@ I64 fs_dir_by_id(U32 dir_id)
 I32 OS_DirectoryOpen(U32 *dir_id, U8 *path)
 {
   I64 i, d = -1;
-
   if (dir_id == NULL || path == NULL)
     return -1;
   *dir_id = 0;
@@ -834,7 +802,6 @@ I32 OS_DirectoryRead(U32 dir_id, os_dirent_t *dirent)
   I64 d = fs_dir_by_id(dir_id);
   I64 off, i;
   U8 *pp;
-
   if (d < 0 || dirent == NULL)
     return -1;
   fs_dir[d].reads++;
@@ -875,7 +842,6 @@ I32 OS_DirectoryRead(U32 dir_id, os_dirent_t *dirent)
 I32 OS_DirectoryClose(U32 dir_id)
 {
   I64 d = fs_dir_by_id(dir_id);
-
   if (d < 0)
     return -1;
   fs_dir[d].inuse = 0;
@@ -886,19 +852,16 @@ I32 OS_DirectoryClose(U32 dir_id)
 I32 OS_DirectoryRewind(U32 dir_id)
 {
   I64 d = fs_dir_by_id(dir_id);
-
   if (d < 0)
     return -1;
   fs_dir[d].cursor = 0;
   return 0;
 }
-
 // The name being taken -- by a file OR by a directory -- is an error, which is what makes
 // FM_CREATE_DIR_OS_ERR_EID reachable without a fault-injection dial.
 I32 OS_mkdir(U8 *path, U32 access)
 {
   I64 s;
-
   if (path == NULL)
     return -1;
   if (fs_find(path) >= 0)
@@ -910,14 +873,12 @@ I32 OS_mkdir(U8 *path, U32 access)
   fs_slot[s].mtime = ++fs_wrclock;
   return 0;
 }
-
 // rmdir takes only a directory and remove takes only a file. Neither does the other's job, so a
 // translation that passed the wrong path to the wrong call gets an error rather than a success
 // that happens to look right.
 I32 OS_rmdir(U8 *path)
 {
   I64 s = fs_find(path);
-
   if (s < 0 || !fs_slot[s].isdir)
     return -1;
   fs_slot[s].inuse = 0;
@@ -927,7 +888,6 @@ I32 OS_rmdir(U8 *path)
 I32 OS_remove(U8 *path)
 {
   I64 s = fs_find(path);
-
   if (s < 0 || fs_slot[s].isdir)
     return -1;
   fs_slot[s].inuse = 0;
@@ -938,7 +898,6 @@ I32 OS_remove(U8 *path)
 I32 OS_cp(U8 *src, U8 *dest)
 {
   I64 from, to;
-
   if (src == NULL || dest == NULL)
     return -1;
   from = fs_find(src);
@@ -954,7 +913,6 @@ I32 OS_cp(U8 *src, U8 *dest)
   fs_slot[to].mtime = ++fs_wrclock;
   return 0;
 }
-
 // THE COUNTING SEMAPHORE IS A COUNTER, NOT A BLOCK. FM's child task waits on ChildSemaphore and
 // the parent gives it; in this fixture the child's entry points are called directly, so a Take
 // that actually blocked would deadlock the single process. Returning immediately is what lets
@@ -963,7 +921,6 @@ I64 fs_csem_create = 0, fs_csem_take = 0, fs_csem_give = 0;
 I32 fs_csem_create_rc = 0;
 I32 fs_csem_take_rc = 0;
 I32 fs_csem_give_rc = 0;
-
 // OS_FDGetInfo -- NEW with FM, and FM is the only caller in the port. FM_GetFilenameState has
 // to tell FM_FileNameStates_FILE_OPEN from FILE_CLOSED, and OS_stat cannot: a closed file and an
 // open one have the same stat. So NASA asks the OS instead -- OS_ForEachObject hands every object
@@ -980,11 +937,9 @@ I32 fs_csem_give_rc = 0;
 // would be OS_OBJECT_ID_UNDEFINED, OS_TaskGetInfo would refuse it, and the App field would stay
 // empty -- a real arm of NASA's code, but the only one that would ever run.
 #define FS_FD_OWNER 0x6100
-
 I32 OS_FDGetInfo(U32 filedes, OS_file_prop_t *fd_prop)
 {
   I64 i;
-
   if (fd_prop == NULL || filedes == 0)
     return -1;
   for (i = 0; i < FS_SLOTS; i++) {
@@ -998,7 +953,6 @@ I32 OS_FDGetInfo(U32 filedes, OS_file_prop_t *fd_prop)
   }
   return -1;
 }
-
 // OS_chmod and OS_rename -- NEW with fm_child.c, and the last two OSAL calls FM needs.
 //
 // OS_chmod is why the slot carries a MODE at all: FM_ChildSetPermissionsCmd's only effect is the
@@ -1010,7 +964,6 @@ I32 OS_FDGetInfo(U32 filedes, OS_file_prop_t *fd_prop)
 I32 OS_chmod(U8 *path, U32 access)
 {
   I64 s = fs_find(path);
-
   if (s < 0)
     return -1;
   fs_slot[s].mode = access;
@@ -1021,12 +974,10 @@ I32 OS_rename(U8 *old_filename, U8 *new_filename)
 {
   return OS_mv(old_filename, new_filename);
 }
-
 // OS_TaskGetInfo -- NEW with FM. Only FM_GetOpenFilesData's callback calls it, to turn the owner
 // id OS_FDGetInfo reported into an application NAME. It resolves exactly the one simulated owner
 // and refuses everything else, so an id the fixture did not issue cannot come back with a name.
 I32 fs_taskinfo_rc = 0; // force the arm where App is left empty
-
 I32 OS_TaskGetInfo(U32 task_id, OS_task_prop_t *task_prop)
 {
   if (task_prop == NULL || fs_taskinfo_rc != 0) {
@@ -1063,18 +1014,15 @@ I32 OS_CountSemGive(U32 sem_id)
   ++fs_csem_give;
   return fs_csem_give_rc;
 }
-
 // MAKE OS_read FAIL. mm_utils.c's MM_ComputeCRCFromFile has a branch that runs only on a
 // NEGATIVE return -- it hands the error back INSTEAD of writing the caller's CRC -- and nothing
 // in the port had ever made a read fail, so that branch was unreachable. Defaults to 0, which is
 // "no change", so no existing transcript line can see it.
 I32 fs_read_rc;
-
 I32 OS_read(U32 filedes, U8 *buffer, I64 nbytes)
 {
   I64 f = fs_by_fd(filedes);
   I64 n = nbytes;
-
   if (f < 0)
     return -1;
   if (fs_read_rc != 0)
@@ -1087,14 +1035,12 @@ I32 OS_read(U32 filedes, U8 *buffer, I64 nbytes)
   fs_slot[f].pos += n;
   return n;
 }
-
 // fs_wr_left STAYS GLOBAL, not per slot. It is a short-write injector -- "the file will accept
 // this many more bytes in total" -- and every exercise that uses it drives one file.
 I32 OS_write(U32 filedes, U8 *buffer, I64 nbytes)
 {
   I64 f = fs_by_fd(filedes);
   I64 n = nbytes;
-
   if (f < 0)
     return -1;
   if (fs_wr_left >= 0) {
@@ -1111,14 +1057,12 @@ I32 OS_write(U32 filedes, U8 *buffer, I64 nbytes)
   fs_slot[f].mtime = ++fs_wrclock; // invisible until something stats the file; see fs_stat_bypath
   return n;
 }
-
 // THE SEEK IS PER FILE, which is the whole reason this store had to change: DS_FileUpdateHeader
 // seeks back to sizeof(CFE_FS_Header_t) in ONE destination to rewrite its close timestamp while
 // other destinations are open and being appended to.
 I32 OS_lseek(U32 filedes, I64 offset, U32 whence)
 {
   I64 f = fs_by_fd(filedes);
-
   if (f < 0)
     return -1;
   // **WHENCE WAS IGNORED UNTIL FM.** Every caller before it passed OS_SEEK_SET, so assigning the
@@ -1317,17 +1261,14 @@ U0 CFE_PSP_Restart(U32 ResetType)
   D(ResetType);
   S("\n");
 }
-
 // THE SIZE OS_stat REPORTS, which arrived with MM: mm_load.c's MM_VerifyLoadFileSize is the
 // first thing in the port to READ the stat buffer rather than only the return code, and it
 // compares the size against the file header's claim plus both headers. The stub ignored
 // `filestats` entirely before, which would have made every size check pass on a zero.
 I64 es_stat_size;
-
 I32 OS_stat(U8 *path, os_fstat_t *filestats)
 {
   I64 s;
-
   ++es_stats;
   if (fs_stat_bypath) {
     s = fs_find(path); // LOOKUP ONLY: a stat must never create the thing it reports on
@@ -1625,13 +1566,11 @@ U0 es_obj_mark(U32 object_id)
     }
   }
 }
-
 // OS_OBJECT_CREATOR_ANY, from OSAL's osapi-constants.h, where it is OS_OBJECT_ID_UNDEFINED --
 // i.e. "do not filter by creator". The C half gets it from NASA's header; the OSAL translation
 // has it in os_shared_idmap.HC, which this driver does not include, so it is defined here next to
 // the stub that consumes it. FM is the first caller in this driver to pass it by name.
 #define OS_OBJECT_CREATOR_ANY 0
-
 U0 OS_ForEachObject(U32 creator_id, U0 (*callback_ptr)(U32, U8 *), U8 *callback_arg)
 {
   I64 i;
@@ -1980,7 +1919,6 @@ I32 CFE_PSP_GetCFETextSegmentInfo(U64 *PtrToCFESegment, U32 *SizeOfCFESegment)
   *SizeOfCFESegment = 7;
   return es_textseg_rc;
 }
-
 // THE OS KERNEL'S TEXT SEGMENT -- the sibling of CFE_PSP_GetCFETextSegmentInfo above, and the one
 // new simulated PSP function CS needs. On flight hardware it reports where the operating system's
 // code was linked; here it reports a FIXED, SHORT STRING for exactly the reason its sibling does,
@@ -1992,7 +1930,6 @@ I32 CFE_PSP_GetCFETextSegmentInfo(U64 *PtrToCFESegment, U32 *SizeOfCFESegment)
 // CS_InitSegments has a whole arm for it, and es_kernelseg_rc is how that arm is driven.
 I64 es_kernelseg;
 I32 es_kernelseg_rc;
-
 I32 CFE_PSP_GetKernelTextSegmentInfo(U64 *PtrToKernelSegment, U32 *SizeOfKernelSegment)
 {
   ++es_kernelseg;
@@ -2232,7 +2169,6 @@ I32 TblValStub(U8 *TblPtr)
 // cfe_tbl_task_cmds.HC, because its table names all ten handlers.
 #include "/Kernel/Cfs/cfe/cfe_tbl_dispatch.HC"
 #include "/Kernel/Cfs/cfe/cfe_tbl_objtab.HC"
-
 // --- MD, THE FIRST cFS APP ------------------------------------------------------------------
 // An app sees cFE only through the public API, so MD comes last: everything it calls is
 // already above it. module_deps.py --fresh says MD is fully acyclic in this configuration and
@@ -2264,7 +2200,6 @@ I32 TblValStub(U8 *TblPtr)
 U8 md_sim_mem[MD_SIM_WINDOW_SIZE];
 I64 md_sim_reads;
 I64 md_sim_i;
-
 U0 md_sim_fill()
 {
   for (md_sim_i = 0; md_sim_i < MD_SIM_WINDOW_SIZE; md_sim_i++) {
@@ -2302,11 +2237,9 @@ I32 CFE_PSP_MemRead32(U64 MemoryAddress, U32 *uint32Value)
   ++md_sim_reads;
   if (!md_sim_in(MemoryAddress, 4))
     return CFE_PSP_INVALID_MEM_ADDR;
-  *uint32Value = md_sim_mem[o] | (md_sim_mem[o + 1] << 8) | (md_sim_mem[o + 2] << 16) |
-                 (md_sim_mem[o + 3] << 24);
+  *uint32Value = md_sim_mem[o] | (md_sim_mem[o + 1] << 8) | (md_sim_mem[o + 2] << 16) | (md_sim_mem[o + 3] << 24);
   return CFE_PSP_SUCCESS;
 }
-
 // --- THE WRITE HALF OF THE SAME WINDOW, which arrived with MM ---------------------------------
 // MD only ever READ memory. MM pokes it, fills it and loads it from a file, so the simulated
 // window gains three stores -- same base, same size, same bytes. The name stays MD_SIM_* because
@@ -2324,7 +2257,6 @@ I32 CFE_PSP_MemRead32(U64 MemoryAddress, U32 *uint32Value)
 // means "never", so no existing line can see it.
 I64 md_sim_writes;
 I64 md_sim_wfail_at = -1;
-
 Bool md_sim_wfail(U64 a)
 {
   return md_sim_wfail_at >= 0 && (a - MD_SIM_WINDOW_BASE)(I64) == md_sim_wfail_at;
@@ -2362,8 +2294,6 @@ I32 CFE_PSP_MemWrite32(U64 MemoryAddress, U32 uint32Value)
   md_sim_mem[o + 3] = (uint32Value >> 24) & 0xFF;
   return CFE_PSP_SUCCESS;
 }
-
-
 // --- A SECOND SIMULATED REGION: EEPROM -------------------------------------------------------
 // MM pokes EEPROM through CFE_PSP_EepromWrite*, not CFE_PSP_MemWrite*, because on real hardware
 // the two are different devices: EEPROM has to be unlocked, programmed and waited on, which is
@@ -2378,7 +2308,6 @@ I32 CFE_PSP_MemWrite32(U64 MemoryAddress, U32 uint32Value)
 U8 mm_eep_mem[MM_EEP_WINDOW_SIZE];
 I64 mm_eep_writes;
 I64 mm_eep_wfail_at = -1;
-
 Bool mm_eep_in(U64 a, I64 width)
 {
   return a >= MM_EEP_WINDOW_BASE && (a - MM_EEP_WINDOW_BASE)(I64) + width <= MM_EEP_WINDOW_SIZE;
@@ -2421,8 +2350,6 @@ I32 CFE_PSP_EepromWrite32(U64 MemoryAddress, U32 uint32Value)
   mm_eep_mem[o + 3] = (uint32Value >> 24) & 0xFF;
   return CFE_PSP_SUCCESS;
 }
-
-
 // --- THE EEPROM BANK LOCK ---------------------------------------------------------------------
 // On real hardware CFE_PSP_EepromWriteEnable drives a write-protect line and the bank number
 // selects which part. Nothing in MM reads a bank's state back, so unlike the EepromWrite* trio
@@ -2431,7 +2358,6 @@ I32 CFE_PSP_EepromWrite32(U64 MemoryAddress, U32 uint32Value)
 I64 mm_eep_locks;
 I32 mm_eep_lock_rc = CFE_PSP_SUCCESS;
 U32 mm_eep_last_bank;
-
 I32 CFE_PSP_EepromWriteEnable(U32 Bank)
 {
   ++mm_eep_locks;
@@ -2445,7 +2371,6 @@ I32 CFE_PSP_EepromWriteDisable(U32 Bank)
   mm_eep_last_bank = Bank;
   return mm_eep_lock_rc;
 }
-
 // OS_SymbolTableDump writes the loader's whole symbol table to a file. There is no loader and no
 // symbol table in this port -- OS_SymbolLookup is already a driver stub -- so this records the
 // request and returns a settable code. The SIZE LIMIT is part of the record because it is
@@ -2453,7 +2378,6 @@ I32 CFE_PSP_EepromWriteDisable(U32 Bank)
 I64 mm_symdumps;
 I32 mm_symdump_rc = OS_SUCCESS;
 I64 mm_symdump_limit;
-
 I32 OS_SymbolTableDump(U8 *filename, I64 size_limit)
 {
   ++mm_symdumps;
@@ -2467,7 +2391,6 @@ I32 OS_SymbolTableDump(U8 *filename, I64 size_limit)
   S("\n");
   return mm_symdump_rc;
 }
-
 I32 md_sym_rc;
 U64 md_sym_addr;
 I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
@@ -2530,7 +2453,6 @@ I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
 #include "/Kernel/Cfs/cs/cs_app_cmds.HC"
 #include "/Kernel/Cfs/cs/cs_app.HC"
 #include "/Kernel/Cfs/cs/cs_dispatch.HC"
-
 // --- LIMIT CHECKER, the fourth app: ITS VOCABULARY ONLY, no sources yet ------------------------
 // Four files of types and constants and not one function, which is why this block is three lines
 // of includes and nothing else in the driver changes. check_wired is the gate that insisted: a
@@ -2580,7 +2502,6 @@ I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
 #include "/Kernel/Cfs/sc/sc_events.HC"
 #include "/Kernel/Cfs/sc/sc_utils.HC"
 #include "/Kernel/Cfs/sc/sc_rtsrq.HC"
-
 // **THE sc_atsrq/sc_loads CYCLE IS CLOSED HERE, AND THE ORDER IS WHAT CLOSES IT.**
 //
 // sc_atsrq.HC forward-declares SC_ProcessAppend (its line 98) and sc_loads.HC forward-declares
@@ -2609,7 +2530,6 @@ I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
 #include "/Kernel/Cfs/ds/ds_cmds.HC"
 #include "/Kernel/Cfs/ds/ds_dispatch.HC"
 #include "/Kernel/Cfs/ds/ds_app.HC"
-
 // FM, the ninth app. Header order is forced by HolyC's single pass: the constants first, then
 // the table and message classes that are sized by them, then fm_global.HC -- which embeds all
 // five telemetry packets and so has to come after fm_msg.HC. fm_global.HC also aliases the two
@@ -2627,7 +2547,6 @@ I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
 #include "/Kernel/Cfs/fm/fm_child.HC"
 #include "/Kernel/Cfs/fm/fm_dispatch.HC"
 #include "/Kernel/Cfs/fm/fm_app.HC"
-
 // ===================== CI_lab, THE TENTH cFS APP =====================
 //
 // os_shared_sockets.HC comes first and is NOT one of CI_lab's files: it is OSAL's, and
@@ -2640,7 +2559,6 @@ I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
 #include "/Kernel/Cfs/ci_lab/ci_lab_msg.HC"
 #include "/Kernel/Cfs/ci_lab/ci_lab_global.HC"
 #include "/Kernel/Cfs/ci_lab/ci_lab_passthru_decode.HC"
-
 // ---- THE STAND-IN IS GONE ------------------------------------------------------------------
 //
 // ci_lab_dispatch.c is gated and defines CI_LAB_TaskPipe, so the recording stub that stood in
@@ -2654,7 +2572,6 @@ I32 OS_SymbolLookup(U64 *SymbolAddress, U8 *SymbolName)
 // function code, so the real dispatcher routes it to the real CI_LAB_NoopCmd. A count is a
 // stronger claim than the stub's was -- it says the body ran AND routed correctly.
 U0 CI_LAB_TaskPipe(CFE_SB_Buffer *SBBufPtr);
-
 // --- THE SIMULATED UPLINK SOCKET -- NEW WITH CI_lab -------------------------------------------
 //
 // CI_lab is the first app in this port to open a socket. OSAL's socket API IS translated
@@ -2691,22 +2608,21 @@ U0 CI_LAB_TaskPipe(CFE_SB_Buffer *SBBufPtr);
 #ifndef OS_ERR_NOT_IMPLEMENTED
 #define OS_ERR_NOT_IMPLEMENTED -28
 #endif
-I32 ci_sock_open_rc;  // OS_SUCCESS by default; set to reach the create-error arm
-I32 ci_sock_bind_rc;  // ditto, for the bind-error arm
+I32 ci_sock_open_rc; // OS_SUCCESS by default; set to reach the create-error arm
+I32 ci_sock_bind_rc; // ditto, for the bind-error arm
 I64 ci_sock_opens;
 I64 ci_sock_binds;
 I64 ci_addr_inits;
-I64 ci_sock_recvs;    // CALL count -- the eleven-iteration loop-bound witness
-I64 ci_recv_left;     // datagrams still to deliver; <= 0 is "no (more) messages"
-I64 ci_recv_len;      // bytes each delivered datagram carries
-I64 ci_recv_hdrlen;   // CCSDS length field to write; <= 0 means "match the bytes"
+I64 ci_sock_recvs; // CALL count -- the eleven-iteration loop-bound witness
+I64 ci_recv_left; // datagrams still to deliver; <= 0 is "no (more) messages"
+I64 ci_recv_len; // bytes each delivered datagram carries
+I64 ci_recv_hdrlen; // CCSDS length field to write; <= 0 means "match the bytes"
 U16 ci_recv_mid = 0x1899; // the datagram's MessageId -- subscribed or not, on purpose
-I64 ci_recv_buflen;   // the buflen the app asked for
-I32 ci_recv_timeout;  // the timeout the app asked for
+I64 ci_recv_buflen; // the buflen the app asked for
+I32 ci_recv_timeout; // the timeout the app asked for
 I64 ci_recv_wrongsock; // times the app passed an id that is not the open socket
-U16 ci_sock_port;      // what OS_SocketAddrSetPort was told
+U16 ci_sock_port; // what OS_SocketAddrSetPort was told
 U0 (*ci_delete_handler)(); // what OS_TaskInstallDeleteHandler stored
-
 I32 OS_SocketOpen(U32 *sock_id, I64 Domain, I64 Type)
 {
   ++ci_sock_opens;
@@ -2767,7 +2683,6 @@ I32 OS_SocketRecvFrom(U32 sock_id, U8 *buffer, I64 buflen, OS_SockAddr_t *Remote
   CFE_MSG_Message *mp = buffer(CFE_MSG_Message *);
   I64 n;
   I64 hdr;
-
   ++ci_sock_recvs;
   ci_recv_buflen = buflen;
   ci_recv_timeout = timeout;
@@ -2796,7 +2711,6 @@ I32 OS_SocketRecvFrom(U32 sock_id, U8 *buffer, I64 buflen, OS_SockAddr_t *Remote
   }
   return n;
 }
-
 // OS_TaskInstallDeleteHandler STORES THE POINTER AND THE EXERCISE CALLS IT.
 //
 // CI_LAB_delete_callback has NO caller inside CI_lab -- OSAL is what invokes it, when the task is
@@ -2810,7 +2724,6 @@ I32 OS_TaskInstallDeleteHandler(U0 (*function_pointer)())
   ci_delete_handler = function_pointer;
   return OS_SUCCESS;
 }
-
 // --- THE DOWNLINK SIDE OF THE SIMULATED SOCKET -- NEW WITH TO_lab ----------------------------
 //
 // Two calls, which is all TO_lab needs on top of CI_lab's six. The uplink sim READS datagrams
@@ -2828,15 +2741,14 @@ I32 OS_TaskInstallDeleteHandler(U0 (*function_pointer)())
 // `to_send_size` the length, so the exercise can assert that what reached the socket is the
 // message the encoder described -- a length taken from the CFE header and not the SB buffer's
 // capacity. Without that, "the send happened" is all a transcript could say.
-I32 to_send_rc;         // 0 = succeed and return the byte count; set <0 to fail
-I64 to_sends;           // OS_SocketSendTo call count
-I64 to_addr_strings;    // OS_SocketAddrFromString call count
-I64 to_send_size;       // bytes of the LAST datagram
-U16 to_send_port;       // the port the destination carried when it was sent
-U8 to_send_ip[20];      // the string the destination was set from
-U8 to_send_last[16];    // the first bytes of the last datagram
-I64 to_send_wrongsock;  // times the app passed an id that is not the open socket
-
+I32 to_send_rc; // 0 = succeed and return the byte count; set <0 to fail
+I64 to_sends; // OS_SocketSendTo call count
+I64 to_addr_strings; // OS_SocketAddrFromString call count
+I64 to_send_size; // bytes of the LAST datagram
+U16 to_send_port; // the port the destination carried when it was sent
+U8 to_send_ip[20]; // the string the destination was set from
+U8 to_send_last[16]; // the first bytes of the last datagram
+I64 to_send_wrongsock; // times the app passed an id that is not the open socket
 I32 OS_SocketAddrFromString(OS_SockAddr_t *Addr, U8 *string)
 {
   ++to_addr_strings;
@@ -2853,7 +2765,6 @@ I32 OS_SocketAddrFromString(OS_SockAddr_t *Addr, U8 *string)
 I32 OS_SocketSendTo(U32 sock_id, U8 *buffer, I64 buflen, OS_SockAddr_t *RemoteAddr)
 {
   I64 n;
-
   ++to_sends;
   if (!OS_ObjectIdEqual(sock_id, ci_sock_id)) {
     ++to_send_wrongsock;
@@ -2863,8 +2774,7 @@ I32 OS_SocketSendTo(U32 sock_id, U8 *buffer, I64 buflen, OS_SockAddr_t *RemoteAd
   }
   to_send_size = buflen;
   // the port is back out of the first two bytes OS_SocketAddrSetPort wrote
-  to_send_port = ((RemoteAddr->AddrData.Buffer[0] << 8) & 0xFF00) |
-                 (RemoteAddr->AddrData.Buffer[1] & 0xFF);
+  to_send_port = ((RemoteAddr->AddrData.Buffer[0] << 8) & 0xFF00) | (RemoteAddr->AddrData.Buffer[1] & 0xFF);
   n = buflen;
   if (n > 16) {
     n = 16;
@@ -2875,7 +2785,6 @@ I32 OS_SocketSendTo(U32 sock_id, U8 *buffer, I64 buflen, OS_SockAddr_t *RemoteAd
   }
   return buflen;
 }
-
 // ---- TO_lab'S STAND-IN IS GONE ---------------------------------------------------------------
 //
 // to_lab_dispatch.c is gated and defines TO_LAB_TaskPipe, so the recording stub that stood in for
@@ -2889,7 +2798,6 @@ I32 OS_SocketSendTo(U32 sock_id, U8 *buffer, I64 buflen, OS_SockAddr_t *RemoteAd
 // TO_LAB_CMD_MID with the NOOP function code, so the real dispatcher has to route it to the real
 // TO_LAB_NoopCmd for the accept count to move.
 U0 TO_LAB_TaskPipe(CFE_SB_Buffer *SBBufPtr);
-
 // CI_lab's three remaining sources, which the slice that removed TO_lab's stand-in ATE along with
 // it: the stand-in sat here and the next unique anchor was to_lab_cfg.HC, twenty-four lines and
 // three #includes later. cfs-inblob is what named the damage -- "ci_lab_app.HC: 5 missing" -- and
@@ -2898,7 +2806,6 @@ U0 TO_LAB_TaskPipe(CFE_SB_Buffer *SBBufPtr);
 #include "/Kernel/Cfs/ci_lab/ci_lab_app.HC"
 #include "/Kernel/Cfs/ci_lab/ci_lab_cmds.HC"
 #include "/Kernel/Cfs/ci_lab/ci_lab_dispatch.HC"
-
 // ===================== TO_lab, THE ELEVENTH cFS APP =====================
 //
 // CI_lab's twin in the other direction, and the LAST app with a NASA repository to pin. The
@@ -2914,7 +2821,6 @@ U0 TO_LAB_TaskPipe(CFE_SB_Buffer *SBBufPtr);
 #include "/Kernel/Cfs/to_lab/to_lab_app.HC"
 #include "/Kernel/Cfs/to_lab/to_lab_cmds.HC"
 #include "/Kernel/Cfs/to_lab/to_lab_dispatch.HC"
-
 // ===================== CS, THE THIRD cFS APP -- STEP 1'S STATE =====================
 //
 // CS reads memory DIRECTLY -- CFE_ES_CalculateCRC takes a raw pointer -- so every address the
@@ -2936,10 +2842,8 @@ U0 TO_LAB_TaskPipe(CFE_SB_Buffer *SBBufPtr);
 // bug. It is deliberately set SMALLER than either buffer, so the chunking and the resume-from-
 // ByteOffset path are what the transcript sees rather than a single-shot CRC.
 #define CS_EX_BUDGET 64
-
 U8 cs_src_a[200];
 U8 cs_src_b[120];
-
 CS_Def_EepromMemory_Table_Entry_t cs_def_eep[CS_MAX_NUM_EEPROM_TABLE_ENTRIES];
 CS_Res_EepromMemory_Table_Entry_t cs_res_eep[CS_MAX_NUM_EEPROM_TABLE_ENTRIES];
 CS_Def_EepromMemory_Table_Entry_t cs_def_mem[CS_MAX_NUM_MEMORY_TABLE_ENTRIES];
@@ -2948,7 +2852,6 @@ CS_Def_Tables_Table_Entry_t cs_def_tbl[CS_MAX_NUM_TABLES_TABLE_ENTRIES];
 CS_Res_Tables_Table_Entry_t cs_res_tbl[CS_MAX_NUM_TABLES_TABLE_ENTRIES];
 CS_Def_App_Table_Entry_t cs_def_app[CS_MAX_NUM_APP_TABLE_ENTRIES];
 CS_Res_App_Table_Entry_t cs_res_app[CS_MAX_NUM_APP_TABLE_ENTRIES];
-
 U0 cs_fill_sources()
 {
   I64 i;
@@ -2964,7 +2867,6 @@ U0 cs_setup()
 {
   CS_TableWrapper_t *tw;
   I64 i;
-
   MemSet(&CS_AppData, 0, sizeof(CS_AppData_t));
   MemSet(cs_def_eep, 0, sizeof(CS_Def_EepromMemory_Table_Entry_t) * CS_MAX_NUM_EEPROM_TABLE_ENTRIES);
   MemSet(cs_res_eep, 0, sizeof(CS_Res_EepromMemory_Table_Entry_t) * CS_MAX_NUM_EEPROM_TABLE_ENTRIES);
@@ -2974,9 +2876,7 @@ U0 cs_setup()
   MemSet(cs_res_tbl, 0, sizeof(CS_Res_Tables_Table_Entry_t) * CS_MAX_NUM_TABLES_TABLE_ENTRIES);
   MemSet(cs_def_app, 0, sizeof(CS_Def_App_Table_Entry_t) * CS_MAX_NUM_APP_TABLE_ENTRIES);
   MemSet(cs_res_app, 0, sizeof(CS_Res_App_Table_Entry_t) * CS_MAX_NUM_APP_TABLE_ENTRIES);
-
   CS_AppData.MaxBytesPerCycle = CS_EX_BUDGET;
-
   // THE EIGHT TABLE HANDLES ARE EXPLICITLY INVALID, which NASA's initialiser does not do -- it
   // leaves them zero, and CS_RegisterResultTable/CS_RegisterDefinitionTable fill them in. That
   // is step 2. Zero IS A VALID cFE TABLE HANDLE (cfe_tbl_internal.HC:110 records why
@@ -2988,19 +2888,16 @@ U0 cs_setup()
     CS_AppData.Tbl[i].DefHandle = CFE_TBL_BAD_TABLE_HANDLE;
     CS_AppData.Tbl[i].ResHandle = CFE_TBL_BAD_TABLE_HANDLE;
   }
-
   tw = &CS_AppData.Tbl[CS_ChecksumType_CFECORE];
   tw->BaselineValue = &CS_AppData.HkPacket.Payload.CfeCoreBaseline;
   tw->ResEntrySize = sizeof(CS_Res_EepromMemory_Table_Entry_t);
   tw->ResAddr = &CS_AppData.CfeCoreCodeSeg;
   tw->NumEntries = 1;
-
   tw = &CS_AppData.Tbl[CS_ChecksumType_OSCORE];
   tw->BaselineValue = &CS_AppData.HkPacket.Payload.OSBaseline;
   tw->ResEntrySize = sizeof(CS_Res_EepromMemory_Table_Entry_t);
   tw->ResAddr = &CS_AppData.OSCodeSeg;
   tw->NumEntries = 1;
-
   tw = &CS_AppData.Tbl[CS_ChecksumType_EEPROM_TABLE];
   tw->DefTableName = CS_DEF_EEPROM_TABLE_NAME;
   tw->ResTableName = CS_RESULTS_EEPROM_TABLE_NAME;
@@ -3013,7 +2910,6 @@ U0 cs_setup()
   tw->DefaultDefinitionPtr = CS_AppData.DefaultEepromDefTable;
   tw->DefAddr = cs_def_eep;
   tw->ResAddr = cs_res_eep;
-
   tw = &CS_AppData.Tbl[CS_ChecksumType_MEMORY_TABLE];
   tw->DefTableName = CS_DEF_MEMORY_TABLE_NAME;
   tw->ResTableName = CS_RESULTS_MEMORY_TABLE_NAME;
@@ -3026,7 +2922,6 @@ U0 cs_setup()
   tw->DefaultDefinitionPtr = CS_AppData.DefaultMemoryDefTable;
   tw->DefAddr = cs_def_mem;
   tw->ResAddr = cs_res_mem;
-
   tw = &CS_AppData.Tbl[CS_ChecksumType_TABLES_TABLE];
   tw->DefTableName = CS_DEF_TABLES_TABLE_NAME;
   tw->ResTableName = CS_RESULTS_TABLES_TABLE_NAME;
@@ -3039,7 +2934,6 @@ U0 cs_setup()
   tw->DefaultDefinitionPtr = CS_AppData.DefaultTablesDefTable;
   tw->DefAddr = cs_def_tbl;
   tw->ResAddr = cs_res_tbl;
-
   tw = &CS_AppData.Tbl[CS_ChecksumType_APP_TABLE];
   tw->DefTableName = CS_DEF_APP_TABLE_NAME;
   tw->ResTableName = CS_RESULTS_APP_TABLE_NAME;
@@ -3052,7 +2946,6 @@ U0 cs_setup()
   tw->DefaultDefinitionPtr = CS_AppData.DefaultAppDefTable;
   tw->DefAddr = cs_def_app;
   tw->ResAddr = cs_res_app;
-
   // AND THE FOUR UpdateHandler MEMBERS ARE REPORTED NON-NULL, which is not padding. Each is a
   // file-scope reference to a function, and that is exactly what limit #22 turns into ZERO when
   // some other function's frame grows -- a limit this session has already hit once. Here the
@@ -3067,9 +2960,6 @@ U0 cs_setup()
   D(CS_AppData.Tbl[CS_ChecksumType_APP_TABLE].UpdateHandler != NULL);
   S("\n");
 }
-
-
-
 // mm_dispatch and mm_app's exercise state. mma_b is the BUFFER: a CFE_SB_Buffer is only an
 // 8-byte alignment union, so a command is built in the LARGEST of the fourteen command types --
 // MM_LoadMemWIDCmd_t, 288 bytes -- and its address passed as the buffer. `&BufPtr->Msg` is at
@@ -7379,19 +7269,16 @@ U0 CFE_PSP_Panic(I32 ErrorCode)
   D(ErrorCode);
   S("\n");
 }
-
 // evs_delays COUNTS CALLS, where evs_delay_ms SUMS MILLISECONDS, and MM is why both exist:
 // MM_SegmentBreak delays for MM_INTERNAL_PROCESSOR_CYCLE, which is 0 in this configuration, so
 // the millisecond total is a zero against a zero and asserts nothing at all.
 I64 evs_delays;
-
 I32 OS_TaskDelay(U32 millisecond)
 {
   ++evs_delays;
   evs_delay_ms += millisecond;
   return OS_SUCCESS;
 }
-
 // OS_strnlen IS NASA'S OWN BODY, not a stub standing in for one. OSAL is not gated in THIS
 // driver -- every OS_* here is a simulation -- but this function touches no operating system at
 // all, and mm_utils.c's MM_ResolveSymAddr decides between "the offset IS the address" and "look
@@ -7563,7 +7450,6 @@ U0 sb_forget_queue_name(U8 *name)
     }
   }
 }
-
 // WHAT THESE TWO RECORD, AND WHY IGNORING THEM WAS THE WRONG ANSWER.
 //
 // CI_LAB_PLATFORM_PIPE_DEPTH and CI_LAB_PLATFORM_SB_RECEIVE_TIMEOUT reach a literal through a
@@ -7574,7 +7460,6 @@ U0 sb_forget_queue_name(U8 *name)
 // Recording them costs nothing and changes no behaviour.
 I64 sb_last_qdepth;
 I32 sb_last_qget_timeout;
-
 // --- THE LEVER THAT ENDS AN APP MAIN LOOP THAT HAS NO ERROR EXIT -- NEW WITH CI_lab ----------
 //
 // FM_AppMain ends itself: a hard receive error sets APP_ERROR and CFE_ES_RunLoop's first test
@@ -7592,7 +7477,6 @@ I32 sb_last_qget_timeout;
 // blocks on a software-bus receive, so this works for the next app that has the same shape.
 I64 es_run_passes = -1;
 I64 es_run_app_slot = 1;
-
 I32 OS_QueueCreate(U32 *queue_id, U8 *queue_name, I64 queue_depth, I64 data_size, U32 flags)
 {
   I64 i;
@@ -7664,7 +7548,6 @@ I32 OS_QueuePut(U32 queue_id, U8 *data, I64 size, I32 timeout)
   sbq[i].Full = TRUE;
   return OS_SUCCESS;
 }
-
 // **A BUDGET OF SUCCESSFUL GETS, SO AN APP'S MAIN LOOP CAN BE RUN AND STILL END.** < 0 is
 // unlimited, which is the default and what every exercise before FM wanted.
 //
@@ -7673,7 +7556,6 @@ I32 OS_QueuePut(U32 queue_id, U8 *data, I64 size, I32 timeout)
 // as "keep waiting" and loops. With a budget of 1 the loop processes its message, finds the next
 // get refused, raises FM_SB_RECEIVE_ERR_EID, sets APP_ERROR and leaves.
 I64 sb_queueget_ok_left = -1;
-
 I32 OS_QueueGet(U32 queue_id, U8 *data, I64 size, I64 *size_copied, I32 timeout)
 {
   I64 i = queue_id;
@@ -7887,7 +7769,6 @@ I64 sb_tx_since()
 // resolves to the REAL osal task id -- so GetTaskInfo succeeds and a real counter reaches the
 // housekeeping packet -- and anything else fails, which is the other arm.
 U8 es_task_byname[OS_MAX_API_NAME];
-
 I32 OS_TaskGetIdByName(U32 *task_id, U8 *task_name)
 {
   if (es_task_byname[0] != '\0') {
@@ -8011,479 +7892,458 @@ CFE_FS_FileWriteMetaData_t fs_q[5];
 // plus a trap at mepc=0 somewhere else, plus a function POINTER at the fault site.
 U0 cs_block_utils()
 {
-    CS_TableWrapper_t *tw;
-    CS_Res_EepromMemory_Table_Entry_t *re;
-    CS_Def_EepromMemory_Table_Entry_t *de;
-    CS_Res_Tables_Table_Entry_t *rt;
-    CS_Def_Tables_Table_Entry_t *dt;
-    CS_Res_App_Table_Entry_t *ra;
-    CS_Def_App_Table_Entry_t *da;
-    U16 st;
-    Bool csb;
-    I64 k;
-
-    cs_fill_sources();
-    cs_setup();
-
-    // --- CS_CheckGenericNameMatch, and the two wrappers over it. The NULL-safety is the whole
-    // point: four of the six wrappers have no DefTableName at all, so
-    // CS_CheckDefTableNameMatch(name, CS_ChecksumType_CFECORE) asks whether a name matches
-    // NULL. strcmp would fault.
-    S("csu_namematch ");
-    D(CS_CheckGenericNameMatch(NULL, NULL));
+  CS_TableWrapper_t *tw;
+  CS_Res_EepromMemory_Table_Entry_t *re;
+  CS_Def_EepromMemory_Table_Entry_t *de;
+  CS_Res_Tables_Table_Entry_t *rt;
+  CS_Def_Tables_Table_Entry_t *dt;
+  CS_Res_App_Table_Entry_t *ra;
+  CS_Def_App_Table_Entry_t *da;
+  U16 st;
+  Bool csb;
+  I64 k;
+  cs_fill_sources();
+  cs_setup();
+  // --- CS_CheckGenericNameMatch, and the two wrappers over it. The NULL-safety is the whole
+  // point: four of the six wrappers have no DefTableName at all, so
+  // CS_CheckDefTableNameMatch(name, CS_ChecksumType_CFECORE) asks whether a name matches
+  // NULL. strcmp would fault.
+  S("csu_namematch ");
+  D(CS_CheckGenericNameMatch(NULL, NULL));
+  S(" ");
+  D(CS_CheckGenericNameMatch(NULL, "DefEepromTbl"));
+  S(" ");
+  D(CS_CheckGenericNameMatch("DefEepromTbl", "DefEepromTbl"));
+  S(" ");
+  D(CS_CheckGenericNameMatch("DefEepromTbl", "DefMemoryTbl"));
+  S("\n");
+  S("csu_tblnamematch d=");
+  D(CS_CheckDefTableNameMatch("DefEepromTbl", CS_ChecksumType_EEPROM_TABLE));
+  D(CS_CheckDefTableNameMatch("ResEepromTbl", CS_ChecksumType_EEPROM_TABLE));
+  D(CS_CheckDefTableNameMatch("DefEepromTbl", CS_ChecksumType_CFECORE));
+  S(" r=");
+  D(CS_CheckResTableNameMatch("ResEepromTbl", CS_ChecksumType_EEPROM_TABLE));
+  D(CS_CheckResTableNameMatch("DefEepromTbl", CS_ChecksumType_EEPROM_TABLE));
+  D(CS_CheckResTableNameMatch("ResEepromTbl", CS_ChecksumType_OSCORE));
+  S("\n");
+  // --- CS_GetDefEntryAddr and CS_GetResEntryAddr. The answers are POINTERS, so every line is
+  // a comparison against the array this driver handed the wrapper -- see the note on cs_src_a
+  // above. The fourth column is the one that matters: index 16 is one past the end of a
+  // 16-entry table and must be NULL, because that NULL return is the ONLY terminator eleven
+  // `while (true)` loops in cs_utils.c have.
+  tw = &CS_AppData.Tbl[CS_ChecksumType_EEPROM_TABLE];
+  S("csu_entryaddr def=");
+  D(CS_GetDefEntryAddr(tw, 0) == &cs_def_eep[0]);
+  D(CS_GetDefEntryAddr(tw, 1) == &cs_def_eep[1]);
+  D(CS_GetDefEntryAddr(tw, 15) == &cs_def_eep[15]);
+  D(CS_GetDefEntryAddr(tw, 16) == NULL);
+  S(" res=");
+  D(CS_GetResEntryAddr(tw, 0) == &cs_res_eep[0]);
+  D(CS_GetResEntryAddr(tw, 1) == &cs_res_eep[1]);
+  D(CS_GetResEntryAddr(tw, 15) == &cs_res_eep[15]);
+  D(CS_GetResEntryAddr(tw, 16) == NULL);
+  S(" codeseg=");
+  // The cFE core wrapper has NO definition table -- DefAddr is NULL -- and ONE results
+  // entry, which is CS_AppData.CfeCoreCodeSeg itself.
+  D(CS_GetDefEntryAddr(&CS_AppData.Tbl[CS_ChecksumType_CFECORE], 0) == NULL);
+  D(CS_GetResEntryAddr(&CS_AppData.Tbl[CS_ChecksumType_CFECORE], 1) == NULL);
+  S("\n");
+  // AND THE ODD-SIZED TABLES, whose stride is 42 and 22 rather than a multiple of 8 -- the
+  // arithmetic tests/exec/cases/e_tbl_wrapper_idiom.hc measures in isolation, here through
+  // the generic indexer every CS loop goes through.
+  S("csu_oddstride tbl=");
+  D(CS_GetTablesDefEntry(1) == &cs_def_tbl[1]);
+  D(CS_GetTablesDefEntry(23) == &cs_def_tbl[23]);
+  S(" app=");
+  D(CS_GetAppDefEntry(1) == &cs_def_app[1]);
+  D(CS_GetAppDefEntry(23) == &cs_def_app[23]);
+  S("\n");
+  // --- CS_StateValid, and the four states. ENABLED and DISABLED are commandable; EMPTY and
+  // UNDEFINED are not, and that distinction is what makes CS_SetGenericEntryState refuse
+  // twice.
+  S("csu_statevalid ");
+  D(CS_StateValid(CS_ChecksumState_EMPTY));
+  D(CS_StateValid(CS_ChecksumState_ENABLED));
+  D(CS_StateValid(CS_ChecksumState_DISABLED));
+  D(CS_StateValid(CS_ChecksumState_UNDEFINED));
+  S("\n");
+  // --- CS_SetGenericEntryState, the generic poke. The THREE refusals and the one write, and
+  // each line prints what the entry's State is AFTERWARDS -- a return value saying "I
+  // refused" is not evidence that nothing was written.
+  de = &cs_def_eep[3];
+  de->State = CS_ChecksumState_EMPTY;
+  st = CS_SetGenericEntryState(de, 8, CS_ChecksumState_ENABLED);
+  S("csu_setgeneric from_empty prev=");
+  D(st);
+  S(" now=");
+  D(de->State);
+  S("\n");
+  de->State = CS_ChecksumState_ENABLED;
+  st = CS_SetGenericEntryState(de, 8, CS_ChecksumState_DISABLED);
+  S("csu_setgeneric enabled_to_disabled prev=");
+  D(st);
+  S(" now=");
+  D(de->State);
+  S("\n");
+  st = CS_SetGenericEntryState(de, 8, CS_ChecksumState_EMPTY);
+  S("csu_setgeneric to_empty prev=");
+  D(st);
+  S(" now=");
+  D(de->State);
+  S("\n");
+  // AN OFFSET OTHER THAN ZERO IS THE REASON DefStateOffset EXISTS. The tables and app
+  // entries keep State at offset 0 and the EEPROM/Memory entry keeps it at 8; this is the
+  // same function reaching both.
+  dt = &cs_def_tbl[2];
+  dt->State = CS_ChecksumState_DISABLED;
+  st = CS_SetGenericEntryState(dt, 0, CS_ChecksumState_ENABLED);
+  S("csu_setgeneric tbl_off0 prev=");
+  D(st);
+  S(" now=");
+  D(dt->State);
+  S("\n");
+  // --- CS_SetDefEntryState, which is the above PLUS two side effects, and they only happen
+  // when the state actually MOVED. ResTblPtr is aimed at a results entry with work in
+  // progress; a real move clears it, a no-op move leaves it.
+  tw = &CS_AppData.Tbl[CS_ChecksumType_EEPROM_TABLE];
+  tw->ResTblPtr = &cs_res_tbl[5];
+  cs_res_tbl[5].ByteOffset = 40;
+  cs_res_tbl[5].TempChecksumValue = 0x1234;
+  cs_res_tbl[5].ComputedYet = TRUE;
+  de = &cs_def_eep[4];
+  de->State = CS_ChecksumState_ENABLED;
+  st = CS_SetDefEntryState(tw, de, CS_ChecksumState_DISABLED);
+  S("csu_setdef moved prev=");
+  D(st);
+  S(" now=");
+  D(de->State);
+  S(" off=");
+  D(cs_res_tbl[5].ByteOffset);
+  S(" temp=");
+  D(cs_res_tbl[5].TempChecksumValue);
+  S(" yet=");
+  D(cs_res_tbl[5].ComputedYet);
+  S("\n");
+  cs_res_tbl[5].ByteOffset = 40;
+  st = CS_SetDefEntryState(tw, de, CS_ChecksumState_DISABLED);
+  S("csu_setdef same prev=");
+  D(st);
+  S(" now=");
+  D(de->State);
+  S(" off=");
+  D(cs_res_tbl[5].ByteOffset);
+  S("\n");
+  // AND WITH NO ResTblPtr AT ALL, which is the state five of the six wrappers are in until a
+  // tables table names one of CS's own tables. CS_ResetTablesTblResultEntry is NULL-safe for
+  // exactly this.
+  tw->ResTblPtr = NULL;
+  de->State = CS_ChecksumState_DISABLED;
+  st = CS_SetDefEntryState(tw, de, CS_ChecksumState_ENABLED);
+  S("csu_setdef noresptr prev=");
+  D(st);
+  S(" now=");
+  D(de->State);
+  S("\n");
+  // --- CS_GetTableTypeAsString, all six plus the default. The default arm is unreachable
+  // through CS's own code because every caller passes &CS_AppData.Tbl[n]; CS_GetTableId is a
+  // pointer SUBTRACTION, so a wrapper one past the end lands there rather than indexing off a
+  // jump table.
+  S("csu_typestr");
+  for (k = 0; k < CS_NUM_TABLES; ++k) {
     S(" ");
-    D(CS_CheckGenericNameMatch(NULL, "DefEepromTbl"));
+    S(CS_GetTableTypeAsString(&CS_AppData.Tbl[k]));
+  }
+  S(" ");
+  // `CS_AppData.Tbl + CS_NUM_TABLES`, NOT `&CS_AppData.Tbl[0] + CS_NUM_TABLES`. The second
+  // spelling was the first draft and it produced the only transcript diff this whole block had:
+  // adding an integer to `&array[i]` scales by EIGHT rather than by the element size, so
+  // 6 * 8 = 48 bytes is still inside a 112-byte element 0, CS_GetTableId answered 0, and the
+  // line read "cFE Core" where NASA's C read "Undef". A second surface of the limit
+  // docs/HOLYC_STRUCT_LIMITS.md #4 records, pinned by
+  // tests/exec/cases/e_amp_index_plus_int.hc.
+  S(CS_GetTableTypeAsString(CS_AppData.Tbl + CS_NUM_TABLES));
+  S("\n");
+  // CS_GetTableId and CS_CheckTableId, the two halves of the pointer arithmetic.
+  S("csu_tableid ");
+  D(CS_GetTableId(&CS_AppData.Tbl[0]));
+  S(" ");
+  D(CS_GetTableId(&CS_AppData.Tbl[5]));
+  S(" ");
+  D(CS_CheckTableId(&CS_AppData.Tbl[4], CS_ChecksumType_TABLES_TABLE));
+  S(" ");
+  D(CS_CheckTableId(&CS_AppData.Tbl[4], CS_ChecksumType_APP_TABLE));
+  S("\n");
+  // --- THE SIX Zero*TempValues. Poison every entry first, so a function that cleared nothing
+  // and a function that cleared everything are distinguishable -- and print the LAST entry as
+  // well as the first, because a loop that stopped after one would otherwise look right.
+  for (k = 0; k < CS_MAX_NUM_EEPROM_TABLE_ENTRIES; ++k) {
+    cs_res_eep[k].TempChecksumValue = 0xAA00 + k;
+    cs_res_eep[k].ByteOffset = 0xBB00 + k;
+    cs_res_mem[k].TempChecksumValue = 0xCC00 + k;
+    cs_res_mem[k].ByteOffset = 0xDD00 + k;
+  }
+  for (k = 0; k < CS_MAX_NUM_TABLES_TABLE_ENTRIES; ++k) {
+    cs_res_tbl[k].TempChecksumValue = 0xEE00 + k;
+    cs_res_tbl[k].ByteOffset = 0xFF00 + k;
+    cs_res_app[k].TempChecksumValue = 0x1100 + k;
+    cs_res_app[k].ByteOffset = 0x2200 + k;
+  }
+  CS_AppData.CfeCoreCodeSeg.TempChecksumValue = 0x3300;
+  CS_AppData.CfeCoreCodeSeg.ByteOffset = 0x4400;
+  CS_AppData.OSCodeSeg.TempChecksumValue = 0x5500;
+  CS_AppData.OSCodeSeg.ByteOffset = 0x6600;
+  CS_ZeroEepromTempValues();
+  CS_ZeroMemoryTempValues();
+  CS_ZeroTablesTempValues();
+  CS_ZeroAppTempValues();
+  CS_ZeroCfeCoreTempValues();
+  CS_ZeroOSTempValues();
+  S("csu_zerotemp eep=");
+  D(cs_res_eep[0].TempChecksumValue);
+  S(",");
+  D(cs_res_eep[0].ByteOffset);
+  S(",");
+  D(cs_res_eep[15].TempChecksumValue);
+  S(",");
+  D(cs_res_eep[15].ByteOffset);
+  S(" mem=");
+  D(cs_res_mem[15].TempChecksumValue);
+  S(",");
+  D(cs_res_mem[15].ByteOffset);
+  S(" tbl=");
+  D(cs_res_tbl[23].TempChecksumValue);
+  S(",");
+  D(cs_res_tbl[23].ByteOffset);
+  S(" app=");
+  D(cs_res_app[23].TempChecksumValue);
+  S(",");
+  D(cs_res_app[23].ByteOffset);
+  S(" seg=");
+  D(CS_AppData.CfeCoreCodeSeg.TempChecksumValue);
+  S(",");
+  D(CS_AppData.CfeCoreCodeSeg.ByteOffset);
+  S(",");
+  D(CS_AppData.OSCodeSeg.TempChecksumValue);
+  S(",");
+  D(CS_AppData.OSCodeSeg.ByteOffset);
+  S("\n");
+  // --- CS_InitializeDefaultTables, the cold-boot fallback. Poisoned first, and the two NAME
+  // tables are checked at Name[0] AND Name[1]: NASA clears only the first byte, so a
+  // translation that cleared the whole name would pass a weaker check and fail this one.
+  for (k = 0; k < CS_MAX_NUM_EEPROM_TABLE_ENTRIES; ++k) {
+    CS_AppData.DefaultEepromDefTable[k].State = CS_ChecksumState_ENABLED;
+    CS_AppData.DefaultEepromDefTable[k].NumBytesToChecksum = 99;
+    CS_AppData.DefaultEepromDefTable[k].StartAddress = 0x1000;
+    CS_AppData.DefaultMemoryDefTable[k].State = CS_ChecksumState_ENABLED;
+    CS_AppData.DefaultMemoryDefTable[k].NumBytesToChecksum = 98;
+    CS_AppData.DefaultMemoryDefTable[k].StartAddress = 0x2000;
+  }
+  for (k = 0; k < CS_MAX_NUM_TABLES_TABLE_ENTRIES; ++k) {
+    CS_AppData.DefaultTablesDefTable[k].State = CS_ChecksumState_ENABLED;
+    CS_AppData.DefaultTablesDefTable[k].Name[0] = 'Z';
+    CS_AppData.DefaultTablesDefTable[k].Name[1] = 'Y';
+    CS_AppData.DefaultAppDefTable[k].State = CS_ChecksumState_ENABLED;
+    CS_AppData.DefaultAppDefTable[k].Name[0] = 'W';
+    CS_AppData.DefaultAppDefTable[k].Name[1] = 'V';
+  }
+  CS_InitializeDefaultTables();
+  S("csu_initdefault eep=");
+  D(CS_AppData.DefaultEepromDefTable[15].State);
+  S(",");
+  D(CS_AppData.DefaultEepromDefTable[15].NumBytesToChecksum);
+  S(",");
+  D(CS_AppData.DefaultEepromDefTable[15].StartAddress);
+  S(" mem=");
+  D(CS_AppData.DefaultMemoryDefTable[15].State);
+  S(",");
+  D(CS_AppData.DefaultMemoryDefTable[15].NumBytesToChecksum);
+  S(",");
+  D(CS_AppData.DefaultMemoryDefTable[15].StartAddress);
+  S(" tbl=");
+  D(CS_AppData.DefaultTablesDefTable[23].State);
+  S(",");
+  D(CS_AppData.DefaultTablesDefTable[23].Name[0]);
+  S(",");
+  D(CS_AppData.DefaultTablesDefTable[23].Name[1]);
+  S(" app=");
+  D(CS_AppData.DefaultAppDefTable[23].State);
+  S(",");
+  D(CS_AppData.DefaultAppDefTable[23].Name[0]);
+  S(",");
+  D(CS_AppData.DefaultAppDefTable[23].Name[1]);
+  S("\n");
+  // --- CS_GoToNextTable, seven calls from table 0. The seventh is the wrap, and the
+  // PassCounter increment on it is the ONLY place in CS that counter moves.
+  CS_AppData.HkPacket.Payload.CurrentCSTable = 0;
+  CS_AppData.HkPacket.Payload.CurrentEntryInTable = 9;
+  CS_AppData.HkPacket.Payload.PassCounter = 0;
+  S("csu_gotonext");
+  for (k = 0; k < 7; ++k) {
+    CS_GoToNextTable();
     S(" ");
-    D(CS_CheckGenericNameMatch("DefEepromTbl", "DefEepromTbl"));
-    S(" ");
-    D(CS_CheckGenericNameMatch("DefEepromTbl", "DefMemoryTbl"));
-    S("\n");
-    S("csu_tblnamematch d=");
-    D(CS_CheckDefTableNameMatch("DefEepromTbl", CS_ChecksumType_EEPROM_TABLE));
-    D(CS_CheckDefTableNameMatch("ResEepromTbl", CS_ChecksumType_EEPROM_TABLE));
-    D(CS_CheckDefTableNameMatch("DefEepromTbl", CS_ChecksumType_CFECORE));
-    S(" r=");
-    D(CS_CheckResTableNameMatch("ResEepromTbl", CS_ChecksumType_EEPROM_TABLE));
-    D(CS_CheckResTableNameMatch("DefEepromTbl", CS_ChecksumType_EEPROM_TABLE));
-    D(CS_CheckResTableNameMatch("ResEepromTbl", CS_ChecksumType_OSCORE));
-    S("\n");
-
-    // --- CS_GetDefEntryAddr and CS_GetResEntryAddr. The answers are POINTERS, so every line is
-    // a comparison against the array this driver handed the wrapper -- see the note on cs_src_a
-    // above. The fourth column is the one that matters: index 16 is one past the end of a
-    // 16-entry table and must be NULL, because that NULL return is the ONLY terminator eleven
-    // `while (true)` loops in cs_utils.c have.
-    tw = &CS_AppData.Tbl[CS_ChecksumType_EEPROM_TABLE];
-    S("csu_entryaddr def=");
-    D(CS_GetDefEntryAddr(tw, 0) == &cs_def_eep[0]);
-    D(CS_GetDefEntryAddr(tw, 1) == &cs_def_eep[1]);
-    D(CS_GetDefEntryAddr(tw, 15) == &cs_def_eep[15]);
-    D(CS_GetDefEntryAddr(tw, 16) == NULL);
-    S(" res=");
-    D(CS_GetResEntryAddr(tw, 0) == &cs_res_eep[0]);
-    D(CS_GetResEntryAddr(tw, 1) == &cs_res_eep[1]);
-    D(CS_GetResEntryAddr(tw, 15) == &cs_res_eep[15]);
-    D(CS_GetResEntryAddr(tw, 16) == NULL);
-    S(" codeseg=");
-    // The cFE core wrapper has NO definition table -- DefAddr is NULL -- and ONE results
-    // entry, which is CS_AppData.CfeCoreCodeSeg itself.
-    D(CS_GetDefEntryAddr(&CS_AppData.Tbl[CS_ChecksumType_CFECORE], 0) == NULL);
-    D(CS_GetResEntryAddr(&CS_AppData.Tbl[CS_ChecksumType_CFECORE], 1) == NULL);
-    S("\n");
-    // AND THE ODD-SIZED TABLES, whose stride is 42 and 22 rather than a multiple of 8 -- the
-    // arithmetic tests/exec/cases/e_tbl_wrapper_idiom.hc measures in isolation, here through
-    // the generic indexer every CS loop goes through.
-    S("csu_oddstride tbl=");
-    D(CS_GetTablesDefEntry(1) == &cs_def_tbl[1]);
-    D(CS_GetTablesDefEntry(23) == &cs_def_tbl[23]);
-    S(" app=");
-    D(CS_GetAppDefEntry(1) == &cs_def_app[1]);
-    D(CS_GetAppDefEntry(23) == &cs_def_app[23]);
-    S("\n");
-
-    // --- CS_StateValid, and the four states. ENABLED and DISABLED are commandable; EMPTY and
-    // UNDEFINED are not, and that distinction is what makes CS_SetGenericEntryState refuse
-    // twice.
-    S("csu_statevalid ");
-    D(CS_StateValid(CS_ChecksumState_EMPTY));
-    D(CS_StateValid(CS_ChecksumState_ENABLED));
-    D(CS_StateValid(CS_ChecksumState_DISABLED));
-    D(CS_StateValid(CS_ChecksumState_UNDEFINED));
-    S("\n");
-
-    // --- CS_SetGenericEntryState, the generic poke. The THREE refusals and the one write, and
-    // each line prints what the entry's State is AFTERWARDS -- a return value saying "I
-    // refused" is not evidence that nothing was written.
-    de = &cs_def_eep[3];
-    de->State = CS_ChecksumState_EMPTY;
-    st = CS_SetGenericEntryState(de, 8, CS_ChecksumState_ENABLED);
-    S("csu_setgeneric from_empty prev=");
-    D(st);
-    S(" now=");
-    D(de->State);
-    S("\n");
-    de->State = CS_ChecksumState_ENABLED;
-    st = CS_SetGenericEntryState(de, 8, CS_ChecksumState_DISABLED);
-    S("csu_setgeneric enabled_to_disabled prev=");
-    D(st);
-    S(" now=");
-    D(de->State);
-    S("\n");
-    st = CS_SetGenericEntryState(de, 8, CS_ChecksumState_EMPTY);
-    S("csu_setgeneric to_empty prev=");
-    D(st);
-    S(" now=");
-    D(de->State);
-    S("\n");
-    // AN OFFSET OTHER THAN ZERO IS THE REASON DefStateOffset EXISTS. The tables and app
-    // entries keep State at offset 0 and the EEPROM/Memory entry keeps it at 8; this is the
-    // same function reaching both.
-    dt = &cs_def_tbl[2];
-    dt->State = CS_ChecksumState_DISABLED;
-    st = CS_SetGenericEntryState(dt, 0, CS_ChecksumState_ENABLED);
-    S("csu_setgeneric tbl_off0 prev=");
-    D(st);
-    S(" now=");
-    D(dt->State);
-    S("\n");
-
-    // --- CS_SetDefEntryState, which is the above PLUS two side effects, and they only happen
-    // when the state actually MOVED. ResTblPtr is aimed at a results entry with work in
-    // progress; a real move clears it, a no-op move leaves it.
-    tw = &CS_AppData.Tbl[CS_ChecksumType_EEPROM_TABLE];
-    tw->ResTblPtr = &cs_res_tbl[5];
-    cs_res_tbl[5].ByteOffset = 40;
-    cs_res_tbl[5].TempChecksumValue = 0x1234;
-    cs_res_tbl[5].ComputedYet = TRUE;
-    de = &cs_def_eep[4];
-    de->State = CS_ChecksumState_ENABLED;
-    st = CS_SetDefEntryState(tw, de, CS_ChecksumState_DISABLED);
-    S("csu_setdef moved prev=");
-    D(st);
-    S(" now=");
-    D(de->State);
-    S(" off=");
-    D(cs_res_tbl[5].ByteOffset);
-    S(" temp=");
-    D(cs_res_tbl[5].TempChecksumValue);
-    S(" yet=");
-    D(cs_res_tbl[5].ComputedYet);
-    S("\n");
-    cs_res_tbl[5].ByteOffset = 40;
-    st = CS_SetDefEntryState(tw, de, CS_ChecksumState_DISABLED);
-    S("csu_setdef same prev=");
-    D(st);
-    S(" now=");
-    D(de->State);
-    S(" off=");
-    D(cs_res_tbl[5].ByteOffset);
-    S("\n");
-    // AND WITH NO ResTblPtr AT ALL, which is the state five of the six wrappers are in until a
-    // tables table names one of CS's own tables. CS_ResetTablesTblResultEntry is NULL-safe for
-    // exactly this.
-    tw->ResTblPtr = NULL;
-    de->State = CS_ChecksumState_DISABLED;
-    st = CS_SetDefEntryState(tw, de, CS_ChecksumState_ENABLED);
-    S("csu_setdef noresptr prev=");
-    D(st);
-    S(" now=");
-    D(de->State);
-    S("\n");
-
-    // --- CS_GetTableTypeAsString, all six plus the default. The default arm is unreachable
-    // through CS's own code because every caller passes &CS_AppData.Tbl[n]; CS_GetTableId is a
-    // pointer SUBTRACTION, so a wrapper one past the end lands there rather than indexing off a
-    // jump table.
-    S("csu_typestr");
-    for (k = 0; k < CS_NUM_TABLES; ++k) {
-      S(" ");
-      S(CS_GetTableTypeAsString(&CS_AppData.Tbl[k]));
-    }
-    S(" ");
-    // `CS_AppData.Tbl + CS_NUM_TABLES`, NOT `&CS_AppData.Tbl[0] + CS_NUM_TABLES`. The second
-    // spelling was the first draft and it produced the only transcript diff this whole block had:
-    // adding an integer to `&array[i]` scales by EIGHT rather than by the element size, so
-    // 6 * 8 = 48 bytes is still inside a 112-byte element 0, CS_GetTableId answered 0, and the
-    // line read "cFE Core" where NASA's C read "Undef". A second surface of the limit
-    // docs/HOLYC_STRUCT_LIMITS.md #4 records, pinned by
-    // tests/exec/cases/e_amp_index_plus_int.hc.
-    S(CS_GetTableTypeAsString(CS_AppData.Tbl + CS_NUM_TABLES));
-    S("\n");
-    // CS_GetTableId and CS_CheckTableId, the two halves of the pointer arithmetic.
-    S("csu_tableid ");
-    D(CS_GetTableId(&CS_AppData.Tbl[0]));
-    S(" ");
-    D(CS_GetTableId(&CS_AppData.Tbl[5]));
-    S(" ");
-    D(CS_CheckTableId(&CS_AppData.Tbl[4], CS_ChecksumType_TABLES_TABLE));
-    S(" ");
-    D(CS_CheckTableId(&CS_AppData.Tbl[4], CS_ChecksumType_APP_TABLE));
-    S("\n");
-
-    // --- THE SIX Zero*TempValues. Poison every entry first, so a function that cleared nothing
-    // and a function that cleared everything are distinguishable -- and print the LAST entry as
-    // well as the first, because a loop that stopped after one would otherwise look right.
-    for (k = 0; k < CS_MAX_NUM_EEPROM_TABLE_ENTRIES; ++k) {
-      cs_res_eep[k].TempChecksumValue = 0xAA00 + k;
-      cs_res_eep[k].ByteOffset = 0xBB00 + k;
-      cs_res_mem[k].TempChecksumValue = 0xCC00 + k;
-      cs_res_mem[k].ByteOffset = 0xDD00 + k;
-    }
-    for (k = 0; k < CS_MAX_NUM_TABLES_TABLE_ENTRIES; ++k) {
-      cs_res_tbl[k].TempChecksumValue = 0xEE00 + k;
-      cs_res_tbl[k].ByteOffset = 0xFF00 + k;
-      cs_res_app[k].TempChecksumValue = 0x1100 + k;
-      cs_res_app[k].ByteOffset = 0x2200 + k;
-    }
-    CS_AppData.CfeCoreCodeSeg.TempChecksumValue = 0x3300;
-    CS_AppData.CfeCoreCodeSeg.ByteOffset = 0x4400;
-    CS_AppData.OSCodeSeg.TempChecksumValue = 0x5500;
-    CS_AppData.OSCodeSeg.ByteOffset = 0x6600;
-    CS_ZeroEepromTempValues();
-    CS_ZeroMemoryTempValues();
-    CS_ZeroTablesTempValues();
-    CS_ZeroAppTempValues();
-    CS_ZeroCfeCoreTempValues();
-    CS_ZeroOSTempValues();
-    S("csu_zerotemp eep=");
-    D(cs_res_eep[0].TempChecksumValue);
-    S(",");
-    D(cs_res_eep[0].ByteOffset);
-    S(",");
-    D(cs_res_eep[15].TempChecksumValue);
-    S(",");
-    D(cs_res_eep[15].ByteOffset);
-    S(" mem=");
-    D(cs_res_mem[15].TempChecksumValue);
-    S(",");
-    D(cs_res_mem[15].ByteOffset);
-    S(" tbl=");
-    D(cs_res_tbl[23].TempChecksumValue);
-    S(",");
-    D(cs_res_tbl[23].ByteOffset);
-    S(" app=");
-    D(cs_res_app[23].TempChecksumValue);
-    S(",");
-    D(cs_res_app[23].ByteOffset);
-    S(" seg=");
-    D(CS_AppData.CfeCoreCodeSeg.TempChecksumValue);
-    S(",");
-    D(CS_AppData.CfeCoreCodeSeg.ByteOffset);
-    S(",");
-    D(CS_AppData.OSCodeSeg.TempChecksumValue);
-    S(",");
-    D(CS_AppData.OSCodeSeg.ByteOffset);
-    S("\n");
-
-    // --- CS_InitializeDefaultTables, the cold-boot fallback. Poisoned first, and the two NAME
-    // tables are checked at Name[0] AND Name[1]: NASA clears only the first byte, so a
-    // translation that cleared the whole name would pass a weaker check and fail this one.
-    for (k = 0; k < CS_MAX_NUM_EEPROM_TABLE_ENTRIES; ++k) {
-      CS_AppData.DefaultEepromDefTable[k].State = CS_ChecksumState_ENABLED;
-      CS_AppData.DefaultEepromDefTable[k].NumBytesToChecksum = 99;
-      CS_AppData.DefaultEepromDefTable[k].StartAddress = 0x1000;
-      CS_AppData.DefaultMemoryDefTable[k].State = CS_ChecksumState_ENABLED;
-      CS_AppData.DefaultMemoryDefTable[k].NumBytesToChecksum = 98;
-      CS_AppData.DefaultMemoryDefTable[k].StartAddress = 0x2000;
-    }
-    for (k = 0; k < CS_MAX_NUM_TABLES_TABLE_ENTRIES; ++k) {
-      CS_AppData.DefaultTablesDefTable[k].State = CS_ChecksumState_ENABLED;
-      CS_AppData.DefaultTablesDefTable[k].Name[0] = 'Z';
-      CS_AppData.DefaultTablesDefTable[k].Name[1] = 'Y';
-      CS_AppData.DefaultAppDefTable[k].State = CS_ChecksumState_ENABLED;
-      CS_AppData.DefaultAppDefTable[k].Name[0] = 'W';
-      CS_AppData.DefaultAppDefTable[k].Name[1] = 'V';
-    }
-    CS_InitializeDefaultTables();
-    S("csu_initdefault eep=");
-    D(CS_AppData.DefaultEepromDefTable[15].State);
-    S(",");
-    D(CS_AppData.DefaultEepromDefTable[15].NumBytesToChecksum);
-    S(",");
-    D(CS_AppData.DefaultEepromDefTable[15].StartAddress);
-    S(" mem=");
-    D(CS_AppData.DefaultMemoryDefTable[15].State);
-    S(",");
-    D(CS_AppData.DefaultMemoryDefTable[15].NumBytesToChecksum);
-    S(",");
-    D(CS_AppData.DefaultMemoryDefTable[15].StartAddress);
-    S(" tbl=");
-    D(CS_AppData.DefaultTablesDefTable[23].State);
-    S(",");
-    D(CS_AppData.DefaultTablesDefTable[23].Name[0]);
-    S(",");
-    D(CS_AppData.DefaultTablesDefTable[23].Name[1]);
-    S(" app=");
-    D(CS_AppData.DefaultAppDefTable[23].State);
-    S(",");
-    D(CS_AppData.DefaultAppDefTable[23].Name[0]);
-    S(",");
-    D(CS_AppData.DefaultAppDefTable[23].Name[1]);
-    S("\n");
-
-    // --- CS_GoToNextTable, seven calls from table 0. The seventh is the wrap, and the
-    // PassCounter increment on it is the ONLY place in CS that counter moves.
-    CS_AppData.HkPacket.Payload.CurrentCSTable = 0;
-    CS_AppData.HkPacket.Payload.CurrentEntryInTable = 9;
-    CS_AppData.HkPacket.Payload.PassCounter = 0;
-    S("csu_gotonext");
-    for (k = 0; k < 7; ++k) {
-      CS_GoToNextTable();
-      S(" ");
-      D(CS_AppData.HkPacket.Payload.CurrentCSTable);
-      S("/");
-      D(CS_AppData.HkPacket.Payload.CurrentEntryInTable);
-      S("/");
-      D(CS_AppData.HkPacket.Payload.PassCounter);
-    }
-    S("\n");
-
-    // --- THE FOUR BY-NAME LOOKUPS, and their asymmetry. The two RESULTS lookups accept
-    // anything that is not EMPTY; the two DEFINITION lookups require CS_StateValid. So an
-    // UNDEFINED entry -- CS looked and could not find what was named -- is findable in the
-    // results table and NOT in the definition table, which is what lets "report its baseline"
-    // answer while "enable it" refuses. Four columns per line: a hit, a miss, the UNDEFINED
-    // case, and an EMPTY entry whose name still matches.
-    StrNCpy(cs_res_tbl[2].Name, "CS.ResTablesTbl", CFE_MISSION_TBL_MAX_FULL_NAME_LEN);
-    cs_res_tbl[2].State = CS_ChecksumState_ENABLED;
-    StrNCpy(cs_res_tbl[3].Name, "CS.Undef", CFE_MISSION_TBL_MAX_FULL_NAME_LEN);
-    cs_res_tbl[3].State = CS_ChecksumState_UNDEFINED;
-    StrNCpy(cs_res_tbl[4].Name, "CS.Empty", CFE_MISSION_TBL_MAX_FULL_NAME_LEN);
-    cs_res_tbl[4].State = CS_ChecksumState_EMPTY;
-    rt = NULL;
-    S("csu_restbl_byname hit=");
-    D(CS_GetTableResTblEntryByName(&rt, "CS.ResTablesTbl"));
-    S("@");
-    D(rt == &cs_res_tbl[2]);
-    rt = NULL;
-    S(" miss=");
-    D(CS_GetTableResTblEntryByName(&rt, "CS.Nope"));
-    S(" undef=");
-    D(CS_GetTableResTblEntryByName(&rt, "CS.Undef"));
-    S(" empty=");
-    D(CS_GetTableResTblEntryByName(&rt, "CS.Empty"));
-    S("\n");
-
-    StrNCpy(cs_def_tbl[6].Name, "CS.DefTablesTbl", CFE_MISSION_TBL_MAX_FULL_NAME_LEN);
-    cs_def_tbl[6].State = CS_ChecksumState_DISABLED;
-    StrNCpy(cs_def_tbl[7].Name, "CS.Undef", CFE_MISSION_TBL_MAX_FULL_NAME_LEN);
-    cs_def_tbl[7].State = CS_ChecksumState_UNDEFINED;
-    dt = NULL;
-    S("csu_deftbl_byname hit=");
-    D(CS_GetTableDefTblEntryByName(&dt, "CS.DefTablesTbl"));
-    S("@");
-    D(dt == &cs_def_tbl[6]);
-    dt = NULL;
-    S(" miss=");
-    D(CS_GetTableDefTblEntryByName(&dt, "CS.Nope"));
-    S(" undef=");
-    D(CS_GetTableDefTblEntryByName(&dt, "CS.Undef"));
-    S("\n");
-
-    StrNCpy(cs_res_app[1].Name, "CS", CFE_MISSION_MAX_API_LEN);
-    cs_res_app[1].State = CS_ChecksumState_ENABLED;
-    ra = NULL;
-    S("csu_resapp_byname hit=");
-    D(CS_GetAppResTblEntryByName(&ra, "CS"));
-    S("@");
-    D(ra == &cs_res_app[1]);
-    ra = NULL;
-    S(" miss=");
-    D(CS_GetAppResTblEntryByName(&ra, "NOPE"));
-    S("\n");
-
-    StrNCpy(cs_def_app[8].Name, "TO_LAB_APP", CFE_MISSION_MAX_API_LEN);
-    cs_def_app[8].State = CS_ChecksumState_ENABLED;
-    da = NULL;
-    S("csu_defapp_byname hit=");
-    D(CS_GetAppDefTblEntryByName(&da, "TO_LAB_APP"));
-    S("@");
-    D(da == &cs_def_app[8]);
-    da = NULL;
-    S(" miss=");
-    D(CS_GetAppDefTblEntryByName(&da, "NOPE"));
-    S("\n");
-
-    // --- THE FOUR CS_FindEnabled*. They advance CurrentEntryInTable as a SIDE EFFECT, which is
-    // how a cycle resumes where the last one stopped -- so each line prints the counter as well
-    // as which entry came back. The second call on each is the exhausted case: NULL, with the
-    // counter parked at the table bound.
-    for (k = 0; k < CS_MAX_NUM_EEPROM_TABLE_ENTRIES; ++k) {
-      cs_res_eep[k].State = CS_ChecksumState_DISABLED;
-    }
-    cs_res_eep[5].State = CS_ChecksumState_ENABLED;
-    CS_AppData.HkPacket.Payload.CurrentEntryInTable = 0;
-    re = CS_FindEnabledEepromEntry();
-    S("csu_findeep at=");
-    D(re == &cs_res_eep[5]);
-    S(" cur=");
+    D(CS_AppData.HkPacket.Payload.CurrentCSTable);
+    S("/");
     D(CS_AppData.HkPacket.Payload.CurrentEntryInTable);
-    CS_AppData.HkPacket.Payload.CurrentEntryInTable = 6;
-    re = CS_FindEnabledEepromEntry();
-    S(" exhausted=");
-    D(re == NULL);
-    S(" cur=");
-    D(CS_AppData.HkPacket.Payload.CurrentEntryInTable);
-    S("\n");
-
-    cs_res_mem[0].State = CS_ChecksumState_ENABLED;
-    CS_AppData.HkPacket.Payload.CurrentEntryInTable = 0;
-    re = CS_FindEnabledMemoryEntry();
-    S("csu_findmem at=");
-    D(re == &cs_res_mem[0]);
-    S(" cur=");
-    D(CS_AppData.HkPacket.Payload.CurrentEntryInTable);
-    S("\n");
-
-    cs_res_tbl[2].State = CS_ChecksumState_ENABLED;
-    CS_AppData.HkPacket.Payload.CurrentEntryInTable = 0;
-    rt = CS_FindEnabledTablesEntry();
-    S("csu_findtbl at=");
-    D(rt == &cs_res_tbl[2]);
-    S(" cur=");
-    D(CS_AppData.HkPacket.Payload.CurrentEntryInTable);
-    S("\n");
-
-    CS_AppData.HkPacket.Payload.CurrentEntryInTable = 0;
-    ra = CS_FindEnabledAppEntry();
-    S("csu_findapp at=");
-    D(ra == &cs_res_app[1]);
-    S(" cur=");
-    D(CS_AppData.HkPacket.Payload.CurrentEntryInTable);
-    S("\n");
-
-    // --- CS_ResetTablesTblResultEntry, both arms. The NULL one is not decoration: five of the
-    // six wrappers have no ResTblPtr until a tables table names a CS table.
-    cs_res_tbl[9].ByteOffset = 7;
-    cs_res_tbl[9].TempChecksumValue = 8;
-    cs_res_tbl[9].ComputedYet = TRUE;
-    CS_ResetTablesTblResultEntry(&cs_res_tbl[9]);
-    CS_ResetTablesTblResultEntry(NULL);
-    S("csu_resetres off=");
-    D(cs_res_tbl[9].ByteOffset);
-    S(" temp=");
-    D(cs_res_tbl[9].TempChecksumValue);
-    S(" yet=");
-    D(cs_res_tbl[9].ComputedYet);
-    S("\n");
-
-    // --- CS_CheckRecomputeOneshot, the guard every command handler calls first. It increments
-    // the error counter ITSELF, which is why a handler that forgets to return would count one
-    // failure twice -- so the counter is printed, not just the answer.
-    //
-    // THE CALL IS HOISTED OUT OF THE PRINT, both halves, and this is the FOURTH time that trap
-    // has been hit in this port: C evaluates every argument before printing anything, so an
-    // argument that SENDS AN EVENT emits its line first, while HolyC's S()/D() pair prints the
-    // label and then the event lands mid-line. Reading CommandErrorCounter in the same call
-    // would be worse again -- the order of evaluation against the call that increments it is
-    // unspecified in C.
-    CS_AppData.HkPacket.Payload.CommandErrorCounter = 0;
-    CS_AppData.HkPacket.Payload.RecomputeInProgress = FALSE;
-    CS_AppData.HkPacket.Payload.OneShotInProgress = FALSE;
-    csb = CS_CheckRecomputeOneshot();
-    S("csu_recompguard idle=");
-    D(csb);
-    S(" err=");
-    D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
-    S("\n");
-    CS_AppData.HkPacket.Payload.RecomputeInProgress = TRUE;
-    csb = CS_CheckRecomputeOneshot();
-    S("csu_recompguard recomp=");
-    D(csb);
-    S(" err=");
-    D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
-    S("\n");
-    CS_AppData.HkPacket.Payload.RecomputeInProgress = FALSE;
-    CS_AppData.HkPacket.Payload.OneShotInProgress = TRUE;
-    csb = CS_CheckRecomputeOneshot();
-    S("csu_recompguard oneshot=");
-    D(csb);
-    S(" err=");
-    D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
-    S("\n");
-    CS_AppData.HkPacket.Payload.OneShotInProgress = FALSE;
+    S("/");
+    D(CS_AppData.HkPacket.Payload.PassCounter);
+  }
+  S("\n");
+  // --- THE FOUR BY-NAME LOOKUPS, and their asymmetry. The two RESULTS lookups accept
+  // anything that is not EMPTY; the two DEFINITION lookups require CS_StateValid. So an
+  // UNDEFINED entry -- CS looked and could not find what was named -- is findable in the
+  // results table and NOT in the definition table, which is what lets "report its baseline"
+  // answer while "enable it" refuses. Four columns per line: a hit, a miss, the UNDEFINED
+  // case, and an EMPTY entry whose name still matches.
+  StrNCpy(cs_res_tbl[2].Name, "CS.ResTablesTbl", CFE_MISSION_TBL_MAX_FULL_NAME_LEN);
+  cs_res_tbl[2].State = CS_ChecksumState_ENABLED;
+  StrNCpy(cs_res_tbl[3].Name, "CS.Undef", CFE_MISSION_TBL_MAX_FULL_NAME_LEN);
+  cs_res_tbl[3].State = CS_ChecksumState_UNDEFINED;
+  StrNCpy(cs_res_tbl[4].Name, "CS.Empty", CFE_MISSION_TBL_MAX_FULL_NAME_LEN);
+  cs_res_tbl[4].State = CS_ChecksumState_EMPTY;
+  rt = NULL;
+  S("csu_restbl_byname hit=");
+  D(CS_GetTableResTblEntryByName(&rt, "CS.ResTablesTbl"));
+  S("@");
+  D(rt == &cs_res_tbl[2]);
+  rt = NULL;
+  S(" miss=");
+  D(CS_GetTableResTblEntryByName(&rt, "CS.Nope"));
+  S(" undef=");
+  D(CS_GetTableResTblEntryByName(&rt, "CS.Undef"));
+  S(" empty=");
+  D(CS_GetTableResTblEntryByName(&rt, "CS.Empty"));
+  S("\n");
+  StrNCpy(cs_def_tbl[6].Name, "CS.DefTablesTbl", CFE_MISSION_TBL_MAX_FULL_NAME_LEN);
+  cs_def_tbl[6].State = CS_ChecksumState_DISABLED;
+  StrNCpy(cs_def_tbl[7].Name, "CS.Undef", CFE_MISSION_TBL_MAX_FULL_NAME_LEN);
+  cs_def_tbl[7].State = CS_ChecksumState_UNDEFINED;
+  dt = NULL;
+  S("csu_deftbl_byname hit=");
+  D(CS_GetTableDefTblEntryByName(&dt, "CS.DefTablesTbl"));
+  S("@");
+  D(dt == &cs_def_tbl[6]);
+  dt = NULL;
+  S(" miss=");
+  D(CS_GetTableDefTblEntryByName(&dt, "CS.Nope"));
+  S(" undef=");
+  D(CS_GetTableDefTblEntryByName(&dt, "CS.Undef"));
+  S("\n");
+  StrNCpy(cs_res_app[1].Name, "CS", CFE_MISSION_MAX_API_LEN);
+  cs_res_app[1].State = CS_ChecksumState_ENABLED;
+  ra = NULL;
+  S("csu_resapp_byname hit=");
+  D(CS_GetAppResTblEntryByName(&ra, "CS"));
+  S("@");
+  D(ra == &cs_res_app[1]);
+  ra = NULL;
+  S(" miss=");
+  D(CS_GetAppResTblEntryByName(&ra, "NOPE"));
+  S("\n");
+  StrNCpy(cs_def_app[8].Name, "TO_LAB_APP", CFE_MISSION_MAX_API_LEN);
+  cs_def_app[8].State = CS_ChecksumState_ENABLED;
+  da = NULL;
+  S("csu_defapp_byname hit=");
+  D(CS_GetAppDefTblEntryByName(&da, "TO_LAB_APP"));
+  S("@");
+  D(da == &cs_def_app[8]);
+  da = NULL;
+  S(" miss=");
+  D(CS_GetAppDefTblEntryByName(&da, "NOPE"));
+  S("\n");
+  // --- THE FOUR CS_FindEnabled*. They advance CurrentEntryInTable as a SIDE EFFECT, which is
+  // how a cycle resumes where the last one stopped -- so each line prints the counter as well
+  // as which entry came back. The second call on each is the exhausted case: NULL, with the
+  // counter parked at the table bound.
+  for (k = 0; k < CS_MAX_NUM_EEPROM_TABLE_ENTRIES; ++k) {
+    cs_res_eep[k].State = CS_ChecksumState_DISABLED;
+  }
+  cs_res_eep[5].State = CS_ChecksumState_ENABLED;
+  CS_AppData.HkPacket.Payload.CurrentEntryInTable = 0;
+  re = CS_FindEnabledEepromEntry();
+  S("csu_findeep at=");
+  D(re == &cs_res_eep[5]);
+  S(" cur=");
+  D(CS_AppData.HkPacket.Payload.CurrentEntryInTable);
+  CS_AppData.HkPacket.Payload.CurrentEntryInTable = 6;
+  re = CS_FindEnabledEepromEntry();
+  S(" exhausted=");
+  D(re == NULL);
+  S(" cur=");
+  D(CS_AppData.HkPacket.Payload.CurrentEntryInTable);
+  S("\n");
+  cs_res_mem[0].State = CS_ChecksumState_ENABLED;
+  CS_AppData.HkPacket.Payload.CurrentEntryInTable = 0;
+  re = CS_FindEnabledMemoryEntry();
+  S("csu_findmem at=");
+  D(re == &cs_res_mem[0]);
+  S(" cur=");
+  D(CS_AppData.HkPacket.Payload.CurrentEntryInTable);
+  S("\n");
+  cs_res_tbl[2].State = CS_ChecksumState_ENABLED;
+  CS_AppData.HkPacket.Payload.CurrentEntryInTable = 0;
+  rt = CS_FindEnabledTablesEntry();
+  S("csu_findtbl at=");
+  D(rt == &cs_res_tbl[2]);
+  S(" cur=");
+  D(CS_AppData.HkPacket.Payload.CurrentEntryInTable);
+  S("\n");
+  CS_AppData.HkPacket.Payload.CurrentEntryInTable = 0;
+  ra = CS_FindEnabledAppEntry();
+  S("csu_findapp at=");
+  D(ra == &cs_res_app[1]);
+  S(" cur=");
+  D(CS_AppData.HkPacket.Payload.CurrentEntryInTable);
+  S("\n");
+  // --- CS_ResetTablesTblResultEntry, both arms. The NULL one is not decoration: five of the
+  // six wrappers have no ResTblPtr until a tables table names a CS table.
+  cs_res_tbl[9].ByteOffset = 7;
+  cs_res_tbl[9].TempChecksumValue = 8;
+  cs_res_tbl[9].ComputedYet = TRUE;
+  CS_ResetTablesTblResultEntry(&cs_res_tbl[9]);
+  CS_ResetTablesTblResultEntry(NULL);
+  S("csu_resetres off=");
+  D(cs_res_tbl[9].ByteOffset);
+  S(" temp=");
+  D(cs_res_tbl[9].TempChecksumValue);
+  S(" yet=");
+  D(cs_res_tbl[9].ComputedYet);
+  S("\n");
+  // --- CS_CheckRecomputeOneshot, the guard every command handler calls first. It increments
+  // the error counter ITSELF, which is why a handler that forgets to return would count one
+  // failure twice -- so the counter is printed, not just the answer.
+  //
+  // THE CALL IS HOISTED OUT OF THE PRINT, both halves, and this is the FOURTH time that trap
+  // has been hit in this port: C evaluates every argument before printing anything, so an
+  // argument that SENDS AN EVENT emits its line first, while HolyC's S()/D() pair prints the
+  // label and then the event lands mid-line. Reading CommandErrorCounter in the same call
+  // would be worse again -- the order of evaluation against the call that increments it is
+  // unspecified in C.
+  CS_AppData.HkPacket.Payload.CommandErrorCounter = 0;
+  CS_AppData.HkPacket.Payload.RecomputeInProgress = FALSE;
+  CS_AppData.HkPacket.Payload.OneShotInProgress = FALSE;
+  csb = CS_CheckRecomputeOneshot();
+  S("csu_recompguard idle=");
+  D(csb);
+  S(" err=");
+  D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
+  S("\n");
+  CS_AppData.HkPacket.Payload.RecomputeInProgress = TRUE;
+  csb = CS_CheckRecomputeOneshot();
+  S("csu_recompguard recomp=");
+  D(csb);
+  S(" err=");
+  D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
+  S("\n");
+  CS_AppData.HkPacket.Payload.RecomputeInProgress = FALSE;
+  CS_AppData.HkPacket.Payload.OneShotInProgress = TRUE;
+  csb = CS_CheckRecomputeOneshot();
+  S("csu_recompguard oneshot=");
+  D(csb);
+  S(" err=");
+  D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
+  S("\n");
+  CS_AppData.HkPacket.Payload.OneShotInProgress = FALSE;
 }
-
 // ===================== CS, step 1 of three: cs_compute.c =====================
 //
 // The chunking engine, two of the three typed wrappers over it, and the four background walks
@@ -8513,17 +8373,15 @@ U0 cs_block_utils()
 // be reading identical memory rather than merely agreeing about a number.
 U0 cs_block_compute()
 {
- CS_Res_EepromMemory_Table_Entry_t *re;
- CS_Res_App_Table_Entry_t *ra;
- U32 cv;
- Bool done;
- I32 rc;
- I64 k;
- Bool csb;
-
+  CS_Res_EepromMemory_Table_Entry_t *re;
+  CS_Res_App_Table_Entry_t *ra;
+  U32 cv;
+  Bool done;
+  I32 rc;
+  I64 k;
+  Bool csb;
   cs_fill_sources();
   cs_setup();
-
   // --- CS_ComputeEepromMemory, a 200-byte region on a 64-byte budget. Four calls: 64, 128,
   // 192, 200. Each line prints the status, the done flag, the resume offset, the running
   // partial and the baseline -- because "it returned CFE_SUCCESS" says nothing about whether
@@ -8561,7 +8419,6 @@ U0 cs_block_compute()
   S(" size=");
   D(re->NumBytesToChecksum);
   S("\n");
-
   // --- A SECOND COMPLETE PASS over unchanged bytes: the reference MATCHES. Four more calls,
   // and only the last one can compare, because only a complete pass reaches
   // CS_CheckOrUpdateReference's body.
@@ -8579,7 +8436,6 @@ U0 cs_block_compute()
   S(" cmp=");
   D(re->ComparisonValue);
   S("\n");
-
   // --- ONE BYTE POKED, and the third pass MISCOMPARES. This is the whole purpose of CS.
   cs_src_a[100] ^= 0xFF;
   for (k = 0; k < 4; ++k) {
@@ -8595,7 +8451,6 @@ U0 cs_block_compute()
   D(re->ComparisonValue);
   S("\n");
   cs_src_a[100] ^= 0xFF;
-
   // --- THE SIZE SHRINKS BELOW ByteOffset, which is the only way to reach
   // CS_DoChecksumChunk's "start again at beginning" arm -- and the reason
   // CS_IsChecksumComplete is written `>=` rather than `==`. Left mid-walk at 64, then told the
@@ -8627,7 +8482,6 @@ U0 cs_block_compute()
   S(" cmp=");
   D(re->ComparisonValue);
   S("\n");
-
   // --- A ZERO-LENGTH REGION. NumBytesThisCycle is zero, CFE_ES_CalculateCRC returns the input
   // CRC unchanged, and the entry is COMPLETE after one cycle rather than looping -- which is
   // what keeps an empty table entry from wedging the background walk.
@@ -8649,7 +8503,6 @@ U0 cs_block_compute()
   S(" yet=");
   D(re->ComputedYet);
   S("\n");
-
   // --- CS_ComputeApp, the RESUME path: a results entry that already has an address and a size
   // never calls CS_RefreshAppSizeAndAddr. 120 bytes on a 64-byte budget, so two cycles.
   ra = &cs_res_app[0];
@@ -8675,7 +8528,6 @@ U0 cs_block_compute()
     D(ra->ComparisonValue);
     S("\n");
   }
-
   // --- CS_ComputeApp, the LOOKUP path: StartAddress zero sends it through
   // CS_RefreshAppSizeAndAddr, which asks ES for the module's code segment. The driver's
   // simulated OS_ModuleInfo reports a FIXED 0x11110000 by default -- not memory either half may
@@ -8701,7 +8553,6 @@ U0 cs_block_compute()
   S(" cv=");
   D(cv);
   S("\n");
-
   // THE PLATFORM ARM: OS_ModuleInfo succeeds and clears its own `valid` flag, so
   // AddressesAreValid is FALSE, CS sends a DEBUG event and returns CS_ERROR -- which
   // CS_RefreshAppSizeAndAddr then turns into CS_ERR_NOT_FOUND. Nothing is wrong; the platform
@@ -8723,7 +8574,6 @@ U0 cs_block_compute()
   D(ra->StartAddress == 0);
   S("\n");
   es_modinfo_valid = 1;
-
   // A NAME THAT IS A LIBRARY AND NOT AN APP. CS tries the app table, gets
   // CFE_ES_ERR_NAME_NOT_FOUND, and tries the LIBRARY table -- which is how a mission checksums
   // code that has no task of its own.
@@ -8738,12 +8588,11 @@ U0 cs_block_compute()
   // done (`rs_freed app=1 lib=1 ctr=1`). Borrowing another block's fixture is the shape recorded
   // as shared-fixture resource exhaustion, one step along: not "the table is full" but "the thing
   // I was pointing at is gone". So this owns its fixture.
+  
   {
     CFE_ES_LibRecord_t *lrp = &CFE_ES_Global.LibTable[2];
-
     CFE_ES_LibRecordSetUsed(lrp, ES_LIBID(2));
     StrNCpy(lrp->LibName, "CSLIB", OS_MAX_API_NAME - 1);
-
     ra = &cs_res_app[6];
     ra->State = CS_ChecksumState_ENABLED;
     ra->StartAddress = 0;
@@ -8763,10 +8612,8 @@ U0 cs_block_compute()
     S(" cv=");
     D(cv);
     S("\n");
-
     CFE_ES_LibRecordSetFree(lrp);
   }
-
   // AND A NAME THAT IS NEITHER AN APP NOR A LIBRARY: both lookups fail and CS gives up.
   ra = &cs_res_app[4];
   ra->State = CS_ChecksumState_ENABLED;
@@ -8783,7 +8630,6 @@ U0 cs_block_compute()
   S("\n");
   es_modinfo_code_addr = 0x11110000;
   es_modinfo_code_size = 0x1000;
-
   // --- THE FOUR BACKGROUND WALKS THAT USE THIS ENGINE. cFE core and OS have ONE entry and no
   // table; EEPROM has a table AND a running total; Memory has a table and NO total, which is
   // NASA's asymmetry. Each returns whether the cycle's budget is spent.
@@ -8836,7 +8682,6 @@ U0 cs_block_compute()
   S(" tbl=");
   D(CS_AppData.HkPacket.Payload.CurrentCSTable);
   S("\n");
-
   CS_AppData.HkPacket.Payload.OSCSState = CS_ChecksumState_ENABLED;
   CS_AppData.OSCodeSeg.State = CS_ChecksumState_ENABLED;
   CS_AppData.OSCodeSeg.StartAddress = cs_src_b;
@@ -8851,7 +8696,6 @@ U0 cs_block_compute()
   S(" base=");
   D(CS_AppData.HkPacket.Payload.OSBaseline);
   S("\n");
-
   // EEPROM: two enabled entries in a sixteen-entry table, each 32 bytes, so the walk needs
   // three cycles to reach the end -- and the THIRD is where EepromBaseline is summed from every
   // entry's ComparisonValue. An unsigned 32-bit sum, so it wraps; it is a change detector, not
@@ -8886,7 +8730,6 @@ U0 cs_block_compute()
   S(" base=");
   D(CS_AppData.HkPacket.Payload.EepromBaseline);
   S("\n");
-
   // MEMORY: the same shape with NO running total, which is the asymmetry. MemoryBaseline does
   // not exist in housekeeping, so the witness is that the walk completes and nothing else
   // moves.
@@ -8923,8 +8766,6 @@ U0 cs_block_compute()
   D(CS_AppData.HkPacket.Payload.CurrentCSTable);
   S("\n");
 }
-
-
 // ================ CS, step 1 of three: cs_table_processing.c ================
 //
 // The four validation callbacks, the three update handlers, the name splitter, the routine-update
@@ -8945,10 +8786,8 @@ U0 cs_block_tblproc()
   U8 tblbuf[CFE_MISSION_TBL_MAX_NAME_LENGTH];
   Bool csb;
   I64 k;
-
   cs_fill_sources();
   cs_setup();
-
   // --- CS_ValidateEepromChecksumDefinitionTable. A clean table first: sixteen EMPTY entries,
   // so good=0, bad=0, unused=16 and CFE_SUCCESS.
   rc = CS_ValidateEepromChecksumDefinitionTable(cs_def_eep);
@@ -8979,7 +8818,6 @@ U0 cs_block_tblproc()
   D(rc);
   S("\n");
   es_psp_validate_rc = CFE_PSP_SUCCESS;
-
   // --- The memory table: the same code with CFE_PSP_MEM_ANY and its own three event ids.
   cs_def_mem[2].State = CS_ChecksumState_DISABLED;
   cs_def_mem[2].StartAddress = cs_src_a;
@@ -8988,7 +8826,6 @@ U0 cs_block_tblproc()
   S("cst_val_mem rc=");
   D(rc);
   S("\n");
-
   // --- The tables table, which validates FIVE of the six error kinds. One good entry, one
   // UNTERMINATED name, one ENABLED entry with an empty name, one EMPTY entry that still has a
   // name, and one DUPLICATE of the good one. Five defects, one event, bad=4.
@@ -9001,7 +8838,7 @@ U0 cs_block_tblproc()
   MemSet(cs_def_tbl[1].Name, 'A', CFE_MISSION_TBL_MAX_FULL_NAME_LEN); // no NUL anywhere
   cs_def_tbl[1].State = CS_ChecksumState_ENABLED;
   cs_def_tbl[2].State = CS_ChecksumState_ENABLED;
-  cs_def_tbl[2].Name[0]  = '\0';
+  cs_def_tbl[2].Name[0] = '\0';
   cs_def_tbl[3].State = CS_ChecksumState_EMPTY;
   StrNCpy(cs_def_tbl[3].Name, "CS.Leftover", CFE_MISSION_TBL_MAX_FULL_NAME_LEN);
   StrNCpy(cs_def_tbl[4].Name, "CS.DefEepromTbl", CFE_MISSION_TBL_MAX_FULL_NAME_LEN);
@@ -9022,7 +8859,6 @@ U0 cs_block_tblproc()
   S("cst_val_tbl_dup rc=");
   D(rc);
   S("\n");
-
   // --- The app table, the same five kinds over a 20-byte name.
   MemSet(cs_def_app, 0, sizeof(CS_Def_App_Table_Entry_t) * CS_MAX_NUM_APP_TABLE_ENTRIES);
   StrNCpy(cs_def_app[0].Name, "CFE_EVS", CFE_MISSION_MAX_API_LEN);
@@ -9039,7 +8875,6 @@ U0 cs_block_tblproc()
   S("\n");
   MemSet(cs_def_app[1].Name, '0', CFE_MISSION_MAX_API_LEN);
   cs_def_app[1].State = CS_ChecksumState_EMPTY;
-
   // --- CS_ExtractNames, the "Owner.Table" splitter. Four shapes: a normal full name, no
   // separator at all (the whole string is a table name and the owner is empty), an owner longer
   // than the buffer, and a table name longer than the buffer. The two truncating cases are why
@@ -9073,7 +8908,6 @@ U0 cs_block_tblproc()
   S("] tbl=[");
   S(tblbuf);
   S("]\n");
-
   // --- CS_ProcessNewEepromMemoryDefinitionTable, through CS_CallTableUpdateHandler so the
   // indirect call is part of the exercise rather than bypassed. The results entries are POISONED
   // first: the memset inside the handler is the whole safety property -- a ground table load
@@ -9127,7 +8961,6 @@ U0 cs_block_tblproc()
   S("cst_proc_eep_empty res0=");
   D(cs_res_eep[0].State);
   S("\n");
-
   // --- CS_ProcessNewAppDefinitionTable. It copies only the state and the NAME -- no address
   // and no size, because an app's code address is looked up every time -- which is the
   // asymmetry against the EEPROM handler above, and the reason both are checked for what they
@@ -9154,7 +8987,6 @@ U0 cs_block_tblproc()
   S(" app_state=");
   D(CS_AppData.HkPacket.Payload.AppCSState);
   S("\n");
-
   // --- CS_ProcessNewTablesDefinitionTable. The one handler that can aim a WRAPPER at a results
   // entry: if the new tables table names one of CS's own eight tables, that wrapper's ResTblPtr
   // points at the matching results entry, so CS_SetDefEntryState can later invalidate the
@@ -9165,15 +8997,14 @@ U0 cs_block_tblproc()
   // is not called "CS" -- so the match is driven by asking ES for the name it WILL compare
   // against and building the entry from that. A hard-coded "CS." would make this block assert
   // that the driver is called CS rather than that the handler compares the right things.
+  
   {
     U32 aid = CFE_ES_APPID_UNDEFINED;
     U8 myname[OS_MAX_API_NAME];
     U8 full[CFE_MISSION_TBL_MAX_FULL_NAME_LEN];
-
     CFE_ES_GetAppID(&aid);
     CFE_ES_GetAppName(myname, aid, OS_MAX_API_NAME);
     StrPrintN(full, CFE_MISSION_TBL_MAX_FULL_NAME_LEN, "%s.%s", myname, CS_DEF_EEPROM_TABLE_NAME);
-
     for (k = 0; k < CS_MAX_NUM_TABLES_TABLE_ENTRIES; ++k) {
       cs_res_tbl[k].State = CS_ChecksumState_ENABLED;
       cs_res_tbl[k].StartAddress = 0xFEED0000 + k;
@@ -9189,8 +9020,7 @@ U0 cs_block_tblproc()
     // table. The two branches differ in a way worth pinning rather than assuming -- the DEF match
     // aims the wrapper's ResTblPtr at the entry, the RES match does NOT, it only takes the handle
     // and claims ownership.
-    StrPrintN(full, CFE_MISSION_TBL_MAX_FULL_NAME_LEN, "%s.%s", myname,
-              CS_RESULTS_EEPROM_TABLE_NAME);
+    StrPrintN(full, CFE_MISSION_TBL_MAX_FULL_NAME_LEN, "%s.%s", myname, CS_RESULTS_EEPROM_TABLE_NAME);
     StrNCpy(cs_def_tbl[10].Name, full, CFE_MISSION_TBL_MAX_FULL_NAME_LEN);
     cs_def_tbl[10].State = CS_ChecksumState_ENABLED;
     tw = &CS_AppData.Tbl[CS_ChecksumType_TABLES_TABLE];
@@ -9244,7 +9074,6 @@ U0 cs_block_tblproc()
     D(CS_AppData.Tbl[CS_ChecksumType_EEPROM_TABLE].ResTblPtr == NULL);
     S("\n");
   }
-
   // --- CS_CallTableUpdateHandler's NULL arm, which four of the six wrappers are in. It must do
   // nothing and not fault; the witness is that the cFE core wrapper's results entry is
   // untouched.
@@ -9253,7 +9082,6 @@ U0 cs_block_tblproc()
   S("cst_nullhandler size=");
   D(CS_AppData.CfeCoreCodeSeg.NumBytesToChecksum);
   S("\n");
-
   // --- CS_ComputeTables AND CS_BackgroundTables on the "not registered" path, which is what CS
   // does when a table it was told to watch is gone. CFE_TBL_GetInfo cannot find the name, so
   // CS_RefreshTableSize answers CS_ERR_NOT_FOUND, CS_ComputeTables logs its own event and
@@ -9289,7 +9117,6 @@ U0 cs_block_tblproc()
   S(" tbl=");
   D(CS_AppData.HkPacket.Payload.CurrentCSTable);
   S("\n");
-
   // --- CS_BackgroundApp, the sixth walk. Its CS_ERR_NOT_FOUND arm is the app equivalent: a
   // name that is neither an app nor a library is "skipping", not an error to retry.
   CS_AppData.HkPacket.Payload.AppCSState = CS_ChecksumState_ENABLED;
@@ -9307,7 +9134,6 @@ U0 cs_block_tblproc()
   S(" err=");
   D(CS_AppData.HkPacket.Payload.AppCSErrCounter);
   S("\n");
-
   // --- CS_HandleRoutineTableUpdates, which sweeps all six wrappers once per cycle. The two code
   // segments have DefEntrySize zero and are SKIPPED -- that is what keeps them out of the
   // "table update failed" event, and the zeroes in cs_utils.c's EventIdMap are load-bearing for
@@ -9347,8 +9173,6 @@ U0 cs_block_tblproc()
   S("\n");
   CS_AppData.HkPacket.Payload.RecomputeInProgress = FALSE;
 }
-
-
 // =============== CS, step 1 of three: the four child tasks ===============
 //
 // A ground-commanded recompute cannot run inside a cycle -- it has to finish the whole entry --
@@ -9374,10 +9198,8 @@ U0 cs_block_child()
   Bool done;
   U8 cs_port_saved;
   U16 cs_sent_before;
-
   cs_fill_sources();
   cs_setup();
-
   // --- CS_RecomputeEepromMemoryChildTask. The definition entry is matched by ADDRESS, not by
   // index -- `ResultsEntry->StartAddress == DefEntry->StartAddress` -- because the two tables
   // can disagree after a ground load, and disabling the wrong definition entry would silently
@@ -9441,7 +9263,6 @@ U0 cs_block_child()
   // code-segment-and-EEPROM baselines exist in housekeeping -- so `if (tw->BaselineValue)` is
   // the guard that makes the memory recompute above write nothing. Asserted by the line before
   // this one reading OSBaseline, which must still be zero.
-
   // --- CS_RecomputeAppChildTask. The definition entry is matched BY NAME here, through
   // CS_GetAppDefTblEntryByName, which is a different mechanism from the address match above.
   cs_setup();
@@ -9490,7 +9311,6 @@ U0 cs_block_child()
   S(" cycles=");
   D(evs_delays - d0);
   S("\n");
-
   // --- CS_RecomputeTablesChildTask, on the only path step 1 can reach: the table is not
   // registered, so CS_ComputeTables answers CS_ERR_NOT_FOUND and the loop breaks on the first
   // iteration. The ORDER is what this line is really for -- this task sends its event BEFORE
@@ -9515,7 +9335,6 @@ U0 cs_block_child()
   S(" cycles=");
   D(evs_delays - d0);
   S("\n");
-
   // --- CS_OneShotChildTask, the only checksum in CS with no table entry at all: the ground
   // names an address, a size and a budget. 200 bytes at 64 per cycle is four iterations, and the
   // answer must equal what the background walk computes for the same bytes -- so the same region
@@ -9588,8 +9407,6 @@ U0 cs_block_child()
   D(evs_delays - d0);
   S("\n");
 }
-
-
 // ===================== CS, step 2 of three: cs_init.c =====================
 //
 // Three functions, and the one that matters is CS_InitAllTables: it is where the six wrappers come
@@ -9614,10 +9431,8 @@ U0 cs_block_init()
   Bool done;
   I64 k;
   U8 *expect;
-
   cs_fill_sources();
   cs_setup();
-
   // --- HEADROOM FIRST, and this line exists because of a shape this port has already paid for:
   // ONE PROCESS runs every exercise, so cFE's fixed-size tables are shared with MD, MM, TA and
   // everything else that ran before. This block creates FIVE pipes (CS_SbInit is called five times
@@ -9625,6 +9440,7 @@ U0 cs_block_init()
   // appears as a registration error inside CS and looks exactly like CS's bug. So the headroom is
   // printed BEFORE anything is taken, and again after, on both halves. A diff here names the
   // cause; without it the next person bisects a registration failure.
+  
   {
     I64 used = 0;
     I64 i;
@@ -9647,7 +9463,6 @@ U0 cs_block_init()
     D(CFE_PLATFORM_TBL_MAX_NUM_TABLES);
     S("\n");
   }
-
   // --- CS_InitSegments, both segments and both arms of each. The simulated PSP reports a FIXED
   // short string for each -- see the note on CFE_PSP_GetKernelTextSegmentInfo -- so the ADDRESS
   // is asserted as a comparison and the SIZE as a value.
@@ -9688,7 +9503,6 @@ U0 cs_block_init()
   S(" cv=");
   D(cv);
   S("\n");
-
   // THE PSP REFUSING: NASA's own PSP answers CFE_PSP_ERROR_NOT_IMPLEMENTED on several platforms,
   // which is why each segment has a whole arm for it. All seven fields are written -- a failure
   // ZEROES the entry rather than leaving it alone, which is what keeps CS from checksumming
@@ -9712,7 +9526,6 @@ U0 cs_block_init()
   S("\n");
   es_textseg_rc = CFE_PSP_SUCCESS;
   es_kernelseg_rc = CFE_PSP_SUCCESS;
-
   // --- CS_SbInit, and THE ORDER OF THESE FOUR CALLS IS THE WHOLE DESIGN. CS_SbInit hard-codes
   // CS_CMD_PIPE_NAME, and the simulated OS_QueueCreate rejects a duplicate name the way NASA's OSAL
   // does -- so the FIRST call that gets as far as creating a pipe consumes the only name CS has, and
@@ -9732,7 +9545,6 @@ U0 cs_block_init()
   D(rc);
   S("\n");
   sb_queuecreate_rc = OS_SUCCESS;
-
   // THE HOUSEKEEPING SUBSCRIBE FAILING. CFE_SB_Subscribe allocates a destination descriptor from
   // SB's memory pool, so exhausting the pool is the fault injector, and the pipe is created before
   // the first subscribe -- which is why this has to come before the nominal call rather than after.
@@ -9747,7 +9559,6 @@ U0 cs_block_init()
   S("csi_sb_subfail rc=");
   D(rc);
   S("\n");
-
   // FREE THE SIMULATED QUEUE NAME so the nominal path can create its pipe. White-box on purpose,
   // and THE REASON RECORDED HERE WAS WRONG: it said CFE_SB_DeletePipe "is the one function in
   // NASA's SB this port has an undiagnosed segfault in". That crash is diagnosed and fixed, and it
@@ -9761,7 +9572,6 @@ U0 cs_block_init()
   // frees the cFE pipe RECORD and so moves csi_headroom_after. Worth doing on its own, not folded
   // into the commit that fixed the allocator. The record is corrected; the shortcut is labelled.
   sb_forget_queue_name(CS_CMD_PIPE_NAME);
-
   // THE NOMINAL PATH: a pipe and three subscriptions.
   //
   // AND THE THREE SUBSCRIPTIONS ARE READ BACK, which they were not: a mutation that replaced the
@@ -9778,34 +9588,28 @@ U0 cs_block_init()
   S(" pipe=");
   D(CFE_ResourceId_IsDefined(CS_AppData.CmdPipe));
   S("\n");
+  
   {
     I64 hksz = 0;
-
     CFE_MSG_GetSize(&CS_AppData.HkPacket.TelemetryHeader.Msg, &hksz);
     S("csi_sb_hksize ");
     D(hksz);
     S("\n");
     S("csi_sb_subs cmd=");
-    D(CFE_SB_GetDestPtr(CFE_SBR_GetRouteId(CFE_SB_ValueToMsgId(CS_CMD_MID)),
-                        CS_AppData.CmdPipe) != NULL);
+    D(CFE_SB_GetDestPtr(CFE_SBR_GetRouteId(CFE_SB_ValueToMsgId(CS_CMD_MID)), CS_AppData.CmdPipe) != NULL);
     S(" hk=");
-    D(CFE_SB_GetDestPtr(CFE_SBR_GetRouteId(CFE_SB_ValueToMsgId(CS_SEND_HK_MID)),
-                        CS_AppData.CmdPipe) != NULL);
+    D(CFE_SB_GetDestPtr(CFE_SBR_GetRouteId(CFE_SB_ValueToMsgId(CS_SEND_HK_MID)), CS_AppData.CmdPipe) != NULL);
     S(" bg=");
-    D(CFE_SB_GetDestPtr(CFE_SBR_GetRouteId(CFE_SB_ValueToMsgId(CS_BACKGROUND_CYCLE_MID)),
-                        CS_AppData.CmdPipe) != NULL);
+    D(CFE_SB_GetDestPtr(CFE_SBR_GetRouteId(CFE_SB_ValueToMsgId(CS_BACKGROUND_CYCLE_MID)), CS_AppData.CmdPipe) != NULL);
     S(" other=");
-    D(CFE_SB_GetDestPtr(CFE_SBR_GetRouteId(CFE_SB_ValueToMsgId(CS_HK_TLM_MID)),
-                        CS_AppData.CmdPipe) != NULL);
+    D(CFE_SB_GetDestPtr(CFE_SBR_GetRouteId(CFE_SB_ValueToMsgId(CS_HK_TLM_MID)), CS_AppData.CmdPipe) != NULL);
     S("\n");
   }
-
   // AND THE DUPLICATE, which needs no fault injector at all -- just the name CS has now used.
   rc = CS_SbInit();
   S("csi_sb_taken rc=");
   D(rc);
   S("\n");
-
   // --- CS_InitAllTables, NASA'S way. The four default tables are filled FIRST (see the header
   // above), then all six types go through CS_TableInit: the two code segments have a NULL
   // filename and return success having done nothing, and the four real ones register a results
@@ -9882,12 +9686,12 @@ U0 cs_block_init()
   // class to resolve against, and it does not refuse: it compiles and loads through zero.
   // `load-fault mepc=... mtval=0x0` right after this line printed `csi_tbl_res eep0=`. So the limit
   // has a SILENT form, which tests/exec/cases/e_call_arrow_int_arg.hc now pins.
+  
   {
     CS_Res_EepromMemory_Table_Entry_t *re0 = CS_GetEepromResEntry(0);
     CS_Res_EepromMemory_Table_Entry_t *re15 = CS_GetEepromResEntry(15);
     CS_Res_App_Table_Entry_t *ra0 = CS_GetAppResEntry(0);
     CS_Res_App_Table_Entry_t *ra23 = CS_GetAppResEntry(23);
-
     S("csi_tbl_res eep0=");
     D(re0->State);
     S(" eep15=");
@@ -9898,7 +9702,6 @@ U0 cs_block_init()
     D(ra23->State);
     S("\n");
   }
-
   // --- AND NOW THE SIX FUNCTIONS STEP 1 COULD NOT REACH. CS_HandleTableUpdate on a registered
   // pair releases both addresses, manages both tables and re-acquires both -- so
   // CS_GetTableAddr runs for real. Nothing has been loaded since registration, so the second
@@ -9919,8 +9722,7 @@ U0 cs_block_init()
   // table from memory makes table services report the change, so this reaches the one branch in CS
   // that calls an update handler OUTSIDE registration -- and, for the tables type, the loop that
   // hands back every shared handle the old results table held.
-  rc = CFE_TBL_Load(CS_GetDefHandle(CS_ChecksumType_EEPROM_TABLE), CFE_TBL_SRC_ADDRESS,
-                    CS_AppData.DefaultEepromDefTable);
+  rc = CFE_TBL_Load(CS_GetDefHandle(CS_ChecksumType_EEPROM_TABLE), CFE_TBL_SRC_ADDRESS, CS_AppData.DefaultEepromDefTable);
   S("csi_reload rc=");
   D(rc);
   S("\n");
@@ -9930,21 +9732,19 @@ U0 cs_block_init()
   S(" eep=");
   D(CS_AppData.HkPacket.Payload.EepromCSState);
   S("\n");
-  rc = CFE_TBL_Load(CS_GetDefHandle(CS_ChecksumType_TABLES_TABLE), CFE_TBL_SRC_ADDRESS,
-                    CS_AppData.DefaultTablesDefTable);
+  rc = CFE_TBL_Load(CS_GetDefHandle(CS_ChecksumType_TABLES_TABLE), CFE_TBL_SRC_ADDRESS, CS_AppData.DefaultTablesDefTable);
   rc = CS_HandleTableUpdate(&CS_AppData.Tbl[CS_ChecksumType_TABLES_TABLE]);
+  
   {
     // Hoisted for the same reason as csi_tbl_res above -- `fn(int)->member` loads through zero in
     // this compiler rather than refusing.
     CS_Res_Tables_Table_Entry_t *rt0 = CS_GetTablesResEntry(0);
-
     S("csi_update_tables rc=");
     D(rc);
     S(" res0=");
     D(rt0->State);
     S("\n");
   }
-
   // CS_ComputeTables ON A REAL TABLE, which is the only path through CS_GetTableAddr,
   // CS_ReleaseTableAddr and CS_RefreshTableHandleAndAddress. The table named is one of CS's OWN
   // -- its EEPROM definition table -- so the name resolves, CFE_TBL_Share hands back a handle,
@@ -9958,14 +9758,13 @@ U0 cs_block_init()
   // moment any entry has a live address, a CRC over that buffer diverges and reads as a checksum
   // bug three steps from its cause. Naming CS_RESULTS_EEPROM_TABLE_NAME here is the shape to
   // refuse.
+  
   {
     U32 aid = CFE_ES_APPID_UNDEFINED;
     U8 myname[OS_MAX_API_NAME];
     CS_Res_Tables_Table_Entry_t *rt;
-
     CFE_ES_GetAppID(&aid);
     CFE_ES_GetAppName(myname, aid, OS_MAX_API_NAME);
-
     rt = CS_GetTablesResEntry(0);
     MemSet(rt, 0, sizeof(CS_Res_Tables_Table_Entry_t));
     rt->State = CS_ChecksumState_ENABLED;
@@ -10000,7 +9799,6 @@ U0 cs_block_init()
     D(rt->TblHandleID != CFE_TBL_HANDLEID_UNDEFINED);
     S("\n");
   }
-
   // --- A CS_InitAllTables THAT FAILS, LAST, because it leaves every wrapper in a failed state. Two
   // mutations proved this arm unreached -- "report an error for a type with no event id" and "do not
   // disable a type whose init failed" were both NO-OPS, because every table init had succeeded.
@@ -10047,8 +9845,8 @@ U0 cs_block_init()
   S(" app=");
   D(CS_AppData.HkPacket.Payload.AppCSState);
   S("\n");
-
   // AND THE HEADROOM AFTER, so the cost of this block is a number rather than an assumption.
+  
   {
     I64 used = 0;
     I64 i;
@@ -10072,7 +9870,6 @@ U0 cs_block_init()
     S("\n");
   }
 }
-
 // ===================== CS, step 3 of three: five command files, the dispatcher, the app ========
 //
 // 2,924 lines and 49 functions, gated in one commit because CS_AppPipe and CS_UpdateCDS close a
@@ -10105,7 +9902,6 @@ U0 cs_block_init()
 // VALUE is gated: check_constants compares the translation's CS_NUM_DATA_STORE_STATES against
 // NASA's cs_app.c, so a drift fails there rather than silently resizing this buffer.
 #define CS_EX_CDS_STATES 6
-
 U0 cs_block_cmds()
 {
   CS_RecomputeBaselineTableCmd_t cb; // the largest CS command, used as the buffer -- see csd
@@ -10113,10 +9909,8 @@ U0 cs_block_cmds()
   CS_Res_EepromMemory_Table_Entry_t *seg;
   I64 d0;
   I64 k;
-
   cs_fill_sources();
   cs_setup();
-
   // --- CS_NoopCmd. The version is four #defines from cs_version.h, which was the one CS header
   // nothing had needed until this file asked for CS_MAJOR_VERSION and the compile failed.
   CS_AppData.HkPacket.Payload.CommandCounter = 0;
@@ -10124,7 +9918,6 @@ U0 cs_block_cmds()
   S("cscm_noop cc=");
   D(CS_AppData.HkPacket.Payload.CommandCounter);
   S("\n");
-
   // --- CS_ResetCountersCmd. ALL NINE COUNTERS ARE POISONED FIRST and the two baselines are
   // poisoned with them: the assertion is not only that nine counters are zero, it is that the
   // reset did NOT touch what CS has MEASURED. A reset that cleared the baselines would lose the
@@ -10169,7 +9962,6 @@ U0 cs_block_cmds()
   S(" base_os=");
   D(CS_AppData.HkPacket.Payload.OSBaseline);
   S("\n");
-
   // --- CS_EnableAllCSCmd and CS_DisableAllCSCmd, and THE SIX Zero*TempValues CALLS ARE THE POINT
   // OF THE DISABLE. A partial checksum left behind would be RESUMED when the ground re-enabled,
   // giving a baseline computed half before and half after whatever the ground was doing in
@@ -10238,7 +10030,6 @@ U0 cs_block_cmds()
   S("/");
   D(cs_res_app[0].ByteOffset);
   S("\n");
-
   // --- THE FOUR PER-TYPE ENABLE/DISABLE COMMANDS, AND THEIR CDS WRITES.
   //
   // These four are the first commands in CS that PERSIST. CS_UpdateCDS is one of the two
@@ -10280,6 +10071,7 @@ U0 cs_block_cmds()
   S(" os=");
   D(CS_AppData.HkPacket.Payload.OSCSState);
   S("\n");
+  
   {
     U8 back[CS_EX_CDS_STATES];
     MemSet(back, 0xEE, CS_EX_CDS_STATES);
@@ -10321,7 +10113,6 @@ U0 cs_block_cmds()
   S(" writes_after=");
   D(es_cds_writes - d0);
   S("\n");
-
   // --- CS_ReportBaselineCfeCoreCmd and the OS twin, BOTH ARMS EACH. `ComputedYet` is the whole
   // command: a baseline that has not been measured is not zero, it is ABSENT, and the two are
   // different events. A ground display reading the number alone could not tell them apart.
@@ -10341,7 +10132,6 @@ U0 cs_block_cmds()
   S("cscm_report cc=");
   D(CS_AppData.HkPacket.Payload.CommandCounter);
   S("\n");
-
   // --- CS_RecomputeBaselineCfeCoreCmd and the OS twin, ALL THREE ARMS EACH.
   //
   // THE FLAG IS SET BEFORE THE TASK IS CREATED and cleared again if the create fails, which is the
@@ -10431,7 +10221,6 @@ U0 cs_block_cmds()
   D(CS_AppData.HkPacket.Payload.RecomputeInProgress);
   S("\n");
   es_taskcreate_rc = OS_SUCCESS;
-
   // --- CS_OneShotCmd, ALL FOUR ARMS, and the ADDRESS IS A FIXED CONSTANT rather than a real
   // pointer. The started event prints "address: 0x%08X" -- so a cs_src_a(U64) would put a host
   // pointer in the transcript and nothing would ever match. MD_SIM_WINDOW_BASE is a compile-time
@@ -10491,7 +10280,6 @@ U0 cs_block_cmds()
   S("cscm_oneshot_busy ec=");
   D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
   S("\n");
-
   // --- CS_CancelOneShotCmd, ALL THREE ARMS, in the order that needs no hand-set flag for the
   // first two: a one-shot is in progress right now from the lines above, so the SUCCESS arm goes
   // first, and the second call finds nothing active.
@@ -10527,7 +10315,6 @@ U0 cs_block_cmds()
   S(" one=");
   D(CS_AppData.HkPacket.Payload.OneShotInProgress);
   S("\n");
-
   // --- CS_BackgroundCheckCycleCmd, FOUR ARMS.
   //
   // (a) checksumming DISABLED app-wide: the whole body is skipped and nothing moves.
@@ -10618,7 +10405,6 @@ U0 cs_block_cmds()
   S(" pass=");
   D(CS_AppData.HkPacket.Payload.PassCounter);
   S("\n");
-
   // --- CS_SendHkCmd, which does TWO things: transmits the packet and SWEEPS the six wrappers for
   // ground table loads. The sweep is here as well as in CS_AppMain's timeout arm, so a busy pipe
   // that never times out still picks up a new table.
@@ -10631,8 +10417,7 @@ U0 cs_block_cmds()
   // successful transmit shows up as SB reporting no subscriber -- which is a real send that went
   // nowhere, not a refused one. A refused send does not move it.
   cs_setup();
-  CFE_MSG_Init(&CS_AppData.HkPacket.TelemetryHeader.Msg, CFE_SB_ValueToMsgId(CS_HK_TLM_MID),
-               sizeof(CS_HkPacket_t));
+  CFE_MSG_Init(&CS_AppData.HkPacket.TelemetryHeader.Msg, CFE_SB_ValueToMsgId(CS_HK_TLM_MID), sizeof(CS_HkPacket_t));
   CS_AppData.HkPacket.Payload.CommandCounter = 42;
   d0 = CFE_SB_Global.HKTlmMsg.Payload.NoSubscribersCounter;
   CS_SendHkCmd(&cb);
@@ -10642,26 +10427,22 @@ U0 cs_block_cmds()
   D(CS_AppData.HkPacket.Payload.CommandCounter);
   S("\n");
 }
-
 // --- cs_eeprom_cmds.c, seven commands, and the file that carries two of CS's four upstream
 // defects. The address in every event here is a FIXED NUMBER rather than a pointer into cs_src_a:
 // CS_GetEntryIDEepromCmd prints "Found Address 0x%08X", and no host process and QEMU guest ever
 // agree about a real one. Nothing in this block reads the bytes at those addresses, so they do not
 // have to be backed by anything.
 #define CS_EX_EEP_ADDR 0x00300000
-
 U0 cs_block_eeprom_cmds()
 {
   CS_RecomputeBaselineTableCmd_t cb;
   CS_ReportBaselineEntryIDEepromCmd_t ec;
   CS_GetEntryIDEepromCmd_t gc;
   I64 d0;
-
   cs_fill_sources();
   cs_setup();
   CS_AppData.DataStoreHandle = CFE_ES_CDS_BAD_HANDLE;
   CFE_ES_RegisterCDS(&CS_AppData.DataStoreHandle, CS_EX_CDS_STATES, "CSEEP");
-
   // --- CS_DisableEepromCmd and CS_EnableEepromCmd. THE GUARD IS THE FIRST THING EACH DOES, and a
   // refused command moves the ERROR counter from inside CS_CheckRecomputeOneshot rather than from
   // the handler -- so the handler's own counter must NOT move, which is what makes cc=0 on the
@@ -10706,7 +10487,6 @@ U0 cs_block_eeprom_cmds()
   S(" off=");
   D(cs_res_eep[2].ByteOffset);
   S("\n");
-
   // --- CS_ReportBaselineEntryIDEepromCmd, AND THIS IS WHERE UPSTREAM DEFECT #13 IS WITNESSED.
   //
   // The command writes `ResultsEntry->State = CS_ChecksumState_ENABLED` inside the valid arm. So
@@ -10746,7 +10526,6 @@ U0 cs_block_eeprom_cmds()
   S("csec_report cc=");
   D(CS_AppData.HkPacket.Payload.CommandCounter);
   S("\n");
-
   // --- CS_RecomputeBaselineEepromCmd, AND THE BUSY ARM IS UPSTREAM DEFECT #14.
   //
   // `EntryID = CmdPtr->Payload.EntryID` is INSIDE the `if`, and the busy event in the `else`
@@ -10799,7 +10578,6 @@ U0 cs_block_eeprom_cmds()
   S(" ptr=");
   D(CS_AppData.RecomputeEepromMemoryEntryPtr == &cs_res_eep[9]);
   S("\n");
-
   // --- CS_EnableEntryIDEepromCmd and CS_DisableEntryIDEepromCmd, FOUR ARMS EACH.
   //
   // BOTH WRITE **TWO** TABLES, and the definition write can fail quietly: CS_SetDefEntryState
@@ -10882,7 +10660,6 @@ U0 cs_block_eeprom_cmds()
   S(" def=");
   D(cs_def_eep[5].State);
   S("\n");
-
   // --- CS_GetEntryIDEepromCmd. THE LOOP DOES NOT STOP AT THE FIRST MATCH: it walks the whole
   // table and sends an event for EVERY entry whose range contains the address, so overlapping
   // definition entries all report. That is NASA's and it is the right answer -- an operator asking
@@ -10917,7 +10694,6 @@ U0 cs_block_eeprom_cmds()
   D(CS_AppData.HkPacket.Payload.CommandCounter);
   S("\n");
 }
-
 // --- cs_memory_cmds.c, seven commands, AND THIS BLOCK IS GENERATED FROM THE EEPROM ONE ABOVE BY
 // THE SAME NAME MAP THAT GENERATED cs_memory_cmds.HC FROM cs_eeprom_cmds.HC. That is the point
 // rather than a shortcut: the two NASA sources are line-for-line twins, so their two exercises must
@@ -10933,19 +10709,16 @@ U0 cs_block_eeprom_cmds()
 // Everything else about this block -- the fixed addresses, the half-open range test, the empty
 // definition entry -- is explained once, at the EEPROM block above.
 #define CS_EX_MEM_ADDR 0x00400000
-
 U0 cs_block_memory_cmds()
 {
   CS_RecomputeBaselineTableCmd_t cb;
   CS_ReportBaselineEntryIDMemoryCmd_t ec;
   CS_GetEntryIDMemoryCmd_t gc;
   I64 d0;
-
   cs_fill_sources();
   cs_setup();
   CS_AppData.DataStoreHandle = CFE_ES_CDS_BAD_HANDLE;
   CFE_ES_RegisterCDS(&CS_AppData.DataStoreHandle, CS_EX_CDS_STATES, "CSMEM");
-
   // --- CS_DisableMemoryCmd and CS_EnableMemoryCmd. THE GUARD IS THE FIRST THING EACH DOES, and a
   // refused command moves the ERROR counter from inside CS_CheckRecomputeOneshot rather than from
   // the handler -- so the handler's own counter must NOT move, which is what makes cc=0 on the
@@ -10990,7 +10763,6 @@ U0 cs_block_memory_cmds()
   S(" off=");
   D(cs_res_mem[2].ByteOffset);
   S("\n");
-
   // --- CS_ReportBaselineEntryIDMemoryCmd. UPSTREAM DIFFERENCE #13, AND THIS IS THE HALF THAT
   // MAKES IT A DEFECT RATHER THAN A CONVENTION: the same three lines as the EEPROM twin, and NO
   // `ResultsEntry->State = CS_ChecksumState_ENABLED`. So csmc_report_nobase prints state_after=2
@@ -11026,7 +10798,6 @@ U0 cs_block_memory_cmds()
   S("csmc_report cc=");
   D(CS_AppData.HkPacket.Payload.CommandCounter);
   S("\n");
-
   // --- CS_RecomputeBaselineMemoryCmd. UPSTREAM DIFFERENCE #14, the other half of the same pair:
   // `EntryID = CmdPtr->Payload.EntryID` is OUTSIDE the `if` here, so the busy event reports the id
   // the ground actually sent. SAME COMMANDED ID AS THE EEPROM BLOCK -- 7 -- and the transcript says
@@ -11078,7 +10849,6 @@ U0 cs_block_memory_cmds()
   S(" ptr=");
   D(CS_AppData.RecomputeEepromMemoryEntryPtr == &cs_res_mem[9]);
   S("\n");
-
   // --- CS_EnableEntryIDMemoryCmd and CS_DisableEntryIDMemoryCmd, FOUR ARMS EACH.
   //
   // BOTH WRITE **TWO** TABLES, and the definition write can fail quietly: CS_SetDefEntryState
@@ -11161,7 +10931,6 @@ U0 cs_block_memory_cmds()
   S(" def=");
   D(cs_def_mem[5].State);
   S("\n");
-
   // --- CS_GetEntryIDMemoryCmd. THE LOOP DOES NOT STOP AT THE FIRST MATCH: it walks the whole
   // table and sends an event for EVERY entry whose range contains the address, so overlapping
   // definition entries all report. That is NASA's and it is the right answer -- an operator asking
@@ -11196,7 +10965,6 @@ U0 cs_block_memory_cmds()
   D(CS_AppData.HkPacket.Payload.CommandCounter);
   S("\n");
 }
-
 // --- cs_table_cmds.c, six commands, and THE FILE WHERE AN EVENT CANNOT CROSS THE DIFFERENTIAL.
 //
 // CS_RecomputeBaselineTableCmd's child-task-busy event prints `Name`, and the StrNCpy that fills
@@ -11217,7 +10985,6 @@ U0 cs_block_table_cmds()
   U8 port_saved;
   U16 sent_before;
   I64 d0;
-
   // EVERY LENGTH HERE IS THE CONSTANT, NOT A sizeof. Both are 40 -- CFE_TBL_MAX_FULL_NAME_LEN,
   // CFE_MISSION_TBL_MAX_FULL_NAME_LEN and CS_Res_Tables_Table_Entry_t.Name all agree -- and the
   // constant is what this half can spell: docs/HOLYC_STRUCT_LIMITS.md #16 records that `sizeof`
@@ -11227,7 +10994,6 @@ U0 cs_block_table_cmds()
   cs_setup();
   CS_AppData.DataStoreHandle = CFE_ES_CDS_BAD_HANDLE;
   CFE_ES_RegisterCDS(&CS_AppData.DataStoreHandle, CS_EX_CDS_STATES, "CSTBL");
-
   // THREE NAMED RESULTS ENTRIES, and the names are what every command in this file looks up. Entry
   // 0 has a matching DEFINITION entry; entry 1 does NOT, which is the DEBUG arm; entry 2 is EMPTY
   // with a name, which must never match -- CS_GetTableResTblEntryByName tests `State != EMPTY`
@@ -11240,7 +11006,6 @@ U0 cs_block_table_cmds()
   cs_res_tbl[1].State = CS_ChecksumState_DISABLED;
   StrNCpy(cs_res_tbl[2].Name, "CS.EmptyOne", CFE_TBL_MAX_FULL_NAME_LEN - 1);
   cs_res_tbl[2].State = CS_ChecksumState_EMPTY;
-
   // --- CS_DisableTablesCmd and CS_EnableTablesCmd, the whole-table pair. Same shape as the EEPROM
   // pair: a refused command, then the disable zeroing the partial state and writing the CDS, then
   // the enable zeroing nothing.
@@ -11284,7 +11049,6 @@ U0 cs_block_table_cmds()
   S(" off=");
   D(cs_res_tbl[0].ByteOffset);
   S("\n");
-
   // --- CS_ReportBaselineTableCmd, FOUR LOOKUPS.
   //
   // AND THE UNTERMINATED NAME IS THE ONE WORTH THE SETUP. The command's Name field may fill all 40
@@ -11322,7 +11086,6 @@ U0 cs_block_table_cmds()
   S("cstc_report_empty ec=");
   D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
   S("\n");
-
   // --- CS_EnableNameTableCmd and CS_DisableNameTableCmd, FOUR ARMS EACH.
   //
   // THE DEFINITION ENTRY IS OPTIONAL HERE, which is the difference from the EEPROM pair: a table CS
@@ -11390,7 +11153,6 @@ U0 cs_block_table_cmds()
   S("cstc_name_unknown ec=");
   D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
   S("\n");
-
   // --- CS_RecomputeBaselineTableCmd. THE NAMED ARMS FIRST, ALL COMPARABLE, AND THE UNCOMPARABLE
   // ONE LAST BEHIND A CLOSED PORT.
   //
@@ -11451,7 +11213,6 @@ U0 cs_block_table_cmds()
   D(CFE_EVS_Global.EVS_TlmPkt.Payload.MessageSendCounter - sent_before);
   S("\n");
 }
-
 // --- cs_app_cmds.c, six commands, GENERATED FROM THE TABLE BLOCK ABOVE -- AND THIS TWIN PAIR HAS
 // NO UPSTREAM DIFFERENCES AT ALL, which was measured rather than assumed.
 //
@@ -11479,7 +11240,6 @@ U0 cs_block_app_cmds()
   U8 port_saved;
   U16 sent_before;
   I64 d0;
-
   // EVERY LENGTH HERE IS THE CONSTANT, NOT A sizeof. All three are 20 -- OS_MAX_API_NAME,
   // CFE_MISSION_MAX_API_LEN and CS_Res_App_Table_Entry_t.Name agree -- and the
   // constant is what this half can spell: docs/HOLYC_STRUCT_LIMITS.md #16 records that `sizeof`
@@ -11489,7 +11249,6 @@ U0 cs_block_app_cmds()
   cs_setup();
   CS_AppData.DataStoreHandle = CFE_ES_CDS_BAD_HANDLE;
   CFE_ES_RegisterCDS(&CS_AppData.DataStoreHandle, CS_EX_CDS_STATES, "CSAPP");
-
   // THREE NAMED RESULTS ENTRIES, and the names are what every command in this file looks up. Entry
   // 0 has a matching DEFINITION entry; entry 1 does NOT, which is the DEBUG arm; entry 2 is EMPTY
   // with a name, which must never match -- CS_GetAppResTblEntryByName tests `State != EMPTY`
@@ -11502,7 +11261,6 @@ U0 cs_block_app_cmds()
   cs_res_app[1].State = CS_ChecksumState_DISABLED;
   StrNCpy(cs_res_app[2].Name, "CS_EMPTY", OS_MAX_API_NAME - 1);
   cs_res_app[2].State = CS_ChecksumState_EMPTY;
-
   // --- CS_DisableAppsCmd and CS_EnableAppsCmd, the whole-app pair. Same shape as the EEPROM
   // pair: a refused command, then the disable zeroing the partial state and writing the CDS, then
   // the enable zeroing nothing.
@@ -11546,7 +11304,6 @@ U0 cs_block_app_cmds()
   S(" off=");
   D(cs_res_app[0].ByteOffset);
   S("\n");
-
   // --- CS_ReportBaselineAppCmd, FOUR LOOKUPS.
   //
   // AND THE UNTERMINATED NAME IS THE ONE WORTH THE SETUP. The command's Name field may fill all 20
@@ -11584,7 +11341,6 @@ U0 cs_block_app_cmds()
   S("csac_report_empty ec=");
   D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
   S("\n");
-
   // --- CS_EnableNameAppCmd and CS_DisableNameAppCmd, FOUR ARMS EACH.
   //
   // THE DEFINITION ENTRY IS OPTIONAL HERE, which is the difference from the EEPROM pair: a app CS
@@ -11652,7 +11408,6 @@ U0 cs_block_app_cmds()
   S("csac_name_unknown ec=");
   D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
   S("\n");
-
   // --- CS_RecomputeBaselineAppCmd. THE NAMED ARMS FIRST, ALL COMPARABLE, AND THE UNCOMPARABLE
   // ONE LAST BEHIND A CLOSED PORT.
   //
@@ -11713,7 +11468,6 @@ U0 cs_block_app_cmds()
   D(CFE_EVS_Global.EVS_TlmPkt.Payload.MessageSendCounter - sent_before);
   S("\n");
 }
-
 // --- cs_dispatch.c: the length check, the forty-case switch, and the pipe router -------------
 //
 // CS HAS MORE COMMANDS THAN MD AND MM PUT TOGETHER -- 40 against 7 and 10 -- and the point of this
@@ -11749,13 +11503,10 @@ U0 cs_block_dispatch()
   I64 szs[40];
   I64 i;
   I64 ok;
-
   cs_fill_sources();
   cs_setup();
   CS_AppData.HkPacket.Payload.ChecksumState = CS_ChecksumState_ENABLED;
-  CFE_MSG_Init(&CS_AppData.HkPacket.TelemetryHeader.Msg, CFE_SB_ValueToMsgId(CS_HK_TLM_MID),
-               sizeof(CS_HkPacket_t));
-
+  CFE_MSG_Init(&CS_AppData.HkPacket.TelemetryHeader.Msg, CFE_SB_ValueToMsgId(CS_HK_TLM_MID), sizeof(CS_HkPacket_t));
   ccs[0] = CS_NOOP_CC;
   ccs[1] = CS_RESET_COUNTERS_CC;
   ccs[2] = CS_ONE_SHOT_CC;
@@ -11836,7 +11587,6 @@ U0 cs_block_dispatch()
   szs[37] = sizeof(CS_RecomputeBaselineAppCmd_t);
   szs[38] = sizeof(CS_EnableNameAppCmd_t);
   szs[39] = sizeof(CS_DisableNameAppCmd_t);
-
   // --- CS_VerifyCmdLength BOTH WAYS. The mismatch arm raises an event AND increments the error
   // counter, and the function returns a bool -- so the counter is what separates the two, and the
   // event text carries the MsgId, the command code, the actual length and the expected one, all
@@ -11857,7 +11607,6 @@ U0 cs_block_dispatch()
   S(" ec=");
   D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
   S("\n");
-
   // --- ALL FORTY COMMAND CODES THROUGH CS_AppPipe, each with its own length. The counters after
   // each dispatch say which arm was taken: a routing error moves the wrong one or neither.
   for (i = 0; i < 40; ++i) {
@@ -11883,7 +11632,6 @@ U0 cs_block_dispatch()
     CS_AppData.HkPacket.Payload.RecomputeInProgress = FALSE;
     CS_AppData.HkPacket.Payload.OneShotInProgress = FALSE;
   }
-
   // --- A WRONG LENGTH ON A COMMAND THAT HAS A PAYLOAD, through the switch. The arm is reached for
   // every one of the forty; one is enough to show the switch consults the length BEFORE calling the
   // handler, and the counter is what shows the handler did not run.
@@ -11898,7 +11646,6 @@ U0 cs_block_dispatch()
   S(" ec=");
   D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
   S("\n");
-
   // --- A COMMAND CODE NOTHING CLAIMS: the switch's `default:` arm.
   CFE_MSG_SetFcnCode(&cb.CommandHeader.Msg, 123);
   CS_AppData.HkPacket.Payload.CommandErrorCounter = 0;
@@ -11906,7 +11653,6 @@ U0 cs_block_dispatch()
   S("csd_badcc ec=");
   D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
   S("\n");
-
   // --- THE OTHER THREE ROUTES, which are CS_AppPipe's own if-chain rather than the switch.
   //
   // THE THREE MESSAGE IDS ARE CACHED IN STATIC LOCALS named CMD_MID, SEND_HK_MID and
@@ -11921,8 +11667,7 @@ U0 cs_block_dispatch()
   // packet it transmitted. A BACKGROUND CYCLE runs the walk, so the witness is CurrentCSTable
   // moving. An unknown id moves the error counter and nothing else.
   MemSet(&cb, 0, sizeof(CS_RecomputeBaselineTableCmd_t));
-  CFE_MSG_Init(&cb.CommandHeader.Msg, CFE_SB_ValueToMsgId(CS_SEND_HK_MID),
-               sizeof(CS_SendHkCmd_t));
+  CFE_MSG_Init(&cb.CommandHeader.Msg, CFE_SB_ValueToMsgId(CS_SEND_HK_MID), sizeof(CS_SendHkCmd_t));
   CS_AppData.HkPacket.Payload.CommandCounter = 55;
   i = CFE_SB_Global.HKTlmMsg.Payload.NoSubscribersCounter;
   CS_AppPipe(&cb);
@@ -11931,10 +11676,8 @@ U0 cs_block_dispatch()
   S(" cc=");
   D(CS_AppData.HkPacket.Payload.CommandCounter);
   S("\n");
-
   MemSet(&cb, 0, sizeof(CS_RecomputeBaselineTableCmd_t));
-  CFE_MSG_Init(&cb.CommandHeader.Msg, CFE_SB_ValueToMsgId(CS_BACKGROUND_CYCLE_MID),
-               sizeof(CS_BackgroundCheckCycleCmd_t));
+  CFE_MSG_Init(&cb.CommandHeader.Msg, CFE_SB_ValueToMsgId(CS_BACKGROUND_CYCLE_MID), sizeof(CS_BackgroundCheckCycleCmd_t));
   // AND CHECKSUMMING HAS TO BE TURNED BACK **ON** FIRST, which a first draft did not do and it made
   // this line vacuous: CS_DISABLE_ALL_CS_CC is one of the forty dispatched above, so ChecksumState
   // was DISABLED by the time the route was tested. The cycle then skipped its whole body, printed
@@ -11956,17 +11699,14 @@ U0 cs_block_dispatch()
   S(" cfe=");
   D(CS_AppData.CfeCoreCodeSeg.ComparisonValue);
   S("\n");
-
   // A HOUSEKEEPING REQUEST WITH THE WRONG LENGTH: the SEND_HK arm's own length check, which is not
   // the switch's.
-  CFE_MSG_Init(&cb.CommandHeader.Msg, CFE_SB_ValueToMsgId(CS_SEND_HK_MID),
-               sizeof(CS_SendHkCmd_t) + 4);
+  CFE_MSG_Init(&cb.CommandHeader.Msg, CFE_SB_ValueToMsgId(CS_SEND_HK_MID), sizeof(CS_SendHkCmd_t) + 4);
   CS_AppData.HkPacket.Payload.CommandErrorCounter = 0;
   CS_AppPipe(&cb);
   S("csd_hk_badlen ec=");
   D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
   S("\n");
-
   // AN UNKNOWN MESSAGE ID. 0x1898 is one no app in this tree subscribes to.
   MemSet(&cb, 0, sizeof(CS_RecomputeBaselineTableCmd_t));
   CFE_MSG_Init(&cb.CommandHeader.Msg, CFE_SB_ValueToMsgId(0x1898), sizeof(CS_NoopCmd_t));
@@ -11975,14 +11715,13 @@ U0 cs_block_dispatch()
   S("csd_badmid ec=");
   D(CS_AppData.HkPacket.Payload.CommandErrorCounter);
   S("\n");
-
   // --- AND MD'S DISPATCHER AGAIN, AFTER CS'S HAS WARMED ITS CACHE. Three lines, and they are the
   // cross-app assertion a per-app exercise cannot make: if CMD_MID or SEND_HK_MID were globals
   // shared between the six dispatchers in this unit, CS's cache would now be sitting in MD's and a
   // NOOP would not reach MD_NoopCmd. MD's counter is the witness.
+  
   {
     MD_NoopCmd_t mb;
-
     MemSet(&mb, 0, sizeof(MD_NoopCmd_t));
     CFE_MSG_Init(&mb.CmdHeader.Msg, CFE_SB_ValueToMsgId(MD_CMD_MID), sizeof(MD_NoopCmd_t));
     CFE_MSG_SetFcnCode(&mb.CmdHeader.Msg, MD_NOOP_CC);
@@ -11996,7 +11735,6 @@ U0 cs_block_dispatch()
     S("\n");
   }
 }
-
 // --- cs_app.c: the startup chain, the CDS, and the main loop ---------------------------------
 //
 // THE LAST BLOCK, AND IT HAS TO BE LAST. It re-runs CFE_TBL_EarlyInit to clear the table registry
@@ -12033,10 +11771,8 @@ U0 cs_block_app()
   I64 x0;
   U8 back[CS_EX_CDS_STATES];
   I64 k;
-
   cs_fill_sources();
   cs_setup();
-
   // --- (1) CS_AppMain WITH AN AppInit THAT **SUCCEEDS**, which is the only shape that reaches both
   // of the two termination events AND CS_AppInit's nine-link chain -- and it took three attempts to
   // find.
@@ -12089,7 +11825,6 @@ U0 cs_block_app()
   S(" run=");
   D(CS_AppData.RunStatus);
   S("\n");
-
   // AND NOW EVERYTHING CS_AppInit SET, read out of the global AppMain left behind.
   //
   // MaxBytesPerCycle IS THE ONE TO WATCH: AppInit sets it to CS_DEFAULT_BYTES_PER_CYCLE, 16384. At
@@ -12155,8 +11890,6 @@ U0 cs_block_app()
   S("/");
   D(CS_AppData.OSCodeSeg.NumBytesToChecksum);
   S("\n");
-
-
   // --- (2) THE STORE CS_AppInit JUST CREATED, READ BACK RAW. Six bytes of the platform
   // configuration, written by CS_CreateRestoreStatesFromCDS's fresh-store branch, in NASA'S OWN
   // ORDER -- eeprom, memory, APP, TABLES, os, cfecore, which is NOT the order of the checksum-type
@@ -12175,7 +11908,6 @@ U0 cs_block_app()
     D(back[k]);
   }
   S("\n");
-
   // --- (3) A PATTERN THE CONFIGURATION COULD NEVER PRODUCE, WRITTEN THROUGH CS_UpdateCDS. That is
   // CS's own writer and one of the two functions closing the seven-source cycle, so this both
   // plants the warm boot's input and exercises the writer on a healthy store.
@@ -12222,7 +11954,6 @@ U0 cs_block_app()
   S(" cfe=");
   D(CS_AppData.HkPacket.Payload.CfeCoreCSState);
   S("\n");
-
   // --- (5) THE RESTORE FAILING. A broken CDS is NOT fatal -- the handle is set to
   // CFE_ES_CDS_BAD_HANDLE so CS_UpdateCDS stops trying, the six states go back to the PLATFORM
   // CONFIGURATION, an event says so, and the function returns CFE_SUCCESS so CS_AppInit carries on.
@@ -12248,7 +11979,6 @@ U0 cs_block_app()
   S(" cfe=");
   D(CS_AppData.HkPacket.Payload.CfeCoreCSState);
   S("\n");
-
   // --- (6) THE COPY FAILING ON A **FRESH** STORE, which is the other of the two error event ids.
   // It needs a name that has never been used, because the copy arm is only reached when RegisterCDS
   // SUCCEEDS -- so this one cannot use CS_CDS_NAME, and the registration is done by hand with a
@@ -12264,7 +11994,6 @@ U0 cs_block_app()
   S("csap_cds_updfail defined=");
   D(CFE_ResourceId_IsDefined(CS_AppData.DataStoreHandle));
   S("\n");
-
   // --- (7) CS_AppMain WITH AN AppInit THAT FAILS, which is the ERROR termination event and the
   // other half of the pair. The pipe name CS just used is taken, so CFE_SB_CreatePipe refuses the
   // duplicate, AppInit returns that status, AppMain sets APP_ERROR, and CFE_ES_RunLoop's FIRST test
@@ -12282,7 +12011,6 @@ U0 cs_block_app()
   D(CS_AppData.RunStatus);
   S("\n");
   CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_EXTERNAL;
-
   // --- (8) CS_AppInit ON ITS OWN, FAILING AT CS_SbInit -- the second link of the chain. The whole
   // rest of the chain is skipped, which is what the zeroes assert, and RunStatus is APP_RUN rather
   // than APP_ERROR because setting APP_ERROR is CS_AppMain's job and not AppInit's.
@@ -12296,7 +12024,6 @@ U0 cs_block_app()
   S(" cks=");
   D(CS_AppData.HkPacket.Payload.ChecksumState);
   S("\n");
-
   // --- (9) THE CDS REGISTRATION FAILING, LAST, because the lever is permanent. es_cds_reset clears
   // CFE_ES_Global.CDSIsAvailable, so CFE_ES_RegisterCDS answers CFE_ES_NOT_IMPLEMENTED and the
   // third of the three event ids fires. The six states go back to the platform configuration and
@@ -12323,7 +12050,6 @@ U0 cs_block_app()
   D(es_cds_writes - x0);
   S("\n");
 }
-
 // ===================== LC, THE FOURTH cFS APP -- THE EXERCISE =====================
 //
 // LC is 3,882 lines across seven sources and 56 functions, and what makes its exercise different
@@ -12343,14 +12069,12 @@ LC_WDTEntry_t lc_wdt[LC_MAX_WATCHPOINTS];
 LC_ADTEntry_t lc_adt[LC_MAX_ACTIONPOINTS];
 LC_WRTEntry_t lc_wrt[LC_MAX_WATCHPOINTS];
 LC_ARTEntry_t lc_art[LC_MAX_ACTIONPOINTS];
-
 // The four bytes every sized-data and endian line reads. CHOSEN SO THAT EVERY ONE OF THE TWELVE
 // DATA TYPES GIVES A DIFFERENT ANSWER: 0x80 has its top bit set so a signed byte is negative and
 // an unsigned one is not, 0x8001 big-endian is negative while 0x0180 little-endian is positive,
 // and all four bytes differ so a swap that moves the wrong pair is visible. A buffer of zeroes
 // or of one repeated byte would make a byte-reversing copy and an identity copy agree.
 U8 lc_src[8];
-
 U0 lc_fill_src()
 {
   lc_src[0] = 0x80;
@@ -12366,19 +12090,16 @@ U0 lc_fill_src()
 U0 lc_setup()
 {
   I64 i;
-
   MemSet(&LC_OperData, 0, sizeof(LC_OperData_t));
   MemSet(&LC_AppData, 0, sizeof(LC_AppData_t));
   MemSet(lc_wdt, 0, sizeof(LC_WDTEntry_t) * LC_MAX_WATCHPOINTS);
   MemSet(lc_adt, 0, sizeof(LC_ADTEntry_t) * LC_MAX_ACTIONPOINTS);
   MemSet(lc_wrt, 0, sizeof(LC_WRTEntry_t) * LC_MAX_WATCHPOINTS);
   MemSet(lc_art, 0, sizeof(LC_ARTEntry_t) * LC_MAX_ACTIONPOINTS);
-
   LC_OperData.WDTPtr = lc_wdt;
   LC_OperData.ADTPtr = lc_adt;
   LC_OperData.WRTPtr = lc_wrt;
   LC_OperData.ARTPtr = lc_art;
-
   // THE FOUR HANDLES ARE EXPLICITLY INVALID, for the reason CS's setup records at length: zero
   // IS a valid cFE table handle, and MD, MM and CS have all registered tables by the time this
   // runs -- so a handle left at zero would make LC_ManageTables operate on one of MD's dwell
@@ -12387,7 +12108,6 @@ U0 lc_setup()
   LC_OperData.ADTHandle = CFE_TBL_BAD_TABLE_HANDLE;
   LC_OperData.WRTHandle = CFE_TBL_BAD_TABLE_HANDLE;
   LC_OperData.ARTHandle = CFE_TBL_BAD_TABLE_HANDLE;
-
   // EVERY WATCHPOINT AND ACTIONPOINT STARTS UNUSED, which is NOT what MemSet gives: the unused
   // markers are 0xFF, not 0. LC_CreateHashTable skips an entry whose DataType is
   // LC_DATA_WATCH_NOT_USED and LC_SampleAPs skips a state of LC_ACTION_NOT_USED, so a table
@@ -12403,7 +12123,6 @@ U0 lc_setup()
     lc_art[i].ActionResult = LC_ACTION_STALE;
     lc_art[i].CurrentState = LC_ACTION_NOT_USED;
   }
-
   LC_AppData.CurrentLCState = LC_STATE_ACTIVE;
 }
 
@@ -12420,7 +12139,6 @@ U0 lc_block_watch_core()
   U8 r2;
   U8 ops[7];
   U32 mids[6];
-
   ops[0] = LC_OPER_LT;
   ops[1] = LC_OPER_LE;
   ops[2] = LC_OPER_NE;
@@ -12428,10 +12146,8 @@ U0 lc_block_watch_core()
   ops[4] = LC_OPER_GE;
   ops[5] = LC_OPER_GT;
   ops[6] = 99;
-
   lc_fill_src();
   lc_setup();
-
   // --- LC_GetHashTableIndex. The hash is the LOW BYTE of the message id and nothing else, so
   // the assertion that matters is that two ids 256 apart COLLIDE -- 0x0801 and 0x0901 both
   // land in bucket 1. NASA's comment claims "no single hash table entry will have more than 8
@@ -12451,7 +12167,6 @@ U0 lc_block_watch_core()
     D(LC_GetHashTableIndex(CFE_SB_ValueToMsgId(mids[i])));
   }
   S("\n");
-
   // --- LC_CopyBytesWithSwap, called DIRECTLY rather than through LC_GetSizedWPData, because
   // the swap map is the whole mechanism and it is invisible from outside. The map is a
   // LC_MultiType_t holding 0x00010203 or 0x03020100, and the copy reads
@@ -12490,7 +12205,6 @@ U0 lc_block_watch_core()
   S(" zero=");
   H8(dest.Unsigned32);
   S("\n");
-
   // --- LC_GetSizedWPData over ALL TWELVE DATA TYPES plus one that does not exist. This is the
   // sign-extension and endian table, and the answers are deliberately all different: type 1
   // (signed byte) reads 0x80 as -128 and so prints 4294967168 once widened to U32, type 2
@@ -12513,7 +12227,6 @@ U0 lc_block_watch_core()
     D(sized);
     S("\n");
   }
-
   // --- LC_SignedCompare and LC_UnsignedCompare over all six operators and one invalid one,
   // on the SAME BIT PATTERN read two ways. -1 and 1 as signed are less-than; 0xFFFFFFFF and 1
   // as unsigned are greater-than -- so the two functions must disagree on every ordering
@@ -12563,7 +12276,6 @@ U0 lc_block_watch_core()
     S("\n");
   }
 }
-
 // --- LC'S ACTIONPOINT LOGIC IS A REVERSE-POLISH EXPRESSION IN A FOUR-VALUED LOGIC, and that is
 // the single most interesting thing in the application. An actionpoint's RPNEquation is up to 20
 // U16 words; a word below LC_MAX_WATCHPOINTS pushes that watchpoint's RESULT, and 0xFFF1..5 are
@@ -12593,9 +12305,7 @@ U0 lc_block_watch_core()
 // matching evidence on the other side: an implementation that returned 0 from an empty pop, or
 // that bailed out immediately, would print a different number here and nowhere else.
 #define LC_EX_CASES 21
-
 U16 lc_rpn_cases[LC_EX_CASES * 10];
-
 U0 lc_eq6(I64 c, I64 a, I64 b, I64 d, I64 e, I64 f, I64 g)
 {
   lc_rpn_cases[c * 10 + 0] = a;
@@ -12613,7 +12323,6 @@ U0 lc_wr4(I64 c, I64 a, I64 b, I64 d, I64 e)
   lc_rpn_cases[c * 10 + 8] = d;
   lc_rpn_cases[c * 10 + 9] = e;
 }
-
 // THE TABLE IS FILLED BY CODE, NOT BY AN INITIALISER, and the C half does it that way too on
 // purpose. HolyC has no file-scope aggregate initialiser -- a static C table becomes a runtime
 // fill -- so writing the C half as an initialiser and the HolyC half as a fill would put the two
@@ -12687,10 +12396,8 @@ U0 lc_block_rpn()
   I32 idx;
   I32 depth;
   I32 rc;
-
   lc_setup();
   lc_fill_cases();
-
   for (c = 0; c < LC_EX_CASES; ++c) {
     for (i = 0; i < LC_MAX_RPN_EQU_SIZE; ++i) {
       lc_adt[0].RPNEquation[i] = 0;
@@ -12701,7 +12408,6 @@ U0 lc_block_rpn()
     for (i = 0; i < 4; ++i) {
       lc_wrt[i].WatchResult = lc_rpn_cases[c * 10 + 6 + i];
     }
-
     // HOISTED: the three malformed cases send LC_INVALID_RPN_ERR_EID, and the C half's printf
     // would evaluate the call -- and emit the event -- before writing the prefix.
     ev = LC_EvaluateRPN(0);
@@ -12710,7 +12416,6 @@ U0 lc_block_rpn()
     S(" eval=");
     D(ev);
     S("\n");
-
     // --- LC_ValidateRPN OVER THE SAME EQUATION. It is a SEPARATE walk with its own rules: it
     // counts stack DEPTH rather than evaluating, treats NOT as depth-neutral, and stops at the
     // first "=" -- so it accepts and rejects a different set from the evaluator. Running both
@@ -12730,7 +12435,6 @@ U0 lc_block_rpn()
     D(depth);
     S("\n");
   }
-
   // --- AN EQUATION WITH NO "=" AT ALL: twenty valid watchpoint numbers and nothing else. The
   // evaluator runs off the end of the buffer (RPNEquationPtr >= LC_MAX_RPN_EQU_SIZE) and the
   // validator falls out of its `for` with BufferItem still a watchpoint id. Both reject it, by
@@ -12754,7 +12458,6 @@ U0 lc_block_rpn()
   D(depth);
   S("\n");
 }
-
 // --- THE FLOATING-POINT COMPARISON, WHICH IS WHY Kernel/Cfs/CfsF32.HC EXISTS.
 //
 // NASA's LC_MultiType_t has `float Float32` and HolyC has no F32 at all -- only F64. So the
@@ -12800,9 +12503,7 @@ U0 lc_block_rpn()
 // each is 0, 1 or 2 -- so a whole row of a 10x6 truth table is one token and a single wrong cell
 // is a one-character diff.
 #define LC_EX_FPAIRS 10
-
 U32 lc_fpairs[LC_EX_FPAIRS * 2];
-
 U0 lc_fill_fpairs()
 {
   lc_fpairs[0] = 0x3F800000;
@@ -12837,18 +12538,15 @@ U0 lc_block_float()
   U8 g;
   U8 l;
   U8 fops[6];
-
   fops[0] = LC_OPER_LT;
   fops[1] = LC_OPER_LE;
   fops[2] = LC_OPER_NE;
   fops[3] = LC_OPER_EQ;
   fops[4] = LC_OPER_GE;
   fops[5] = LC_OPER_GT;
-
   lc_setup();
   lc_fill_fpairs();
   lc_wdt[0].DataType = LC_DATA_WATCH_FLOAT_LE;
-
   for (p = 0; p < LC_EX_FPAIRS; ++p) {
     wp.Unsigned32 = lc_fpairs[p * 2 + 0];
     cv.Unsigned32 = lc_fpairs[p * 2 + 1];
@@ -12872,7 +12570,6 @@ U0 lc_block_float()
     }
     S("\n");
   }
-
   // THE INVALID OPERATOR, ONCE. It is the same `default:` arm the integer comparisons have, but
   // reached through the float path -- so it is the one line that shows the NaN check happens
   // BEFORE the operator switch: a valid number with a nonsense operator gets
@@ -12884,7 +12581,6 @@ U0 lc_block_float()
   S("lcw_fcmp_badop r=");
   D(g);
   S("\n");
-
   // --- LC_OperatorCompare IS THE DISPATCHER, and its first switch is a TRUNCATION the second
   // switch then re-reads. The incoming ProcessedWPData is always 32 bits wide and in native
   // order; the first switch narrows it into the union by data type, and the second picks the
@@ -12954,7 +12650,6 @@ U0 lc_block_float()
   D(g);
   S("\n");
 }
-
 // --- THE WATCHPOINT HASH TABLE AND THE PACKET PATH, which is LC's steady-state work and the
 // only part of the application with no allocator anywhere in it.
 //
@@ -12988,14 +12683,12 @@ U0 lc_block_float()
 // and the transcript fills with LC_SUB_WP_ERR_EID instead of exercising the table. The pipe is
 // created here rather than in lc_setup because only this block and lc_block_app need one.
 #define LC_EX_WPS 6
-
 // 64 BYTES AS EIGHT U64s, NOT AS A U8 ARRAY, and that is deliberate in both halves: the buffer is
 // cast to a CFE_SB_Buffer and read through CFE_MSG_Init and CFE_MSG_GetSize, which touch 16-bit
 // and 32-bit fields. A `U8 x[64]` global carries no alignment guarantee; eight U64s do, on x86-64
 // and on RISC-V, and RISC-V is the half where a misaligned access is a trap rather than a slow
 // path.
 U64 lc_mbuf8[8];
-
 U0 lc_define_wps()
 {
   // WP 0 and 1: one MsgId, two offsets, consecutive -- the optimised append
@@ -13006,7 +12699,6 @@ U0 lc_define_wps()
   lc_wdt[0].BitMask = 0xFF;
   lc_wdt[0].ComparisonValue.Unsigned32 = 0x10;
   lc_wdt[0].ResultAgeWhenStale = 3;
-
   lc_wdt[1].DataType = LC_DATA_WATCH_UBYTE;
   lc_wdt[1].OperatorID = LC_OPER_LT;
   lc_wdt[1].MessageID = CFE_SB_ValueToMsgId(0x0801);
@@ -13014,7 +12706,6 @@ U0 lc_define_wps()
   lc_wdt[1].BitMask = 0xFF;
   lc_wdt[1].ComparisonValue.Unsigned32 = 0x80;
   lc_wdt[1].ResultAgeWhenStale = 2;
-
   // WP 2: 0x0901 collides with 0x0801 in bucket 1
   lc_wdt[2].DataType = LC_DATA_WATCH_UWORD_BE;
   lc_wdt[2].OperatorID = LC_OPER_EQ;
@@ -13023,7 +12714,6 @@ U0 lc_define_wps()
   lc_wdt[2].BitMask = 0xFFFF;
   lc_wdt[2].ComparisonValue.Unsigned32 = 0x1122;
   lc_wdt[2].ResultAgeWhenStale = 1;
-
   // WP 3: a different bucket
   lc_wdt[3].DataType = LC_DATA_WATCH_UBYTE;
   lc_wdt[3].OperatorID = LC_OPER_GT;
@@ -13032,7 +12722,6 @@ U0 lc_define_wps()
   lc_wdt[3].BitMask = 0xFF;
   lc_wdt[3].ComparisonValue.Unsigned32 = 0x00;
   lc_wdt[3].ResultAgeWhenStale = 1;
-
   // WP 4: 0x0801 again, NON-consecutively, and its offset runs off the end of the message
   lc_wdt[4].DataType = LC_DATA_WATCH_UBYTE;
   lc_wdt[4].OperatorID = LC_OPER_GT;
@@ -13041,7 +12730,6 @@ U0 lc_define_wps()
   lc_wdt[4].BitMask = 0xFF;
   lc_wdt[4].ComparisonValue.Unsigned32 = 0x00;
   lc_wdt[4].ResultAgeWhenStale = 1;
-
   // WP 5: the custom-function route out of the module
   lc_wdt[5].DataType = LC_DATA_WATCH_UBYTE;
   lc_wdt[5].OperatorID = LC_OPER_CUSTOM;
@@ -13051,7 +12739,6 @@ U0 lc_define_wps()
   lc_wdt[5].CustomFuncArgument = 0x5A;
   lc_wdt[5].ResultAgeWhenStale = 1;
 }
-
 // Print one watchpoint's whole result record. SIX COUNTERS AND A RESULT, because the counters are
 // what separate "evaluated and came out false" from "never evaluated", and CountdownToStale is
 // what separates either from "evaluated and errored".
@@ -13085,10 +12772,8 @@ U0 lc_block_hash()
   I64 w;
   I64 n;
   I32 rc;
-
   lc_setup();
   lc_define_wps();
-
   // A REAL PIPE: LC_CreateHashTable subscribes to every MsgId the table names, and a failed
   // subscription is an event rather than a return value -- so without this the transcript would
   // be five LC_SUB_WP_ERR_EID lines and the table would still be built, which is a green
@@ -13097,14 +12782,12 @@ U0 lc_block_hash()
   S("lcw_pipe rc=");
   D(rc);
   S("\n");
-
   LC_CreateHashTable();
   S("lcw_hashtbl mids=");
   D(LC_OperData.MessageIDsCount);
   S(" wps=");
   D(LC_OperData.WatchpointCount);
   S("\n");
-
   // WALK THE TABLE AND PRINT ITS SHAPE. Four buckets are interesting: 1 holds 0x0801 and 0x0901
   // (the collision), 2 holds 0x0802, 3 holds 0x0803, and 0 is empty. Printing the MsgIds in list
   // order is what shows the append went to the END of bucket 1's list rather than the head -- a
@@ -13133,7 +12816,6 @@ U0 lc_block_hash()
     }
     S("\n");
   }
-
   // --- A PACKET ARRIVES. The buffer is 64 bytes with the watchpoint data at offsets 16..23;
   // WatchpointOffset is measured from the START OF THE BUFFER, headers included, which is why
   // these offsets are 16 and not 0. A telemetry header is 16 bytes here, so offset 16 is the
@@ -13151,7 +12833,6 @@ U0 lc_block_hash()
   raw[17] = 0x90;
   raw[18] = 0x11;
   raw[19] = 0x22;
-
   LC_CheckMsgForWPs(CFE_SB_ValueToMsgId(0x0801), buf);
   S("lcw_chk1 mon=");
   D(LC_AppData.MonitoredMsgCount);
@@ -13159,7 +12840,6 @@ U0 lc_block_hash()
   for (w = 0; w < LC_EX_WPS; ++w) {
     lc_show_wrt("lcw_chk1", w);
   }
-
   // --- THE SAME PACKET AGAIN. Nothing transitions, so FalseToTrueCount must NOT move while
   // EvaluationCount and the cumulative counts do. A translation that incremented the transition
   // counter on every TRUE rather than on the edge passes the first packet and fails here.
@@ -13170,7 +12850,6 @@ U0 lc_block_hash()
   for (w = 0; w < LC_EX_WPS; ++w) {
     lc_show_wrt("lcw_chk2", w);
   }
-
   // --- NOW FLIP BOTH. Byte 16 becomes 0x05 so WP 0 goes TRUE -> FALSE, and byte 17 becomes 0x10
   // so WP 1 goes FALSE -> TRUE. The two transition records are written by different arms of
   // LC_ProcessWP and carry the MASKED value and the data type, so printing the recorded Value is
@@ -13192,7 +12871,6 @@ U0 lc_block_hash()
     H8(lc_wrt[w].LastTrueToFalse.Value);
     S("\n");
   }
-
   // --- THE COLLIDING MsgId, so bucket 1's SECOND link is the one that must be found. WP 2 is a
   // big-endian 16-bit watchpoint asking == 0x1122, and bytes 16..17 are 0x05 0x10 now -- so it is
   // FALSE. Changing them to 0x11 0x22 makes it TRUE, which is the pair of lines that shows the
@@ -13207,7 +12885,6 @@ U0 lc_block_hash()
   raw[17] = 0x22;
   LC_CheckMsgForWPs(CFE_SB_ValueToMsgId(0x0901), buf);
   lc_show_wrt("lcw_chk_coll_t", 2);
-
   // --- THE CUSTOM FUNCTION. lc_custom.c's LC_CustomFunction is a MISSION STUB: NASA ships it
   // returning LC_WATCH_FALSE after sending LC_CFCALL_ERR_EID, because a mission that wants a
   // custom watchpoint operator replaces the file. So this line asserts the ROUTING, not an
@@ -13218,7 +12895,6 @@ U0 lc_block_hash()
   raw[16] = 0x77;
   LC_CheckMsgForWPs(CFE_SB_ValueToMsgId(0x0803), buf);
   lc_show_wrt("lcw_chk_custom", 5);
-
   // --- A MsgId WITH NO WATCHPOINTS. 0x08FF hashes to bucket 255, which is empty, so MessageList
   // is NULL, WatchPtFound stays false and LC sends LC_MID_INF_EID -- an INFORMATION event, per
   // packet, which is the unbounded-event-stream risk lc_app.HC's header records.
@@ -13230,7 +12906,6 @@ U0 lc_block_hash()
   S("lcw_chk_nowp moved=");
   D(LC_AppData.MonitoredMsgCount - n);
   S("\n");
-
   // --- AND WITH LC DISABLED, NOTHING HAPPENS AT ALL. The whole body of LC_CheckMsgForWPs is
   // inside `if (CurrentLCState != LC_STATE_DISABLED)`, so a disabled LC does not even send the
   // unreferenced-id event. Two witnesses: the monitored count does not move AND the evaluation
@@ -13249,7 +12924,6 @@ U0 lc_block_hash()
   D(lc_wrt[0].EvaluationCount - b);
   S("\n");
   LC_AppData.CurrentLCState = LC_STATE_ACTIVE;
-
   // --- REBUILDING THE TABLE UNSUBSCRIBES FIRST. LC_CreateHashTable walks
   // MessageLinks[0..MessageIDsCount) -- the POOL, not the hash table -- and unsubscribes from
   // each. Calling it a second time with the same definitions must therefore end with the same
@@ -13262,10 +12936,8 @@ U0 lc_block_hash()
   S(" wps=");
   D(LC_OperData.WatchpointCount);
   S("\n");
-
   CFE_SB_DeletePipe(LC_OperData.CmdPipe);
 }
-
 // --- THE TWO TABLE VALIDATORS, which are what cFE Table Services calls before it lets a ground
 // upload become the live table. LC_ValidateWDT and LC_ValidateADT are registered as the validation
 // callbacks in lc_app.c, so a bad entry anywhere in a 176-entry upload must be refused -- and LC's
@@ -13289,7 +12961,6 @@ U0 lc_block_hash()
 // that turned the chain into independent `if`s would report the LAST fault instead and every
 // single-fault pass would still agree.
 #define LC_EX_VALPASSES 7
-
 U0 lc_good_wdt()
 {
   I64 i;
@@ -13348,41 +13019,39 @@ U0 lc_block_validate()
 {
   I64 pass;
   I32 rc;
-
   lc_setup();
-
   for (pass = 0; pass < LC_EX_VALPASSES; ++pass) {
     lc_good_wdt();
     switch (pass) {
-      case 0:
-        break; // nothing wrong
-      case 1:
-        lc_wdt[5].DataType = 77; // not one of the twelve
-        break;
-      case 2:
-        lc_wdt[5].OperatorID = 77;
-        break;
-      case 3:
-        lc_wdt[5].MessageID = CFE_SB_InvalidMsgId();
-        break;
-      case 4:
-        lc_wdt[5].DataType = LC_DATA_WATCH_FLOAT_BE;
-        lc_wdt[5].ComparisonValue.Unsigned32 = 0x7FC00000; // NaN
-        break;
-      case 5:
-        lc_wdt[5].DataType = LC_DATA_WATCH_FLOAT_BE;
-        lc_wdt[5].ComparisonValue.Unsigned32 = 0xFF800000; // -Inf
-        break;
-      case 6:
-        // THREE FAULTS AT ONCE, to read the else-if chain's precedence off the return value: a
-        // bad data type, a bad operator AND an invalid message id. DATATYPE is tested first, so
-        // 1 is the answer and the other two are never reached.
-        lc_wdt[5].DataType = 77;
-        lc_wdt[5].OperatorID = 77;
-        lc_wdt[5].MessageID = CFE_SB_InvalidMsgId();
-        break;
+      case 0 :
+      break; // nothing wrong
+      case 1 :
+      lc_wdt[5].DataType = 77; // not one of the twelve
+      break;
+      case 2 :
+      lc_wdt[5].OperatorID = 77;
+      break;
+      case 3 :
+      lc_wdt[5].MessageID = CFE_SB_InvalidMsgId();
+      break;
+      case 4 :
+      lc_wdt[5].DataType = LC_DATA_WATCH_FLOAT_BE;
+      lc_wdt[5].ComparisonValue.Unsigned32 = 0x7FC00000; // NaN
+      break;
+      case 5 :
+      lc_wdt[5].DataType = LC_DATA_WATCH_FLOAT_BE;
+      lc_wdt[5].ComparisonValue.Unsigned32 = 0xFF800000; // -Inf
+      break;
+      case 6 :
+      // THREE FAULTS AT ONCE, to read the else-if chain's precedence off the return value: a
+      // bad data type, a bad operator AND an invalid message id. DATATYPE is tested first, so
+      // 1 is the answer and the other two are never reached.
+      lc_wdt[5].DataType = 77;
+      lc_wdt[5].OperatorID = 77;
+      lc_wdt[5].MessageID = CFE_SB_InvalidMsgId();
+      break;
       default:
-        break;
+      break;
     }
     rc = LC_ValidateWDT(lc_wdt);
     S("lcw_valwdt pass=");
@@ -13391,41 +13060,40 @@ U0 lc_block_validate()
     D(rc);
     S("\n");
   }
-
   for (pass = 0; pass < LC_EX_VALPASSES; ++pass) {
     lc_good_adt();
     switch (pass) {
-      case 0:
-        break;
-      case 1:
-        lc_adt[5].DefaultState = 77;
-        break;
-      case 2:
-        // LC_MAX_VALID_ADT_RTSID is 0xFFF0, so 0xFFF1 is the first invalid one. Using a small
-        // wrong-looking number here would have passed: the check is an upper bound, not a
-        // membership test.
-        lc_adt[5].RTSId = 0xFFF1;
-        break;
-      case 3:
-        lc_adt[5].MaxFailsBeforeRTS = 0;
-        break;
-      case 4:
-        lc_adt[5].EventType = 77;
-        break;
-      case 5:
-        // An RPN equation the validator rejects: "=" with nothing pushed.
-        lc_adt[5].RPNEquation[0] = LC_RPN_EQUAL;
-        lc_adt[5].RPNEquation[1] = 0;
-        break;
-      case 6:
-        // THE ADT CHAIN'S PRECEDENCE, same idea: a bad state AND a bad RTS id AND a zero fail
-        // count. DEFSTATE is first.
-        lc_adt[5].DefaultState = 77;
-        lc_adt[5].RTSId = 0xFFF1;
-        lc_adt[5].MaxFailsBeforeRTS = 0;
-        break;
+      case 0 :
+      break;
+      case 1 :
+      lc_adt[5].DefaultState = 77;
+      break;
+      case 2 :
+      // LC_MAX_VALID_ADT_RTSID is 0xFFF0, so 0xFFF1 is the first invalid one. Using a small
+      // wrong-looking number here would have passed: the check is an upper bound, not a
+      // membership test.
+      lc_adt[5].RTSId = 0xFFF1;
+      break;
+      case 3 :
+      lc_adt[5].MaxFailsBeforeRTS = 0;
+      break;
+      case 4 :
+      lc_adt[5].EventType = 77;
+      break;
+      case 5 :
+      // An RPN equation the validator rejects: "=" with nothing pushed.
+      lc_adt[5].RPNEquation[0] = LC_RPN_EQUAL;
+      lc_adt[5].RPNEquation[1] = 0;
+      break;
+      case 6 :
+      // THE ADT CHAIN'S PRECEDENCE, same idea: a bad state AND a bad RTS id AND a zero fail
+      // count. DEFSTATE is first.
+      lc_adt[5].DefaultState = 77;
+      lc_adt[5].RTSId = 0xFFF1;
+      lc_adt[5].MaxFailsBeforeRTS = 0;
+      break;
       default:
-        break;
+      break;
     }
     rc = LC_ValidateADT(lc_adt);
     S("lca_valadt pass=");
@@ -13434,7 +13102,6 @@ U0 lc_block_validate()
     D(rc);
     S("\n");
   }
-
   // --- AN ENTIRELY UNUSED TABLE IS VALID. Every entry at its NOT_USED marker, zero good and zero
   // bad, and the return is CFE_SUCCESS -- so an empty upload is accepted and LC monitors nothing.
   // That is the right answer and it is also the one a validator written as "at least one entry
@@ -13450,7 +13117,6 @@ U0 lc_block_validate()
   D(rc);
   S("\n");
 }
-
 // --- ACTIONPOINT SAMPLING, which is where LC actually DOES something: it asks Stored Command to
 // run an RTS. Everything before this block computes; LC_SampleSingleAP is the only path in the
 // application that sends a command to another app.
@@ -13498,7 +13164,6 @@ U0 lc_block_validate()
 // EventText below is deliberately free of conversions so the three in the tail line up with the
 // three arguments.
 #define LC_EX_APS 4
-
 U0 lc_show_art(U8 *tag, I64 a)
 {
   S(tag);
@@ -13545,7 +13210,6 @@ U0 lc_define_aps()
 {
   I64 a;
   I64 j;
-
   for (a = 0; a < 2; ++a) {
     lc_adt[a].DefaultState = LC_APSTATE_ACTIVE;
     lc_adt[a].MaxPassiveEvents = 1;
@@ -13566,7 +13230,6 @@ U0 lc_define_aps()
     lc_art[a].CurrentState = LC_APSTATE_ACTIVE;
     lc_art[a].ActionResult = LC_ACTION_STALE;
   }
-
   // AP 2 is PERMOFF and AP 3 is NOT_USED: the two states LC_SampleAPs refuses to start a sample
   // on. They are the only two of the five it rejects, so a range starting on a DISABLED
   // actionpoint is accepted and then skipped per-entry by LC_SampleSingleAP -- a distinction
@@ -13578,24 +13241,20 @@ U0 lc_define_aps()
 U0 lc_block_sample()
 {
   U32 before;
-
   lc_setup();
   lc_define_aps();
-
   // WP 0 FALSE, so AP 0's one-term equation evaluates PASS. First sample of a STALE actionpoint:
   // PASS with no transition, because FailToPassCount only moves from FAIL.
   lc_wrt[0].WatchResult = LC_WATCH_FALSE;
   LC_SampleSingleAP(0);
   lc_show_art("lca_s1", 0);
   lc_show_app("lca_s1");
-
   // WP 0 TRUE -> AP 0 FAILS. ConsecutiveFailCount is 1, below MaxFailsBeforeRTS, so NO RTS --
   // but PASS -> FAIL is a transition and its event fires once.
   lc_wrt[0].WatchResult = LC_WATCH_TRUE;
   LC_SampleSingleAP(0);
   lc_show_art("lca_s2", 0);
   lc_show_app("lca_s2");
-
   // THE SECOND FAILURE REACHES MaxFailsBeforeRTS. AP ACTIVE and LC ACTIVE, so this is the only
   // line in the exercise where LC_ExecuteRTS runs: RTSExecCount and CumulativeRTSExecCount both
   // move, the actionpoint DEMOTES ITSELF to PASSIVE, and the table-supplied event is sent.
@@ -13603,27 +13262,23 @@ U0 lc_block_sample()
   LC_SampleSingleAP(0);
   lc_show_art("lca_s3", 0);
   lc_show_app("lca_s3");
-
   // NOW THE ACTIONPOINT IS PASSIVE AND IT FAILS AGAIN. PassiveAPCount and PassiveRTSExecCount
   // both move, no RTS, and the passive-fail event fires because PassiveAPCount (1) is still
   // <= MaxPassiveEvents (1).
   LC_SampleSingleAP(0);
   lc_show_art("lca_s4", 0);
   lc_show_app("lca_s4");
-
   // AND AGAIN: PassiveAPCount becomes 2, which is GREATER than MaxPassiveEvents, so the event is
   // SUPPRESSED. The witness is CumulativeEventMsgsSent not moving while PassiveAPCount does --
   // the counter proves the path ran and the event count proves it stayed quiet.
   LC_SampleSingleAP(0);
   lc_show_art("lca_s5", 0);
   lc_show_app("lca_s5");
-
   // WP 0 FALSE AGAIN -> FAIL to PASS. FailToPassCount moves, its event fires once, and
   // ConsecutiveFailCount is cleared.
   lc_wrt[0].WatchResult = LC_WATCH_FALSE;
   LC_SampleSingleAP(0);
   lc_show_art("lca_s6", 0);
-
   // --- THE MIDDLE CASE: AP ACTIVE, LC PASSIVE. Put AP 0 back to ACTIVE by hand (the ground
   // command that does this is in the next block) and set the APPLICATION passive. Two failures
   // reach MaxFailsBeforeRTS again -- and this time there is no RTS, no CumulativeRTSExecCount,
@@ -13646,7 +13301,6 @@ U0 lc_block_sample()
   lc_show_art("lca_s7", 0);
   lc_show_app("lca_s7");
   LC_AppData.CurrentLCState = LC_STATE_ACTIVE;
-
   // --- AN ACTIONPOINT IN A STATE THAT IS NEITHER ACTIVE NOR PASSIVE IS SKIPPED ENTIRELY.
   // LC_SampleSingleAP's whole body is inside that test, so a DISABLED actionpoint does not even
   // bump APSampleCount -- and that is the witness, because its ActionResult staying put would
@@ -13660,7 +13314,6 @@ U0 lc_block_sample()
   S(" r=");
   D(lc_art[1].ActionResult);
   S("\n");
-
   // --- LC_SampleAPs IS A RANGE, AND IT CHECKS ONLY THE **STARTING** ACTIONPOINT'S STATE. That
   // is the asymmetry worth driving: the guard is on ARTPtr[StartIndex] alone, so a range that
   // starts on a usable actionpoint sweeps the whole span whatever the rest are in, and a range
@@ -13678,7 +13331,6 @@ U0 lc_block_sample()
   LC_SampleAPs(2, 3);
   LC_SampleAPs(3, 3);
   lc_show_app("lca_rng");
-
   // --- LC_ExecuteRTS ON ITS OWN. It builds a command message, sets the function code and
   // transmits -- so with nothing subscribed to LC_RTS_REQ_MID the witness is the "No subscribers"
   // line SB emits, which is the same evidence every other transmit in this suite rests on.
@@ -13686,8 +13338,6 @@ U0 lc_block_sample()
   LC_ExecuteRTS(1234);
   S("lca_rts_direct done\n");
 }
-
-
 // --- LC'S TEN GROUND COMMANDS, called DIRECTLY with their own payload types. The dispatcher that
 // routes them by function code is the next block; this one is about what each handler does once
 // it has been reached, which is a different question and needs a different setup.
@@ -13735,12 +13385,10 @@ U0 lc_block_sample()
 // from scratch on every packet and counts only LC_APSTATE_ACTIVE, which is why an AP that
 // demoted itself drops out of the count without any command.
 #define LC_EX_HKBYTES 4
-
 U0 lc_show_hk(U8 *tag)
 {
   LC_HkTlm_Payload_t *p;
   I64 i;
-
   p = &LC_OperData.HkPacket.Payload;
   S(tag);
   S(" cc=");
@@ -13785,10 +13433,8 @@ U0 lc_block_cmds()
   LC_SampleAPCmd_t smp;
   I32 rc;
   I64 i;
-
   lc_setup();
   lc_define_aps();
-
   // --- LC_NoopCmd. It bumps the counter and sends the version event, and that is all it does.
   // The version numbers come from lc_cfg.HC's LC_MAJOR/MINOR/REVISION and LC_MISSION_REV,
   // and LC_MISSION_REV is 0xFF -- so the event reads "255", which is the value NASA ships and
@@ -13802,7 +13448,6 @@ U0 lc_block_cmds()
   S(" ec=");
   D(LC_AppData.CmdErrCount);
   S("\n");
-
   // --- LC_SetLCStateCmd over the three valid states and one invalid. The valid ones bump
   // CmdCount and the invalid one bumps CmdErrCount, and both print the state they were given
   // -- so the pair of counters after each says which arm of the switch ran.
@@ -13830,7 +13475,6 @@ U0 lc_block_cmds()
     S("\n");
   }
   LC_AppData.CurrentLCState = LC_STATE_ACTIVE;
-
   // --- LC_SetAPStateCmd. Six cases, three of them errors with three DIFFERENT event ids:
   // an invalid new state, an actionpoint whose current state cannot be commanded, and an
   // actionpoint number past the end of the table. Cases 3 and 4 use AP 2 (PERMOFF) and AP 3
@@ -13839,22 +13483,22 @@ U0 lc_block_cmds()
   for (i = 0; i < 6; ++i) {
     MemSet(&aps, 0, sizeof(LC_SetAPStateCmd_t));
     if (i == 0) {
-      aps.Payload.APNumber   = 0;
+      aps.Payload.APNumber = 0;
       aps.Payload.NewAPState = LC_APSTATE_ACTIVE;
     } else if (i == 1) {
-      aps.Payload.APNumber   = 0;
+      aps.Payload.APNumber = 0;
       aps.Payload.NewAPState = 77;
     } else if (i == 2) {
-      aps.Payload.APNumber   = LC_ALL_ACTIONPOINTS;
+      aps.Payload.APNumber = LC_ALL_ACTIONPOINTS;
       aps.Payload.NewAPState = LC_APSTATE_PASSIVE;
     } else if (i == 3) {
-      aps.Payload.APNumber   = 2; /* PERMOFF */
+      aps.Payload.APNumber = 2; /* PERMOFF */
       aps.Payload.NewAPState = LC_APSTATE_ACTIVE;
     } else if (i == 4) {
-      aps.Payload.APNumber   = 3; /* NOT_USED */
+      aps.Payload.APNumber = 3; /* NOT_USED */
       aps.Payload.NewAPState = LC_APSTATE_ACTIVE;
     } else {
-      aps.Payload.APNumber   = 200; /* past LC_MAX_ACTIONPOINTS */
+      aps.Payload.APNumber = 200; /* past LC_MAX_ACTIONPOINTS */
       aps.Payload.NewAPState = LC_APSTATE_ACTIVE;
     }
     rc = LC_SetAPStateCmd(&aps);
@@ -13876,7 +13520,6 @@ U0 lc_block_cmds()
     D(LC_AppData.CmdErrCount);
     S("\n");
   }
-
   // --- LC_SetAPPermOffCmd. THE WILDCARD IS AN ERROR HERE and the precondition is DISABLED, so
   // the order below is: wildcard (refused), out of range (refused), AP 0 while PASSIVE
   // (refused, with its current state in the event), then DISABLE it, then the same command
@@ -13884,7 +13527,7 @@ U0 lc_block_cmds()
   // different event ids and the middle one is a state machine, not a range check.
   MemSet(&off, 0, sizeof(LC_SetAPPermOffCmd_t));
   off.Payload.APNumber = LC_ALL_ACTIONPOINTS;
-  rc                   = LC_SetAPPermOffCmd(&off);
+  rc = LC_SetAPPermOffCmd(&off);
   S("lcc_permoff_all rc=");
   D(rc);
   S(" a0=");
@@ -13893,7 +13536,7 @@ U0 lc_block_cmds()
   D(LC_AppData.CmdErrCount);
   S("\n");
   off.Payload.APNumber = 200;
-  rc                   = LC_SetAPPermOffCmd(&off);
+  rc = LC_SetAPPermOffCmd(&off);
   S("lcc_permoff_range rc=");
   D(rc);
   S(" a0=");
@@ -13902,7 +13545,7 @@ U0 lc_block_cmds()
   D(LC_AppData.CmdErrCount);
   S("\n");
   off.Payload.APNumber = 0;
-  rc                   = LC_SetAPPermOffCmd(&off);
+  rc = LC_SetAPPermOffCmd(&off);
   S("lcc_permoff_notdis rc=");
   D(rc);
   S(" a0=");
@@ -13911,11 +13554,11 @@ U0 lc_block_cmds()
   D(LC_AppData.CmdErrCount);
   S("\n");
   MemSet(&aps, 0, sizeof(LC_SetAPStateCmd_t));
-  aps.Payload.APNumber   = 0;
+  aps.Payload.APNumber = 0;
   aps.Payload.NewAPState = LC_APSTATE_DISABLED;
   LC_SetAPStateCmd(&aps);
   off.Payload.APNumber = 0;
-  rc                   = LC_SetAPPermOffCmd(&off);
+  rc = LC_SetAPPermOffCmd(&off);
   S("lcc_permoff_ok rc=");
   D(rc);
   S(" a0=");
@@ -13925,7 +13568,6 @@ U0 lc_block_cmds()
   S(" ec=");
   D(LC_AppData.CmdErrCount);
   S("\n");
-
   // --- THE TWO STATISTICS RESETS. Both take a single index or the wildcard, and both delegate
   // to LC_ResetResultsAP / LC_ResetResultsWP with ResetStatsCmd = true -- the SAME functions
   // LC_LoadDefaultTables calls with false. That boolean is the difference between "a ground
@@ -13934,11 +13576,11 @@ U0 lc_block_cmds()
   // fields. So AP 0 is PERMOFF when the reset runs below, and its state SURVIVING the reset is
   // the assertion -- a reset that re-initialised everything would put it back to NOT_USED and
   // silently undo an irreversible ground command.
-  lc_art[1].ConsecutiveFailCount    = 9;
-  lc_art[1].CumulativeFailCount     = 8;
+  lc_art[1].ConsecutiveFailCount = 9;
+  lc_art[1].CumulativeFailCount = 8;
   lc_art[1].CumulativeEventMsgsSent = 7;
-  lc_wrt[1].EvaluationCount         = 6;
-  lc_wrt[1].CumulativeTrueCount     = 5;
+  lc_wrt[1].EvaluationCount = 6;
+  lc_wrt[1].CumulativeTrueCount = 5;
   for (i = 0; i < 3; ++i) {
     MemSet(&ast, 0, sizeof(LC_ResetAPStatsCmd_t));
     if (i == 0)
@@ -13965,8 +13607,8 @@ U0 lc_block_cmds()
     S(" ec=");
     D(LC_AppData.CmdErrCount);
     S("\n");
-    lc_art[1].ConsecutiveFailCount    = 9;
-    lc_art[1].CumulativeFailCount     = 8;
+    lc_art[1].ConsecutiveFailCount = 9;
+    lc_art[1].CumulativeFailCount = 8;
     lc_art[1].CumulativeEventMsgsSent = 7;
   }
   for (i = 0; i < 3; ++i) {
@@ -13991,22 +13633,21 @@ U0 lc_block_cmds()
     S(" ec=");
     D(LC_AppData.CmdErrCount);
     S("\n");
-    lc_wrt[1].EvaluationCount     = 6;
+    lc_wrt[1].EvaluationCount = 6;
     lc_wrt[1].CumulativeTrueCount = 5;
   }
-
   // --- LC_ResetCountersCmd. It bumps CmdCount and then LC_ResetCounters zeroes everything --
   // INCLUDING the CmdCount it just bumped. So the correct answer is 0, not 1, and a handler
   // that reset first and counted after would print 1. The five application counters are all
   // printed because LC_ResetCounters clears exactly those and nothing else: the watchpoint and
   // actionpoint statistics are the two commands above, and AP 1's surviving counters are the
   // witness that this command did not reach them.
-  LC_AppData.CmdErrCount         = 44;
-  LC_AppData.APSampleCount       = 33;
-  LC_AppData.MonitoredMsgCount   = 22;
-  LC_AppData.RTSExecCount        = 11;
+  LC_AppData.CmdErrCount = 44;
+  LC_AppData.APSampleCount = 33;
+  LC_AppData.MonitoredMsgCount = 22;
+  LC_AppData.RTSExecCount = 11;
   LC_AppData.PassiveRTSExecCount = 10;
-  lc_art[1].CumulativeFailCount  = 8;
+  lc_art[1].CumulativeFailCount = 8;
   MemSet(&rst, 0, sizeof(LC_ResetCountersCmd_t));
   rc = LC_ResetCountersCmd(&rst);
   S("lcc_reset rc=");
@@ -14026,15 +13667,14 @@ U0 lc_block_cmds()
   S(" a1cum=");
   D(lc_art[1].CumulativeFailCount);
   S("\n");
-
   // --- AND THE HOUSEKEEPING PACKET. Four watchpoints with four DIFFERENT results and four
   // actionpoints in four different states, so the first packed byte of each array is a
   // readable encoding of both the order and the mapping. See the block comment above.
-  lc_wrt[0].WatchResult  = LC_WATCH_STALE; /* code 3 -> bits 1:0 */
-  lc_wrt[1].WatchResult  = LC_WATCH_FALSE; /* code 0 -> bits 3:2 */
-  lc_wrt[2].WatchResult  = LC_WATCH_TRUE;  /* code 1 -> bits 5:4 */
-  lc_wrt[3].WatchResult  = LC_WATCH_ERROR; /* code 2 -> bits 7:6 */
-  lc_wrt[4].WatchResult  = 99;             /* not a defined result -> the default arm, ERROR */
+  lc_wrt[0].WatchResult = LC_WATCH_STALE; /* code 3 -> bits 1:0 */
+  lc_wrt[1].WatchResult = LC_WATCH_FALSE; /* code 0 -> bits 3:2 */
+  lc_wrt[2].WatchResult = LC_WATCH_TRUE; /* code 1 -> bits 5:4 */
+  lc_wrt[3].WatchResult = LC_WATCH_ERROR; /* code 2 -> bits 7:6 */
+  lc_wrt[4].WatchResult = 99; /* not a defined result -> the default arm, ERROR */
   lc_art[0].CurrentState = LC_APSTATE_PERMOFF; /* reported as NOT_USED */
   lc_art[0].ActionResult = LC_ACTION_FAIL;
   lc_art[1].CurrentState = LC_APSTATE_ACTIVE;
@@ -14050,7 +13690,6 @@ U0 lc_block_cmds()
   D(rc);
   S("\n");
   lc_show_hk("lcc_hk");
-
   // --- LC_SampleAPReq, which is LC's CLOCK: nothing in LC evaluates an actionpoint on its own.
   // Four cases -- the heritage "sample all" (both indices 0xFFFF), an in-range span, a span
   // whose end is past the table, and a span whose start is after its end -- plus the UpdateAge
@@ -14067,23 +13706,23 @@ U0 lc_block_cmds()
     MemSet(&smp, 0, sizeof(LC_SampleAPCmd_t));
     if (i == 0) {
       smp.Payload.StartIndex = LC_ALL_ACTIONPOINTS;
-      smp.Payload.EndIndex   = LC_ALL_ACTIONPOINTS;
+      smp.Payload.EndIndex = LC_ALL_ACTIONPOINTS;
     } else if (i == 1) {
       smp.Payload.StartIndex = 0;
-      smp.Payload.EndIndex   = 1;
+      smp.Payload.EndIndex = 1;
     } else if (i == 2) {
       smp.Payload.StartIndex = 0;
-      smp.Payload.EndIndex   = 200;
+      smp.Payload.EndIndex = 200;
     } else {
       smp.Payload.StartIndex = 5;
-      smp.Payload.EndIndex   = 1;
+      smp.Payload.EndIndex = 1;
     }
-    smp.Payload.UpdateAge          = 1;
-    lc_wrt[2].CountdownToStale     = 1;
-    lc_wrt[2].WatchResult          = LC_WATCH_TRUE;
-    lc_wrt[3].CountdownToStale     = 3;
-    lc_wrt[3].WatchResult          = LC_WATCH_TRUE;
-    LC_SampleAPReq((CFE_SB_Buffer *)&smp);
+    smp.Payload.UpdateAge = 1;
+    lc_wrt[2].CountdownToStale = 1;
+    lc_wrt[2].WatchResult = LC_WATCH_TRUE;
+    lc_wrt[3].CountdownToStale = 3;
+    lc_wrt[3].WatchResult = LC_WATCH_TRUE;
+    LC_SampleAPReq ((CFE_SB_Buffer *) & smp);
     S("lcc_smpreq i=");
     D(i);
     S(" w2r=");
@@ -14098,18 +13737,17 @@ U0 lc_block_cmds()
     D(LC_AppData.APSampleCount);
     S("\n");
   }
-
   // AND WITH LC DISABLED THE WHOLE REQUEST IS IGNORED -- including the aging, which is the part
   // that is easy to get wrong because the aging is not inside the range check. A disabled LC
   // does not age its watchpoints, so a result that was about to go stale stays TRUE.
-  LC_AppData.CurrentLCState  = LC_STATE_DISABLED;
+  LC_AppData.CurrentLCState = LC_STATE_DISABLED;
   lc_wrt[2].CountdownToStale = 1;
-  lc_wrt[2].WatchResult      = LC_WATCH_TRUE;
+  lc_wrt[2].WatchResult = LC_WATCH_TRUE;
   MemSet(&smp, 0, sizeof(LC_SampleAPCmd_t));
   smp.Payload.StartIndex = 0;
-  smp.Payload.EndIndex   = 1;
-  smp.Payload.UpdateAge  = 1;
-  LC_SampleAPReq((CFE_SB_Buffer *)&smp);
+  smp.Payload.EndIndex = 1;
+  smp.Payload.UpdateAge = 1;
+  LC_SampleAPReq ((CFE_SB_Buffer *) & smp);
   S("lcc_smpreq_disabled w2r=");
   D(lc_wrt[2].WatchResult);
   S(" w2c=");
@@ -14117,8 +13755,6 @@ U0 lc_block_cmds()
   S("\n");
   LC_AppData.CurrentLCState = LC_STATE_ACTIVE;
 }
-
-
 // --- THE DISPATCHER, which is the one LC source whose `else` arm is not an error.
 //
 // MD, MM and CS all end their pipe router with "invalid command pipe message ID" and a counter.
@@ -14147,25 +13783,23 @@ U0 lc_block_cmds()
 // for all seven would make six of them take the length-error arm and still look routed -- every
 // counter would move, just the wrong one. The same trap CS's dispatch block records.
 #define LC_EX_CCS 7
-
 U16 lc_ccs[LC_EX_CCS];
 I64 lc_lens[LC_EX_CCS];
-
 U0 lc_fill_ccs()
 {
-  lc_ccs[0]  = LC_NOOP_CC;
+  lc_ccs[0] = LC_NOOP_CC;
   lc_lens[0] = sizeof(LC_NoopCmd_t);
-  lc_ccs[1]  = LC_RESET_CC;
+  lc_ccs[1] = LC_RESET_CC;
   lc_lens[1] = sizeof(LC_ResetCountersCmd_t);
-  lc_ccs[2]  = LC_SET_LC_STATE_CC;
+  lc_ccs[2] = LC_SET_LC_STATE_CC;
   lc_lens[2] = sizeof(LC_SetLCStateCmd_t);
-  lc_ccs[3]  = LC_SET_AP_STATE_CC;
+  lc_ccs[3] = LC_SET_AP_STATE_CC;
   lc_lens[3] = sizeof(LC_SetAPStateCmd_t);
-  lc_ccs[4]  = LC_SET_AP_PERM_OFF_CC;
+  lc_ccs[4] = LC_SET_AP_PERM_OFF_CC;
   lc_lens[4] = sizeof(LC_SetAPPermOffCmd_t);
-  lc_ccs[5]  = LC_RESET_AP_STATS_CC;
+  lc_ccs[5] = LC_RESET_AP_STATS_CC;
   lc_lens[5] = sizeof(LC_ResetAPStatsCmd_t);
-  lc_ccs[6]  = LC_RESET_WP_STATS_CC;
+  lc_ccs[6] = LC_RESET_WP_STATS_CC;
   lc_lens[6] = sizeof(LC_ResetWPStatsCmd_t);
 }
 
@@ -14174,13 +13808,11 @@ U0 lc_block_dispatch()
   CFE_SB_Buffer *buf;
   U8 *raw;
   I64 i;
-
   lc_setup();
   lc_define_aps();
   lc_fill_ccs();
   raw = (U8 *)lc_mbuf8;
   buf = (CFE_SB_Buffer *)lc_mbuf8;
-
   // --- ALL SEVEN COMMAND CODES THROUGH LC_AppPipe, each with its own correct length. The two
   // counters after each dispatch say which arm was taken: a routing error moves the wrong one
   // or neither. The payloads are zero, which is a VALID actionpoint number (0) for the four
@@ -14191,7 +13823,7 @@ U0 lc_block_dispatch()
     MemSet(raw, 0, 64);
     CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(LC_CMD_MID), lc_lens[i]);
     CFE_MSG_SetFcnCode(&buf->Msg, lc_ccs[i]);
-    LC_AppData.CmdCount    = 0;
+    LC_AppData.CmdCount = 0;
     LC_AppData.CmdErrCount = 0;
     LC_AppPipe(buf);
     S("lcd_cc ");
@@ -14204,7 +13836,6 @@ U0 lc_block_dispatch()
     D(LC_AppData.CmdErrCount);
     S("\n");
   }
-
   // --- THE SAME SEVEN WITH A WRONG LENGTH. Every one must take LC_VerifyMsgLength's generic
   // arm: the event AND CmdErrCount, with CmdCount untouched. Seven lines rather than one,
   // because the length check lives in a per-command wrapper -- LC_NoopVerifyDispatch and its
@@ -14214,7 +13845,7 @@ U0 lc_block_dispatch()
     MemSet(raw, 0, 64);
     CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(LC_CMD_MID), 7);
     CFE_MSG_SetFcnCode(&buf->Msg, lc_ccs[i]);
-    LC_AppData.CmdCount    = 0;
+    LC_AppData.CmdCount = 0;
     LC_AppData.CmdErrCount = 0;
     LC_AppPipe(buf);
     S("lcd_badlen ");
@@ -14225,7 +13856,6 @@ U0 lc_block_dispatch()
     D(LC_AppData.CmdErrCount);
     S("\n");
   }
-
   // --- A COMMAND CODE NOTHING CLAIMS: LC_AppProcessCmd's `default:` arm.
   MemSet(raw, 0, 64);
   CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(LC_CMD_MID), sizeof(LC_NoopCmd_t));
@@ -14235,7 +13865,6 @@ U0 lc_block_dispatch()
   S("lcd_badcc ec=");
   D(LC_AppData.CmdErrCount);
   S("\n");
-
   // --- THE HOUSEKEEPING ROUTE, correct length then wrong. The wrong one is the first of the
   // two arms that do NOT count: its own event id and a counter that stays at zero.
   MemSet(raw, 0, 64);
@@ -14252,7 +13881,6 @@ U0 lc_block_dispatch()
   S("lcd_hk_badlen ec=");
   D(LC_AppData.CmdErrCount);
   S("\n");
-
   // --- THE ACTIONPOINT SAMPLE ROUTE, same pair. This is the second arm that does not count,
   // and it has its OWN event id -- so the two uncounted failures are distinguishable from each
   // other as well as from the counted one.
@@ -14272,7 +13900,6 @@ U0 lc_block_dispatch()
   S("lcd_smp_badlen ec=");
   D(LC_AppData.CmdErrCount);
   S("\n");
-
   // --- AND THE `else` ARM: A MsgId THAT IS NOT ONE OF LC'S THREE. In every other app in this
   // port this is "invalid command pipe message ID" and an error count. Here it is DATA: the
   // message goes to LC_CheckMsgForWPs, which finds no watchpoint for it and sends an
@@ -14287,7 +13914,6 @@ U0 lc_block_dispatch()
   D(LC_AppData.CmdErrCount);
   S("\n");
 }
-
 // --- LC'S STARTUP AND MAINTENANCE: lc_app.c's nine functions and lc_utils.c's three. The last
 // block, and the one whose first draft was full of false claims about its own fixture.
 //
@@ -14355,10 +13981,8 @@ U0 lc_block_app()
   I64 before;
   I64 x0;
   CFE_SB_MsgId hkmid;
-
   hkmid = CFE_SB_InvalidMsgId();
   lc_setup();
-
   // THE CRITICAL DATA STORE HAS TO BE BROUGHT BACK FIRST, because CS's block ends with
   // es_cds_reset() -- its own note says that lever "turns the store off for good" -- and LC's
   // block runs after it. With CFE_ES_Global.CDSIsAvailable false, every CFE_ES_RegisterCDS
@@ -14376,7 +14000,6 @@ U0 lc_block_app()
   S(" avail=");
   D(CFE_ES_Global.CDSIsAvailable);
   S("\n");
-
   // --- LC_EvsInit AND LC_SbInit ON THEIR OWN, in that order, because LC_AppInit chains them
   // and a chain hides which link moved. EvsInit registers with NO filters at all (NULL, 0,
   // BINARY), so its only observable is the return code. SbInit initialises the housekeeping
@@ -14387,7 +14010,6 @@ U0 lc_block_app()
   S("lcap_evsinit rc=");
   D(rc);
   S("\n");
-
   sb_forget_queue_name(LC_PIPE_NAME);
   rc = LC_SbInit();
   CFE_MSG_GetMsgId(&LC_OperData.HkPacket.TelemetryHeader.Msg, &hkmid);
@@ -14398,7 +14020,6 @@ U0 lc_block_app()
   S(" pipe=");
   D(LC_OperData.CmdPipe);
   S("\n");
-
   // --- LC_CreateResultTables. Both registrations SUCCEED on the pool CS's EarlyInit left
   // behind, so this is the four-step sequence running to completion: register the WRT, take
   // its address, register the ART, take its address, with LC_WRT_TBL_CREATED set between steps
@@ -14411,13 +14032,12 @@ U0 lc_block_app()
   // with CDS use managed by CFE Table Services", so LC registers the WRT and ART CONTENTS as
   // CDS areas by hand in LC_CreateTaskCDS.
   LC_OperData.TableResults = 0;
-  rc                       = LC_CreateResultTables();
+  rc = LC_CreateResultTables();
   S("lcap_resulttbl rc=");
   D(rc);
   S(" tr=");
   H8(LC_OperData.TableResults);
   S("\n");
-
   // --- LC_CreateDefinitionTables, TWICE, and the SECOND call is the interesting one.
   //
   // WITH THE CDS OFF both tables register non-critically and the call succeeds: tr=0x880000 is
@@ -14429,9 +14049,9 @@ U0 lc_block_app()
   // dropped, LC_WDT_REGISTER_CRIT_ERR_EID sent, re-registered, refused again,
   // LC_WDT_REGISTER_ERR_EID sent. See the block comment above for why a duplicate is a better
   // lever here than an exhausted pool.
-  LC_OperData.TableResults  = 0;
+  LC_OperData.TableResults = 0;
   LC_OperData.HaveActiveCDS = FALSE;
-  rc                        = LC_CreateDefinitionTables();
+  rc = LC_CreateDefinitionTables();
   S("lcap_deftbl_nocds rc=");
   D(rc);
   S(" tr=");
@@ -14439,10 +14059,9 @@ U0 lc_block_app()
   S(" cds=");
   D(LC_OperData.HaveActiveCDS);
   S("\n");
-
-  LC_OperData.TableResults  = 0;
+  LC_OperData.TableResults = 0;
   LC_OperData.HaveActiveCDS = TRUE;
-  rc                        = LC_CreateDefinitionTables();
+  rc = LC_CreateDefinitionTables();
   S("lcap_deftbl_cds rc=");
   D(rc);
   S(" tr=");
@@ -14450,7 +14069,6 @@ U0 lc_block_app()
   S(" cds=");
   D(LC_OperData.HaveActiveCDS);
   S("\n");
-
   // --- LC_CreateTaskCDS, COLD. The WRT area is created fresh, and the ART comes back
   // CFE_ES_ERR_MEM_BLOCK_SIZE because the store has no room -- so LC returns the ART's error
   // with only LC_WRT_CDS_CREATED set. tr=0x20 WITHOUT the RESTORED bit is the assertion: a
@@ -14464,9 +14082,9 @@ U0 lc_block_app()
   // error and LC_TableInit will clear HaveActiveCDS, so nothing ever uses it. It is printed
   // because an exercise that asserted "a failed registration leaves the handle alone" would
   // have been asserting something false about cFE.
-  LC_OperData.TableResults  = 0;
+  LC_OperData.TableResults = 0;
   LC_OperData.HaveActiveCDS = TRUE;
-  rc                        = LC_CreateTaskCDS();
+  rc = LC_CreateTaskCDS();
   S("lcap_cds1 rc=");
   D(rc);
   S(" tr=");
@@ -14478,14 +14096,13 @@ U0 lc_block_app()
   S(" app=");
   D(LC_OperData.AppDataCDSHandle);
   S("\n");
-
   // --- AND AGAIN, WHICH IS THE WARM-BOOT PATH. The WRT area now exists, so
   // CFE_ES_RegisterCDS returns CFE_ES_CDS_ALREADY_EXISTS and LC calls CFE_ES_RestoreFromCDS --
   // giving tr=0x60, both LC_WRT_CDS_CREATED and LC_WRT_CDS_RESTORED. The ART fails exactly as
   // before, so the ONE bit of difference between this line and the previous one is the whole
   // cold-versus-warm distinction, and it is the only thing separating them.
   LC_OperData.TableResults = 0;
-  rc                       = LC_CreateTaskCDS();
+  rc = LC_CreateTaskCDS();
   S("lcap_cds2 rc=");
   D(rc);
   S(" tr=");
@@ -14493,7 +14110,6 @@ U0 lc_block_app()
   S(" saved=");
   H4(LC_AppData.CDSSavedOnExit);
   S("\n");
-
   // --- LC_UpdateTaskCDS WRITES ALL THREE AND STAMPS THE FLAG. It sets
   // LC_AppData.CDSSavedOnExit = LC_CDS_SAVED **BEFORE** the AppData copy, which is the only
   // order that works -- the flag lives inside the structure being copied. So after this call
@@ -14504,33 +14120,30 @@ U0 lc_block_app()
   S(" saved=");
   H4(LC_AppData.CDSSavedOnExit);
   S("\n");
-
   // THERE IS NO THIRD LC_CreateTaskCDS CALL. A draft had one here, meaning to show the
   // AppData area being RESTORED now that LC_UpdateTaskCDS has stamped CDSSavedOnExit -- but
   // the AppData area is never registered in this fixture (the store runs out at the ART), so
   // that call was byte-identical to the one above it. It is deleted rather than kept, and the
   // unreached arm is named in the block comment instead. A line that repeats its predecessor
   // is worse than a missing line: it reads as coverage.
-
   // --- LC_LoadDefaultTables. CFE_TBL_Load on an invalid handle fails, so LC_WDT_LOAD_ERR_EID
   // fires with the filename -- "/cf/lc_def_wdt.tbl", which is the one line in the exercise that
   // shows the configured path reaching an event -- and the ADT load is never attempted.
   // TableResults must stay clear of both DEFAULT_TBL bits.
   LC_OperData.TableResults = 0;
-  rc                       = LC_LoadDefaultTables();
+  rc = LC_LoadDefaultTables();
   S("lcap_loaddef rc=");
   D(rc);
   S(" tr=");
   H8(LC_OperData.TableResults);
   S("\n");
-
   // --- LC_ManageTables AND LC_PerformMaintenance. ManageTables fails on the invalid handles,
   // and the interesting part is PerformMaintenance's asymmetry: a table error PROPAGATES to the
   // caller while a CDS error only clears HaveActiveCDS. With the CDS on and the tables broken,
   // the return is the table error AND HaveActiveCDS is untouched -- because the CDS branch is
   // inside `if (Result == CFE_SUCCESS)` and never runs.
   LC_OperData.HaveActiveCDS = TRUE;
-  rc                        = LC_ManageTables();
+  rc = LC_ManageTables();
   S("lcap_manage rc=");
   D(rc);
   S("\n");
@@ -14540,7 +14153,6 @@ U0 lc_block_app()
   S(" cds=");
   D(LC_OperData.HaveActiveCDS);
   S("\n");
-
   // --- LC_TableInit END TO END, with the CDS flag off (as the configuration leaves it) and
   // then on. The OFF case is the one NASA actually ships: HaveActiveCDS false means no
   // LC_CDS_ENABLED bit, so the function ends in LC_CDS_DISABLED_INF_EID -- the event NASA's own
@@ -14551,17 +14163,17 @@ U0 lc_block_app()
   // THE ON CASE SETS LC_CDS_ENABLED AND THEN FAILS THE SAME WAY, so its TableResults differs by
   // exactly that one bit. Two calls, one bit apart, is what shows the flag is read at the top
   // and not consulted again on the failure path.
-  LC_OperData.TableResults  = 0;
+  LC_OperData.TableResults = 0;
   LC_OperData.HaveActiveCDS = FALSE;
-  rc                        = LC_TableInit();
+  rc = LC_TableInit();
   S("lcap_tableinit_off rc=");
   D(rc);
   S(" tr=");
   H8(LC_OperData.TableResults);
   S("\n");
-  LC_OperData.TableResults  = 0;
+  LC_OperData.TableResults = 0;
   LC_OperData.HaveActiveCDS = TRUE;
-  rc                        = LC_TableInit();
+  rc = LC_TableInit();
   S("lcap_tableinit_on rc=");
   D(rc);
   S(" tr=");
@@ -14569,7 +14181,6 @@ U0 lc_block_app()
   S(" cds=");
   D(LC_OperData.HaveActiveCDS);
   S("\n");
-
   // --- LC_AppInit, THE WHOLE CHAIN. It memsets both globals, then EvsInit, SbInit and
   // TableInit in order, each gated on the previous having returned CFE_SUCCESS. TableInit
   // fails, so the startup event LC_INIT_INF_EID -- the one carrying the version -- must NOT
@@ -14594,7 +14205,6 @@ U0 lc_block_app()
   S(" tr=");
   H8(LC_OperData.TableResults);
   S("\n");
-
   // --- AND LC_AppMain. AppInit fails, so RunStatus becomes APP_ERROR, Initialized stays
   // false, CFE_ES_RunLoop is entered with APP_ERROR and returns false immediately, and the
   // termination block fires: LC_TASK_EXIT_EID (CRITICAL) plus the syslog line LC writes "in
@@ -14612,23 +14222,21 @@ U0 lc_block_app()
   // what "never called" looks like.
   es_set_ctx(1);
   sb_forget_queue_name(LC_PIPE_NAME);
-  LC_OperData.HaveActiveCDS                              = TRUE;
-  LC_AppData.CDSSavedOnExit                              = LC_CDS_SAVED;
-  CFE_ES_Global.AppTable[1].Type                         = CFE_ES_AppType_CORE;
+  LC_OperData.HaveActiveCDS = TRUE;
+  LC_AppData.CDSSavedOnExit = LC_CDS_SAVED;
+  CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
   CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_EXIT;
-  x0                                                     = es_taskexits;
-  before                                                 = es_cds_writes;
+  x0 = es_taskexits;
+  before = es_cds_writes;
   LC_AppMain();
   CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_RUN;
-  CFE_ES_Global.AppTable[1].Type                         = CFE_ES_AppType_EXTERNAL;
+  CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_EXTERNAL;
   S("lcap_main exits=");
   D(es_taskexits - x0);
   S(" cdswrites=");
   D(es_cds_writes - before);
   S("\n");
 }
-
-
 // ---- THE SIMULATED WATCHDOG AND I/O DRIVER, for HS -----------------------------------------
 //
 // HS is the first app in this port whose missing symbols are DEVICES rather than memory. MD reads
@@ -14668,13 +14276,11 @@ U0 lc_block_app()
 // than NASA's, so the differential does not prove either one right -- it proves they agree, which
 // is what keeps a divergence in HS's own translation from hiding behind a divergence in the
 // simulation. Every value either one invents is a constant written in both.
-
 // --- the watchdog -----------------------------------------------------------------------------
-U32 psp_wd_timeout;  // the value HS asked for with CFE_PSP_WatchdogSet
+U32 psp_wd_timeout; // the value HS asked for with CFE_PSP_WatchdogSet
 I64 psp_wd_services; // how many times CFE_PSP_WatchdogService was called
-I64 psp_wd_enabled;  // whether CFE_PSP_WatchdogEnable has been called
-I64 psp_wd_inits;    // CFE_PSP_WatchdogInit calls
-
+I64 psp_wd_enabled; // whether CFE_PSP_WatchdogEnable has been called
+I64 psp_wd_inits; // CFE_PSP_WatchdogInit calls
 U0 CFE_PSP_WatchdogInit()
 {
   ++psp_wd_inits;
@@ -14706,29 +14312,25 @@ U0 CFE_PSP_WatchdogSet(U32 WatchdogValue)
 {
   psp_wd_timeout = WatchdogValue;
 }
-
 // --- the I/O driver ---------------------------------------------------------------------------
-
 // THE MODULE ID IS A FIXED NON-ZERO CONSTANT, and non-zero is load-bearing: HS uses
 // `SysMonPspModuleId == 0` as "there is no device", in HS_SysMonCleanup and in
 // HS_SysMonGetCpuUtilization both. A simulation that handed out 0 would make every later call
 // take the no-device path and the transcript would still be green.
 #define PSP_SIM_SYSMON_MODULE_ID 0x5A5A0001
-
 // The subsystem and subchannel the one device has. Non-zero for the same reason, and DIFFERENT
 // from each other so a translation that swapped the two lookups is visible.
 #define PSP_SIM_SUBSYSTEM_ID  3
 #define PSP_SIM_SUBCHANNEL_ID 7
-
-I64 psp_io_running;             // SET_RUNNING state
-I64 psp_io_reads;               // ANALOG_IO_READ_CHANNELS calls
-I32 psp_io_util;                // the utilisation the exercise wants reported, 0..10000
-I32 psp_io_read_rc;             // steerable, so the read-failure arm is reachable
+I64 psp_io_running; // SET_RUNNING state
+I64 psp_io_reads; // ANALOG_IO_READ_CHANNELS calls
+I32 psp_io_util; // the utilisation the exercise wants reported, 0..10000
+I32 psp_io_read_rc; // steerable, so the read-failure arm is reachable
 // NO INITIALISER HERE AND NONE IN THE C HALF EITHER, which is a FIX: the C side had `= 1` and
 // this side was a bare declaration, so the simulated device was PRESENT on one half of the
 // differential and ABSENT on the other. Latent only because nothing drove the system monitor
 // until HS's exercise. hs_setup() turns it on in its one-time branch, in one place on both sides.
-I64 psp_io_present;             // steerable, so the no-device arm is reachable
+I64 psp_io_present; // steerable, so the no-device arm is reachable
 // THREE MORE KNOBS, AND EACH ONE IS THE ONLY WAY INTO AN ARM OF HS_SysMonInit.
 //
 // HS passes its CONFIGURED names to the two lookups and a literal 1 to SET_RUNNING, so with a
@@ -14745,7 +14347,6 @@ I64 psp_io_present;             // steerable, so the no-device arm is reachable
 I32 psp_io_setrun_rc;
 I64 psp_io_sub_fail;
 I64 psp_io_chan_fail;
-
 // Set the CPU utilisation the simulated device will report, in hundredths of a percent -- the
 // same units HS_CPU_UTILIZATION_MAX uses, so 10000 is fully busy.
 U0 hs_sim_set_util(I32 Hundredths)
@@ -14763,65 +14364,55 @@ I32 CFE_PSP_IODriver_FindByName(U8 *DriverName, U32 *PspModuleId)
   return CFE_PSP_ERROR;
 }
 
-I32 CFE_PSP_IODriver_Command(CFE_PSP_IODriver_Location *Location, U32 CommandCode,
-                             CFE_PSP_IODriver_Arg Arg)
+I32 CFE_PSP_IODriver_Command(CFE_PSP_IODriver_Location *Location, U32 CommandCode, CFE_PSP_IODriver_Arg Arg)
 {
   CFE_PSP_IODriver_AnalogRdWr *RdWr;
   I32 Code;
-
   if (Location == NULL || Location->PspModuleId != PSP_SIM_SYSMON_MODULE_ID) {
     return CFE_PSP_ERROR;
   }
-
   switch (CommandCode) {
-    case CFE_PSP_IODriver_NOOP:
-      return CFE_PSP_SUCCESS;
-
-    case CFE_PSP_IODriver_SET_RUNNING:
-      if (psp_io_setrun_rc != CFE_PSP_SUCCESS) {
-        return psp_io_setrun_rc;
-      }
-      psp_io_running = Arg.U32 != 0;
-      return CFE_PSP_SUCCESS;
-
-    case CFE_PSP_IODriver_GET_RUNNING:
-      return psp_io_running;
-
-    case CFE_PSP_IODriver_LOOKUP_SUBSYSTEM:
-      if (!psp_io_sub_fail && Arg.ConstStr != NULL && !StrCmp(Arg.ConstStr, "aggregate")) {
-        return PSP_SIM_SUBSYSTEM_ID;
-      }
+    case CFE_PSP_IODriver_NOOP :
+    return CFE_PSP_SUCCESS;
+    case CFE_PSP_IODriver_SET_RUNNING :
+    if (psp_io_setrun_rc != CFE_PSP_SUCCESS) {
+      return psp_io_setrun_rc;
+    }
+    psp_io_running = Arg.U32 != 0;
+    return CFE_PSP_SUCCESS;
+    case CFE_PSP_IODriver_GET_RUNNING :
+    return psp_io_running;
+    case CFE_PSP_IODriver_LOOKUP_SUBSYSTEM :
+    if (!psp_io_sub_fail && Arg.ConstStr != NULL && !StrCmp(Arg.ConstStr, "aggregate")) {
+      return PSP_SIM_SUBSYSTEM_ID;
+    }
+    return CFE_PSP_ERROR;
+    case CFE_PSP_IODriver_LOOKUP_SUBCHANNEL :
+    if (!psp_io_chan_fail && Arg.ConstStr != NULL && !StrCmp(Arg.ConstStr, "cpu-load")) {
+      return PSP_SIM_SUBCHANNEL_ID;
+    }
+    return CFE_PSP_ERROR;
+    case CFE_PSP_IODriver_ANALOG_IO_READ_CHANNELS :
+    ++psp_io_reads;
+    if (psp_io_read_rc != CFE_PSP_SUCCESS) {
+      return psp_io_read_rc;
+    }
+    RdWr = Arg.Vptr;
+    if (RdWr == NULL || RdWr->Samples == NULL || RdWr->NumChannels == 0) {
       return CFE_PSP_ERROR;
-
-    case CFE_PSP_IODriver_LOOKUP_SUBCHANNEL:
-      if (!psp_io_chan_fail && Arg.ConstStr != NULL && !StrCmp(Arg.ConstStr, "cpu-load")) {
-        return PSP_SIM_SUBCHANNEL_ID;
-      }
-      return CFE_PSP_ERROR;
-
-    case CFE_PSP_IODriver_ANALOG_IO_READ_CHANNELS:
-      ++psp_io_reads;
-      if (psp_io_read_rc != CFE_PSP_SUCCESS) {
-        return psp_io_read_rc;
-      }
-      RdWr = Arg.Vptr;
-      if (RdWr == NULL || RdWr->Samples == NULL || RdWr->NumChannels == 0) {
-        return CFE_PSP_ERROR;
-      }
-      // HS DECODES WITH `((Sample >> 8) * HS_CPU_UTILIZATION_MAX) / 0xFFFF`, so the code that
-      // decodes back to psp_io_util is `(util * 0xFFFF / MAX) << 8`. The two directions are NOT
-      // exact inverses -- both divisions truncate -- and that is left visible rather than
-      // corrected: the exercise sets 5000 and asserts whatever HS actually computes, which is the
-      // only honest way to pin an ADC conversion.
-      Code = psp_io_util * 0xFFFF / HS_CPU_UTILIZATION_MAX;
-      RdWr->Samples[0] = Code << 8;
-      return CFE_PSP_SUCCESS;
-
+    }
+    // HS DECODES WITH `((Sample >> 8) * HS_CPU_UTILIZATION_MAX) / 0xFFFF`, so the code that
+    // decodes back to psp_io_util is `(util * 0xFFFF / MAX) << 8`. The two directions are NOT
+    // exact inverses -- both divisions truncate -- and that is left visible rather than
+    // corrected: the exercise sets 5000 and asserts whatever HS actually computes, which is the
+    // only honest way to pin an ADC conversion.
+    Code = psp_io_util * 0xFFFF / HS_CPU_UTILIZATION_MAX;
+    RdWr->Samples[0] = Code << 8;
+    return CFE_PSP_SUCCESS;
     default:
-      return CFE_PSP_ERROR_NOT_IMPLEMENTED;
+    return CFE_PSP_ERROR_NOT_IMPLEMENTED;
   }
 }
-
 // ===================== HK, THE FIFTH cFS APP -- THE EXERCISE =====================
 //
 // HK copies bytes. A copy table entry says "take NumBytes from offset InputOffset of the packet
@@ -14862,24 +14453,24 @@ I32 CFE_PSP_IODriver_Command(CFE_PSP_IODriver_Location *Location, U32 CommandCod
 #define HK_EX_IN3  0x0812
 #define HK_EX_OUT1 0x0890
 #define HK_EX_OUT2 0x0891
-
 HK_CopyTableEntry_t hk_cpy[HK_COPY_TABLE_ENTRIES];
 HK_RuntimeTableEntry_t hk_rt[HK_COPY_TABLE_ENTRIES];
 Bool hk_pool_made;
 U64 hk_inbuf8[16]; /* 128 bytes, 8-byte aligned -- see lc_mbuf8's note */
-
 // Fill one copy table entry. Six fields, so a helper keeps the tables below readable and keeps
 // the two halves' field ORDER identical -- a setup that assigned them in a different order would
 // still produce the same table, but a diff in it would be unreadable.
-U0 hk_entry(I64 i, U32 inmid, U16 inoff, U32 outmid, U16 outoff, U16 n) {
-  hk_cpy[i].InputMid     = CFE_SB_ValueToMsgId(inmid);
-  hk_cpy[i].InputOffset  = inoff;
-  hk_cpy[i].OutputMid    = CFE_SB_ValueToMsgId(outmid);
+U0 hk_entry(I64 i, U32 inmid, U16 inoff, U32 outmid, U16 outoff, U16 n)
+{
+  hk_cpy[i].InputMid = CFE_SB_ValueToMsgId(inmid);
+  hk_cpy[i].InputOffset = inoff;
+  hk_cpy[i].OutputMid = CFE_SB_ValueToMsgId(outmid);
   hk_cpy[i].OutputOffset = outoff;
-  hk_cpy[i].NumBytes     = n;
+  hk_cpy[i].NumBytes = n;
 }
 
-U0 hk_clear_tables() {
+U0 hk_clear_tables()
+{
   I64 i;
   MemSet(hk_cpy, 0, sizeof(HK_CopyTableEntry_t) * HK_COPY_TABLE_ENTRIES);
   MemSet(hk_rt, 0, sizeof(HK_RuntimeTableEntry_t) * HK_COPY_TABLE_ENTRIES);
@@ -14889,10 +14480,9 @@ U0 hk_clear_tables() {
   // therefore cannot be set up with a memset at all.
   for (i = 0; i < HK_COPY_TABLE_ENTRIES; ++i) {
     hk_rt[i].InputMidSubscribed = HK_INPUTMID_NOT_SUBSCRIBED;
-    hk_rt[i].DataPresent        = HK_DATA_NOT_PRESENT;
+    hk_rt[i].DataPresent = HK_DATA_NOT_PRESENT;
   }
 }
-
 // RECLAIM THE ORPHANED MEMORY POOLS, BY OWNERSHIP -- not by size and not by index.
 //
 // CFE_PLATFORM_ES_MAX_MEMORY_POOLS IS **TEN** AND ALL TEN ARE TAKEN by the time HK runs, so
@@ -14922,21 +14512,19 @@ U0 hk_clear_tables() {
 //
 // It is done ONCE, from HK's first setup, and the count is printed so a future block that leaks
 // more can see it.
-U0 hk_reclaim_orphan_pools() {
+U0 hk_reclaim_orphan_pools()
+{
   I64 k;
   I64 freed = 0;
-  I64 kept  = 0;
+  I64 kept = 0;
   I32 rc;
   U32 id;
-
   for (k = 0; k < CFE_PLATFORM_ES_MAX_MEMORY_POOLS; ++k) {
     id = CFE_ES_Global.MemPoolTable[k].PoolID;
-
     if (!CFE_ResourceId_IsDefined(id)) {
       continue;
     }
-    if (CFE_ResourceId_Equal(id, CFE_SB_Global.Mem.PoolHdl)
-      || CFE_ResourceId_Equal(id, CFE_TBL_Global.Buf.PoolHdl)) {
+    if (CFE_ResourceId_Equal(id, CFE_SB_Global.Mem.PoolHdl) || CFE_ResourceId_Equal(id, CFE_TBL_Global.Buf.PoolHdl)) {
       ++kept;
       continue;
     }
@@ -14952,30 +14540,26 @@ U0 hk_reclaim_orphan_pools() {
   S("\n");
 }
 
-U0 hk_setup() {
+U0 hk_setup()
+{
   U32 pool;
   U32 pipe;
-
   // Carry the pool and the pipe across the reset -- see the block comment.
   pool = HK_AppData.MemPoolHandle;
   pipe = HK_AppData.CmdPipe;
-
   MemSet(&HK_AppData, 0, sizeof(HK_AppData_t));
   hk_clear_tables();
-
-  HK_AppData.CopyTablePtr    = hk_cpy;
+  HK_AppData.CopyTablePtr = hk_cpy;
   HK_AppData.RuntimeTablePtr = hk_rt;
   // Explicitly invalid, for the reason CS's and LC's setups both record: zero IS a valid cFE
   // table handle and other apps have registered tables by now.
-  HK_AppData.CopyTableHandle    = CFE_TBL_BAD_TABLE_HANDLE;
+  HK_AppData.CopyTableHandle = CFE_TBL_BAD_TABLE_HANDLE;
   HK_AppData.RuntimeTableHandle = CFE_TBL_BAD_TABLE_HANDLE;
-  HK_AppData.RunStatus          = CFE_ES_RunStatus_APP_RUN;
-
+  HK_AppData.RunStatus = CFE_ES_RunStatus_APP_RUN;
   if (!hk_pool_made) {
     hk_reclaim_orphan_pools();
     S("hk_pool rc=");
-    D(CFE_ES_PoolCreate(&pool, HK_AppData.MemPoolBuffer,
-                   HK_NUM_BYTES_IN_MEM_POOL));
+    D(CFE_ES_PoolCreate(&pool, HK_AppData.MemPoolBuffer, HK_NUM_BYTES_IN_MEM_POOL));
     S("\n");
     sb_forget_queue_name(HK_PIPE_NAME);
     S("hk_pipe rc=");
@@ -14984,13 +14568,13 @@ U0 hk_setup() {
     hk_pool_made = TRUE;
   }
   HK_AppData.MemPoolHandle = pool;
-  HK_AppData.CmdPipe       = pipe;
+  HK_AppData.CmdPipe = pipe;
 }
-
 // One runtime entry, printed without its address. `pkt=1` means OutputPktAddr is non-NULL;
 // `same=` compares it against entry 0's, which is how packet SHARING is asserted without
 // printing a pointer.
-U0 hk_show_rt(U8 *tag, I64 i) {
+U0 hk_show_rt(U8 *tag, I64 i)
+{
   S(tag);
   S(" i=");
   D(i);
@@ -15001,17 +14585,15 @@ U0 hk_show_rt(U8 *tag, I64 i) {
   S(" pres=");
   D(hk_rt[i].DataPresent);
   S(" same0=");
-  D((hk_rt[i].OutputPktAddr != 0 && hk_rt[i].OutputPktAddr == hk_rt[0].OutputPktAddr) ? 1
-                                              : 0);
+  D ((hk_rt[i].OutputPktAddr != 0 && hk_rt[i].OutputPktAddr == hk_rt[0].OutputPktAddr) ? 1 : 0);
   S("\n");
 }
 
-U0 hk_block_validate() {
+U0 hk_block_validate()
+{
   I64 pass;
   I32 rc;
-
   hk_setup();
-
   // --- HK_ValidateHkCopyTable's FIVE outcomes, one poisoned entry per pass, because it stops
   // at the FIRST bad entry and reports one problem with its index. A single table with five
   // faults would produce one event.
@@ -15031,34 +14613,34 @@ U0 hk_block_validate() {
     hk_entry(2, HK_EX_IN3, 16, HK_EX_OUT2, 0, 8);
     hk_entry(3, HK_EX_IN1, 20, HK_EX_OUT2, 8, 4);
     switch (pass) {
-      case 0:
-        break; /* nothing wrong */
-      case 1:
-        // output id invalid, input id set -- the half-filled entry, output missing
-        hk_cpy[3].OutputMid = CFE_SB_InvalidMsgId();
-        break;
-      case 2:
-        // input id invalid, output id set -- half-filled the other way
-        hk_cpy[3].InputMid = CFE_SB_InvalidMsgId();
-        break;
-      case 3:
-        // INPUT tail past HK_MAX_COMBINED_PACKET_SIZE (1500)
-        hk_cpy[3].InputOffset = 1400;
-        hk_cpy[3].NumBytes    = 200;
-        break;
-      case 4:
-        // OUTPUT tail past the limit, with the input tail fine -- so the two bounds
-        // checks are distinguishable, which they would not be if one entry broke both
-        hk_cpy[3].OutputOffset = 1499;
-        hk_cpy[3].NumBytes     = 2;
-        break;
+      case 0 :
+      break; /* nothing wrong */
+      case 1 :
+      // output id invalid, input id set -- the half-filled entry, output missing
+      hk_cpy[3].OutputMid = CFE_SB_InvalidMsgId();
+      break;
+      case 2 :
+      // input id invalid, output id set -- half-filled the other way
+      hk_cpy[3].InputMid = CFE_SB_InvalidMsgId();
+      break;
+      case 3 :
+      // INPUT tail past HK_MAX_COMBINED_PACKET_SIZE (1500)
+      hk_cpy[3].InputOffset = 1400;
+      hk_cpy[3].NumBytes = 200;
+      break;
+      case 4 :
+      // OUTPUT tail past the limit, with the input tail fine -- so the two bounds
+      // checks are distinguishable, which they would not be if one entry broke both
+      hk_cpy[3].OutputOffset = 1499;
+      hk_cpy[3].NumBytes = 2;
+      break;
       default:
-        // THE LIMIT IS INCLUSIVE: a tail of exactly 1500 is accepted, 1501 is not.
-        // `EntryTail > HK_MAX_COMBINED_PACKET_SIZE` is NASA's test, so this pass has to
-        // come back CLEAN -- it is the off-by-one the two passes above cannot show.
-        hk_cpy[3].OutputOffset = 1496;
-        hk_cpy[3].NumBytes     = 4;
-        break;
+      // THE LIMIT IS INCLUSIVE: a tail of exactly 1500 is accepted, 1501 is not.
+      // `EntryTail > HK_MAX_COMBINED_PACKET_SIZE` is NASA's test, so this pass has to
+      // come back CLEAN -- it is the off-by-one the two passes above cannot show.
+      hk_cpy[3].OutputOffset = 1496;
+      hk_cpy[3].NumBytes = 4;
+      break;
     }
     rc = HK_ValidateHkCopyTable(hk_cpy);
     S("hkv_pass=");
@@ -15067,7 +14649,6 @@ U0 hk_block_validate() {
     D(rc);
     S("\n");
   }
-
   // --- AN ENTIRELY EMPTY TABLE IS VALID and sends no event, which is the same answer as pass
   // 0 above -- so the two together say the validator does not require any entry to be used.
   // The return value alone cannot tell them apart; the absence of an event in both is the
@@ -15079,7 +14660,8 @@ U0 hk_block_validate() {
   S("\n");
 }
 
-U0 hk_block_tables() {
+U0 hk_block_tables()
+{
   I32 rc;
   I64 i;
   I64 built;
@@ -15095,9 +14677,7 @@ U0 hk_block_tables() {
   I64 n;
   U8 hk_port_saved;
   U16 hk_sent_before;
-
   hk_setup();
-
   // --- A NULL ARGUMENT IS THE **ONLY** THING EITHER FUNCTION REPORTS BY RETURN VALUE. Both
   // HK_ProcessNewCopyTable and HK_TearDownOldCopyTable send an event and carry on for every
   // other failure -- an exhausted pool, a subscription cFE refused -- so these four lines are
@@ -15145,7 +14725,6 @@ U0 hk_block_tables() {
   D(CFE_EVS_Global.EVS_TlmPkt.Payload.MessageSendCounter - hk_sent_before);
   S("\n");
   CFE_EVS_Global.EVS_TlmPkt.Payload.OutputPort = hk_port_saved;
-
   // --- THE SHARING CASE, WHICH IS WHY BOTH FUNCTIONS ARE O(n^2).
   //
   // Four entries over TWO output packets and THREE input packets:
@@ -15174,14 +14753,14 @@ U0 hk_block_tables() {
   for (i = 0; i < 4; ++i) {
     hk_show_rt("hkt_new", i);
   }
-
   // AND THE PACKET'S SIZE AND MsgId CAME FROM THE TABLE. CFE_MSG_Init was called once with the
   // computed size, so reading the header back says whether the three-entry measurement found
   // entry 3's tail (16) rather than entry 1's (8). Reading it through the pointer the runtime
   // table holds is safe -- the VALUE is never printed, only what it points at.
+  
   {
-    p  = (CFE_SB_Buffer *)hk_rt[0].OutputPktAddr;
-    m  = CFE_SB_InvalidMsgId();
+    p = (CFE_SB_Buffer *)hk_rt[0].OutputPktAddr;
+    m = CFE_SB_InvalidMsgId();
     sz = 0;
     CFE_MSG_GetMsgId(&p->Msg, &m);
     CFE_MSG_GetSize(&p->Msg, &sz);
@@ -15207,7 +14786,6 @@ U0 hk_block_tables() {
     D(sz);
     S("\n");
   }
-
   // --- PROCESSING THE SAME TABLE AGAIN **LEAKS EVERY BUFFER**, and I had this backwards.
   //
   // The comment here used to claim the function was idempotent, reasoning that OutputPktAddr
@@ -15227,13 +14805,13 @@ U0 hk_block_tables() {
   // HK_TearDownOldCopyTable FIRST and HK_TableInit runs on a table that has no buffers yet. But
   // it is exactly why that ordering is not optional, and the leak is measured here rather than
   // asserted -- the pool's free bytes before and after say how much went missing.
+  
   {
     before0 = hk_rt[0].OutputPktAddr;
-
     MemSet(&st, 0, sizeof(CFE_ES_MemPoolStats_t));
     CFE_ES_GetMemPoolStats(&st, HK_AppData.MemPoolHandle);
     free_before = st.NumFreeBytes;
-    rc          = HK_ProcessNewCopyTable(hk_cpy, hk_rt);
+    rc = HK_ProcessNewCopyTable(hk_cpy, hk_rt);
     MemSet(&st, 0, sizeof(CFE_ES_MemPoolStats_t));
     CFE_ES_GetMemPoolStats(&st, HK_AppData.MemPoolHandle);
     free_after = st.NumFreeBytes;
@@ -15245,7 +14823,6 @@ U0 hk_block_tables() {
     D(free_before > free_after ? 1 : 0);
     S("\n");
   }
-
   // --- THE TEAR-DOWN. It frees the buffers the SECOND build took; the first build's are
   // already lost, so the pool does NOT return to where this block found it and saying it would
   // is the mistake above repeated. The balance is measured on a clean pair further down.
@@ -15256,7 +14833,6 @@ U0 hk_block_tables() {
   for (i = 0; i < 4; ++i) {
     hk_show_rt("hkt_tear", i);
   }
-
   // --- AND NOW THE BALANCE, ASSERTED THE ONLY WAY THAT CANNOT PASS VACUOUSLY: **TEN BUILD /
   // TEAR-DOWN CYCLES IN A ROW**, each taking two 1,500-byte output packets out of a 6 KiB pool.
   //
@@ -15272,9 +14848,9 @@ U0 hk_block_tables() {
   // `built` stops reading 2. So the assertion is the COUNT, repeated, and it is the same
   // evidence HK itself depends on -- a copy table can be reloaded for the life of the mission
   // and the pool has to survive every reload.
+  
   {
     built_each = 1;
-
     hk_clear_tables();
     hk_entry(0, HK_EX_IN1, 16, HK_EX_OUT1, 0, 1500);
     hk_entry(1, HK_EX_IN2, 16, HK_EX_OUT2, 0, 1500);
@@ -15326,8 +14902,7 @@ U0 hk_block_tables() {
     hk_entry(2, HK_EX_IN1, 16, HK_EX_OUT2, 0, 2);
     hk_entry(3, HK_EX_IN3, 16, HK_EX_OUT1, 8, 8);
   }
-
-  rc    = HK_ProcessNewCopyTable(hk_cpy, hk_rt);
+  rc = HK_ProcessNewCopyTable(hk_cpy, hk_rt);
   built = 0;
   for (i = 0; i < 4; ++i) {
     if (hk_rt[i].OutputPktAddr != 0) {
@@ -15340,7 +14915,6 @@ U0 hk_block_tables() {
   D(built);
   S("\n");
   HK_TearDownOldCopyTable(hk_cpy, hk_rt);
-
   // --- AN OUTPUT PACKET OF **ZERO** BYTES IS NOT BUILT AT ALL. `if (SizeOfThisPacket > 0)`
   // guards the allocation, so an entry naming both ids with NumBytes 0 and OutputOffset 0
   // leaves OutputPktAddr null -- and then HK still SUBSCRIBES to its input, because the
@@ -15356,7 +14930,6 @@ U0 hk_block_tables() {
   S("\n");
   hk_show_rt("hkt_zerobytes", 0);
   HK_TearDownOldCopyTable(hk_cpy, hk_rt);
-
   // --- THE POOL EXHAUSTION ARM. HK's pool is 6 KiB and HK_MAX_COMBINED_PACKET_SIZE is 1,500,
   // so four entries naming four DIFFERENT output packets of 1,500 bytes each is more than it
   // can hold. HK reports HK_MEM_POOL_MALLOC_FAILED_EID per packet it could not build and
@@ -15367,7 +14940,7 @@ U0 hk_block_tables() {
   for (i = 0; i < 4; ++i) {
     hk_entry(i, HK_EX_IN1 + i, 16, HK_EX_OUT1 + i, 0, 1500);
   }
-  rc    = HK_ProcessNewCopyTable(hk_cpy, hk_rt);
+  rc = HK_ProcessNewCopyTable(hk_cpy, hk_rt);
   built = 0;
   for (i = 0; i < 4; ++i) {
     if (hk_rt[i].OutputPktAddr != 0) {
@@ -15390,16 +14963,15 @@ U0 hk_block_tables() {
   HK_TearDownOldCopyTable(hk_cpy, hk_rt);
 }
 
-U0 hk_block_copy() {
+U0 hk_block_copy()
+{
   CFE_SB_Buffer *in;
   U8 *raw;
   U8 *out1;
   I64 i;
-
   hk_setup();
   raw = (U8 *)hk_inbuf8;
-  in  = (CFE_SB_Buffer *)hk_inbuf8;
-
+  in = (CFE_SB_Buffer *)hk_inbuf8;
   // --- THE COPYING ENGINE. Three entries drawing from ONE input packet into ONE output
   // packet, at three different offsets and widths, so the output buffer's bytes say which
   // entry wrote which span:
@@ -15417,14 +14989,12 @@ U0 hk_block_copy() {
   hk_entry(1, HK_EX_IN1, 20, HK_EX_OUT1, 8, 2);
   hk_entry(2, HK_EX_IN1, 24, HK_EX_OUT1, 12, 1);
   HK_ProcessNewCopyTable(hk_cpy, hk_rt);
-
   // Poison the output buffer so the gaps are identifiable. HK does NOT clear it -- the buffer
   // comes from the pool as whatever was last in it -- so a ground system reading a combined
   // packet reads stale bytes wherever no entry writes. That is HK's behaviour and the poison is
   // what makes it visible.
   out1 = (U8 *)hk_rt[0].OutputPktAddr;
   MemSet(out1, 0xEE, 16);
-
   MemSet(raw, 0, 128);
   CFE_MSG_Init(&in->Msg, CFE_SB_ValueToMsgId(HK_EX_IN1), 32);
   for (i = 16; i < 32; ++i) {
@@ -15439,7 +15009,6 @@ U0 hk_block_copy() {
   for (i = 0; i < 3; ++i) {
     hk_show_rt("hkc_copied", i);
   }
-
   // --- A PACKET TOO SHORT FOR THE ENTRY. The bounds check is `MessageLength >=
   // InputOffset + NumBytes`, so a 20-byte packet satisfies entry 0 (16+4) and fails entries 1
   // (20+2) and 2 (24+1) -- TWO failures, ONE event carrying the count. That is the shape
@@ -15461,7 +15030,6 @@ U0 hk_block_copy() {
     H2(out1[i]);
   }
   S("\n");
-
   // --- A PACKET NO ENTRY NAMES. The walk finds nothing, copies nothing, and sends NO EVENT --
   // which is the difference from LC that hk_dispatch.HC records: LC reports an unreferenced
   // message id, HK is silent. The assertion is that the output buffer is untouched AND that
@@ -15479,7 +15047,6 @@ U0 hk_block_copy() {
   S(" pres0=");
   D(hk_rt[0].DataPresent);
   S("\n");
-
   // --- AND AN ENTRY WHOSE OUTPUT PACKET WAS NEVER BUILT. hkt_zerobytes showed that an entry
   // with NumBytes 0 gets a subscription and no buffer; here the entry has a real NumBytes but
   // its packet could not be allocated, which is the pool-exhaustion case HK carries on from.
@@ -15494,7 +15061,7 @@ U0 hk_block_copy() {
   // crashed both halves identically would prove nothing.
   hk_clear_tables();
   hk_entry(0, HK_EX_IN2, 16, HK_EX_OUT2, 0, 4);
-  hk_rt[0].OutputPktAddr      = 0;
+  hk_rt[0].OutputPktAddr = 0;
   hk_rt[0].InputMidSubscribed = HK_INPUTMID_SUBSCRIBED;
   MemSet(raw, 0, 128);
   CFE_MSG_Init(&in->Msg, CFE_SB_ValueToMsgId(HK_EX_IN2), 8);
@@ -15502,7 +15069,6 @@ U0 hk_block_copy() {
   S("hkc_nobuf pres=");
   D(hk_rt[0].DataPresent);
   S("\n");
-
   hk_clear_tables();
   hk_entry(0, HK_EX_IN1, 16, HK_EX_OUT1, 0, 4);
   hk_entry(1, HK_EX_IN1, 20, HK_EX_OUT1, 8, 2);
@@ -15511,18 +15077,17 @@ U0 hk_block_copy() {
   HK_TearDownOldCopyTable(hk_cpy, hk_rt);
 }
 
-U0 hk_block_send() {
+U0 hk_block_send()
+{
   CFE_SB_Buffer *in;
   U8 *raw;
   I32 rc;
   CFE_SB_MsgId missing;
   I64 i;
   I64 before;
-
   hk_setup();
   raw = (U8 *)hk_inbuf8;
-  in  = (CFE_SB_Buffer *)hk_inbuf8;
-
+  in = (CFE_SB_Buffer *)hk_inbuf8;
   // --- THREE INPUTS FEEDING ONE OUTPUT, so "missing data" has something to be missing.
   //
   //   entry 0   in 0x0810 -> out 0x0890 offset 0, 4 bytes
@@ -15553,20 +15118,18 @@ U0 hk_block_send() {
   hk_entry(1, HK_EX_IN2, 16, HK_EX_OUT1, 20, 4);
   hk_entry(2, HK_EX_IN3, 16, HK_EX_OUT2, 16, 4);
   HK_ProcessNewCopyTable(hk_cpy, hk_rt);
-
   // --- HK_CheckForMissingData ON ITS OWN, before anything has arrived. All three entries are
   // DATA_NOT_PRESENT, so 0x0890 is missing data and the input id it names must be the FIRST
   // such entry in table order -- 0x0810, not 0x0811 -- because the loop stops at the first.
   // hk_utils.HC records that a packet waiting on four subsystems reports whichever is lowest
   // in the table; this is that assertion with three.
   missing = CFE_SB_InvalidMsgId();
-  rc      = HK_CheckForMissingData(CFE_SB_ValueToMsgId(HK_EX_OUT1), &missing);
+  rc = HK_CheckForMissingData(CFE_SB_ValueToMsgId(HK_EX_OUT1), &missing);
   S("hks_miss_none rc=");
   D(rc);
   S(" which=");
   H4(CFE_SB_MsgIdToValue(missing));
   S("\n");
-
   // ONE input arrives, so entry 0 has data and entry 1 does not -- the reported id must MOVE
   // to 0x0811. That is the line that shows the function reads DataPresent rather than
   // returning the table's first entry regardless.
@@ -15577,13 +15140,12 @@ U0 hk_block_send() {
   }
   HK_ProcessIncomingHkData(in);
   missing = CFE_SB_InvalidMsgId();
-  rc      = HK_CheckForMissingData(CFE_SB_ValueToMsgId(HK_EX_OUT1), &missing);
+  rc = HK_CheckForMissingData(CFE_SB_ValueToMsgId(HK_EX_OUT1), &missing);
   S("hks_miss_one rc=");
   D(rc);
   S(" which=");
   H4(CFE_SB_MsgIdToValue(missing));
   S("\n");
-
   // BOTH inputs arrive -> no missing data, and `which` must be UNTOUCHED. NASA only writes the
   // out-parameter on detection, so it is pre-poisoned with the invalid id and must come back
   // invalid -- which is the assertion a function that always wrote it would fail.
@@ -15594,13 +15156,12 @@ U0 hk_block_send() {
   }
   HK_ProcessIncomingHkData(in);
   missing = CFE_SB_InvalidMsgId();
-  rc      = HK_CheckForMissingData(CFE_SB_ValueToMsgId(HK_EX_OUT1), &missing);
+  rc = HK_CheckForMissingData(CFE_SB_ValueToMsgId(HK_EX_OUT1), &missing);
   S("hks_miss_both rc=");
   D(rc);
   S(" which=");
   H4(CFE_SB_MsgIdToValue(missing));
   S("\n");
-
   // --- THE SEND, WITH EVERY CONTRIBUTION PRESENT. CombinedPacketsSent goes up, MissingDataCtr
   // does not, the packet is transmitted (the "No subscribers for MsgId 0x890" line is the
   // witness, as every transmit in this suite rests on), and HK_SetFlagsToNotPresent clears
@@ -15615,7 +15176,6 @@ U0 hk_block_send() {
   for (i = 0; i < 3; ++i) {
     hk_show_rt("hks_send1", i);
   }
-
   // --- AND AGAIN WITH DATA MISSING, WHICH **STILL SENDS**. This is the directive hk_cfg.HC and
   // hk_utils.HC both record: HK_DISCARD_INCOMPLETE_COMBO is 0, so the `#if`-guarded bare `else`
   // is excluded and the send follows the missing-data branch unconditionally. MissingDataCtr
@@ -15631,7 +15191,6 @@ U0 hk_block_send() {
   S(" missing=");
   D(HK_AppData.MissingDataCtr);
   S("\n");
-
   // --- AN OUTPUT ID NOTHING IN THE TABLE PRODUCES. HK_UNKNOWN_COMBINED_PACKET_EID, an
   // INFORMATION event, and neither counter moves -- so an operator asking for a packet the
   // current copy table does not build gets told, rather than silence or an error count.
@@ -15641,7 +15200,6 @@ U0 hk_block_send() {
   S(" missing=");
   D(HK_AppData.MissingDataCtr);
   S("\n");
-
   // --- AT MOST ONE PACKET PER CALL, EVEN WHEN THREE ENTRIES NAME IT. The loop runs
   // `while (Loop < HK_COPY_TABLE_ENTRIES && PacketFound == FALSE)`, so the first matching
   // runtime entry wins and the walk stops. Entries 0 and 1 both point at 0x0890's buffer, so
@@ -15652,7 +15210,6 @@ U0 hk_block_send() {
   S("hks_send_once delta=");
   D(HK_AppData.CombinedPacketsSent - before);
   S("\n");
-
   // --- HK_SetFlagsToNotPresent ON ITS OWN, scoped to one output id. Set all three present,
   // clear 0x0891 only, and entry 2 must go while 0 and 1 stay.
   for (i = 0; i < 3; ++i) {
@@ -15666,9 +15223,7 @@ U0 hk_block_send() {
   S(" p2=");
   D(hk_rt[2].DataPresent);
   S("\n");
-
   HK_TearDownOldCopyTable(hk_cpy, hk_rt);
-
   // --- AND NOW THE HEADER CLOBBER, ON PURPOSE. One entry writing four bytes at OutputOffset
   // ZERO of a packet HK just initialised. The table is accepted by the validator, the buffer is
   // built, the subscription is made, the copy succeeds -- and then the packet cannot be sent,
@@ -15700,18 +15255,17 @@ U0 hk_block_send() {
   HK_TearDownOldCopyTable(hk_cpy, hk_rt);
 }
 
-U0 hk_block_cmds() {
+U0 hk_block_cmds()
+{
   HK_NoopCmd_t noop;
   HK_ResetCountersCmd_t rst;
   HK_SendHkCmd_t shk;
   HK_SendCombinedPktCmd_t scp;
   I32 rc;
-
   hk_setup();
   hk_clear_tables();
   hk_entry(0, HK_EX_IN1, 16, HK_EX_OUT1, 16, 4);
   HK_ProcessNewCopyTable(hk_cpy, hk_rt);
-
   // --- HK_NoopCmd IS THE **ONLY** COMMAND THAT MOVES CommandCounter, which hk_cmds.HC records.
   // So the four lines below are a complete census of HK's command counters: one increments,
   // three do not, and the two send commands are internal messages a scheduler issues rather
@@ -15728,15 +15282,14 @@ U0 hk_block_cmds() {
   S(" ec=");
   D(HK_AppData.CommandErrorCounter);
   S("\n");
-
   // --- HK_ResetCountersCmd DOES NOT INCREMENT FIRST. LC's equivalent increments and then
   // clears, so the right answer there is zero for a different reason; HK never increments at
   // all. The four counters are set to distinctive values first so that "zeroed" is
   // distinguishable from "never written" -- all four must come back 0 from 11, 22, 33, 44.
-  HK_AppData.CommandCounter      = 11;
+  HK_AppData.CommandCounter = 11;
   HK_AppData.CommandErrorCounter = 22;
   HK_AppData.CombinedPacketsSent = 33;
-  HK_AppData.MissingDataCtr      = 44;
+  HK_AppData.MissingDataCtr = 44;
   MemSet(&rst, 0, sizeof(HK_ResetCountersCmd_t));
   rc = HK_ResetCountersCmd(&rst);
   S("hkm_reset rc=");
@@ -15750,13 +15303,11 @@ U0 hk_block_cmds() {
   S(" miss=");
   D(HK_AppData.MissingDataCtr);
   S("\n");
-
   // AND IT LEAVES THE TABLES AND THE POOL ALONE, which is the half a counter reset could get
   // wrong: HK_ResetHkData touches exactly four fields, so entry 0's buffer and subscription
   // must survive it. A reset that re-initialised the runtime table would silently unbuild
   // every output packet and HK would stop combining with no event at all.
   hk_show_rt("hkm_reset", 0);
-
   // --- HK_SendHkCmd: HK'S OWN TELEMETRY, AND THE TABLE MAINTENANCE THAT RIDES ON IT.
   //
   // It copies five fields into the packet, transmits, and then calls HK_CheckStatusOfTables --
@@ -15769,11 +15320,11 @@ U0 hk_block_cmds() {
   // THE PAYLOAD IS READ BACK FROM THE PACKET, not from HK_AppData, so the five assignments are
   // what is checked rather than the fields they came from. MemPoolHandle is a resource id and
   // so IS comparable across the two halves -- unlike the runtime table's addresses.
-  HK_AppData.CommandCounter      = 5;
+  HK_AppData.CommandCounter = 5;
   HK_AppData.CommandErrorCounter = 6;
   HK_AppData.CombinedPacketsSent = 7;
-  HK_AppData.MissingDataCtr      = 8;
-  HK_AppData.RunStatus           = CFE_ES_RunStatus_APP_RUN;
+  HK_AppData.MissingDataCtr = 8;
+  HK_AppData.RunStatus = CFE_ES_RunStatus_APP_RUN;
   MemSet(&shk, 0, sizeof(HK_SendHkCmd_t));
   rc = HK_SendHkCmd(&shk);
   S("hkm_hk rc=");
@@ -15789,12 +15340,8 @@ U0 hk_block_cmds() {
   S(" miss=");
   D(HK_AppData.HkPacket.Payload.MissingDataCtr);
   S(" pool_eq=");
-  D(CFE_ResourceId_Equal(HK_AppData.HkPacket.Payload.MemPoolHandle,
-                  HK_AppData.MemPoolHandle)
-       ? 1
-       : 0);
+  D(CFE_ResourceId_Equal(HK_AppData.HkPacket.Payload.MemPoolHandle, HK_AppData.MemPoolHandle) ? 1 : 0);
   S("\n");
-
   // --- HK_SendCombinedPktCmd just unwraps the payload and calls the engine, so the assertion
   // is that the id in the PAYLOAD is the one acted on. Asking for 0x0890 sends it;
   // asking for an id nothing produces gets the unknown-packet event. Two calls, and
@@ -15802,41 +15349,39 @@ U0 hk_block_cmds() {
   HK_AppData.CombinedPacketsSent = 0;
   MemSet(&scp, 0, sizeof(HK_SendCombinedPktCmd_t));
   scp.Payload.OutMsgToSend = CFE_SB_ValueToMsgId(HK_EX_OUT1);
-  rc                       = HK_SendCombinedPktCmd(&scp);
+  rc = HK_SendCombinedPktCmd(&scp);
   S("hkm_combined rc=");
   D(rc);
   S(" sent=");
   D(HK_AppData.CombinedPacketsSent);
   S("\n");
   scp.Payload.OutMsgToSend = CFE_SB_ValueToMsgId(0x08FC);
-  rc                       = HK_SendCombinedPktCmd(&scp);
+  rc = HK_SendCombinedPktCmd(&scp);
   S("hkm_combined_unknown rc=");
   D(rc);
   S(" sent=");
   D(HK_AppData.CombinedPacketsSent);
   S("\n");
-
   HK_TearDownOldCopyTable(hk_cpy, hk_rt);
 }
 
-U0 hk_block_dispatch() {
+U0 hk_block_dispatch()
+{
   CFE_SB_Buffer *buf;
   U8 *raw;
-
   hk_setup();
   raw = (U8 *)hk_inbuf8;
   buf = (CFE_SB_Buffer *)hk_inbuf8;
   hk_clear_tables();
   hk_entry(0, HK_EX_IN1, 16, HK_EX_OUT1, 16, 4);
   HK_ProcessNewCopyTable(hk_cpy, hk_rt);
-
   // --- THE TWO GROUND COMMAND CODES, each with its own length, through HK_AppPipe. HK_NOOP_CC
   // is **ZERO**, so the first of these is also what a zero-filled buffer would route to --
   // which is why reaching the `default:` arm at all needs the function code set on purpose.
   MemSet(raw, 0, 128);
   CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(HK_CMD_MID), sizeof(HK_NoopCmd_t));
   CFE_MSG_SetFcnCode(&buf->Msg, HK_NOOP_CC);
-  HK_AppData.CommandCounter      = 0;
+  HK_AppData.CommandCounter = 0;
   HK_AppData.CommandErrorCounter = 0;
   HK_AppPipe(buf);
   S("hkd_noop cc=");
@@ -15844,11 +15389,10 @@ U0 hk_block_dispatch() {
   S(" ec=");
   D(HK_AppData.CommandErrorCounter);
   S("\n");
-
   MemSet(raw, 0, 128);
   CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(HK_CMD_MID), sizeof(HK_ResetCountersCmd_t));
   CFE_MSG_SetFcnCode(&buf->Msg, HK_RESET_COUNTERS_CC);
-  HK_AppData.CommandCounter      = 9;
+  HK_AppData.CommandCounter = 9;
   HK_AppData.CommandErrorCounter = 9;
   HK_AppPipe(buf);
   S("hkd_reset cc=");
@@ -15856,14 +15400,13 @@ U0 hk_block_dispatch() {
   S(" ec=");
   D(HK_AppData.CommandErrorCounter);
   S("\n");
-
   // --- A BAD LENGTH ON EACH GROUND COMMAND. HK_VerifyCmdLength's event prints the command
   // code, and the WRAPPER counts the error in its `else` -- so CommandErrorCounter moves for
   // both of these and CommandCounter does not.
   MemSet(raw, 0, 128);
   CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(HK_CMD_MID), 7);
   CFE_MSG_SetFcnCode(&buf->Msg, HK_NOOP_CC);
-  HK_AppData.CommandCounter      = 0;
+  HK_AppData.CommandCounter = 0;
   HK_AppData.CommandErrorCounter = 0;
   HK_AppPipe(buf);
   S("hkd_noop_badlen cc=");
@@ -15871,7 +15414,6 @@ U0 hk_block_dispatch() {
   S(" ec=");
   D(HK_AppData.CommandErrorCounter);
   S("\n");
-
   MemSet(raw, 0, 128);
   CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(HK_CMD_MID), 7);
   CFE_MSG_SetFcnCode(&buf->Msg, HK_RESET_COUNTERS_CC);
@@ -15880,7 +15422,6 @@ U0 hk_block_dispatch() {
   S("hkd_reset_badlen ec=");
   D(HK_AppData.CommandErrorCounter);
   S("\n");
-
   // --- A COMMAND CODE NOTHING CLAIMS: HK_AppProcessCmd's `default:`.
   MemSet(raw, 0, 128);
   CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(HK_CMD_MID), sizeof(HK_NoopCmd_t));
@@ -15890,7 +15431,6 @@ U0 hk_block_dispatch() {
   S("hkd_badcc ec=");
   D(HK_AppData.CommandErrorCounter);
   S("\n");
-
   // --- THE TWO INTERNAL MESSAGES, CORRECT LENGTH THEN WRONG. Their length failures go through
   // HK_VerifyMsgLength, whose wrapper has NO `else` -- so the event fires and
   // CommandErrorCounter STAYS AT ZERO. That is the asymmetry hk_dispatch.HC records, and these
@@ -15905,7 +15445,6 @@ U0 hk_block_dispatch() {
   S(" run=");
   D(HK_AppData.RunStatus);
   S("\n");
-
   MemSet(raw, 0, 128);
   CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(HK_SEND_HK_MID), 7);
   HK_AppData.CommandErrorCounter = 0;
@@ -15913,10 +15452,8 @@ U0 hk_block_dispatch() {
   S("hkd_sendhk_badlen ec=");
   D(HK_AppData.CommandErrorCounter);
   S("\n");
-
   MemSet(raw, 0, 128);
-  CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(HK_SEND_COMBINED_PKT_MID),
-        sizeof(HK_SendCombinedPktCmd_t));
+  CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(HK_SEND_COMBINED_PKT_MID), sizeof(HK_SendCombinedPktCmd_t));
   HK_AppData.CombinedPacketsSent = 0;
   HK_AppData.CommandErrorCounter = 0;
   // The payload is zero, so this asks for message id 0 -- which nothing produces. The
@@ -15927,7 +15464,6 @@ U0 hk_block_dispatch() {
   S(" sent=");
   D(HK_AppData.CombinedPacketsSent);
   S("\n");
-
   MemSet(raw, 0, 128);
   CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(HK_SEND_COMBINED_PKT_MID), 7);
   HK_AppData.CommandErrorCounter = 0;
@@ -15935,14 +15471,13 @@ U0 hk_block_dispatch() {
   S("hkd_combined_badlen ec=");
   D(HK_AppData.CommandErrorCounter);
   S("\n");
-
   // --- AND THE `else` ARM: AN ID THAT IS NONE OF HK'S THREE IS **DATA**. HK is the second app
   // in this port whose pipe router ends in data rather than in an error -- LC is the other --
   // and the reasons differ: LC reports an unreferenced id with an INFORMATION event, HK is
   // SILENT. So the assertion here is a copy having happened (DataPresent moving) with
   // CommandErrorCounter untouched, and the absence of any event is the third witness.
   HK_AppData.CommandErrorCounter = 0;
-  hk_rt[0].DataPresent           = HK_DATA_NOT_PRESENT;
+  hk_rt[0].DataPresent = HK_DATA_NOT_PRESENT;
   MemSet(raw, 0, 128);
   CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(HK_EX_IN1), 32);
   raw[16] = 0xA1;
@@ -15955,26 +15490,24 @@ U0 hk_block_dispatch() {
   S(" pres=");
   D(hk_rt[0].DataPresent);
   S("\n");
-
   HK_TearDownOldCopyTable(hk_cpy, hk_rt);
 }
 
-U0 hk_block_app() {
+U0 hk_block_app()
+{
   I32 rc;
   I64 x0;
   I32 r1;
   I32 lrc;
-
   hk_setup();
-
   // --- HK_ResetHkData ON ITS OWN. Four fields, set to distinctive values first so "zeroed" is
   // distinguishable from "never written", and RunStatus must NOT move -- it is not one of the
   // four, and a reset that cleared it would stop the main loop.
-  HK_AppData.CommandCounter      = 1;
+  HK_AppData.CommandCounter = 1;
   HK_AppData.CommandErrorCounter = 2;
   HK_AppData.CombinedPacketsSent = 3;
-  HK_AppData.MissingDataCtr      = 4;
-  HK_AppData.RunStatus           = CFE_ES_RunStatus_APP_RUN;
+  HK_AppData.MissingDataCtr = 4;
+  HK_AppData.RunStatus = CFE_ES_RunStatus_APP_RUN;
   HK_ResetHkData();
   S("hkap_resetdata cc=");
   D(HK_AppData.CommandCounter);
@@ -15987,7 +15520,6 @@ U0 hk_block_app() {
   S(" run=");
   D(HK_AppData.RunStatus);
   S("\n");
-
   // --- HK_TableInit WITH THE REGISTRY AS IT STANDS. HK asks for a DOUBLE-BUFFERED load/dump
   // copy table and a single-buffered dump-only runtime table -- the only CFE_TBL_OPT_DBL_BUFFER
   // registration in this port -- and then loads the copy table from "/cf/hk_cpy_tbl.tbl",
@@ -16006,7 +15538,6 @@ U0 hk_block_app() {
   S(" rth=");
   D(HK_AppData.RuntimeTableHandle);
   S("\n");
-
   // --- A SECOND HK_TableInit IS REFUSED AS A DUPLICATE, and that is NOT upstream defect #19.
   //
   // A draft of this block claimed these two lines drove it. They do not: the copy table is
@@ -16032,7 +15563,6 @@ U0 hk_block_app() {
   S(" is_success=");
   D(r1 == CFE_SUCCESS ? 1 : 0);
   S("\n");
-
   // --- HK_AppInit's CHAIN. Nine steps, and the first one that cannot report by event is the
   // EVS registration itself: a failed CFE_EVS_Register leaves nothing able to send an event, so
   // HK writes to the system log instead. Everything after it has an event id.
@@ -16045,7 +15575,6 @@ U0 hk_block_app() {
   S("hkap_init_pipebusy rc=");
   D(rc);
   S("\n");
-
   // --- AND HK_AppMain. HK_AppInit fails, so RunStatus becomes APP_ERROR, CFE_ES_RunLoop is
   // entered with it and returns false immediately, and the app exits -- with NO termination
   // event, because HK's loop only sends HK_RCV_MSG_ERR_EID from inside the receive arm and the
@@ -16056,18 +15585,17 @@ U0 hk_block_app() {
   // `Cannot Exit CORE Application` in the syslog -- CS's block records why a zero exit count is
   // not a witness: that is also what "never called" looks like.
   es_set_ctx(1);
-  CFE_ES_Global.AppTable[1].Type                         = CFE_ES_AppType_CORE;
-  CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest  = CFE_ES_RunStatus_APP_EXIT;
-  x0                                                     = es_taskexits;
+  CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
+  CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_EXIT;
+  x0 = es_taskexits;
   HK_AppMain();
   CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_RUN;
-  CFE_ES_Global.AppTable[1].Type                         = CFE_ES_AppType_EXTERNAL;
+  CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_EXTERNAL;
   S("hkap_main exits=");
   D(es_taskexits - x0);
   S(" run=");
   D(HK_AppData.RunStatus);
   S("\n");
-
   // --- HK_CheckStatusOfTables AND ITS TWO HALVES, called directly -- AND THEY SUCCEED.
   //
   // A draft of this comment said the handles were invalid so CFE_TBL_GetStatus would refuse
@@ -16092,7 +15620,6 @@ U0 hk_block_app() {
   S("hkap_bothstat rc=");
   D(rc);
   S("\n");
-
   // --- AND THE GROUND UPLOAD, WHICH IS THE WHOLE POINT OF HK_CheckStatusOfCopyTable.
   //
   // This is the path a mission actually uses: the ground sends a table load, cFE marks the
@@ -16109,6 +15636,7 @@ U0 hk_block_app() {
   //
   // `rc=0` means the whole six-call dance completed. A failure at any step returns HK_ERROR and
   // names itself in an event, so one number plus the absence of events is the evidence.
+  
   {
     // **HK'S COPY TABLE NEVER GOES UPDATE_PENDING FROM A FILE LOAD, AND THAT IS WHAT
     // CFE_TBL_OPT_DBL_BUFFER IS FOR.** Three attempts found it:
@@ -16135,8 +15663,7 @@ U0 hk_block_app() {
     // The order is still load, hold, load again, because that is what shows the second load
     // does not defer -- a single load would not distinguish "applied immediately" from
     // "nobody was holding it".
-    tbl_mkfile("CFE_EVS.CopyTable", 0, sizeof(HK_CopyTableEntry_t) * HK_COPY_TABLE_ENTRIES, sizeof(HK_CopyTableEntry_t) * HK_COPY_TABLE_ENTRIES,
-         CFE_FS_FILE_CONTENT_ID, CFE_FS_SubType_TBL_IMG, 0x00);
+    tbl_mkfile("CFE_EVS.CopyTable", 0, sizeof(HK_CopyTableEntry_t) * HK_COPY_TABLE_ENTRIES, sizeof(HK_CopyTableEntry_t) * HK_COPY_TABLE_ENTRIES, CFE_FS_FILE_CONTENT_ID, CFE_FS_SubType_TBL_IMG, 0x00);
     lrc = CFE_TBL_Load(HK_AppData.CopyTableHandle, CFE_TBL_SRC_FILE, "/ram/load.tbl");
     S("hkap_upload_load1 rc=");
     D(lrc);
@@ -16149,8 +15676,7 @@ U0 hk_block_app() {
     // pointers to HK_TearDownOldCopyTable and then to HK_ProcessNewCopyTable -- a NULL
     // RuntimeTablePtr would make the second return HK_NULL_POINTER_DETECTED and the dance
     // would report a failure that is the fixture's, not HK's.
-    lrc = CFE_TBL_GetAddress(&HK_AppData.RuntimeTablePtr,
-                HK_AppData.RuntimeTableHandle);
+    lrc = CFE_TBL_GetAddress(&HK_AppData.RuntimeTablePtr, HK_AppData.RuntimeTableHandle);
     S("hkap_upload_holdrt rc=");
     D(lrc);
     S("\n");
@@ -16161,8 +15687,7 @@ U0 hk_block_app() {
     S("hkap_upload_status rc=");
     D(CFE_TBL_GetStatus(HK_AppData.CopyTableHandle));
     S(" pending=");
-    D(CFE_TBL_GetStatus(HK_AppData.CopyTableHandle) == CFE_TBL_INFO_UPDATE_PENDING ? 1
-                                             : 0);
+    D(CFE_TBL_GetStatus(HK_AppData.CopyTableHandle) == CFE_TBL_INFO_UPDATE_PENDING ? 1 : 0);
     S("\n");
     rc = HK_CheckStatusOfCopyTable();
     S("hkap_upload rc=");
@@ -16172,7 +15697,6 @@ U0 hk_block_app() {
     S("\n");
   }
 }
-
 // ===================== HS, THE SIXTH cFS APP -- THE EXERCISE =====================
 //
 // HS watches everything else. Its inputs are other applications' execution counters, the whole
@@ -16211,7 +15735,6 @@ U0 hk_block_app() {
 // divides by four. Both divisions truncate and the two directions are not inverses, so the
 // printed averages are deliberately NOT round numbers. Asserting the value the exercise set would
 // be asserting the simulation.
-
 // The four tables, in this driver's memory. HS_TblInit registers handles of exactly these sizes,
 // and the exercise loads these arrays into them with CFE_TBL_SRC_ADDRESS -- see hs_block_app on
 // why a file load cannot work and why that is not a loss.
@@ -16219,13 +15742,11 @@ HS_AMTEntry_t hs_amt[HS_MAX_MONITORED_APPS];
 HS_EMTEntry_t hs_emt[HS_MAX_MONITORED_EVENTS];
 HS_XCTEntry_t hs_xct[HS_MAX_EXEC_CNT_SLOTS];
 HS_MATEntry_t hs_mat[HS_MAX_MSG_ACT_TYPES];
-
 // HS's three pipes, created once and carried across every hs_setup() -- the reason HK's block
 // states for its pool and pipe: CFE_PLATFORM_SB_MAX_PIPES is 64 and five apps plus six cFE
 // modules have taken theirs, and a pipe per block would also collide on the NAME.
 I64 hs_pipes_made;
 U32 hs_cmd_pipe, hs_event_pipe, hs_wakeup_pipe;
-
 // The names this process really has, read out of the live tables rather than written here, so a
 // fixture change cannot make the resolvable cases silently unresolvable.
 //
@@ -16240,14 +15761,12 @@ U8 hs_real_app[OS_MAX_API_NAME];
 U8 hs_real_task[OS_MAX_API_NAME];
 // A general counter, registered once, so the DEVICE/ISR arm reports a real number too.
 U32 hs_gen_ctr;
-
 // The action types block 1 probes. FILLED AT RUNTIME rather than declared with an initialiser:
 // docs/ records that a static-in-C table becomes a runtime fill in this port and that the
 // failure is silent, so the fill is in the function that reads it.
 U16 hs_act_probe[11];
 // And the utilisations block 2 probes.
 I32 hs_util_probe[7];
-
 // Zero every table. Separate from hs_setup() because three blocks want the tables cleared
 // WITHOUT resetting HS's state and two want the opposite.
 U0 hs_clear_tables()
@@ -16257,33 +15776,26 @@ U0 hs_clear_tables()
   MemSet(hs_xct, 0, sizeof(HS_XCTEntry_t) * HS_MAX_EXEC_CNT_SLOTS);
   MemSet(hs_mat, 0, sizeof(HS_MATEntry_t) * HS_MAX_MSG_ACT_TYPES);
 }
-
 // HS's own default state, which is HS_AppInit's first twelve lines -- NOT a call to HS_AppInit,
 // because that registers a CDS and three pipes and four tables. Driving the real HS_AppInit is
 // hs_block_app's job; every other block needs the state it produces without the resources.
 U0 hs_setup()
 {
   I32 rc_c, rc_e, rc_w;
-
   MemSet(&HS_AppData, 0, sizeof(HS_AppData_t));
   hs_clear_tables();
-
   HS_AppData.ServiceWatchdogFlag = HS_State_ENABLED;
   HS_AppData.RunStatus = CFE_ES_RunStatus_APP_RUN;
-
   HS_AppData.CurrentAppMonState = HS_APPMON_DEFAULT_STATE;
   HS_AppData.CurrentEventMonState = HS_EVENTMON_DEFAULT_STATE;
   HS_AppData.CurrentAlivenessState = HS_ALIVENESS_DEFAULT_STATE;
   HS_AppData.CurrentCPUHogState = HS_CPUHOG_DEFAULT_STATE;
-
   HS_AppData.ExeCountState = HS_State_ENABLED;
   HS_AppData.MsgActsState = HS_State_ENABLED;
   HS_AppData.AppMonLoaded = HS_State_ENABLED;
   HS_AppData.EventMonLoaded = HS_State_ENABLED;
   HS_AppData.CDSState = HS_State_ENABLED;
-
   HS_AppData.MaxCPUHoggingTime = HS_UTIL_HOGGING_TIMEOUT;
-
   // Explicitly invalid, for the reason CS's, LC's and HK's setups all record: ZERO IS A VALID
   // cFE TABLE HANDLE and other apps have registered tables by now, so a zeroed handle would
   // aim HS's Release/Manage/GetAddress at somebody else's table.
@@ -16291,11 +15803,9 @@ U0 hs_setup()
   HS_AppData.EMTableHandle = CFE_TBL_BAD_TABLE_HANDLE;
   HS_AppData.MATableHandle = CFE_TBL_BAD_TABLE_HANDLE;
   HS_AppData.XCTableHandle = CFE_TBL_BAD_TABLE_HANDLE;
-
   // The pointers stay NULL here. A block that wants the monitors to see a table aims them at
   // the arrays above itself, which is also how the "table pointer is NULL" early returns in
   // HS_MonitorApplications and HS_MonitorEvent stay reachable.
-
   if (!hs_pipes_made) {
     sb_forget_queue_name(HS_CMD_PIPE_NAME);
     sb_forget_queue_name(HS_EVENT_PIPE_NAME);
@@ -16318,8 +15828,7 @@ U0 hs_setup()
     psp_io_present = 1;
     StrNCpy(hs_real_app, CFE_ES_Global.AppTable[1].AppName, OS_MAX_API_NAME - 1);
     hs_real_app[OS_MAX_API_NAME - 1] = '\0';
-    StrNCpy(hs_real_task, CFE_ES_Global.TaskTable[ES_CTX_TASK_SLOT].TaskName,
-            OS_MAX_API_NAME - 1);
+    StrNCpy(hs_real_task, CFE_ES_Global.TaskTable[ES_CTX_TASK_SLOT].TaskName, OS_MAX_API_NAME - 1);
     hs_real_task[OS_MAX_API_NAME - 1] = '\0';
     // ONE general counter for the whole block, set to a distinctive value. Registered here
     // because CFE_PLATFORM_ES_MAX_GEN_COUNTERS is 8 and a counter per pass would exhaust
@@ -16339,7 +15848,6 @@ U0 hs_setup()
   HS_AppData.EventPipe = hs_event_pipe;
   HS_AppData.WakeupPipe = hs_wakeup_pipe;
 }
-
 /*----------------------------------------------------------------------------------------------
  * BLOCK 1: hs_utils.c -- the two action-type validators.
  *
@@ -16357,7 +15865,6 @@ U0 hs_block_utils()
   I64 i;
   I64 a;
   I64 e;
-
   hs_act_probe[0] = 0;
   hs_act_probe[1] = 1;
   hs_act_probe[2] = 2;
@@ -16369,7 +15876,6 @@ U0 hs_block_utils()
   hs_act_probe[8] = 13;
   hs_act_probe[9] = 255;
   hs_act_probe[10] = 65535;
-
   for (i = 0; i < 11; i++) {
     a = HS_AMTActionIsValid(hs_act_probe[i]) ? 1 : 0;
     e = HS_EMTActionIsValid(hs_act_probe[i]) ? 1 : 0;
@@ -16386,7 +15892,6 @@ U0 hs_block_utils()
     S("\n");
   }
 }
-
 /*----------------------------------------------------------------------------------------------
  * BLOCK 2: hs_sysmon.c -- the PSP I/O driver chain and the ADC conversion.
  *
@@ -16416,7 +15921,6 @@ U0 hs_block_sysmon()
   I32 util;
   I64 r0;
   I64 i;
-
   hs_util_probe[0] = 0;
   hs_util_probe[1] = 1;
   hs_util_probe[2] = 2500;
@@ -16424,9 +15928,7 @@ U0 hs_block_sysmon()
   hs_util_probe[4] = 7500;
   hs_util_probe[5] = 9999;
   hs_util_probe[6] = 10000;
-
   hs_setup();
-
   // --- NO DEVICE. CFE_SUCCESS with the module id left at zero -- see the block comment.
   psp_io_present = 0;
   rc = HS_SysMonInit();
@@ -16439,7 +15941,6 @@ U0 hs_block_sysmon()
   S(" chan=");
   D(HS_AppData.SysMonSubchannelId);
   S("\n");
-
   // --- AND HS_SysMonGetCpuUtilization WITH NO DEVICE: the `== 0` test fires, the driver is
   // never called, and -1 comes back. `reads=0` is the witness that no I/O happened -- a return
   // of -1 alone would also be produced by a device that answered an error.
@@ -16450,14 +15951,12 @@ U0 hs_block_sysmon()
   S(" reads=");
   D(psp_io_reads - r0);
   S("\n");
-
   // --- AND HS_SysMonCleanup WITH NO DEVICE does nothing at all, for the same reason.
   psp_io_running = 1;
   HS_SysMonCleanup();
   S("hssm_clean_nodev running=");
   D(psp_io_running);
   S("\n");
-
   // --- THE DEVICE IS THERE BUT WILL NOT START. The one failing outcome.
   hs_setup();
   psp_io_present = 1;
@@ -16471,7 +15970,6 @@ U0 hs_block_sysmon()
   D(HS_AppData.SysMonPspModuleId);
   S("\n");
   psp_io_setrun_rc = CFE_PSP_SUCCESS;
-
   // --- THE SUBSYSTEM LOOKUP FAILS. CFE_SUCCESS, SysMonSubsystemId zeroed, and the SUBCHANNEL
   // still looked up and found -- so the two fields move independently and only one is zero.
   hs_setup();
@@ -16487,7 +15985,6 @@ U0 hs_block_sysmon()
   D(HS_AppData.SysMonSubchannelId);
   S("\n");
   psp_io_sub_fail = 0;
-
   // --- THE SUBCHANNEL LOOKUP FAILS. The mirror image: the subsystem is found and the channel
   // is zero. These two lines together are what a swapped pair of assignments would break.
   hs_setup();
@@ -16503,7 +16000,6 @@ U0 hs_block_sysmon()
   D(HS_AppData.SysMonSubchannelId);
   S("\n");
   psp_io_chan_fail = 0;
-
   // --- THE NOMINAL CHAIN. All three sim constants arrive in the three fields, and they are
   // DIFFERENT numbers (0x5A5A0001, 3, 7) so a translation that aimed one lookup's result at
   // another field cannot agree with this line.
@@ -16520,7 +16016,6 @@ U0 hs_block_sysmon()
   S(" running=");
   D(psp_io_running);
   S("\n");
-
   // --- THE READ FAILS. -1, and `reads` moved -- which is what distinguishes this from the
   // no-device case above, where it did not.
   psp_io_read_rc = CFE_PSP_ERROR;
@@ -16532,7 +16027,6 @@ U0 hs_block_sysmon()
   D(psp_io_reads - r0);
   S("\n");
   psp_io_read_rc = CFE_PSP_SUCCESS;
-
   // --- THE CONVERSION. Seven utilisations in, seven of HS's own numbers out, and the
   // round-trip is NOT the identity: `set=` is what went into the simulated ADC and `got=` is
   // what HS decoded, so the two columns differing by one or two is the truncation in both
@@ -16547,7 +16041,6 @@ U0 hs_block_sysmon()
     D(util);
     S("\n");
   }
-
   // --- AND CLEANUP WITH A DEVICE stops it. The witness is psp_io_running, not the return --
   // HS_SysMonCleanup returns nothing at all, so a version that skipped the call would be
   // indistinguishable without this field.
@@ -16555,12 +16048,10 @@ U0 hs_block_sysmon()
   S("hssm_clean_dev running=");
   D(psp_io_running);
   S("\n");
-
   // Leave the device present and idle for every later block.
   hs_sim_set_util(0);
   psp_io_present = 1;
 }
-
 /*----------------------------------------------------------------------------------------------
  * BLOCK 3: the four table validators in hs_monitors.c.
  *
@@ -16593,7 +16084,6 @@ U0 hs_block_sysmon()
  * CLEANLY -- that line is the defect, and it is the validation that is driven and not the
  * transmit, for the reason the commit that added #23 states: an out-of-bounds read both halves
  * perform identically agrees with itself and proves nothing. */
-
 // Put a length and a message id into one MAT entry's buffer, the way a ground upload would.
 //
 // **CFE_MSG_Init IS CALLED WITH THE HEADER'S SIZE AND NEVER WITH `len`**, and that is not a
@@ -16616,8 +16106,7 @@ U0 hs_mat_entry(I64 i, U16 ena, U16 cool, U32 mid, I64 len, I64 valid_mid)
   hs_mat[i].Cooldown = cool;
   MemSet(&hs_mat[i].MsgBuf, 0, sizeof(HS_MATMsgBuf_t));
   if (valid_mid) {
-    CFE_MSG_Init(&hs_mat[i].MsgBuf.Buffer.Msg, CFE_SB_ValueToMsgId(mid),
-                 sizeof(CFE_MSG_CommandHeader));
+    CFE_MSG_Init(&hs_mat[i].MsgBuf.Buffer.Msg, CFE_SB_ValueToMsgId(mid), sizeof(CFE_MSG_CommandHeader));
   }
   // The length field on its own -- see the comment above. The invalid-msgid case skips Init
   // entirely, because an invalid id is the thing it is testing.
@@ -16628,9 +16117,7 @@ U0 hs_block_validate()
 {
   I32 rc;
   I64 i;
-
   // ---- HS_ValidateAMTable ------------------------------------------------------------------
-
   // NULL. The one case that returns HS_TBL_VAL_ERR (-1) rather than an entry code, and the one
   // that sends NO totals event -- it returns before the loop.
   rc = HS_ValidateAMTable(NULL);
@@ -16639,14 +16126,12 @@ U0 hs_block_validate()
   S(" is_tblval=");
   D(rc == HS_TBL_VAL_ERR ? 1 : 0);
   S("\n");
-
   // ALL UNUSED: a zeroed table is 32 entries with CycleCount 0 and ActionType NOACT.
   hs_clear_tables();
   rc = HS_ValidateAMTable(hs_amt);
   S("hsv_amt_empty rc=");
   D(rc);
   S("\n");
-
   // ONE GOOD ENTRY and the rest unused.
   hs_clear_tables();
   hs_amt[0].CycleCount = 5;
@@ -16656,7 +16141,6 @@ U0 hs_block_validate()
   S("hsv_amt_good rc=");
   D(rc);
   S("\n");
-
   // A NON-ZERO NullTerm, which is HS_AMTVal_ERR_NUL. NASA calls the field a "null terminator
   // safety buffer": it is the two bytes after a 20-byte name, so a non-zero value means the
   // uploaded name ran past its field. The detail event prints the name, truncated to
@@ -16672,7 +16156,6 @@ U0 hs_block_validate()
   S(" is_nul=");
   D(rc == HS_AMTVal_ERR_NUL ? 1 : 0);
   S("\n");
-
   // AN ACTION TYPE OF 12 -- one past the bound block 1 pinned.
   hs_clear_tables();
   hs_amt[3].CycleCount = 5;
@@ -16684,7 +16167,6 @@ U0 hs_block_validate()
   S(" is_act=");
   D(rc == HS_AMTVal_ERR_ACT ? 1 : 0);
   S("\n");
-
   // **A CYCLE COUNT OF ZERO WITH AN INVALID ACTION IS UNUSED, NOT BAD.** The AMT's `||` -- see
   // the block comment. This entry would be an error in any other order of tests.
   hs_clear_tables();
@@ -16696,7 +16178,6 @@ U0 hs_block_validate()
   S(" is_success=");
   D(rc == CFE_SUCCESS ? 1 : 0);
   S("\n");
-
   // TWO BAD ENTRIES, and only the FIRST gets a detail event -- the totals event says bad = 2
   // while exactly one "AppMon verify err" line appears above it. That pairing is the assertion;
   // `rc=` alone cannot distinguish "stopped at the first" from "found only one".
@@ -16709,20 +16190,16 @@ U0 hs_block_validate()
   S("hsv_amt_two rc=");
   D(rc);
   S("\n");
-
   // ---- HS_ValidateEMTable ------------------------------------------------------------------
-
   rc = HS_ValidateEMTable(NULL);
   S("hsv_emt_null rc=");
   D(rc);
   S("\n");
-
   hs_clear_tables();
   rc = HS_ValidateEMTable(hs_emt);
   S("hsv_emt_empty rc=");
   D(rc);
   S("\n");
-
   // **THE EMT HAS NO CycleCount**, so its "unused" test is the action type alone and an entry
   // with an EventID and a name but NOACT is still unused.
   hs_clear_tables();
@@ -16733,7 +16210,6 @@ U0 hs_block_validate()
   S("hsv_emt_noact rc=");
   D(rc);
   S("\n");
-
   hs_clear_tables();
   hs_emt[1].EventID = 42;
   hs_emt[1].ActionType = HS_EMTActType_APP_DELETE;
@@ -16742,7 +16218,6 @@ U0 hs_block_validate()
   S("hsv_emt_good rc=");
   D(rc);
   S("\n");
-
   hs_clear_tables();
   hs_emt[2].EventID = 42;
   hs_emt[2].ActionType = 12; // one past LAST_NONMSG + MAX_MSG_ACT_TYPES, as block 1 pinned
@@ -16752,7 +16227,6 @@ U0 hs_block_validate()
   S(" is_act=");
   D(rc == HS_EMTVal_ERR_ACT ? 1 : 0);
   S("\n");
-
   hs_clear_tables();
   hs_emt[3].EventID = 42;
   hs_emt[3].ActionType = HS_EMTActType_PROC_RESET;
@@ -16763,20 +16237,16 @@ U0 hs_block_validate()
   S(" is_nul=");
   D(rc == HS_EMTVal_ERR_NUL ? 1 : 0);
   S("\n");
-
   // ---- HS_ValidateXCTable ------------------------------------------------------------------
-
   rc = HS_ValidateXCTable(NULL);
   S("hsv_xct_null rc=");
   D(rc);
   S("\n");
-
   hs_clear_tables();
   rc = HS_ValidateXCTable(hs_xct);
   S("hsv_xct_empty rc=");
   D(rc);
   S("\n");
-
   // ALL FOUR VALID RESOURCE TYPES IN ONE TABLE, so `good = 4` in the totals event is the
   // assertion that the four-way `&&` chain accepts each of them. A pass per type would give
   // four identical lines and would not.
@@ -16792,7 +16262,6 @@ U0 hs_block_validate()
   S("hsv_xct_good rc=");
   D(rc);
   S("\n");
-
   // TYPE 5, one past ISR.
   hs_clear_tables();
   hs_xct[4].ResourceType = 5;
@@ -16802,7 +16271,6 @@ U0 hs_block_validate()
   S(" is_type=");
   D(rc == HS_XCTVal_ERR_TYPE ? 1 : 0);
   S("\n");
-
   // **THE XCT's NullTerm IS A uint32 WHERE THE OTHER TWO TABLES USE A uint16**, and
   // hs_monitors.c reads ResourceType -- also a uint32 -- into a uint16 local. So a type of
   // 0x00010001 would validate AS APP_MAIN. Harmless with types 0..4 and NASA's; driven here
@@ -16816,7 +16284,6 @@ U0 hs_block_validate()
   S(" accepted_as_main=");
   D(rc == CFE_SUCCESS ? 1 : 0);
   S("\n");
-
   hs_clear_tables();
   hs_xct[6].ResourceType = HS_XCTResType_DEVICE;
   hs_xct[6].NullTerm = 0x45464748;
@@ -16826,20 +16293,16 @@ U0 hs_block_validate()
   S(" is_nul=");
   D(rc == HS_XCTVal_ERR_NUL ? 1 : 0);
   S("\n");
-
   // ---- HS_ValidateMATable ------------------------------------------------------------------
-
   rc = HS_ValidateMATable(NULL);
   S("hsv_mat_null rc=");
   D(rc);
   S("\n");
-
   hs_clear_tables();
   rc = HS_ValidateMATable(hs_mat);
   S("hsv_mat_empty rc=");
   D(rc);
   S("\n");
-
   // BOTH ENABLED STATES ACCEPTED: ENABLED and NOEVENT differ only in whether the monitors emit
   // an event when they send, so both are valid here and `good = 2` says so.
   hs_clear_tables();
@@ -16849,7 +16312,6 @@ U0 hs_block_validate()
   S("hsv_mat_good rc=");
   D(rc);
   S("\n");
-
   // AN ENABLE STATE OF 3. Tested BEFORE the message id, so this entry's id is never looked at
   // -- which is why it is left invalid: if the order were reversed the error code would change.
   hs_clear_tables();
@@ -16860,7 +16322,6 @@ U0 hs_block_validate()
   S(" is_ena=");
   D(rc == HS_MATVal_ERR_ENA ? 1 : 0);
   S("\n");
-
   // AN INVALID MESSAGE ID on an enabled entry.
   hs_clear_tables();
   hs_mat_entry(3, HS_MATState_ENABLED, 0, 0, sizeof(CFE_MSG_CommandHeader), 0);
@@ -16870,7 +16331,6 @@ U0 hs_block_validate()
   S(" is_id=");
   D(rc == HS_MATVal_ERR_ID ? 1 : 0);
   S("\n");
-
   // A LENGTH OF 40000, past CFE_MISSION_SB_MAX_SB_MSG_SIZE.
   hs_clear_tables();
   hs_mat_entry(4, HS_MATState_ENABLED, 0, 0x18A2, 40000, 1);
@@ -16880,7 +16340,6 @@ U0 hs_block_validate()
   S(" is_len=");
   D(rc == HS_MATVal_ERR_LEN ? 1 : 0);
   S("\n");
-
   // **UPSTREAM #23: A LENGTH OF 100 ON A 16-BYTE BUFFER IS ACCEPTED.** 100 is more than six
   // times what HS_MATMsgBuf_t holds and 328 times less than the bound HS actually tests, so
   // this validates clean -- and the monitors would then TransmitMsg 100 bytes out of a 16-byte
@@ -16897,10 +16356,8 @@ U0 hs_block_validate()
   S(" bound=");
   D(CFE_MISSION_SB_MAX_SB_MSG_SIZE);
   S("\n");
-
   hs_clear_tables();
 }
-
 /*----------------------------------------------------------------------------------------------
  * BLOCK 4: the three monitors and the CDS writer -- hs_monitors.c's other half.
  *
@@ -16935,7 +16392,6 @@ U0 hs_block_validate()
  * `CurrentCPUHoggingTime == MaxCPUHoggingTime` -- not `>=`. HS_UTIL_HOGGING_TIMEOUT is 5, so the
  * fifth consecutive busy sample reports and the sixth, seventh and thousandth do not. The pass
  * below takes seven samples and exactly one event appears. */
-
 // Arm one AMT entry. Zeroing first matters: NullTerm must be 0 or the validators would reject
 // the table, and these passes reuse slots.
 U0 hs_arm_am(I64 i, U8 *name, U16 cycles, U16 action)
@@ -16945,7 +16401,6 @@ U0 hs_arm_am(I64 i, U8 *name, U16 cycles, U16 action)
   hs_amt[i].CycleCount = cycles;
   hs_amt[i].ActionType = action;
 }
-
 // Arm one EMT entry.
 U0 hs_arm_em(I64 i, U8 *name, U16 eid, U16 action)
 {
@@ -16954,7 +16409,6 @@ U0 hs_arm_em(I64 i, U8 *name, U16 eid, U16 action)
   hs_emt[i].EventID = eid;
   hs_emt[i].ActionType = action;
 }
-
 // One AMT monitor state line. The enable bit is printed as a BIT, not as the whole word, because
 // the word is one of 32 bits and a pass that armed a different entry would change it.
 U0 hs_show_am(U8 *tag, I64 i)
@@ -16967,14 +16421,11 @@ U0 hs_show_am(U8 *tag, I64 i)
   S(" last=");
   D(HS_AppData.AppMonLastExeCount[i]);
   S(" en=");
-  D((HS_AppData.AppMonEnables[i / HS_BITS_PER_APPMON_ENABLE] >>
-     i % HS_BITS_PER_APPMON_ENABLE) &
-    1);
+  D ((HS_AppData.AppMonEnables[i / HS_BITS_PER_APPMON_ENABLE] >> i % HS_BITS_PER_APPMON_ENABLE) & 1);
   S(" enword=");
   D(HS_AppData.AppMonEnables[i / HS_BITS_PER_APPMON_ENABLE]);
   S("\n");
 }
-
 // TWO CYCLES, NOT ONE, AND THE TRANSCRIPT IS WHAT SAID SO.
 //
 // The property hsm_app_moved1 pins is that the FIRST cycle after HS_AppMonStatusRefresh always
@@ -16997,18 +16448,15 @@ U0 hs_run_am_to_action()
   HS_MonitorApplications();
   HS_MonitorApplications();
 }
-
 // A long-format event message, built the way EVS builds one, so HS_MonitorEvent sees what it
 // would see off its event pipe. Only two fields matter to HS -- PacketID.EventID and
 // PacketID.AppName -- and the rest is zeroed so a translation that read a third field would
 // read a zero on both sides and would NOT be caught here. Named rather than implied.
 CFE_EVS_LongEventTlm_t hs_evt;
-
 U0 hs_make_event(U8 *appname, U16 eid)
 {
   MemSet(&hs_evt, 0, sizeof(CFE_EVS_LongEventTlm_t));
-  CFE_MSG_Init(&hs_evt.TelemetryHeader.Msg, CFE_SB_ValueToMsgId(CFE_EVS_LONG_EVENT_MSG_MID),
-               sizeof(CFE_EVS_LongEventTlm_t));
+  CFE_MSG_Init(&hs_evt.TelemetryHeader.Msg, CFE_SB_ValueToMsgId(CFE_EVS_LONG_EVENT_MSG_MID), sizeof(CFE_EVS_LongEventTlm_t));
   StrNCpy(hs_evt.Payload.PacketID.AppName, appname, CFE_MISSION_MAX_API_LEN - 1);
   hs_evt.Payload.PacketID.EventID = eid;
 }
@@ -17020,7 +16468,6 @@ U0 hs_block_monitors()
   I64 t0;
   I64 k;
   I32 util;
-
   // ---- HS_SetCDSData ----------------------------------------------------------------------
   //
   // FOUR FIELDS AND TWO OF THEM ARE CHECKSUMS. The assertion is the arithmetic relation
@@ -17028,7 +16475,6 @@ U0 hs_block_monitors()
   // translation that stored the complement of the WRONG field would produce two plausible
   // numbers and a zero here.
   hs_setup();
-
   // CDS DISABLED: the fields still move and nothing is written. `writes=0` is the witness for
   // the `if (CDSState == ENABLED)` guard, which has no other observable effect.
   HS_AppData.CDSState = HS_State_DISABLED;
@@ -17043,14 +16489,10 @@ U0 hs_block_monitors()
   S(" mrn=");
   D(HS_AppData.CDSData.MaxResetsNot);
   S(" ok=");
-  D(HS_AppData.CDSData.ResetsPerformed == (~HS_AppData.CDSData.ResetsPerformedNot)(U16) &&
-            HS_AppData.CDSData.MaxResets == (~HS_AppData.CDSData.MaxResetsNot)(U16)
-        ? 1
-        : 0);
+  D(HS_AppData.CDSData.ResetsPerformed == (~HS_AppData.CDSData.ResetsPerformedNot)(U16) && HS_AppData.CDSData.MaxResets == (~HS_AppData.CDSData.MaxResetsNot)(U16) ? 1 : 0);
   S(" writes=");
   D(es_cds_writes - w0);
   S("\n");
-
   // **ZERO IS THE CASE THAT NEEDS THE CAST.** ~0 as an int is 0xFFFFFFFF; stored in a uint16 it
   // is 65535, and the comparison must mask or it fails. A translation whose cast relabelled
   // rather than masked would print ok=0 on exactly this line and nowhere else.
@@ -17064,12 +16506,8 @@ U0 hs_block_monitors()
   S(" mrn=");
   D(HS_AppData.CDSData.MaxResetsNot);
   S(" ok=");
-  D(HS_AppData.CDSData.ResetsPerformed == (~HS_AppData.CDSData.ResetsPerformedNot)(U16) &&
-            HS_AppData.CDSData.MaxResets == (~HS_AppData.CDSData.MaxResetsNot)(U16)
-        ? 1
-        : 0);
+  D(HS_AppData.CDSData.ResetsPerformed == (~HS_AppData.CDSData.ResetsPerformedNot)(U16) && HS_AppData.CDSData.MaxResets == (~HS_AppData.CDSData.MaxResetsNot)(U16) ? 1 : 0);
   S("\n");
-
   // AND 0xFFFF, THE OTHER END: the complement is 0, so a reader who assumed the `Not` field is
   // a flag would see "not performed" on a maximal count.
   HS_SetCDSData(0xFFFF, 0xFFFF);
@@ -17082,7 +16520,6 @@ U0 hs_block_monitors()
   S(" mrn=");
   D(HS_AppData.CDSData.MaxResetsNot);
   S("\n");
-
   // CDS ENABLED WITH A HANDLE THAT IS NOT A REGISTERED CDS. CFE_ES_CopyToCDS fails and
   // HS_SetCDSData does not look at the return, so the in-memory copy is correct and nothing
   // persisted. `writes=0` with CDSState ENABLED is what says the failure was swallowed.
@@ -17097,9 +16534,7 @@ U0 hs_block_monitors()
   S(" writes=");
   D(es_cds_writes - w0);
   S("\n");
-
   // ---- HS_MonitorApplications --------------------------------------------------------------
-
   // THE NULL TABLE EARLY RETURN. Nothing to print but the countdown it did not touch -- so the
   // assertion is that a value planted before the call survives it. A function that fell
   // through would decrement it.
@@ -17110,7 +16545,6 @@ U0 hs_block_monitors()
   S("hsm_app_nulltbl cd=");
   D(HS_AppData.AppMonCheckInCountdown[0]);
   S("\n");
-
   // A COUNTER THAT MOVES RE-ARMS THE COUNTDOWN. Entry 0 watches the app this process really
   // has; CFE_ES_IncrementTaskCounter moves its main task's counter between the two calls.
   //
@@ -17129,7 +16563,6 @@ U0 hs_block_monitors()
   CFE_ES_IncrementTaskCounter();
   HS_MonitorApplications();
   hs_show_am("hsm_app_moved2", 0);
-
   // AND NOW LET IT RUN OUT. Three more cycles with no increment takes 3 -> 0 and fires the
   // EVENT action, which is HS_APPMON_FAIL_ERR_EID and nothing else -- and clears the enable
   // bit. `en=0` with the event above it is the pair that says the action ran.
@@ -17141,7 +16574,6 @@ U0 hs_block_monitors()
   // `!= 0` test and no second event appears. An expired monitor is silent, not repeating.
   HS_MonitorApplications();
   hs_show_am("hsm_app_expired", 0);
-
   // ENTRY 31 AND THE `1 << 31` CLEAR. enword goes from 0x80000000 (2147483648) to 0.
   hs_setup();
   HS_AppData.AMTablePtr = hs_amt;
@@ -17150,7 +16582,6 @@ U0 hs_block_monitors()
   hs_show_am("hsm_app31_armed", 31);
   hs_run_am_to_action();
   hs_show_am("hsm_app31_fired", 31);
-
   // AN UNRESOLVABLE NAME: the ERROR event on the first cycle (countdown == CycleCount) and a
   // DEBUG event after, and THE COUNTDOWN STILL RUNS OUT -- hs_monitors.HC's header records
   // that NASA's "not considered an automatic failure (or eventworthy)" is true about events
@@ -17163,7 +16594,6 @@ U0 hs_block_monitors()
   hs_show_am("hsm_app_noname1", 1);
   HS_MonitorApplications();
   hs_show_am("hsm_app_noname2", 1);
-
   // THE PROCESSOR RESET ACTION WITH ROOM. ResetsPerformed 0 of 3 -> the reset happens:
   // `psp_restart 1` appears, ResetsPerformed becomes 1, and **ServiceWatchdogFlag is
   // DISABLED** -- the most safety-critical assignment in HS. The three witnesses are on one
@@ -17186,7 +16616,6 @@ U0 hs_block_monitors()
   S(" wd=");
   D(HS_AppData.ServiceWatchdogFlag);
   S("\n");
-
   // AND AT THE LIMIT. ResetsPerformed == MaxResets -> HS_RESET_LIMIT_ERR_EID, no restart, and
   // **THE WATCHDOG KEEPS BEING SERVICED** -- which is the right answer and is the difference
   // between a board that stops rebooting and one that reboots forever.
@@ -17205,7 +16634,6 @@ U0 hs_block_monitors()
   S(" wd=");
   D(HS_AppData.ServiceWatchdogFlag);
   S("\n");
-
   // THE APPLICATION RESTART ACTION. CFE_ES_RestartApp on a resolvable app sets a control
   // request rather than restarting anything here, so the witness is the request field -- put
   // back immediately afterwards, because every later block runs in this same process.
@@ -17218,7 +16646,6 @@ U0 hs_block_monitors()
   D(CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest);
   S("\n");
   CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_RUN;
-
   // AND A RESTART OF AN APP THAT CANNOT BE RESOLVED: two events, the restart one and then
   // HS_APPMON_NOT_RESTARTED_ERR_EID, because `Status` is still the lookup's failure.
   hs_setup();
@@ -17229,7 +16656,6 @@ U0 hs_block_monitors()
   S("hsm_app_restart_noname ctlreq=");
   D(CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest);
   S("\n");
-
   // THE MESSAGE ACTION. Action type 4 is message index 0 (`ActionType - LAST_NONMSG - 1`), so
   // the MAT entry below is slot 0 and the arithmetic is what the pass is really testing: an
   // off-by-one would send a different entry or none.
@@ -17248,7 +16674,6 @@ U0 hs_block_monitors()
   S(" cool=");
   D(HS_AppData.MsgActCooldown[0]);
   S("\n");
-
   // ON COOLDOWN: the same entry, armed again, does NOT send -- MsgActExec stays where it was.
   // The cooldown is the state the previous pass left, which is why these two passes share a
   // setup and the countdown is re-armed by hand instead.
@@ -17266,7 +16691,6 @@ U0 hs_block_monitors()
   // send: cd goes to 0 and en to 0 whatever the cooldown decides. Without this line the
   // cooldown test asserts nothing.
   hs_show_am("hsm_app_msgact_cool", 4);
-
   // A DISABLED MAT ENTRY IS SKIPPED ENTIRELY, so neither the send nor the event happens.
   hs_setup();
   HS_AppData.AMTablePtr = hs_amt;
@@ -17281,7 +16705,6 @@ U0 hs_block_monitors()
   // Same reason as hsm_app_msgact_cool: exec=0 alone cannot tell a skipped MAT entry from a
   // monitor that never reached its action.
   hs_show_am("hsm_app_msgact_disabled", 4);
-
   // NOEVENT SENDS AND STAYS QUIET. exec moves, no HS_APPMON_MSGACTS_ERR_EID above it.
   hs_setup();
   HS_AppData.AMTablePtr = hs_amt;
@@ -17294,7 +16717,6 @@ U0 hs_block_monitors()
   D(HS_AppData.MsgActExec);
   S("\n");
   hs_show_am("hsm_app_msgact_noevent", 4);
-
   // AN ACTION TYPE PAST THE LAST MESSAGE INDEX takes the default arm, computes an index of 8,
   // fails the `< HS_MAX_MSG_ACT_TYPES` test and does NOTHING -- NASA's comment says "invalid
   // will be skipped". No event, no send, and the enable bit is cleared anyway.
@@ -17308,9 +16730,7 @@ U0 hs_block_monitors()
   D(HS_AppData.MsgActExec);
   S("\n");
   hs_show_am("hsm_app_msgact_oob", 5);
-
   // ---- HS_MonitorEvent ---------------------------------------------------------------------
-
   // THE NULL TABLE EARLY RETURN, asserted the same way: a counter that must not move.
   hs_setup();
   HS_AppData.EMTablePtr = NULL;
@@ -17319,7 +16739,6 @@ U0 hs_block_monitors()
   S("hsm_evt_nulltbl exec=");
   D(HS_AppData.MsgActExec);
   S("\n");
-
   // A MATCHING ID WITH THE WRONG NAME does nothing: HS tests the id first and the name second,
   // and BOTH must match. The id below is the armed one and the name is not.
   hs_setup();
@@ -17330,14 +16749,12 @@ U0 hs_block_monitors()
   S("hsm_evt_idonly ctlreq=");
   D(CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest);
   S("\n");
-
   // AND A MATCHING NAME WITH THE WRONG ID does nothing either.
   hs_make_event(hs_real_app, 43);
   HS_MonitorEvent(&hs_evt);
   S("hsm_evt_nameonly ctlreq=");
   D(CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest);
   S("\n");
-
   // BOTH MATCH -> RESTART.
   hs_make_event(hs_real_app, 42);
   HS_MonitorEvent(&hs_evt);
@@ -17345,7 +16762,6 @@ U0 hs_block_monitors()
   D(CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest);
   S("\n");
   CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_RUN;
-
   // **THE EMT'S ACTION 3 DELETES THE APPLICATION**, where the AMT's action 3 sent an event.
   // Same number, adjacent passes -- see the block comment. The witness is the control
   // request, put back straight after.
@@ -17358,7 +16774,6 @@ U0 hs_block_monitors()
   D(CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest);
   S("\n");
   CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_RUN;
-
   // THE EVENT MONITOR'S PROCESSOR RESET, with room and then at the limit -- the same pair as
   // the application monitor's, through a different function, because the two reset paths are
   // separate code and only one of them was exercised above.
@@ -17377,7 +16792,6 @@ U0 hs_block_monitors()
   S(" wd=");
   D(HS_AppData.ServiceWatchdogFlag);
   S("\n");
-
   hs_setup();
   HS_AppData.EMTablePtr = hs_emt;
   HS_AppData.CDSState = HS_State_DISABLED;
@@ -17393,7 +16807,6 @@ U0 hs_block_monitors()
   S(" wd=");
   D(HS_AppData.ServiceWatchdogFlag);
   S("\n");
-
   // THE EVENT MONITOR'S MESSAGE ACTION, which has its own copy of the index arithmetic and its
   // own cooldown test. Action HS_EMTActType_LAST_NONMSG + 2 is message index 1, so this also
   // pins that the two monitors index the SAME table the same way from different action spaces.
@@ -17409,7 +16822,6 @@ U0 hs_block_monitors()
   S(" cool1=");
   D(HS_AppData.MsgActCooldown[1]);
   S("\n");
-
   // ---- HS_MonitorUtilization ---------------------------------------------------------------
   //
   // THE AVERAGE ALWAYS DIVIDES BY FOUR AND NEVER COUNTS THE SAMPLES, so the first three
@@ -17432,7 +16844,6 @@ U0 hs_block_monitors()
     D(HS_AppData.UtilCpuPeak);
     S("\n");
   }
-
   // A SPIKE STAYS IN THE PEAK FOR 64 INTERVALS AND LEAVES THE AVERAGE AFTER FOUR. One high
   // sample, then four low ones: the average comes back down and the peak does not.
   hs_sim_set_util(9000);
@@ -17446,7 +16857,6 @@ U0 hs_block_monitors()
   S(" peak=");
   D(HS_AppData.UtilCpuPeak);
   S("\n");
-
   // THE HOGGING EVENT FIRES EXACTLY ONCE. HS_UTIL_HOGGING_TIMEOUT is 5 and the test is `==`,
   // so seven busy samples give one event -- and `hog=7` is the counter that kept climbing
   // past the threshold, which is what makes the `==` visible rather than inferred.
@@ -17462,7 +16872,6 @@ U0 hs_block_monitors()
   S(" max=");
   D(HS_AppData.MaxCPUHoggingTime);
   S("\n");
-
   // AND ONE IDLE SAMPLE RESETS THE COUNTER, so the next episode can report again -- five more
   // busy samples and a SECOND event appears.
   hs_sim_set_util(1000);
@@ -17477,7 +16886,6 @@ U0 hs_block_monitors()
   S("hsm_util_hogagain hog=");
   D(HS_AppData.CurrentCPUHoggingTime);
   S("\n");
-
   // WITH THE HOGGING INDICATOR DISABLED the counter is held at zero even at 100%, and no event
   // can ever fire -- the `&& CurrentCPUHogState == ENABLED` in the same condition.
   hs_setup();
@@ -17494,7 +16902,6 @@ U0 hs_block_monitors()
   S(" peak=");
   D(HS_AppData.UtilCpuPeak);
   S("\n");
-
   // AN UNKNOWN UTILISATION REPORTS 0xFFFFFFFF IN BOTH FIELDS and does not touch the tracker,
   // so the peak that was there is GONE from telemetry while still being in the array -- the
   // next successful sample brings it back. Driven in that order: unknown, then known.
@@ -17506,7 +16913,6 @@ U0 hs_block_monitors()
   S(" peak=");
   D(HS_AppData.UtilCpuPeak);
   S("\n");
-
   // AND A UTILISATION ABOVE THE MAXIMUM IS CLAMPED, not rejected. The simulated device cannot
   // report more than 10000 through the ADC, so this one is driven by poking the tracker's
   // input directly -- the only line in this block that reaches past the simulation, and it is
@@ -17521,10 +16927,8 @@ U0 hs_block_monitors()
   S(" is_max=");
   D(util == HS_CPU_UTILIZATION_MAX ? 1 : 0);
   S("\n");
-
   hs_setup();
 }
-
 /*----------------------------------------------------------------------------------------------
  * BLOCK 5: hs_cmds.c -- twelve command handlers, the housekeeping builder and the two refreshers.
  *
@@ -17557,7 +16961,6 @@ U0 hs_block_monitors()
  * the remaining 27 are summarised as "how many are the 0xFFFFFFFF sentinel". That is enough to
  * catch a loop that wrote the wrong number of slots or stopped early, and it keeps one pass to
  * six lines instead of thirty-two. */
-
 // Print every field HS_SendHkCmd writes, named. Three lines because the payload has three
 // natural groups and a 200-character line is unreadable in a diff.
 U0 hs_show_hk(U8 *tag)
@@ -17565,7 +16968,6 @@ U0 hs_show_hk(U8 *tag)
   HS_HkTlm_Payload_t *p = &HS_AppData.HkPacket.Payload;
   I64 i;
   I64 sentinels = 0;
-
   S(tag);
   S(" cc=");
   D(p->CmdCount);
@@ -17622,7 +17024,6 @@ U0 hs_show_hk(U8 *tag)
   D(sentinels);
   S("\n");
 }
-
 // The counters and the one state field a toggle moves. Taking the field BY VALUE rather than
 // printing the whole structure keeps one line per command and makes the pair of "transition" and
 // "already" lines line up in a diff.
@@ -17637,16 +17038,13 @@ U0 hs_show_cmd(U8 *tag, U8 state)
   D(state);
   S("\n");
 }
-
 // The one command with a payload.
 HS_SetMaxResetsCmd_t hs_maxcmd;
-
 U0 hs_block_cmds()
 {
   I32 rc;
   I64 i;
   U32 save_pipe;
-
   // ---- HS_ResetCounters and HS_ResetCmd ----------------------------------------------------
   //
   // FOUR FIELDS ZEROED AND RunStatus MUST NOT MOVE. The distinctive values go in first so
@@ -17672,7 +17070,6 @@ U0 hs_block_cmds()
   S(" run=");
   D(HS_AppData.RunStatus);
   S("\n");
-
   // AND HS_ResetCmd DOES NOT INCREMENT CmdCount, which is correct rather than a bug: it calls
   // HS_ResetCounters, which zeroes it. `cc=0` after a command is the assertion.
   HS_AppData.CmdCount = 7;
@@ -17682,7 +17079,6 @@ U0 hs_block_cmds()
   S(" cc=");
   D(HS_AppData.CmdCount);
   S("\n");
-
   // ---- HS_NoopCmd --------------------------------------------------------------------------
   hs_setup();
   rc = HS_NoopCmd(NULL);
@@ -17691,7 +17087,6 @@ U0 hs_block_cmds()
   S(" cc=");
   D(HS_AppData.CmdCount);
   S("\n");
-
   // ---- the five enable/disable pairs, each driven twice --------------------------------------
   //
   // THE APPLICATION MONITOR IS ENABLED BY DEFAULT, so its "disable" is the transition and its
@@ -17703,7 +17098,6 @@ U0 hs_block_cmds()
   hs_show_cmd("hsc_appmon_off", HS_AppData.CurrentAppMonState);
   rc = HS_DisableAppMonCmd(NULL);
   hs_show_cmd("hsc_appmon_off_again", HS_AppData.CurrentAppMonState);
-
   // AND THE ENABLE REFRESHES THE STATUS FIRST. The witness is the countdown: entry 0 is armed
   // in the table but AppMonCheckInCountdown is zero until a refresh runs, so `cd=` moving from
   // 0 to 3 is HS_AppMonStatusRefresh having been called from inside the command.
@@ -17719,7 +17113,6 @@ U0 hs_block_cmds()
   S("\n");
   rc = HS_EnableAppMonCmd(NULL);
   hs_show_cmd("hsc_appmon_on_again", HS_AppData.CurrentAppMonState);
-
   hs_setup();
   rc = HS_DisableAlivenessCmd(NULL);
   hs_show_cmd("hsc_alive_off", HS_AppData.CurrentAlivenessState);
@@ -17729,7 +17122,6 @@ U0 hs_block_cmds()
   hs_show_cmd("hsc_alive_on", HS_AppData.CurrentAlivenessState);
   rc = HS_EnableAlivenessCmd(NULL);
   hs_show_cmd("hsc_alive_on_again", HS_AppData.CurrentAlivenessState);
-
   // THE CPU HOG TOGGLE DOES **NOT** RESET CurrentCPUHoggingTime, which hs_cmds.HC's header
   // names: a hogging episode's count survives a disable and an enable. Planted before the
   // disable and read after the enable, so the line is the claim.
@@ -17746,15 +17138,12 @@ U0 hs_block_cmds()
   S("hsc_hog_time hog=");
   D(HS_AppData.CurrentCPUHoggingTime);
   S("\n");
-
   // ---- the event-monitor pair, which is the only one that touches the software bus ----------
-
   // THE REDUNDANT DISABLE FIRST, because the default state is DISABLED: no bus traffic, and
   // CmdCount moves because the deferred counting sees Status still CFE_SUCCESS.
   hs_setup();
   rc = HS_DisableEventMonCmd(NULL);
   hs_show_cmd("hsc_evtmon_off_already", HS_AppData.CurrentEventMonState);
-
   // THE ENABLE SUBSCRIBES TO BOTH FORMATS on HS's real event pipe.
   rc = HS_EnableEventMonCmd(NULL);
   S("hsc_evtmon_on rc=");
@@ -17766,11 +17155,9 @@ U0 hs_block_cmds()
   S(" state=");
   D(HS_AppData.CurrentEventMonState);
   S("\n");
-
   // AND AGAIN, WHICH IS THE "already" ARM -- no second subscription.
   rc = HS_EnableEventMonCmd(NULL);
   hs_show_cmd("hsc_evtmon_on_again", HS_AppData.CurrentEventMonState);
-
   // THE DISABLE UNSUBSCRIBES.
   rc = HS_DisableEventMonCmd(NULL);
   S("hsc_evtmon_off rc=");
@@ -17782,7 +17169,6 @@ U0 hs_block_cmds()
   S(" state=");
   D(HS_AppData.CurrentEventMonState);
   S("\n");
-
   // **THE FAILURE, AND THE RETURN IS STILL CFE_SUCCESS.** An invalid pipe id makes
   // CFE_SB_SubscribeEx refuse, so HS_EVENTMON_LONG_SUB_EID fires, CmdErrCount moves, the state
   // stays DISABLED -- and `rc=0`. That combination is upstream's design and the reason these
@@ -17802,7 +17188,6 @@ U0 hs_block_cmds()
   S(" state=");
   D(HS_AppData.CurrentEventMonState);
   S("\n");
-
   // AND THE DISABLE'S FAILURE, which needs the state forced to ENABLED first because the
   // "already disabled" arm would otherwise short-circuit it.
   HS_AppData.CurrentEventMonState = HS_State_ENABLED;
@@ -17819,9 +17204,7 @@ U0 hs_block_cmds()
   D(HS_AppData.CurrentEventMonState);
   S("\n");
   HS_AppData.EventPipe = save_pipe;
-
   // ---- the two CDS commands ----------------------------------------------------------------
-
   // HS_SetMaxResetsCmd IS HS'S ONLY COMMAND WITH A PAYLOAD and it is NOT range checked -- 0
   // means "never reset again" and 65535 is accepted. Both are driven, and the event text
   // reports what was STORED rather than what was asked for.
@@ -17842,7 +17225,6 @@ U0 hs_block_cmds()
   S(" mrn=");
   D(HS_AppData.CDSData.MaxResetsNot);
   S("\n");
-
   // ZERO: accepted, and it disarms every reset action in both monitors.
   hs_maxcmd.Payload.MaxResets = 0;
   rc = HS_SetMaxResetsCmd(&hs_maxcmd);
@@ -17853,7 +17235,6 @@ U0 hs_block_cmds()
   S(" mrn=");
   D(HS_AppData.CDSData.MaxResetsNot);
   S("\n");
-
   hs_maxcmd.Payload.MaxResets = 0xFFFF;
   rc = HS_SetMaxResetsCmd(&hs_maxcmd);
   S("hsc_setmax_max rc=");
@@ -17863,7 +17244,6 @@ U0 hs_block_cmds()
   S(" mrn=");
   D(HS_AppData.CDSData.MaxResetsNot);
   S("\n");
-
   // **HS_ResetResetsPerformedCmd RE-ARMS HS'S WILLINGNESS TO RESET THE PROCESSOR**, which is
   // the whole point of the command and is invisible in its name. MaxResets is preserved and
   // ResetsPerformed goes to zero, so the `<` test in both monitors starts passing again.
@@ -17878,9 +17258,7 @@ U0 hs_block_cmds()
   S(" mr=");
   D(HS_AppData.CDSData.MaxResets);
   S("\n");
-
   // ---- the two refreshers ------------------------------------------------------------------
-
   // HS_AppMonStatusRefresh WITH A MIXED TABLE. Four entries: one armed, one with a zero cycle
   // count, one with NOACT, one armed at index 31. The bitmap afterwards is the assertion --
   // bits 0 and 31 set, 1 and 2 clear -- and AppMonLastExeCount is zeroed for ALL of them
@@ -17889,8 +17267,8 @@ U0 hs_block_cmds()
   hs_setup();
   HS_AppData.AMTablePtr = hs_amt;
   hs_arm_am(0, hs_real_app, 3, HS_AMTActType_EVENT);
-  hs_arm_am(1, hs_real_app, 0, HS_AMTActType_EVENT);        // zero cycles -> not enabled
-  hs_arm_am(2, hs_real_app, 5, HS_AMTActType_NOACT);        // no action   -> not enabled
+  hs_arm_am(1, hs_real_app, 0, HS_AMTActType_EVENT); // zero cycles -> not enabled
+  hs_arm_am(2, hs_real_app, 5, HS_AMTActType_NOACT); // no action   -> not enabled
   hs_arm_am(31, hs_real_app, 7, HS_AMTActType_APP_RESTART); // the top bit
   for (i = 0; i < HS_MAX_MONITORED_APPS; i++) {
     HS_AppData.AppMonLastExeCount[i] = 0xDEAD; // must be zeroed for every slot
@@ -17914,7 +17292,6 @@ U0 hs_block_cmds()
   S(" last31=");
   D(HS_AppData.AppMonLastExeCount[31]);
   S("\n");
-
   // HS_MsgActsStatusRefresh clears all eight cooldowns. Planted non-zero first.
   for (i = 0; i < HS_MAX_MSG_ACT_TYPES; i++) {
     HS_AppData.MsgActCooldown[i] = 9 + i;
@@ -17927,9 +17304,7 @@ U0 hs_block_cmds()
   S(" c7=");
   D(HS_AppData.MsgActCooldown[7]);
   S("\n");
-
   // ---- HS_SendHkCmd ------------------------------------------------------------------------
-
   // THE DEFAULT-STATE PASS. Nothing loaded, nothing counted, no tables -- so AppMonLoaded,
   // EventMonLoaded, ExeCountState, MsgActsState and CDSState are all ENABLED from hs_setup()
   // and all five status bits are therefore SET. That is not what a reader expects from a
@@ -17938,7 +17313,6 @@ U0 hs_block_cmds()
   hs_setup();
   HS_SendHkCmd(NULL);
   hs_show_hk("hsc_hk_default");
-
   // **EVERY FLAG CLEARED**, which needs all five state fields disabled -- and no two of them
   // are set by the same thing, so this is the pass that pins which bit comes from which
   // field. flags=0 against flags=31 above.
@@ -17950,7 +17324,6 @@ U0 hs_block_cmds()
   HS_AppData.CDSState = HS_State_DISABLED;
   HS_SendHkCmd(NULL);
   hs_show_hk("hsc_hk_noflags");
-
   // AND ONE BIT AT A TIME, so a swapped pair of constants is visible. Five passes, five
   // distinct flag values: 1, 2, 4, 8, 16. A single all-set pass could not tell them apart.
   for (i = 0; i < 5; i++) {
@@ -17961,21 +17334,21 @@ U0 hs_block_cmds()
     HS_AppData.EventMonLoaded = HS_State_DISABLED;
     HS_AppData.CDSState = HS_State_DISABLED;
     switch (i) {
-      case 0:
-        HS_AppData.ExeCountState = HS_State_ENABLED;
-        break;
-      case 1:
-        HS_AppData.MsgActsState = HS_State_ENABLED;
-        break;
-      case 2:
-        HS_AppData.AppMonLoaded = HS_State_ENABLED;
-        break;
-      case 3:
-        HS_AppData.EventMonLoaded = HS_State_ENABLED;
-        break;
+      case 0 :
+      HS_AppData.ExeCountState = HS_State_ENABLED;
+      break;
+      case 1 :
+      HS_AppData.MsgActsState = HS_State_ENABLED;
+      break;
+      case 2 :
+      HS_AppData.AppMonLoaded = HS_State_ENABLED;
+      break;
+      case 3 :
+      HS_AppData.EventMonLoaded = HS_State_ENABLED;
+      break;
       default:
-        HS_AppData.CDSState = HS_State_ENABLED;
-        break;
+      HS_AppData.CDSState = HS_State_ENABLED;
+      break;
     }
     // THE XCT POINTER IS LEFT NULL, so the ExeCountState bit can be set without the
     // execution-counter loop running -- the two are independent and this pass is about the
@@ -17987,7 +17360,6 @@ U0 hs_block_cmds()
     D(HS_AppData.HkPacket.Payload.StatusFlags);
     S("\n");
   }
-
   /* THE POPULATED PASS. Every field carries a distinct value and the five resource types are
    * all present in the XCT:
    *
@@ -18016,7 +17388,6 @@ U0 hs_block_cmds()
   HS_AppData.CDSState = HS_State_DISABLED;
   HS_SetCDSData(2, 7);
   HS_AppData.AppMonEnables[0] = 0x80000001;
-
   MemSet(hs_xct, 0, sizeof(HS_XCTEntry_t) * HS_MAX_EXEC_CNT_SLOTS);
   // FROM HERE THE TASK-NAME LOOKUP IS NAME-AWARE -- see es_task_byname's declaration. Without
   // it slot 0 and slot 1 below both print the sentinel and the pass claims a distinction it
@@ -18040,7 +17411,6 @@ U0 hs_block_cmds()
   // NOTYPE goes in slot 5, which hs_show_hk counts in `rest_sentinel` rather than printing --
   // it is the one arm that does nothing at all and the sentinel is its whole observable.
   hs_xct[5].ResourceType = HS_XCTResType_NOTYPE;
-
   MemSet(hs_emt, 0, sizeof(HS_EMTEntry_t) * HS_MAX_MONITORED_EVENTS);
   // ANY NON-NOACT ACTION WILL DO: HS_SendHkCmd only RESOLVES the name and never takes the
   // action, so the value chosen here cannot affect the count. APP_RESTART rather than a
@@ -18050,31 +17420,26 @@ U0 hs_block_cmds()
   hs_arm_em(1, "NOSUCHAPP1", 2, HS_EMTActType_APP_RESTART);
   hs_arm_em(2, "NOSUCHAPP2", 3, HS_EMTActType_APP_RESTART);
   hs_arm_em(3, "NOSUCHAPP3", 4, HS_EMTActType_NOACT); // NOACT -> never looked up
-
   HS_SendHkCmd(NULL);
   hs_show_hk("hsc_hk_full");
-
   // AND THE SAME TABLE WITH ExeCountState DISABLED: the whole switch is skipped, so ALL
   // THIRTY-TWO slots are the sentinel including slot 0, which had a real counter a line ago.
   // `xc0=4294967295` is the witness for the outer `if` rather than for any one arm.
   HS_AppData.ExeCountState = HS_State_DISABLED;
   HS_SendHkCmd(NULL);
   hs_show_hk("hsc_hk_xcoff");
-
   // AND WITH A NULL XCT POINTER but ExeCountState ENABLED -- the other half of the same `&&`,
   // which a single pass could not separate.
   HS_AppData.ExeCountState = HS_State_ENABLED;
   HS_AppData.XCTablePtr = NULL;
   HS_SendHkCmd(NULL);
   hs_show_hk("hsc_hk_xcnull");
-
   // AND WITH A NULL EMT POINTER: InvalidEventMonCount is 0 and the 16-entry walk is skipped.
   // Zero is also what a clean table gives, so the PREVIOUS pass's 2 is what makes this one
   // mean anything -- the pair, not the line.
   HS_AppData.EMTablePtr = NULL;
   HS_SendHkCmd(NULL);
   hs_show_hk("hsc_hk_emtnull");
-
   /* ---- HS_AcquirePointers, failure arms only ------------------------------------------------
    *
    * ALL FOUR HANDLES ARE INVALID HERE, so every CFE_TBL_GetAddress fails and the four failure
@@ -18102,7 +17467,6 @@ U0 hs_block_cmds()
   S(" xct=");
   D(HS_AppData.ExeCountState);
   S("\n");
-
   // A SECOND CALL IS SILENT FOR ALL FOUR, because the first one cleared every guard. Four
   // events then none: that is what "to prevent redundant reporting" buys, and it is only
   // visible as the absence of events between these two lines.
@@ -18120,7 +17484,6 @@ U0 hs_block_cmds()
   S(" xct=");
   D(HS_AppData.ExeCountState);
   S("\n");
-
   /* DISABLED BUT LOADED: the two monitors report, the other two do not.
    *
    * **THE PRINTED LINE IS IDENTICAL TO hsc_acq_allfail's AND THE DISCRIMINATOR IS THE EVENTS
@@ -18148,12 +17511,10 @@ U0 hs_block_cmds()
   S(" xct=");
   D(HS_AppData.ExeCountState);
   S("\n");
-
   // Put the task lookup back to name-blind, so nothing after this block inherits it.
   es_task_byname[0] = '\0';
   hs_setup();
 }
-
 /*----------------------------------------------------------------------------------------------
  * BLOCK 6: hs_dispatch.c -- the length checker, the command-code switch, the id router and the
  * twelve wrappers.
@@ -18187,17 +17548,14 @@ U0 hs_block_cmds()
  * and block 5's assertions could not see it. The witness per arm is the handler's own event text
  * plus the counter, both already in the transcript.
  */
-
 // 128 bytes, 8-byte aligned -- the pattern HK's dispatch block established. CFE_SB_Buffer is
 // only as large as a CCSDS primary header, so a 12-byte HS_SetMaxResetsCmd_t will not fit in one
 // and a plain `CFE_SB_Buffer` local would be a buffer overrun waiting for the payload command.
 U64 hs_cmdbuf8[16];
-
 // The twelve command codes in NASA's switch order and each one's own sizeof. FILLED AT RUNTIME,
 // for the reason the probe arrays above state.
 U16 hs_ccs[12];
 I64 hs_lens[12];
-
 // **THE FUNCTION CODE IS READ BACK AND THE SET'S RETURN IS CHECKED**, and that is not belt and
 // braces -- it is a bug this helper had.
 //
@@ -18212,11 +17570,9 @@ I64 hs_lens[12];
 // something unencodable gets a visible disagreement instead of a quiet 0.
 U16 hs_cmd_set_cc;
 I32 hs_cmd_set_rc;
-
 CFE_SB_Buffer *hs_mkcmd(U32 mid, U16 cc, I64 len)
 {
   CFE_SB_Buffer *buf = hs_cmdbuf8(CFE_SB_Buffer *);
-
   MemSet(hs_cmdbuf8, 0, 16 * sizeof(U64));
   CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(mid), len);
   hs_cmd_set_rc = CFE_MSG_SetFcnCode(&buf->Msg, cc);
@@ -18231,7 +17587,6 @@ U0 hs_block_dispatch()
   I64 ok;
   U32 e0;
   I64 i;
-
   hs_ccs[0] = HS_NOOP_CC;
   hs_ccs[1] = HS_RESET_CC;
   hs_ccs[2] = HS_ENABLE_APP_MON_CC;
@@ -18258,7 +17613,6 @@ U0 hs_block_dispatch()
   hs_lens[9] = sizeof(HS_SetMaxResetsCmd_t);
   hs_lens[10] = sizeof(HS_EnableCpuHogCmd_t);
   hs_lens[11] = sizeof(HS_DisableCpuHogCmd_t);
-
   // ---- HS_VerifyMsgLength -------------------------------------------------------------------
   //
   // THE RIGHT LENGTH: true, no event, no counter.
@@ -18270,7 +17624,6 @@ U0 hs_block_dispatch()
   S(" ec=");
   D(HS_AppData.CmdErrCount);
   S("\n");
-
   // A WRONG LENGTH ON A GROUND COMMAND: false, HS_CMD_LEN_ERR_EID, and the counter moves.
   buf = hs_mkcmd(HS_CMD_MID, HS_NOOP_CC, 7);
   ok = HS_VerifyMsgLength(&buf->Msg, sizeof(HS_NoopCmd_t)) ? 1 : 0;
@@ -18279,7 +17632,6 @@ U0 hs_block_dispatch()
   S(" ec=");
   D(HS_AppData.CmdErrCount);
   S("\n");
-
   // **THE SAME WRONG LENGTH ON THE HOUSEKEEPING REQUEST**: false, a DIFFERENT event, and the
   // counter does NOT move. Same function, same numbers, different id -- which is the whole
   // mechanism. `ec=1` unchanged from the line above is the assertion.
@@ -18290,7 +17642,6 @@ U0 hs_block_dispatch()
   S(" ec=");
   D(HS_AppData.CmdErrCount);
   S("\n");
-
   // AND AN UNRELATED ID is a ground command as far as the checker is concerned -- the test is
   // `== HS_SEND_HK_MID`, not "is this one of mine", so HS_WAKEUP_MID is blamed on the operator.
   buf = hs_mkcmd(HS_WAKEUP_MID, 0, 7);
@@ -18300,7 +17651,6 @@ U0 hs_block_dispatch()
   S(" ec=");
   D(HS_AppData.CmdErrCount);
   S("\n");
-
   // ---- the twelve command codes through the switch ------------------------------------------
   //
   // ONE hs_setup() PER CODE so the counters start from a known place and the per-arm event is
@@ -18324,7 +17674,6 @@ U0 hs_block_dispatch()
     D(HS_AppData.CmdErrCount);
     S("\n");
   }
-
   // **UPSTREAM #24.** An unknown command code: the event reports a message id it never read.
   // `0x00000000` in the text above this line is the defect; `err=1` is the counter that does
   // move.
@@ -18344,7 +17693,6 @@ U0 hs_block_dispatch()
   S(" err=");
   D(HS_AppData.CmdErrCount);
   S("\n");
-
   // AND THE UNENCODABLE CODE ITSELF, kept as a pass of its own now that it is understood: 200
   // is refused by CFE_MSG_SetFcnCode, the message carries 0, and the dispatcher therefore runs
   // the NOOP. That is a property of the MESSAGE layer and not of HS, and having it one line
@@ -18361,7 +17709,6 @@ U0 hs_block_dispatch()
   S(" err=");
   D(HS_AppData.CmdErrCount);
   S("\n");
-
   // ---- a bad length through a wrapper, and the counter moves by EXACTLY ONE -----------------
   //
   // HK's wrappers have an `else` that counts; HS's do not, because HS_VerifyMsgLength counts
@@ -18376,7 +17723,6 @@ U0 hs_block_dispatch()
   S(" count=");
   D(HS_AppData.CmdCount);
   S("\n");
-
   // AND THE ONE WRAPPER WHOSE sizeof IS NOT 8. An 8-byte SET_MAX_RESETS is rejected -- the
   // only length check in the file that can tell a correct command from an empty one.
   hs_setup();
@@ -18391,9 +17737,7 @@ U0 hs_block_dispatch()
   S(" got=");
   D(sizeof(HS_NoopCmd_t));
   S("\n");
-
   // ---- HS_AppPipe ---------------------------------------------------------------------------
-
   // THE HOUSEKEEPING REQUEST ARM. The witness is the packet being rebuilt, so CmdCount in the
   // PAYLOAD -- not in HS_AppData -- is what says HS_SendHkCmd ran.
   hs_setup();
@@ -18405,7 +17749,6 @@ U0 hs_block_dispatch()
   S(" err=");
   D(HS_AppData.CmdErrCount);
   S("\n");
-
   // THE GROUND COMMAND ARM.
   hs_setup();
   buf = hs_mkcmd(HS_CMD_MID, HS_NOOP_CC, sizeof(HS_NoopCmd_t));
@@ -18415,7 +17758,6 @@ U0 hs_block_dispatch()
   S(" err=");
   D(HS_AppData.CmdErrCount);
   S("\n");
-
   // **THE `else` ARM IS AN ERROR, NOT DATA** -- unlike HK's and LC's routers, which end by
   // treating an unrecognised id as telemetry to process. HS's command pipe carries exactly two
   // ids; the event stream arrives on a separate pipe. And the counter moves BEFORE the event
@@ -18429,7 +17771,6 @@ U0 hs_block_dispatch()
   S(" err=");
   D(HS_AppData.CmdErrCount);
   S("\n");
-
   // AND THE WAKEUP ID ON THE COMMAND PIPE is also unrecognised -- HS subscribes to it on a
   // DIFFERENT pipe, so arriving here is a configuration error and is reported as one.
   hs_setup();
@@ -18440,7 +17781,6 @@ U0 hs_block_dispatch()
   S(" err=");
   D(HS_AppData.CmdErrCount);
   S("\n");
-
   // AND A SECOND CALL WITH A VALID ID AFTER THE STATIC CACHE IS WARM. HS_AppPipe caches the two
   // message ids in `static` locals on its first call and tests `CFE_SB_IsValidMsgId(CMD_MID)`
   // to decide whether to fill them. Everything above has already warmed it, so this line is
@@ -18456,10 +17796,8 @@ U0 hs_block_dispatch()
   S(" err=");
   D(HS_AppData.CmdErrCount);
   S("\n");
-
   hs_setup();
 }
-
 /*----------------------------------------------------------------------------------------------
  * BLOCK 7: hs_app.c -- the entry point, the three initialisers and the two loop levels. HS'S LAST.
  *
@@ -18501,7 +17839,6 @@ U0 hs_block_dispatch()
  * Application", which is also the witness that ExitApp was reached at all: a zero exit count is
  * what "never called" looks like too. The type is put back immediately.
  */
-
 // One line of watchdog state. Four counters, because the two services before the main loop are
 // the thing hs_app.HC's header calls the most safety-critical pair in HS -- and a COUNT is the
 // limit of what this can show, since what actually matters is the INTERVAL between them.
@@ -18518,9 +17855,7 @@ U0 hs_show_wd(U8 *tag, I64 s0)
   D(psp_wd_inits);
   S("\n");
 }
-
 U8 hs_cds_full[CFE_MISSION_ES_CDS_MAX_FULL_NAME_LEN];
-
 U0 hs_block_app()
 {
   I32 rc;
@@ -18548,7 +17883,6 @@ U0 hs_block_app()
   // Four scratch status locals, so no call that EMITS is ever printed piecewise around.
   I32 l_am, l_em, l_ma, l_xc;
   CFE_SB_Buffer *buf;
-
   // ---- HS_SbInit ---------------------------------------------------------------------------
   //
   // THE PIPE-BUSY FAILURE FIRST, because hs_setup() has held all three of HS's pipe names since
@@ -18562,7 +17896,6 @@ U0 hs_block_app()
   S(" is_success=");
   D(rc == CFE_SUCCESS ? 1 : 0);
   S("\n");
-
   // AND THE NOMINAL CHAIN, with the three names released so the creates succeed. Three pipes
   // and three subscriptions; the witness is that the three pipe ids in HS_AppData all MOVED and
   // are distinct, plus the housekeeping packet's header having been initialised -- a field
@@ -18585,29 +17918,21 @@ U0 hs_block_app()
   S("hsa_sbinit rc=");
   D(rc);
   S(" moved=");
-  D(HS_AppData.CmdPipe != save_pipe && HS_AppData.EventPipe != save_evt &&
-            HS_AppData.WakeupPipe != save_wake
-        ? 1
-        : 0);
+  D(HS_AppData.CmdPipe != save_pipe && HS_AppData.EventPipe != save_evt && HS_AppData.WakeupPipe != save_wake ? 1 : 0);
   S(" distinct=");
-  D(HS_AppData.CmdPipe != HS_AppData.EventPipe && HS_AppData.EventPipe != HS_AppData.WakeupPipe
-        ? 1
-        : 0);
+  D(HS_AppData.CmdPipe != HS_AppData.EventPipe && HS_AppData.EventPipe != HS_AppData.WakeupPipe ? 1 : 0);
   S(" hkmid=0x");
   H4(CFE_SB_MsgIdToValue(hk_mid));
   S(" hklen=");
   D(hk_len);
   S("\n");
-
   // THESE ARE HS'S PIPES FROM NOW ON. hs_setup() carries the ORIGINALS, so every later pass
   // that wants the subscriptions HS_SbInit just made has to use these -- captured here and
   // installed by hand where needed.
   save_pipe = HS_AppData.CmdPipe;
   save_evt = HS_AppData.EventPipe;
   save_wake = HS_AppData.WakeupPipe;
-
   // ---- HS_TblInit --------------------------------------------------------------------------
-
   // FOUR REGISTRATIONS SUCCEED AND FOUR LOADS FAIL. The handles are the witness for the first
   // half -- four distinct, non-negative values where hs_setup() left CFE_TBL_BAD_TABLE_HANDLE --
   // and the four state fields plus the 32 sentinels for the second.
@@ -18648,12 +17973,10 @@ U0 hs_block_app()
   S(" sentinels=");
   D(sentinels);
   S("\n");
-
   h_am = HS_AppData.AMTableHandle;
   h_em = HS_AppData.EMTableHandle;
   h_ma = HS_AppData.MATableHandle;
   h_xc = HS_AppData.XCTableHandle;
-
   // A SECOND HS_TblInit IS REFUSED AT STEP ONE as a duplicate registration, so the sequence
   // stops with HS_AMT_REG_ERR_EID and nothing after it. **AND IT RETURNS THE FAILURE**, unlike
   // the load failures -- which is the registration/load asymmetry stated as two return values
@@ -18664,7 +17987,6 @@ U0 hs_block_app()
   S(" is_success=");
   D(rc == CFE_SUCCESS ? 1 : 0);
   S("\n");
-
   // ---- HS_AcquirePointers, the SUCCESS arms ------------------------------------------------
   //
   // The four tables are registered now, so the exercise can load them from MEMORY -- which
@@ -18699,7 +18021,6 @@ U0 hs_block_app()
   S(" xc=");
   D(l_xc);
   S("\n");
-
   // AND NOW THE SUCCESS ARMS, INCLUDING THE TWO CFE_TBL_INFO_UPDATED ONES. The AMT's refresh
   // is visible as the enable bitmap appearing from nothing -- bits 0 and 31, which is also the
   // `1 << 31` the precedence bug broke -- and the MAT's as the cooldowns being cleared. The
@@ -18735,7 +18056,6 @@ U0 hs_block_app()
   S(" xct=");
   D(HS_AppData.ExeCountState);
   S("\n");
-
   // A SECOND CALL WITH NO NEW TABLE DATA: the pointers are re-acquired and **the refreshers do
   // NOT run**, because CFE_TBL_GetAddress answers CFE_SUCCESS rather than CFE_TBL_INFO_UPDATED
   // the second time. The witness is the cooldown STAYING where this pass puts it -- a function
@@ -18749,7 +18069,6 @@ U0 hs_block_app()
   S(" cool0=");
   D(HS_AppData.MsgActCooldown[0]);
   S("\n");
-
   // ---- HS_ProcessMain ----------------------------------------------------------------------
   //
   // ONE CYCLE DOES SIX THINGS and this drives SIX cycles, because three of them only show up
@@ -18787,7 +18106,6 @@ U0 hs_block_app()
     D(psp_wd_services - s0);
     S("\n");
   }
-
   // WITH THE WATCHDOG FLAG CLEARED -- which is what both monitors do before a software reset --
   // HS_ProcessMain stops petting. `wd=0` is the assertion, and it is the other half of the
   // reset path block 4 drove from the monitor's side.
@@ -18800,7 +18118,6 @@ U0 hs_block_app()
   D(psp_wd_services - s0);
   S("\n");
   HS_AppData.ServiceWatchdogFlag = HS_State_ENABLED;
-
   // AND WITH THE ALIVENESS INDICATOR OFF, the counter does not move at all -- so the dots are
   // not merely suppressed, the counting stops.
   HS_AppData.CurrentAlivenessState = HS_State_DISABLED;
@@ -18809,9 +18126,7 @@ U0 hs_block_app()
   S("hsa_main_noalive alive=");
   D(HS_AppData.AlivenessCounter);
   S("\n");
-
   // ---- HS_ProcessCommands ------------------------------------------------------------------
-
   // BOTH PIPES EMPTY: CFE_SUCCESS, which is the `CFE_SB_NO_MESSAGE -> CFE_SUCCESS` conversion
   // doing its job twice. HS's REAL pipes go in here -- the ones HS_SbInit made and subscribed,
   // not the ones hs_setup() carries.
@@ -18825,7 +18140,6 @@ U0 hs_block_app()
   S(" evts=");
   D(HS_AppData.EventsMonitoredCount);
   S("\n");
-
   // ONE COMMAND ON THE COMMAND PIPE, put there through the real software bus so the whole path
   // runs: TransmitMsg -> route -> queue -> ReceiveBuffer -> HS_AppPipe -> the handler. CmdCount
   // moving is the witness that the message arrived AND was dispatched.
@@ -18851,7 +18165,6 @@ U0 hs_block_app()
   S(" count=");
   D(HS_AppData.CmdCount);
   S("\n");
-
   // AND THE EVENT PIPE, WHICH ONLY RUNS WHEN THE EVENT MONITOR IS ENABLED. Enabling it
   // subscribes; then an event message transmitted onto the bus is dequeued here and
   // EventsMonitoredCount moves -- BEFORE HS_MonitorEvent is called, so the count is "events
@@ -18882,7 +18195,6 @@ U0 hs_block_app()
   S("\n");
   CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_RUN;
   HS_DisableEventMonCmd(NULL);
-
   /* ---- HS_AppMain --------------------------------------------------------------------------
    *
    * RUN AS A CORE APP WITH APP_EXIT ALREADY REQUESTED, so CFE_ES_RunLoop returns false on its
@@ -18902,7 +18214,6 @@ U0 hs_block_app()
   CFE_ES_Global.SystemState = CFE_ES_SystemState_CORE_READY;
   CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
   CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_EXIT;
-
   hs_setup();
   s0 = psp_wd_services;
   x0 = es_taskexits;
@@ -18916,7 +18227,6 @@ U0 hs_block_app()
   D(es_taskexits - x0);
   S("\n");
   hs_show_wd("hsa_main_initfail", s0);
-
   /* AND THE NOMINAL ENTRY. Everything released: the three pipe names, the four table names, and
    * the CDS -- so HS_AppInit runs end to end and the watchdog prologue is reached.
    *
@@ -18954,11 +18264,9 @@ U0 hs_block_app()
   S("hsa_main_ok_dev running=");
   D(psp_io_running);
   S("\n");
-
   CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_RUN;
   CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_EXTERNAL;
   CFE_ES_Global.SystemState = CFE_ES_SystemState_OPERATIONAL;
-
   /* ---- HS_AppInit's five CDS paths ----------------------------------------------------------
    *
    * The CDS area "HS_CDS" exists by now -- the nominal HS_AppMain above created it -- so every
@@ -18966,7 +18274,6 @@ U0 hs_block_app()
    * are below, and all five assert the CDS FIELDS rather than the return: HS_SbInit and
    * HS_TblInit fail on every pass, so `rc=` is the later failure and the CDS work happened
    * before it. See the block comment. */
-
   /* **A DISTINCTIVE PAIR IS STORED FIRST, AND THAT IS WHAT MAKES "RESTORED" MEAN ANYTHING.**
    *
    * HS_AppMain's own HS_SetCDSData wrote (0, HS_MAX_RESTART_ACTIONS) = (0, 3) -- which is also
@@ -18987,7 +18294,6 @@ U0 hs_block_app()
   S(" mr=");
   D(HS_AppData.CDSData.MaxResets);
   S("\n");
-
   // ALREADY EXISTS AND VALID: restored, the complements check out, no event.
   hs_setup();
   rc = HS_AppInit();
@@ -19000,14 +18306,10 @@ U0 hs_block_app()
   S(" mr=");
   D(HS_AppData.CDSData.MaxResets);
   S(" ok=");
-  D(HS_AppData.CDSData.ResetsPerformed == (~HS_AppData.CDSData.ResetsPerformedNot)(U16) &&
-            HS_AppData.CDSData.MaxResets == (~HS_AppData.CDSData.MaxResetsNot)(U16)
-        ? 1
-        : 0);
+  D(HS_AppData.CDSData.ResetsPerformed == (~HS_AppData.CDSData.ResetsPerformedNot)(U16) && HS_AppData.CDSData.MaxResets == (~HS_AppData.CDSData.MaxResetsNot)(U16) ? 1 : 0);
   S(" restored=");
   D(HS_AppData.CDSData.ResetsPerformed == 5 && HS_AppData.CDSData.MaxResets == 9 ? 1 : 0);
   S("\n");
-
   /* **ALREADY EXISTS AND CORRUPT.** The pair in the CDS is still (5, 9) from the prime, so the
    * only thing changed here is ONE complement -- the minimum that makes `x == (uint16)~xNot`
    * fail. HS_CDS_CORRUPT_ERR_EID fires and the counts drop to (0, HS_MAX_RESTART_ACTIONS),
@@ -19026,11 +18328,8 @@ U0 hs_block_app()
   S(" mr=");
   D(HS_AppData.CDSData.MaxResets);
   S(" is_default=");
-  D(HS_AppData.CDSData.ResetsPerformed == 0 && HS_AppData.CDSData.MaxResets == HS_MAX_RESTART_ACTIONS
-        ? 1
-        : 0);
+  D(HS_AppData.CDSData.ResetsPerformed == 0 && HS_AppData.CDSData.MaxResets == HS_MAX_RESTART_ACTIONS ? 1 : 0);
   S("\n");
-
   // A FAILED RESTORE, which is a different arm from a corrupt one: HS_CDS_RESTORE_ERR_EID and
   // the same reinitialisation. Steered with the simulated PSP's read failure, which is the only
   // way in -- a real CFE_ES_RestoreFromCDS failure needs the device to refuse.
@@ -19045,7 +18344,6 @@ U0 hs_block_app()
   S(" mr=");
   D(HS_AppData.CDSData.MaxResets);
   S("\n");
-
   /* **A FRESH CDS**, which needed the area removed to reach -- every pass above took the
    * ALREADY_EXISTS arm because HS_AppMain created "HS_CDS" and nothing removes it.
    *
@@ -19092,11 +18390,8 @@ U0 hs_block_app()
   S(" mr=");
   D(HS_AppData.CDSData.MaxResets);
   S(" is_default=");
-  D(HS_AppData.CDSData.ResetsPerformed == 0 && HS_AppData.CDSData.MaxResets == HS_MAX_RESTART_ACTIONS
-        ? 1
-        : 0);
+  D(HS_AppData.CDSData.ResetsPerformed == 0 && HS_AppData.CDSData.MaxResets == HS_MAX_RESTART_ACTIONS ? 1 : 0);
   S("\n");
-
   /* AND A FAILED REGISTRATION: **CDSState goes DISABLED and the counts are initialised ANYWAY.**
    * NASA's comment is "Initialize values anyway (they will not be saved)", and that is what
    * keeps HS enforcing its reset limit within one boot on a board whose CDS is broken.
@@ -19123,7 +18418,6 @@ U0 hs_block_app()
   S(" mr=");
   D(HS_AppData.CDSData.MaxResets);
   S("\n");
-
   /* **HS_AppInit'S EVS-REGISTRATION FAILURE IS NOT REACHED, AND THAT IS NAMED RATHER THAN
    * PAPERED OVER.**
    *
@@ -19140,10 +18434,8 @@ U0 hs_block_app()
    * in the exercise than the one line it buys.
    *
    * So it stands as unreached. The other four HS_AppInit outcomes are all driven above. */
-
   hs_setup();
 }
-
 // =====================  SC, THE SEVENTH cFS APP -- THE CLOCK-FREE HALF  =====================
 //
 // **WHY THIS BLOCK EXISTS BEFORE SC IS FINISHED.** The six apps before SC were gated and
@@ -19180,11 +18472,9 @@ SC_RtsInfoEntry_t sc_rts_info[SC_NUMBER_OF_RTS];
 SC_AtsCmdStatusEntry_t sc_ats_status[SC_NUMBER_OF_ATS][SC_MAX_ATS_CMDS];
 SC_AtpControlBlock_t sc_atp;
 SC_RtpControlBlock_t sc_rtp;
-
 U0 sc_wire()
 {
   I64 i;
-
   MemSet(&SC_AppData, 0, sizeof(SC_AppData));
   MemSet(&SC_OperData, 0, sizeof(SC_OperData));
   MemSet(sc_ats_buf, 0, sizeof(sc_ats_buf));
@@ -19195,7 +18485,6 @@ U0 sc_wire()
   MemSet(sc_ats_status, 0, sizeof(sc_ats_status));
   MemSet(&sc_atp, 0, sizeof(sc_atp));
   MemSet(&sc_rtp, 0, sizeof(sc_rtp));
-
   for (i = 0; i < SC_NUMBER_OF_ATS; i++) {
     SC_OperData.AtsTblHandle[i] = CFE_TBL_BAD_TABLE_HANDLE;
     SC_OperData.AtsTblAddr[i] = &sc_ats_buf[i][0];
@@ -19216,10 +18505,8 @@ U0 sc_wire()
   SC_OperData.RtsCtrlBlckAddr = &sc_rtp;
   SC_OperData.AtsCtrlBlckHandle = CFE_TBL_BAD_TABLE_HANDLE;
   SC_OperData.AtsCtrlBlckAddr = &sc_atp;
-
   // Wakeups, not seconds. SC_ComputeAbsWakeup adds a relative count to this.
   SC_AppData.CurrentWakeupCount = 1000;
-
   // **THE ATP MUST BE IDLE, AND A MEMSET DOES NOT MAKE IT IDLE.** SC_Status_IDLE is 2 and
   // SC_Status_EMPTY is 0, so a zeroed control block is in a state that is neither running nor
   // idle -- and SC_StartAtsCmd tests `AtpState == SC_Status_IDLE`, so every ATS command was
@@ -19230,7 +18517,6 @@ U0 sc_wire()
   // In the real app this is not a memset either: the ATP control block is a cFE TABLE and its
   // default image has AtpState = SC_Status_IDLE. sc_app.c's registration is what loads it.
   sc_atp.AtpState = SC_Status_IDLE;
-
   // **AND THE TIME ACCESSOR MUST BE SET, FOR THE SAME REASON THE ATP MUST BE IDLE.**
   // SC_AppData.TimeRef is a one-member class holding a FUNCTION POINTER, and SC_GetCurrentTime
   // calls it. A MemSet leaves it NULL, so the first pass that reached SC_GetCurrentTime jumped to
@@ -19245,7 +18531,6 @@ U0 sc_wire()
   // does not recognise.
   SC_AppData.TimeRef = SC_LookupTimeAccessor(SC_TimeRef_USE_CFE_TIME);
 }
-
 // Write one ATS entry at a word offset and return the offset of the next. `bytes` is the PACKET
 // length, excluding SC's own eight-byte header.
 //
@@ -19255,7 +18540,6 @@ U0 sc_wire()
 U16 sc_ats_put(I64 ats, U16 off, U16 cmdnum, U16 tms, U16 tls, I64 bytes)
 {
   SC_AtsEntry_t *e = &sc_ats_buf[ats][off](SC_AtsEntry_t *);
-
   CFE_MSG_Init(&e->Msg.Msg, CFE_SB_ValueToMsgId(SC_CMD_MID), sizeof(CFE_MSG_CommandHeader));
   CFE_MSG_SetSize(&e->Msg.Msg, bytes);
   e->Header.Pad = 0;
@@ -19268,7 +18552,6 @@ U16 sc_ats_put(I64 ats, U16 off, U16 cmdnum, U16 tms, U16 tls, I64 bytes)
 U16 sc_app_put(U16 off, U16 cmdnum, U16 tms, U16 tls, I64 bytes)
 {
   SC_AtsEntry_t *e = &sc_append_buf[off](SC_AtsEntry_t *);
-
   CFE_MSG_Init(&e->Msg.Msg, CFE_SB_ValueToMsgId(SC_CMD_MID), sizeof(CFE_MSG_CommandHeader));
   CFE_MSG_SetSize(&e->Msg.Msg, bytes);
   e->Header.Pad = 0;
@@ -19277,14 +18560,12 @@ U16 sc_app_put(U16 off, U16 cmdnum, U16 tms, U16 tls, I64 bytes)
   e->Header.TimeTag_LS = tls;
   return SC_EntryOffsetAdvance(SC_ENTRY_OFFSET_C(off), bytes + SC_ATS_HEADER_SIZE);
 }
-
 // `valid_mid` 0 leaves the message id at zero, which is SC's end-of-buffer marker when the wakeup
 // count is zero too.
 U16 sc_rts_put(I64 rts, U16 off, U32 wakeup, I64 bytes, I64 valid_mid)
 {
   SC_RtsEntry_t *e = &sc_rts_buf[rts][off](SC_RtsEntry_t *);
   CFE_SB_MsgId mid;
-
   // HOISTED: CFE_SB_ValueToMsgId and CFE_SB_InvalidMsgId are calls, and a ternary of two calls in
   // an argument position is the shape this port keeps out of argument lists.
   if (valid_mid)
@@ -19296,7 +18577,6 @@ U16 sc_rts_put(I64 rts, U16 off, U32 wakeup, I64 bytes, I64 valid_mid)
   e->Header.WakeupCount = wakeup;
   return SC_EntryOffsetAdvance(SC_ENTRY_OFFSET_C(off), bytes + SC_RTS_HEADER_SIZE);
 }
-
 // Print the time-sorted list and the per-command offsets. THE TWO INDEXINGS ARE THE POINT: `seq`
 // is a SEQUENCE index into the time order and `off` is keyed by a COMMAND index, and sc_tbl.HC's
 // header explains why mixing them is silent. Both for the same i makes the sort visible.
@@ -19307,7 +18587,6 @@ U0 sc_show_ats(U8 *tag, I64 ats, I64 n)
   SC_AtsCmdNumRecord_t *seqrec;
   SC_AtsCmdEntryOffsetRecord_t *offrec;
   SC_AtsCmdStatusEntry_t *strec;
-
   S(tag);
   S(" cmds=");
   D(info->NumberOfCommands);
@@ -19333,7 +18612,6 @@ U0 sc_show_ats(U8 *tag, I64 ats, I64 n)
     S("\n");
   }
 }
-
 // ---------------------------------------------------------------------------------------------
 // SC BLOCK 1: sc_loads.c -- verify, load, sort.
 //
@@ -19351,7 +18629,6 @@ U0 sc_block_loads()
   I64 i;
   U16 off;
   U16 last;
-
   // ---- an EMPTY table is an error, and the return value is the opposite of intuition ---------
   //
   // SC_VerifyAtsEntry returns CFE_SUCCESS for the first (zero) command number, SC_VerifyAtsTable
@@ -19364,7 +18641,6 @@ U0 sc_block_loads()
   S(" is_err=");
   D(rc == SC_ERROR);
   S("\n");
-
   // ---- three entries, times descending, then a fourth tying with the second -----------------
   sc_wire();
   off = sc_ats_put(0, SC_ENTRY_OFFSET_FIRST, 1, 0, 300, SC_PACKET_MIN_SIZE);
@@ -19384,14 +18660,12 @@ U0 sc_block_loads()
   S(" is_success=");
   D(rc == CFE_SUCCESS);
   S("\n");
-
   // AND THE LOAD, which walks the same buffer a second time with different code. The two walks
   // are separate functions by design -- sc_loads.HC's note on SC_UpdateAppend trusting what the
   // validator checked -- so a divergence between them shows up as these lines disagreeing about
   // the command count.
   SC_LoadAts(SC_ATS_IDX_C(0));
   sc_show_ats("scl_load", 0, 4);
-
   // ---- a duplicate command number, whose event names WHERE the first one was ----------------
   //
   // The dup-test array stores an INDEX, not a flag, which is why SC_DUP_TEST_UNUSED is -1 and not
@@ -19408,7 +18682,6 @@ U0 sc_block_loads()
   S(" first_off=");
   D(off);
   S("\n");
-
   // ---- a command number above SC_MAX_ATS_CMDS ------------------------------------------------
   sc_wire();
   sc_ats_put(0, SC_ENTRY_OFFSET_FIRST, SC_MAX_ATS_CMDS + 1, 0, 10, SC_PACKET_MIN_SIZE);
@@ -19418,7 +18691,6 @@ U0 sc_block_loads()
   S(" is_err=");
   D(rc == SC_ERROR);
   S("\n");
-
   // ---- a packet shorter than SC_PACKET_MIN_SIZE and one longer than SC_PACKET_MAX_SIZE ------
   sc_wire();
   sc_ats_put(0, SC_ENTRY_OFFSET_FIRST, 1, 0, 10, SC_PACKET_MIN_SIZE - 1);
@@ -19428,7 +18700,6 @@ U0 sc_block_loads()
   S(" is_err=");
   D(rc == SC_ERROR);
   S("\n");
-
   sc_wire();
   sc_ats_put(0, SC_ENTRY_OFFSET_FIRST, 1, 0, 10, SC_PACKET_MAX_SIZE + 1);
   rc = SC_ValidateAts(&sc_ats_buf[0][0](U8 *));
@@ -19437,7 +18708,6 @@ U0 sc_block_loads()
   S(" is_err=");
   D(rc == SC_ERROR);
   S("\n");
-
   // ---- THE TWO BUFFER-BOUND ARMS, AND WHY THEY ARE DRIVEN THROUGH SC_VerifyAtsTable ---------
   //
   // A FIRST VERSION OF BOTH PASSES ASSERTED NOTHING. It planted one entry near the END of the
@@ -19461,7 +18731,6 @@ U0 sc_block_loads()
   S(" is_err=");
   D(rc == SC_ERROR);
   S(" words=5\n");
-
   // BufferWords = 3: not even the smallest possible entry fits, a DIFFERENT event
   // (SC_VERIFY_ATS_END_ERR_EID) and the one that prints `buf words`.
   sc_wire();
@@ -19472,7 +18741,6 @@ U0 sc_block_loads()
   S(" is_err=");
   D(rc == SC_ERROR);
   S(" words=3\n");
-
   // AND THE `EntryIndex >= BufferWords` ARM, which NASA's own comment says the process logic
   // cannot reach -- "we must include the greater than to protect against our own potential
   // coding errors". Calling the entry verifier DIRECTLY reaches it, and it returns CFE_SUCCESS:
@@ -19485,7 +18753,6 @@ U0 sc_block_loads()
   S(" is_success=");
   D(rc == CFE_SUCCESS);
   S("\n");
-
   // ---- AND A ZEROED DUP-TEST ARRAY MAKES EVERY COMMAND A DUPLICATE --------------------------
   //
   // This pass was written to show the THIRD kind of value SC_VerifyAtsEntry returns -- a positive
@@ -19508,7 +18775,6 @@ U0 sc_block_loads()
   S(" unused=");
   D(SC_DUP_TEST_UNUSED);
   S("\n");
-
   for (i = 0; i < SC_MAX_ATS_CMDS; i++) {
     SC_OperData.AtsDupTestArray[i] = SC_DUP_TEST_UNUSED;
   }
@@ -19522,7 +18788,6 @@ U0 sc_block_loads()
   S(" min_possible=");
   D(SC_ATS_HDR_NOPKT_WORDS + 1);
   S("\n");
-
   // ---- the five invalid-ATS-index guards, which are five different event ids ------------------
   sc_wire();
   SC_LoadAts(SC_ATS_IDX_C(SC_NUMBER_OF_ATS));
@@ -19535,7 +18800,6 @@ U0 sc_block_loads()
   S(" cmds=");
   D(sc_ats_info[0].NumberOfCommands);
   S("\n");
-
   // ---- A FAILED LOAD WIPES THE TABLE rather than leaving a partial one -----------------------
   //
   // Two good entries then a repeated command number. SC_LoadAts calls SC_InitAtsTables a SECOND
@@ -19552,7 +18816,6 @@ U0 sc_block_loads()
   D(sc_ats_info[0].AtsSize);
   S("\n");
 }
-
 // ---------------------------------------------------------------------------------------------
 // SC BLOCK 2: the append table -- and UPSTREAM #25 BECOMES A TRANSCRIPT LINE.
 //
@@ -19576,21 +18839,18 @@ U0 sc_block_append()
   SC_AtsCmdEntryOffsetRecord_t *o5;
   SC_AtsCmdEntryOffsetRecord_t *o6;
   SC_AtsCmdEntryOffsetRecord_t *o9;
-
   sc_wire();
   off = sc_app_put(SC_ENTRY_OFFSET_FIRST, 5, 0, 500, SC_PACKET_MIN_SIZE);
   off = sc_app_put(off, 6, 0, 600, SC_PACKET_MIN_SIZE);
   S("sca_built words=");
   D(off);
   S("\n");
-
   rc = SC_ValidateAppend(sc_append_buf(U8 *));
   S("sca_validate rc=");
   D(rc);
   S(" is_success=");
   D(rc == CFE_SUCCESS);
   S("\n");
-
   SC_UpdateAppend();
   hk_bytes = SC_OperData.HkPacket.Payload.AppendByteCount;
   words = SC_AppData.AppendWordCount;
@@ -19609,7 +18869,6 @@ U0 sc_block_append()
   S(" load=");
   D(SC_OperData.HkPacket.Payload.AppendLoadCount);
   S("\n");
-
   // ---- AND THE APPEND ACTUALLY HAPPENS, which the stand-in made impossible to say ------------
   //
   // Two commands already in ATS A, then the two above appended. Command 6 is NEW and command 5
@@ -19642,7 +18901,6 @@ U0 sc_block_append()
   S(" c9=");
   D(SC_IDX_AS_UINT(o9->Offset));
   S("\n");
-
   // ---- an EMPTY append table, rejected for the same reason an empty ATS is -- the bound is the
   // only difference between the two callers.
   sc_wire();
@@ -19655,7 +18913,6 @@ U0 sc_block_append()
   D(SC_APPEND_BUFF_SIZE32);
   S("\n");
 }
-
 // ---------------------------------------------------------------------------------------------
 // SC BLOCK 3: sc_loads.c's RTS half, and sc_state.c's RTS stepping.
 //
@@ -19669,7 +18926,6 @@ U0 sc_block_rts()
   I32 rc;
   U16 off;
   SC_RtsEntry_t *e;
-
   // ---- a good two-command RTS ----------------------------------------------------------------
   sc_wire();
   off = sc_rts_put(0, SC_ENTRY_OFFSET_FIRST, 5, SC_PACKET_MIN_SIZE, 1);
@@ -19685,7 +18941,6 @@ U0 sc_block_rts()
   S(" hdrw=");
   D(SC_RTS_HDR_WORDS);
   S("\n");
-
   // ---- an invalid id with a NON-ZERO wakeup count: an error, not a terminator -----------------
   sc_wire();
   sc_rts_put(0, SC_ENTRY_OFFSET_FIRST, 9, SC_PACKET_MIN_SIZE, 0);
@@ -19693,7 +18948,6 @@ U0 sc_block_rts()
   S("scr_parse_badmid ok=");
   D(ok);
   S("\n");
-
   // ---- the same id with a ZERO count: the normal end of the buffer ---------------------------
   sc_wire();
   sc_rts_put(0, SC_ENTRY_OFFSET_FIRST, 0, SC_PACKET_MIN_SIZE, 0);
@@ -19701,7 +18955,6 @@ U0 sc_block_rts()
   S("scr_parse_term ok=");
   D(ok);
   S("\n");
-
   // ---- a length below the minimum -------------------------------------------------------------
   sc_wire();
   sc_rts_put(0, SC_ENTRY_OFFSET_FIRST, 1, SC_PACKET_MIN_SIZE - 1, 1);
@@ -19709,7 +18962,6 @@ U0 sc_block_rts()
   S("scr_parse_short ok=");
   D(ok);
   S("\n");
-
   // ---- A COMMAND THAT RUNS PAST THE END, reached by WALKING there ----------------------------
   //
   // SC_ParseRts has no size parameter -- its bound is SC_RTS_BUFF_SIZE32, 75 words -- so unlike
@@ -19733,7 +18985,6 @@ U0 sc_block_rts()
   S(" limit=");
   D(SC_RTS_BUFF_SIZE32);
   S("\n");
-
   // ---- EXACTLY FULL IS SUCCESS, and it is its own arm ----------------------------------------
   //
   // `i + IndexDelta == SC_RTS_BUFF_SIZE32` sets Done without an event, one line above the `>`
@@ -19747,7 +18998,6 @@ U0 sc_block_rts()
   S("scr_parse_exact ok=");
   D(ok);
   S("\n");
-
   // ---- AND THE "LOOKS LIKE DATA WHERE A COMMAND CANNOT FIT" ARM ------------------------------
   //
   // When `i > SC_RTS_BUFF_SIZE32 - SC_RTS_HDR_WORDS` (72), SC reads the RAW WORD at i: zero means
@@ -19768,7 +19018,6 @@ U0 sc_block_rts()
   S(" fits_limit=");
   D(SC_RTS_BUFF_SIZE32 - SC_RTS_HDR_WORDS);
   S("\n");
-
   // and the same walk with that word left ZERO, which is the tidy end
   sc_wire();
   off = sc_rts_put(0, SC_ENTRY_OFFSET_FIRST, 1, 12, 1);
@@ -19781,7 +19030,6 @@ U0 sc_block_rts()
   S(" at=");
   D(off);
   S("\n");
-
   // ---- SC_LoadRts: six assignments, and IT LEAVES THE RTS DISABLED ---------------------------
   //
   // The opposite of a freshly loaded ATS. A loaded RTS cannot run until the ground enables it, so
@@ -19807,7 +19055,6 @@ U0 sc_block_rts()
   S("scr_loadrts_badidx n=");
   D(SC_NUMBER_OF_RTS);
   S("\n");
-
   // ---- SC_GetNextRtsTime: THE PRIORITY SCHEME, a descending I16 loop plus `<=` ---------------
   //
   // RTS index 1 and RTS index 3 both executing with the SAME next wakeup count. The backwards
@@ -19827,7 +19074,6 @@ U0 sc_block_rts()
   S(" next=");
   D(SC_AppData.NextCmdTime[SC_Process_RTP]);
   S("\n");
-
   // and the same two with index 3 EARLIER, where the comparison rather than the direction picks
   sc_rts_info[3].NextCommandTgtWakeup = 400;
   SC_GetNextRtsTime();
@@ -19836,7 +19082,6 @@ U0 sc_block_rts()
   S(" next=");
   D(SC_AppData.NextCmdTime[SC_Process_RTP]);
   S("\n");
-
   // NONE EXECUTING: the sentinel path, where NextRts stays SC_INVALID_RTS_INDEX -- the (U16) of
   // -1 -- and SC_RtsIndexIsValid rejects it.
   sc_wire();
@@ -19848,7 +19093,6 @@ U0 sc_block_rts()
   S(" is_max=");
   D(SC_AppData.NextCmdTime[SC_Process_RTP] == SC_MAX_WAKEUP_CNT);
   S("\n");
-
   // ---- SC_GetNextRtsCommand: the nominal step, then the three ways an RTS ends ---------------
   //
   // CurrentWakeupCount is 1000 from sc_wire(), so a relative count of 7 must come out as 1007 --
@@ -19867,7 +19111,6 @@ U0 sc_block_rts()
   S(" status=");
   D(sc_rts_info[0].RtsStatus);
   S("\n");
-
   // NO MORE COMMANDS: a zero-length packet where the next one would be. NOT an error -- the
   // counters stay put and the event is INFORMATION.
   sc_wire();
@@ -19883,7 +19126,6 @@ U0 sc_block_rts()
   S(" hkerr=");
   D(SC_OperData.HkPacket.Payload.RtsCmdErrCtr);
   S("\n");
-
   // A LENGTH ABOVE THE MAXIMUM: an error, and the event prints the length with the RTS header
   // subtracted back off -- NASA adds it and then removes it, see sc_state.HC's header.
   sc_wire();
@@ -19904,7 +19146,6 @@ U0 sc_block_rts()
   S(" lastcmd=");
   D(SC_IDX_AS_UINT(SC_OperData.HkPacket.Payload.LastRtsErrCmd));
   S("\n");
-
   // A LEGAL COMMAND THAT RUNS PAST THE END, a different arm again: the length passes both bounds
   // and the OFFSET does not.
   sc_wire();
@@ -19924,7 +19165,6 @@ U0 sc_block_rts()
   S(" hkerr=");
   D(SC_OperData.HkPacket.Payload.RtsCmdErrCtr);
   S("\n");
-
   // AND AN RTS THAT IS NOT EXECUTING: the function returns having done nothing, the guard a
   // reader would not think to drive.
   sc_wire();
@@ -19937,7 +19177,6 @@ U0 sc_block_rts()
   S(" status=");
   D(sc_rts_info[0].RtsStatus);
   S("\n");
-
   // and an invalid CurrRtsNum, the other guard
   sc_wire();
   sc_rtp.CurrRtsNum = SC_RTS_NUM_C(0);
@@ -19946,7 +19185,6 @@ U0 sc_block_rts()
   D(SC_IDNUM_AS_UINT(sc_rtp.CurrRtsNum));
   S("\n");
 }
-
 // ---------------------------------------------------------------------------------------------
 // SC BLOCK 4: sc_state.c's ATS advance, and sc_utils.c's clock-free arithmetic.
 //
@@ -19970,7 +19208,6 @@ U0 sc_block_state()
   U32 t1;
   CFE_TIME_SysTime met;
   I64 which;
-
   // ---- the time tag's two halves -------------------------------------------------------------
   hdr.Pad = 0;
   hdr.CmdNumber = SC_COMMAND_NUM_C(1);
@@ -19998,7 +19235,6 @@ U0 sc_block_state()
   S("scu_entrytime_zero hex=");
   H8(t);
   S("\n");
-
   // ---- SC_ComputeAbsWakeup: addition against the field sc_wire() set -------------------------
   sc_wire();
   S("scu_abswake base=");
@@ -20008,7 +19244,6 @@ U0 sc_block_state()
   S(" plus0=");
   D(SC_ComputeAbsWakeup(0));
   S("\n");
-
   // ---- SC_GetCurrentTime AND SC_ComputeAbsTime -- THE TWO THAT READ THE CLOCK ----------------
   //
   // These were the last two functions in SC's five gated sources that nothing ran, and the plan
@@ -20047,7 +19282,6 @@ U0 sc_block_state()
   S(" plus10=");
   D(SC_ComputeAbsTime(10) - t1);
   S("\n");
-
   // ---- SC_CompareAbsTime: STRICTLY greater, which is what makes SC_Insert's sort stable ------
   S("scu_cmp gt=");
   D(SC_CompareAbsTime(200, 100) != 0);
@@ -20056,7 +19290,6 @@ U0 sc_block_state()
   S(" lt=");
   D(SC_CompareAbsTime(100, 200) != 0);
   S("\n");
-
   // ---- SC_ToggleAtsIndex: 0 -> 1 -> 0, with the wrap through SC_AtsIndexIsValid ---------------
   sc_wire();
   sc_atp.CurrAtsNum = SC_ATS_NUM_C(1);
@@ -20066,7 +19299,6 @@ U0 sc_block_state()
   S(" from2=");
   D(SC_IDX_AS_UINT(SC_ToggleAtsIndex()));
   S("\n");
-
   // ---- SC_LookupTimeAccessor: four references, three of them defined -------------------------
   //
   // The table is `static const` in NASA's C with DESIGNATED initialisers, which HolyC cannot
@@ -20090,7 +19322,6 @@ U0 sc_block_state()
     D(which);
     S("\n");
   }
-
   // ---- SC_GetNextAtsCommand, arm by arm ------------------------------------------------------
   sc_wire();
   off = sc_ats_put(0, SC_ENTRY_OFFSET_FIRST, 1, 0, 300, SC_PACKET_MIN_SIZE);
@@ -20122,7 +19353,6 @@ U0 sc_block_state()
   S(" time=");
   D(SC_AppData.NextCmdTime[SC_Process_ATP]);
   S("\n");
-
   // OUT OF COMMANDS: the ATS stops, the completion event fires with the ATS as a LETTER, and
   // SwitchPendFlag is cleared -- which NASA's comment calls "a no-no" to leave set.
   SC_GetNextAtsCommand();
@@ -20133,7 +19363,6 @@ U0 sc_block_state()
   S(" pend=");
   D(sc_atp.SwitchPendFlag != 0);
   S("\n");
-
   // THE ONE-ASSIGNMENT ARM: STARTING -> EXECUTING.
   sc_wire();
   sc_atp.AtpState = SC_Status_STARTING;
@@ -20143,7 +19372,6 @@ U0 sc_block_state()
   S(" is_exec=");
   D(sc_atp.AtpState == SC_Status_EXECUTING);
   S("\n");
-
   // AND IDLE, where the function does nothing at all.
   sc_wire();
   sc_atp.AtpState = SC_Status_IDLE;
@@ -20152,8 +19380,6 @@ U0 sc_block_state()
   D(sc_atp.AtpState);
   S("\n");
 }
-
-
 // ---------------------------------------------------------------------------------------------
 // SC BLOCK 5: the eighteen command handlers in sc_rtsrq.c and sc_atsrq.c.
 //
@@ -20220,11 +19446,9 @@ U0 sc_show_rts(U8 *tag)
   D(SC_OperData.HkPacket.Payload.CmdErrCtr);
   S("\n");
 }
-
 // The pipe SC_AutoStartRts's command is received on, and the buffer it arrives in.
 U32 sc_auto_pipe;
 CFE_SB_Buffer *sc_rcvd;
-
 U0 sc_block_cmds()
 {
   SC_StartRtsCmd_t start;
@@ -20239,7 +19463,6 @@ U0 sc_block_cmds()
   CFE_SB_MsgId amid;
   I16 acc;
   SC_StartRtsCmd_t *acmd;
-
   MemSet(&start, 0, sizeof(start));
   MemSet(&stop, 0, sizeof(stop));
   MemSet(&dis, 0, sizeof(dis));
@@ -20248,7 +19471,6 @@ U0 sc_block_cmds()
   MemSet(&gstop, 0, sizeof(gstop));
   MemSet(&gdis, 0, sizeof(gdis));
   MemSet(&gena, 0, sizeof(gena));
-
   // ---- SC_StartRtsCmd, nominal ---------------------------------------------------------------
   //
   // CurrentWakeupCount is 1000 from sc_wire() and the entry's relative count is 9, so
@@ -20268,33 +19490,28 @@ U0 sc_block_cmds()
   D(SC_IDX_AS_UINT(sc_rts_info[0].NextCommandPtr));
   S("\n");
   sc_show_rts("scc_start");
-
   // ---- and the four ways it is refused, each a different event -------------------------------
-  sc_wire();                                   // 1. an RTS number out of range
+  sc_wire(); // 1. an RTS number out of range
   start.Payload.RtsNum = SC_RTS_NUM_C(SC_NUMBER_OF_RTS + 1);
   SC_StartRtsCmd(&start);
   sc_show_rts("scc_start_badnum");
-
-  sc_wire();                                   // 2. DISABLED
+  sc_wire(); // 2. DISABLED
   sc_rts_loaded(0, 9);
   sc_rts_info[0].DisabledFlag = TRUE;
   start.Payload.RtsNum = SC_RTS_NUM_C(1);
   SC_StartRtsCmd(&start);
   sc_show_rts("scc_start_disabled");
-
-  sc_wire();                                   // 3. not LOADED (empty)
+  sc_wire(); // 3. not LOADED (empty)
   start.Payload.RtsNum = SC_RTS_NUM_C(1);
   SC_StartRtsCmd(&start);
   sc_show_rts("scc_start_empty");
-
-  sc_wire();                                   // 4. a first command whose length is invalid
+  sc_wire(); // 4. a first command whose length is invalid
   sc_rts_put(0, SC_ENTRY_OFFSET_FIRST, 9, SC_PACKET_MAX_SIZE + 1, 1);
   sc_rts_info[0].RtsStatus = SC_Status_LOADED;
   sc_rts_info[0].DisabledFlag = FALSE;
   start.Payload.RtsNum = SC_RTS_NUM_C(1);
   SC_StartRtsCmd(&start);
   sc_show_rts("scc_start_badlen");
-
   // ---- SC_StopRtsCmd --------------------------------------------------------------------------
   sc_wire();
   sc_rts_loaded(0, 9);
@@ -20306,7 +19523,6 @@ U0 sc_block_cmds()
   stop.Payload.RtsNum = SC_RTS_NUM_C(SC_NUMBER_OF_RTS + 1);
   SC_StopRtsCmd(&stop);
   sc_show_rts("scc_stop_badnum");
-
   // ---- SC_DisableRtsCmd and SC_EnableRtsCmd ---------------------------------------------------
   //
   // Disable sets a FLAG and does not stop a running RTS -- the behaviour a reader would not
@@ -20326,7 +19542,6 @@ U0 sc_block_cmds()
   ena.Payload.RtsNum = SC_RTS_NUM_C(0);
   SC_EnableRtsCmd(&ena);
   sc_show_rts("scc_endis_badnum");
-
   // ---- the four GROUP commands. INCLUSIVE AT BOTH ENDS ---------------------------------------
   //
   // A group of 2..3 is RTS numbers 2 and 3, which are indices 1 and 2 -- so columns 0 and 3 of
@@ -20343,22 +19558,18 @@ U0 sc_block_cmds()
   D(rc);
   S("\n");
   sc_show_rts("scc_grp_start");
-
   gstop.Payload.FirstRtsNum = SC_RTS_NUM_C(2);
   gstop.Payload.LastRtsNum = SC_RTS_NUM_C(3);
   SC_StopRtsGrpCmd(&gstop);
   sc_show_rts("scc_grp_stop");
-
   gdis.Payload.FirstRtsNum = SC_RTS_NUM_C(1);
   gdis.Payload.LastRtsNum = SC_RTS_NUM_C(2);
   SC_DisableRtsGrpCmd(&gdis);
   sc_show_rts("scc_grp_disable");
-
   gena.Payload.FirstRtsNum = SC_RTS_NUM_C(1);
   gena.Payload.LastRtsNum = SC_RTS_NUM_C(2);
   SC_EnableRtsGrpCmd(&gena);
   sc_show_rts("scc_grp_enable");
-
   // A GROUP WHOSE ENDS ARE REVERSED, and one that runs off the end: both rejected, and the
   // reversed one shows the test is a RANGE and not a pair of membership tests.
   gstart.Payload.FirstRtsNum = SC_RTS_NUM_C(3);
@@ -20369,7 +19580,6 @@ U0 sc_block_cmds()
   gstart.Payload.LastRtsNum = SC_RTS_NUM_C(SC_NUMBER_OF_RTS + 1);
   SC_StartRtsGrpCmd(&gstart);
   sc_show_rts("scc_grp_overrun");
-
   // A GROUP OF ONE: first == last, which the inclusive test must accept.
   sc_wire();
   sc_rts_loaded(1, 9);
@@ -20377,7 +19587,6 @@ U0 sc_block_cmds()
   gstart.Payload.LastRtsNum = SC_RTS_NUM_C(2);
   SC_StartRtsGrpCmd(&gstart);
   sc_show_rts("scc_grp_one");
-
   // ---- SC_AutoStartRts: IT DOES NOT START AN RTS ---------------------------------------------
   //
   // **A FIRST VERSION OF THIS PASS ASSERTED THE RTS's STATE AND IT NEVER MOVES.** The name and
@@ -20400,7 +19609,6 @@ U0 sc_block_cmds()
   S("scc_auto_sub rc=");
   D(rc);
   S("\n");
-
   sc_rts_loaded(2, 4);
   SC_AutoStartRts(SC_RTS_NUM_C(3));
   sc_rcvd = NULL;
@@ -20425,7 +19633,6 @@ U0 sc_block_cmds()
   }
   // AND THE RTS IS STILL ONLY LOADED, which is the point of the pass.
   sc_show_rts("scc_autostart");
-
   // The invalid-number arm sends NOTHING and emits an event, so the pipe stays empty -- the
   // assertion that separates the two arms.
   SC_AutoStartRts(SC_RTS_NUM_C(0));
@@ -20435,7 +19642,6 @@ U0 sc_block_cmds()
   D(rc == CFE_SUCCESS && sc_rcvd != NULL);
   S("\n");
 }
-
 // ---------------------------------------------------------------------------------------------
 // SC BLOCK 6: sc_atsrq.c's nine.
 //
@@ -20459,7 +19665,6 @@ U0 sc_block_cmds()
 U0 sc_ats_three(I64 ats)
 {
   U16 off;
-
   off = sc_ats_put(ats, SC_ENTRY_OFFSET_FIRST, 1, 0, 100, SC_PACKET_MIN_SIZE);
   off = sc_ats_put(ats, off, 2, 0, 200, SC_PACKET_MIN_SIZE);
   sc_ats_put(ats, off, 3, 0, 300, SC_PACKET_MIN_SIZE);
@@ -20500,14 +19705,12 @@ U0 sc_block_ats_cmds()
   SC_AppendAtsCmd_t ap;
   I64 ok;
   I32 rc;
-
   MemSet(&sa, 0, sizeof(sa));
   MemSet(&st, 0, sizeof(st));
   MemSet(&sw, 0, sizeof(sw));
   MemSet(&jp, 0, sizeof(jp));
   MemSet(&co, 0, sizeof(co));
   MemSet(&ap, 0, sizeof(ap));
-
   // ---- SC_BeginAts at three different times, over the SAME loaded ATS ------------------------
   sc_wire();
   sc_ats_three(0);
@@ -20522,7 +19725,6 @@ U0 sc_block_ats_cmds()
   S(" next=");
   D(SC_AppData.NextCmdTime[SC_Process_ATP]);
   S("\n");
-
   SC_AppData.CurrentTime = 250;
   ok = SC_BeginAts(SC_ATS_IDX_C(0), 0) != 0;
   S("sca_begin_skip2 ok=");
@@ -20534,13 +19736,11 @@ U0 sc_block_ats_cmds()
   S(" next=");
   D(SC_AppData.NextCmdTime[SC_Process_ATP]);
   S("\n");
-
   SC_AppData.CurrentTime = 400;
   ok = SC_BeginAts(SC_ATS_IDX_C(0), 0) != 0;
   S("sca_begin_none ok=");
   D(ok);
   S("\n");
-
   // an invalid index, which is the guard, and an EMPTY ats, which is a different refusal
   ok = SC_BeginAts(SC_ATS_IDX_C(SC_NUMBER_OF_ATS), 0) != 0;
   S("sca_begin_badidx ok=");
@@ -20551,7 +19751,6 @@ U0 sc_block_ats_cmds()
   S("sca_begin_empty ok=");
   D(ok);
   S("\n");
-
   // ---- SC_StartAtsCmd -------------------------------------------------------------------------
   sc_wire();
   sc_ats_three(0);
@@ -20562,11 +19761,9 @@ U0 sc_block_ats_cmds()
   D(rc);
   S("\n");
   sc_show_atp("sca_start");
-
   // ALREADY RUNNING: a second start is refused while the ATP is EXECUTING.
   SC_StartAtsCmd(&sa);
   sc_show_atp("sca_start_busy");
-
   // an ATS number out of range, and an ATS with nothing in it
   sc_wire();
   sa.Payload.AtsNum = SC_ATS_NUM_C(SC_NUMBER_OF_ATS + 1);
@@ -20576,7 +19773,6 @@ U0 sc_block_ats_cmds()
   sa.Payload.AtsNum = SC_ATS_NUM_C(1);
   SC_StartAtsCmd(&sa);
   sc_show_atp("sca_start_empty");
-
   // ---- SC_StopAtsCmd: a BARE COMMAND HEADER, no payload at all --------------------------------
   sc_wire();
   sc_ats_three(0);
@@ -20588,7 +19784,6 @@ U0 sc_block_ats_cmds()
   // and stopping when nothing is running, which is NOT an error
   SC_StopAtsCmd(&st);
   sc_show_atp("sca_stop_idle");
-
   // ---- the SWITCH, in the order it really happens ---------------------------------------------
   sc_wire();
   sc_ats_three(0);
@@ -20600,7 +19795,6 @@ U0 sc_block_ats_cmds()
   sc_show_atp("sca_switch_pend");
   SC_ServiceSwitchPend();
   sc_show_atp("sca_switch_done");
-
   // SC_InlineSwitch on its own, which is what the ATS command SWITCH uses -- the same switch from
   // inside the ATS rather than from the ground.
   sc_wire();
@@ -20614,7 +19808,6 @@ U0 sc_block_ats_cmds()
   D(ok);
   S("\n");
   sc_show_atp("sca_inline");
-
   // A SWITCH WITH NOTHING TO SWITCH TO: ATS B is empty, so the switch is refused and the flag is
   // cleared rather than left pending.
   sc_wire();
@@ -20625,14 +19818,12 @@ U0 sc_block_ats_cmds()
   SC_SwitchAtsCmd(&sw);
   SC_ServiceSwitchPend();
   sc_show_atp("sca_switch_empty");
-
   // and the SwitchPendFlag path with nothing running at all
   sc_wire();
   SC_ServiceSwitchPend();
   sc_show_atp("sca_switch_idle");
   SC_SwitchAtsCmd(&sw);
   sc_show_atp("sca_switch_notexec");
-
   // ---- SC_JumpAtsCmd: the only command that moves the ATS's position by TIME -------------------
   sc_wire();
   sc_ats_three(0);
@@ -20654,7 +19845,6 @@ U0 sc_block_ats_cmds()
   jp.Payload.NewTime = 100;
   SC_JumpAtsCmd(&jp);
   sc_show_atp("sca_jump_idle");
-
   // ---- SC_ContinueAtsOnFailureCmd: a ONE-BYTE payload with a two-byte hole after it ------------
   sc_wire();
   co.Payload.ContinueState = SC_AtsCont_TRUE;
@@ -20683,7 +19873,6 @@ U0 sc_block_ats_cmds()
   S(" err=");
   D(SC_OperData.HkPacket.Payload.CmdErrCtr);
   S("\n");
-
   // ---- SC_AppendAtsCmd, which now really appends ----------------------------------------------
   sc_wire();
   sc_app_put(SC_ENTRY_OFFSET_FIRST, 9, 0, 900, SC_PACKET_MIN_SIZE);
@@ -20704,7 +19893,6 @@ U0 sc_block_ats_cmds()
   S(" err=");
   D(SC_OperData.HkPacket.Payload.CmdErrCtr);
   S("\n");
-
   // THE THREE REFUSALS: a bad ATS number, an EMPTY target ATS, and an append table with no
   // entries in it. The middle one is the arm the stand-in's note said could not be trusted.
   ap.Payload.AtsNum = SC_ATS_NUM_C(SC_NUMBER_OF_ATS + 1);
@@ -20732,8 +19920,6 @@ U0 sc_block_ats_cmds()
   D(SC_OperData.HkPacket.Payload.CmdErrCtr);
   S("\n");
 }
-
-
 // ---------------------------------------------------------------------------------------------
 // SC BLOCK 7: sc_cmds.c -- the engine. The eleven functions that actually SEND stored commands.
 //
@@ -20756,7 +19942,6 @@ U0 sc_block_ats_cmds()
 // An ATS entry whose message id is SC_CMD_MID and whose function code is SC_SWITCH_ATS_CC is
 // executed IN PLACE by SC_InlineSwitch and never reaches the bus. The pass asserts both halves:
 // the ATS switched, and NOTHING arrived on the pipe.
-
 // A message id nothing else in the port uses, so a drain is unambiguous.
 //
 // **0x18AF WAS THE FIRST CHOICE AND IT IS HS_SEND_HK_MID.** SC's own four are 0x18A9, 0x18AA,
@@ -20765,10 +19950,8 @@ U0 sc_block_ats_cmds()
 // both drivers and taking the first gap. It is the EXERCISE's id, not SC's, so it is defined here
 // and not in sc_msg.HC, where check_defines would read it as a claim about NASA.
 #define SC_ENG_TEST_MID 0x18C1
-
 U32 sc_eng_pipe;
 I64 sc_eng_pipe_made;
-
 // Drain the engine pipe and return how many messages were on it.
 //
 // **THIS CAN NEVER RETURN MORE THAN 1, AND THE REASON IS THE FIXTURE.** The simulated OS queue
@@ -20784,7 +19967,6 @@ I64 sc_drain()
 {
   CFE_SB_Buffer *b;
   I64 n = 0;
-
   while (CFE_SB_ReceiveBuffer(&b, sc_eng_pipe, OS_CHECK) == CFE_SUCCESS && b != NULL) {
     n++;
     b = NULL;
@@ -20798,7 +19980,6 @@ I64 sc_drain()
 U0 sc_eng_setup()
 {
   I32 rc;
-
   sc_wire();
   // **THE SHIPPED DEFAULT IS FALSE, AND THAT IS WHY THE FIRST VERSION OF THIS BLOCK SENT
   // NOTHING.** SC_PLATFORM_ENABLE_HEADER_UPDATE is FALSE, so SC VALIDATES the checksum already in
@@ -20828,14 +20009,12 @@ U0 sc_eng_setup()
   }
   sc_drain();
 }
-
 // An ATS whose commands are addressed to the pipe above, so a transmitted command is observable.
 U0 sc_eng_ats(I64 ats)
 {
   U16 off;
   I64 i;
   SC_AtsEntry_t *e;
-
   off = SC_ENTRY_OFFSET_FIRST;
   for (i = 1; i <= 3; i++) {
     e = &sc_ats_buf[ats][off](SC_AtsEntry_t *);
@@ -20852,14 +20031,12 @@ U0 sc_eng_ats(I64 ats)
   }
   SC_LoadAts(SC_ATS_IDX_C(ats));
 }
-
 // An RTS of `n` commands addressed to the pipe, every one due immediately (relative wakeup 0).
 U0 sc_eng_rts(I64 rts, I64 n)
 {
   U16 off;
   I64 i;
   SC_RtsEntry_t *e;
-
   off = SC_ENTRY_OFFSET_FIRST;
   for (i = 0; i < n; i++) {
     e = &sc_rts_buf[rts][off](SC_RtsEntry_t *);
@@ -20889,7 +20066,6 @@ U0 sc_block_engine()
   SC_AtsCmdStatusEntry_t *stent;
   SC_AtsCmdEntryOffsetRecord_t *offrec;
   SC_AtsEntry_t *ent;
-
   MemSet(&wake, 0, sizeof(wake));
   MemSet(&noop, 0, sizeof(noop));
   MemSet(&rst, 0, sizeof(rst));
@@ -20897,7 +20073,6 @@ U0 sc_block_engine()
   MemSet(&sa, 0, sizeof(sa));
   MemSet(&sr, 0, sizeof(sr));
   MemSet(&mt, 0, sizeof(mt));
-
   // ---- SC_NoopCmd: the version string, and the only counter it touches -----------------------
   sc_eng_setup();
   rc = SC_NoopCmd(&noop);
@@ -20908,7 +20083,6 @@ U0 sc_block_engine()
   S(" err=");
   D(SC_OperData.HkPacket.Payload.CmdErrCtr);
   S("\n");
-
   // ---- SC_ResetCountersCmd clears EIGHT counters and NOT the four last-error records ---------
   SC_OperData.HkPacket.Payload.CmdCtr = 11;
   SC_OperData.HkPacket.Payload.CmdErrCtr = 22;
@@ -20950,7 +20124,6 @@ U0 sc_block_engine()
   S(" rcmd=");
   D(SC_IDX_AS_UINT(SC_OperData.HkPacket.Payload.LastRtsErrCmd));
   S("\n");
-
   // ---- SC_ProcessAtpCmd: the command reaches the BUS, not just the counter --------------------
   sc_eng_setup();
   sc_eng_ats(0);
@@ -20971,7 +20144,6 @@ U0 sc_block_engine()
   S(" wakeupcnt=");
   D(SC_OperData.NumCmdsWakeup);
   S("\n");
-
   // NOT YET DUE: the time test is the guard, and nothing must move.
   SC_AppData.CurrentTime = 150;
   SC_OperData.NumCmdsWakeup = 0;
@@ -20984,7 +20156,6 @@ U0 sc_block_engine()
   S(" wakeupcnt=");
   D(SC_OperData.NumCmdsWakeup);
   S("\n");
-
   // A COMMAND WHOSE STATUS IS NOT LOADED: skipped, counted as an error, and the ATS is NOT
   // aborted -- NASA's comment says why, and `state` staying EXECUTING is the assertion.
   sc_eng_setup();
@@ -21003,7 +20174,6 @@ U0 sc_block_engine()
   S(" state=");
   D(sc_atp.AtpState);
   S("\n");
-
   // A COMMAND-NUMBER MISMATCH: aborts the ATS. The entry's own number is corrupted in place,
   // which is what a bad table load would look like after the index was built.
   sc_eng_setup();
@@ -21025,7 +20195,6 @@ U0 sc_block_engine()
   S(" pend=");
   D(sc_atp.SwitchPendFlag);
   S("\n");
-
   // ---- SC_ProcessRtpCommand -------------------------------------------------------------------
   sc_eng_setup();
   sc_eng_rts(0, 3);
@@ -21045,7 +20214,6 @@ U0 sc_block_engine()
   S(" wakeupcnt=");
   D(SC_OperData.NumCmdsWakeup);
   S("\n");
-
   // AN RTS THAT IS NOT EXECUTING, and an invalid CurrRtsNum: the two guards.
   sc_eng_setup();
   sc_rtp.CurrRtsNum = SC_RTS_NUM_C(0);
@@ -21063,7 +20231,6 @@ U0 sc_block_engine()
   S(" wakeupcnt=");
   D(SC_OperData.NumCmdsWakeup);
   S("\n");
-
   // ---- SC_WakeupCmd: THE RATE LIMITER, AT ITS BOUNDARY ---------------------------------------
   //
   // Twelve RTS commands, all due. Three wakeups must issue 8, then 4, then 0.
@@ -21094,12 +20261,10 @@ U0 sc_block_engine()
     D(SC_OperData.NumCmdsWakeup);
     S("\n");
   }
-
   // AND THE WAKEUP COUNT ADVANCES EVERY TIME, which is the RTP's clock.
   S("sce_wakeup_clock count=");
   D(SC_AppData.CurrentWakeupCount);
   S("\n");
-
   // A WAKEUP WITH NOTHING TO DO: the loop breaks on its first pass and the counter is reset.
   sc_eng_setup();
   SC_WakeupCmd(&wake);
@@ -21108,7 +20273,6 @@ U0 sc_block_engine()
   S(" wakeupcnt=");
   D(SC_OperData.NumCmdsWakeup);
   S("\n");
-
   // ---- THE SWITCH INSIDE AN ATS: executed in place, and NOTHING reaches the bus ---------------
   sc_eng_setup();
   sc_eng_ats(0);
@@ -21139,7 +20303,6 @@ U0 sc_block_engine()
   S(" state=");
   D(sc_atp.AtpState);
   S("\n");
-
   // ---- SC_SendHkPacket: the bit masks, the free bytes, and the packet itself ------------------
   sc_eng_setup();
   sc_eng_rts(0, 2);
@@ -21176,7 +20339,6 @@ U0 sc_block_engine()
   S(" nextrts=");
   D(SC_OperData.HkPacket.Payload.NextRtsWakeupCnt);
   S("\n");
-
   // ---- SC_SendHkCmd: THE AUTO-START RTS FIRES HERE, AND ONLY ONCE -----------------------------
   sc_eng_setup();
   sc_eng_rts(1, 2);
@@ -21195,7 +20357,6 @@ U0 sc_block_engine()
   S("sce_hkcmd_again autostart=");
   D(SC_IDNUM_AS_UINT(SC_AppData.AutoStartRTS));
   S("\n");
-
   // ---- SC_ManageTableCmd: every branch, including the adjacent-range boundaries ---------------
   sc_eng_setup();
   for (i = 0; i <= 14; i++) {
@@ -21213,7 +20374,6 @@ U0 sc_block_engine()
   S(" atscmd0=");
   D(SC_TBL_ID_ATS_CMD_0);
   S("\n");
-
   // the two wrappers' own index guards, reached directly
   SC_ManageAtsTable(SC_NUMBER_OF_ATS);
   SC_ManageRtsTable(SC_NUMBER_OF_RTS);
@@ -21223,8 +20383,6 @@ U0 sc_block_engine()
   D(SC_NUMBER_OF_RTS);
   S("\n");
 }
-
-
 // ---------------------------------------------------------------------------------------------
 // SC BLOCK 8: sc_dispatch.c -- and the one assertion no other block can make.
 //
@@ -21251,7 +20409,6 @@ U0 sc_block_engine()
 // so it loads through zero. Twelve of those were hoisted across SC's own sources; these are the
 // exercise's, and they are hoisted for the same reason.
 CFE_SB_Buffer sc_disp_buf;
-
 // Build a ground command with a function code and a declared size. The SIZE is what
 // SC_VerifyCmdLength compares, so it is the knob that drives every length-failure arm.
 CFE_SB_Buffer *sc_mkcmd(U16 mid, I64 cc, I64 len)
@@ -21262,7 +20419,6 @@ CFE_SB_Buffer *sc_mkcmd(U16 mid, I64 cc, I64 len)
   CFE_MSG_SetFcnCode(&sc_disp_buf.Msg, cc);
   return &sc_disp_buf;
 }
-
 // Every field any SC handler owns, on one line.
 U0 sc_fp(U8 *tag, I64 cc)
 {
@@ -21305,7 +20461,6 @@ U0 sc_fp(U8 *tag, I64 cc)
   D(SC_OperData.HkPacket.Payload.AppendEntryCount);
   S("\n");
 }
-
 // One loaded ATS, one loaded RTS and a validated append table, so every command code has something
 // to act on and a routed handler can succeed rather than reject.
 U0 sc_disp_ready()
@@ -21341,7 +20496,6 @@ U0 sc_block_dispatch()
   SC_StopRtsGrpCmd_t *pgs;
   SC_DisableRtsGrpCmd_t *pgd;
   SC_EnableRtsGrpCmd_t *pge;
-
   // ---- SC_ProcessRequest's four arms, by MESSAGE ID ------------------------------------------
   sc_disp_ready();
   b = sc_mkcmd(SC_WAKEUP_MID, 0, sizeof(SC_WakeupCmd_t));
@@ -21351,7 +20505,6 @@ U0 sc_block_dispatch()
   S(" cmderr=");
   D(SC_OperData.HkPacket.Payload.CmdErrCtr);
   S("\n");
-
   // A WRONG-LENGTH WAKEUP: the event fires and **CmdErrCtr DOES NOT MOVE**, because
   // SC_VerifyCmdLength only counts for SC_CMD_MID. The clock must not advance either.
   e0 = SC_OperData.HkPacket.Payload.CmdErrCtr;
@@ -21362,7 +20515,6 @@ U0 sc_block_dispatch()
   S(" cmderr_delta=");
   D(SC_OperData.HkPacket.Payload.CmdErrCtr - e0);
   S("\n");
-
   b = sc_mkcmd(SC_SEND_HK_MID, 0, sizeof(SC_SendHkCmd_t));
   SC_ProcessRequest(b);
   S("scd_mid_sendhk atpstate_in_pkt=");
@@ -21370,14 +20522,12 @@ U0 sc_block_dispatch()
   S(" cmderr=");
   D(SC_OperData.HkPacket.Payload.CmdErrCtr);
   S("\n");
-
   e0 = SC_OperData.HkPacket.Payload.CmdErrCtr;
   b = sc_mkcmd(SC_SEND_HK_MID, 0, sizeof(SC_SendHkCmd_t) + 1);
   SC_ProcessRequest(b);
   S("scd_mid_sendhk_badlen cmderr_delta=");
   D(SC_OperData.HkPacket.Payload.CmdErrCtr - e0);
   S("\n");
-
   // AN UNKNOWN MESSAGE ID: the event prints it and CmdErrCtr DOES move -- the one arm where a
   // non-ground id counts as a command error.
   e0 = SC_OperData.HkPacket.Payload.CmdErrCtr;
@@ -21386,59 +20536,49 @@ U0 sc_block_dispatch()
   S("scd_mid_unknown cmderr_delta=");
   D(SC_OperData.HkPacket.Payload.CmdErrCtr - e0);
   S("\n");
-
   // ---- THE SEVENTEEN COMMAND CODES, each through SC_ProcessRequest on SC_CMD_MID -------------
   sc_disp_ready();
   SC_ProcessRequest(sc_mkcmd(SC_CMD_MID, SC_NOOP_CC, sizeof(SC_NoopCmd_t)));
   sc_fp("noop", SC_NOOP_CC);
-
   sc_disp_ready();
   SC_OperData.HkPacket.Payload.CmdCtr = 9;
   SC_ProcessRequest(sc_mkcmd(SC_CMD_MID, SC_RESET_COUNTERS_CC, sizeof(SC_ResetCountersCmd_t)));
   sc_fp("reset", SC_RESET_COUNTERS_CC);
-
   sc_disp_ready();
   pa = sc_mkcmd(SC_CMD_MID, SC_START_ATS_CC, sizeof(SC_StartAtsCmd_t))(SC_StartAtsCmd_t *);
   pa->Payload.AtsNum = SC_ATS_NUM_C(1);
   SC_ProcessRequest(&sc_disp_buf);
   sc_fp("start_ats", SC_START_ATS_CC);
-
   // STOP needs something running, so it follows a START in the same prepared state.
   pa = sc_mkcmd(SC_CMD_MID, SC_START_ATS_CC, sizeof(SC_StartAtsCmd_t))(SC_StartAtsCmd_t *);
   pa->Payload.AtsNum = SC_ATS_NUM_C(1);
   SC_ProcessRequest(&sc_disp_buf);
   SC_ProcessRequest(sc_mkcmd(SC_CMD_MID, SC_STOP_ATS_CC, sizeof(SC_StopAtsCmd_t)));
   sc_fp("stop_ats", SC_STOP_ATS_CC);
-
   sc_disp_ready();
   pr = sc_mkcmd(SC_CMD_MID, SC_START_RTS_CC, sizeof(SC_StartRtsCmd_t))(SC_StartRtsCmd_t *);
   pr->Payload.RtsNum = SC_RTS_NUM_C(1);
   SC_ProcessRequest(&sc_disp_buf);
   sc_fp("start_rts", SC_START_RTS_CC);
-
   psr = sc_mkcmd(SC_CMD_MID, SC_STOP_RTS_CC, sizeof(SC_StopRtsCmd_t))(SC_StopRtsCmd_t *);
   psr->Payload.RtsNum = SC_RTS_NUM_C(1);
   SC_ProcessRequest(&sc_disp_buf);
   sc_fp("stop_rts", SC_STOP_RTS_CC);
-
   sc_disp_ready();
   pd = sc_mkcmd(SC_CMD_MID, SC_DISABLE_RTS_CC, sizeof(SC_DisableRtsCmd_t))(SC_DisableRtsCmd_t *);
   pd->Payload.RtsNum = SC_RTS_NUM_C(1);
   SC_ProcessRequest(&sc_disp_buf);
   sc_fp("disable_rts", SC_DISABLE_RTS_CC);
-
   pe = sc_mkcmd(SC_CMD_MID, SC_ENABLE_RTS_CC, sizeof(SC_EnableRtsCmd_t))(SC_EnableRtsCmd_t *);
   pe->Payload.RtsNum = SC_RTS_NUM_C(1);
   SC_ProcessRequest(&sc_disp_buf);
   sc_fp("enable_rts", SC_ENABLE_RTS_CC);
-
   sc_disp_ready();
   pa = sc_mkcmd(SC_CMD_MID, SC_START_ATS_CC, sizeof(SC_StartAtsCmd_t))(SC_StartAtsCmd_t *);
   pa->Payload.AtsNum = SC_ATS_NUM_C(1);
   SC_ProcessRequest(&sc_disp_buf);
   SC_ProcessRequest(sc_mkcmd(SC_CMD_MID, SC_SWITCH_ATS_CC, sizeof(SC_SwitchAtsCmd_t)));
   sc_fp("switch_ats", SC_SWITCH_ATS_CC);
-
   sc_disp_ready();
   pa = sc_mkcmd(SC_CMD_MID, SC_START_ATS_CC, sizeof(SC_StartAtsCmd_t))(SC_StartAtsCmd_t *);
   pa->Payload.AtsNum = SC_ATS_NUM_C(1);
@@ -21454,26 +20594,21 @@ U0 sc_block_dispatch()
   D(SC_AppData.NextCmdTime[SC_Process_ATP]);
   S("\n");
   sc_fp("jump_ats", SC_JUMP_ATS_CC);
-
   sc_disp_ready();
-  pc = sc_mkcmd(SC_CMD_MID, SC_CONTINUE_ATS_ON_FAILURE_CC,
-                sizeof(SC_ContinueAtsOnFailureCmd_t))(SC_ContinueAtsOnFailureCmd_t *);
+  pc = sc_mkcmd(SC_CMD_MID, SC_CONTINUE_ATS_ON_FAILURE_CC, sizeof(SC_ContinueAtsOnFailureCmd_t))(SC_ContinueAtsOnFailureCmd_t *);
   pc->Payload.ContinueState = SC_AtsCont_TRUE;
   SC_ProcessRequest(&sc_disp_buf);
   sc_fp("continue", SC_CONTINUE_ATS_ON_FAILURE_CC);
-
   sc_disp_ready();
   pap = sc_mkcmd(SC_CMD_MID, SC_APPEND_ATS_CC, sizeof(SC_AppendAtsCmd_t))(SC_AppendAtsCmd_t *);
   pap->Payload.AtsNum = SC_ATS_NUM_C(1);
   SC_ProcessRequest(&sc_disp_buf);
   sc_fp("append_ats", SC_APPEND_ATS_CC);
-
   sc_disp_ready();
   pm = sc_mkcmd(SC_CMD_MID, SC_MANAGE_TABLE_CC, sizeof(SC_ManageTableCmd_t))(SC_ManageTableCmd_t *);
   pm->Payload.Parameter = 99; // an invalid table id, so the error event is the witness
   SC_ProcessRequest(&sc_disp_buf);
   sc_fp("manage_table", SC_MANAGE_TABLE_CC);
-
   sc_disp_ready();
   sc_eng_rts(1, 2);
   sc_eng_rts(2, 2);
@@ -21482,27 +20617,21 @@ U0 sc_block_dispatch()
   pg->Payload.LastRtsNum = SC_RTS_NUM_C(3);
   SC_ProcessRequest(&sc_disp_buf);
   sc_fp("start_grp", SC_START_RTS_GRP_CC);
-
   pgs = sc_mkcmd(SC_CMD_MID, SC_STOP_RTS_GRP_CC, sizeof(SC_StopRtsGrpCmd_t))(SC_StopRtsGrpCmd_t *);
   pgs->Payload.FirstRtsNum = SC_RTS_NUM_C(2);
   pgs->Payload.LastRtsNum = SC_RTS_NUM_C(3);
   SC_ProcessRequest(&sc_disp_buf);
   sc_fp("stop_grp", SC_STOP_RTS_GRP_CC);
-
-  pgd = sc_mkcmd(SC_CMD_MID, SC_DISABLE_RTS_GRP_CC,
-                 sizeof(SC_DisableRtsGrpCmd_t))(SC_DisableRtsGrpCmd_t *);
+  pgd = sc_mkcmd(SC_CMD_MID, SC_DISABLE_RTS_GRP_CC, sizeof(SC_DisableRtsGrpCmd_t))(SC_DisableRtsGrpCmd_t *);
   pgd->Payload.FirstRtsNum = SC_RTS_NUM_C(1);
   pgd->Payload.LastRtsNum = SC_RTS_NUM_C(2);
   SC_ProcessRequest(&sc_disp_buf);
   sc_fp("disable_grp", SC_DISABLE_RTS_GRP_CC);
-
-  pge = sc_mkcmd(SC_CMD_MID, SC_ENABLE_RTS_GRP_CC,
-                 sizeof(SC_EnableRtsGrpCmd_t))(SC_EnableRtsGrpCmd_t *);
+  pge = sc_mkcmd(SC_CMD_MID, SC_ENABLE_RTS_GRP_CC, sizeof(SC_EnableRtsGrpCmd_t))(SC_EnableRtsGrpCmd_t *);
   pge->Payload.FirstRtsNum = SC_RTS_NUM_C(1);
   pge->Payload.LastRtsNum = SC_RTS_NUM_C(2);
   SC_ProcessRequest(&sc_disp_buf);
   sc_fp("enable_grp", SC_ENABLE_RTS_GRP_CC);
-
   // ---- THE DEFAULT ARM, and the proof it fetched the message id ------------------------------
   //
   // HS's note #24 is a dispatcher printing a sentinel id here because it never called
@@ -21520,7 +20649,6 @@ U0 sc_block_dispatch()
   S(" cmderr_delta=");
   D(SC_OperData.HkPacket.Payload.CmdErrCtr - e0);
   S("\n");
-
   // ---- THE TWO LENGTH ASYMMETRIES, each as a PAIR --------------------------------------------
   //
   // START_RTS is the only one of seventeen cases with an `else`, so a malformed one moves
@@ -21543,7 +20671,6 @@ U0 sc_block_dispatch()
   S(" rtsacterr_delta=");
   D(SC_OperData.HkPacket.Payload.RtsActiveErrCtr - a0);
   S("\n");
-
   // ---- SC_VerifyCmdLength called DIRECTLY, for the equal-length path nothing else reaches -----
   //
   // **AND BOTH CALLS ARE HOISTED, WHICH IS THE printf LESSON RUNNING THE OTHER WAY.** docs/ records
@@ -21566,8 +20693,6 @@ U0 sc_block_dispatch()
   D(ok_ne);
   S("\n");
 }
-
-
 // Live entries in cFE's table registry.
 //
 // **`RegId`, NOT THE NAME.** The first version tested `Config.Name[0] != '\0'`, which is a
@@ -21579,7 +20704,6 @@ U16 sc_registry_count()
 {
   U16 n = 0;
   I64 i;
-
   for (i = 0; i < CFE_PLATFORM_TBL_MAX_NUM_TABLES; i++) {
     if (CFE_TBL_RegRecIsUsed(&CFE_TBL_Global.Registry[i])) {
       n++;
@@ -21607,7 +20731,6 @@ U0 sc_block_app()
   I64 nulls;
   SC_RtsInfoEntry_t *rip;
   SC_AtsCmdStatusEntry_t *sep;
-
   // ---- the registry's occupancy before SC touches it -----------------------------------------
   //
   // **COUNTED FROM THE REGISTRY, NOT FROM THE HOUSEKEEPING FIELD.** The first version read
@@ -21623,7 +20746,6 @@ U0 sc_block_app()
   S(" want=");
   D(4 + SC_NUMBER_OF_ATS + SC_NUMBER_OF_RTS + SC_NUMBER_OF_ATS + 1);
   S("\n");
-
   // **THERE IS NO /cf FILESYSTEM, AND SC's STARTUP HAS TO BE TOLD SO.** SC_LoadDefaultTables calls
   // CFE_TBL_Load(..., CFE_TBL_SRC_FILE, "/cf/sc_rts001.tbl") for every RTS. The simulated
   // OS_OpenCreate SUCCEEDS by default and hands back a zero-length file, so cFE walked into
@@ -21634,7 +20756,6 @@ U0 sc_block_app()
   // state of this process. Restored afterwards so nothing later inherits it.
   fs_noexist_save = fs_noexist;
   fs_noexist = 1;
-
   // ---- SC_AppInit, the whole nominal chain ---------------------------------------------------
   sb_forget_queue_name(SC_CMD_PIPE_NAME);
   rc = SC_AppInit();
@@ -21649,7 +20770,6 @@ U0 sc_block_app()
   S(" added=");
   D(after - before);
   S("\n");
-
   // THE DEFAULTS SC_AppInit INSTALLS, each one read by a different later function.
   S("sci_defaults hdrupd=");
   D(SC_AppData.EnableHeaderUpdate != 0);
@@ -21664,7 +20784,6 @@ U0 sc_block_app()
   S(" timeref_set=");
   D(SC_AppData.TimeRef.GetTime != NULL);
   S("\n");
-
   // THE CONTROL BLOCKS SC_InitTables writes THROUGH the dump-only pointers it just acquired --
   // so these four values are also the proof that SC_GetDumpTablePointers succeeded.
   S("sci_ctrlblk atp=");
@@ -21678,7 +20797,6 @@ U0 sc_block_app()
   S(" currrtsnum=");
   D(SC_IDNUM_AS_UINT(SC_OperData.RtsCtrlBlckAddr->CurrRtsNum));
   S("\n");
-
   // EVERY RTS INFO ENTRY IS EMPTY AND DISABLED, and every ATS command status is EMPTY.
   all_empty = 1;
   all_dis = 1;
@@ -21709,28 +20827,34 @@ U0 sc_block_app()
   S(" n_ats_cmds=");
   D(SC_MAX_ATS_CMDS);
   S("\n");
-
   // THE THIRTEEN HANDLES ARE ALL VALID. A handle is printed as "is it the bad-handle sentinel"
   // rather than as its value, because a registry index depends on what six other apps registered.
   bad = 0;
-  if (SC_OperData.RtsInfoHandle == CFE_TBL_BAD_TABLE_HANDLE) bad++;
-  if (SC_OperData.RtsCtrlBlckHandle == CFE_TBL_BAD_TABLE_HANDLE) bad++;
-  if (SC_OperData.AtsInfoHandle == CFE_TBL_BAD_TABLE_HANDLE) bad++;
-  if (SC_OperData.AtsCtrlBlckHandle == CFE_TBL_BAD_TABLE_HANDLE) bad++;
-  if (SC_OperData.AppendTblHandle == CFE_TBL_BAD_TABLE_HANDLE) bad++;
+  if (SC_OperData.RtsInfoHandle == CFE_TBL_BAD_TABLE_HANDLE)
+    bad++;
+  if (SC_OperData.RtsCtrlBlckHandle == CFE_TBL_BAD_TABLE_HANDLE)
+    bad++;
+  if (SC_OperData.AtsInfoHandle == CFE_TBL_BAD_TABLE_HANDLE)
+    bad++;
+  if (SC_OperData.AtsCtrlBlckHandle == CFE_TBL_BAD_TABLE_HANDLE)
+    bad++;
+  if (SC_OperData.AppendTblHandle == CFE_TBL_BAD_TABLE_HANDLE)
+    bad++;
   for (i = 0; i < SC_NUMBER_OF_ATS; i++) {
-    if (SC_OperData.AtsCmdStatusHandle[i] == CFE_TBL_BAD_TABLE_HANDLE) bad++;
-    if (SC_OperData.AtsTblHandle[i] == CFE_TBL_BAD_TABLE_HANDLE) bad++;
+    if (SC_OperData.AtsCmdStatusHandle[i] == CFE_TBL_BAD_TABLE_HANDLE)
+      bad++;
+    if (SC_OperData.AtsTblHandle[i] == CFE_TBL_BAD_TABLE_HANDLE)
+      bad++;
   }
   for (i = 0; i < SC_NUMBER_OF_RTS; i++) {
-    if (SC_OperData.RtsTblHandle[i] == CFE_TBL_BAD_TABLE_HANDLE) bad++;
+    if (SC_OperData.RtsTblHandle[i] == CFE_TBL_BAD_TABLE_HANDLE)
+      bad++;
   }
   S("sci_handles bad=");
   D(bad);
   S(" total=");
   D(5 + 2 * SC_NUMBER_OF_ATS + SC_NUMBER_OF_RTS);
   S("\n");
-
   // **AND SEVEN OF THE THIRTEEN POINTERS ARE NULL AFTER A CLEAN STARTUP.** This pass was written
   // expecting none to be, on the reasoning that CFE_TBL_GetAddress fills the pointer even when it
   // reports NEVER_LOADED. It does the opposite, and sc_cmds.HC's SC_ManageTable already carries
@@ -21741,23 +20865,29 @@ U0 sc_block_app()
   // the ATP starts IDLE and every RTS starts EMPTY, so nothing dereferences them until a load has
   // happened -- but sc_global.HC's accessors do no null check.
   nulls = 0;
-  if (SC_OperData.RtsInfoTblAddr == NULL) nulls++;
-  if (SC_OperData.RtsCtrlBlckAddr == NULL) nulls++;
-  if (SC_OperData.AtsInfoTblAddr == NULL) nulls++;
-  if (SC_OperData.AtsCtrlBlckAddr == NULL) nulls++;
+  if (SC_OperData.RtsInfoTblAddr == NULL)
+    nulls++;
+  if (SC_OperData.RtsCtrlBlckAddr == NULL)
+    nulls++;
+  if (SC_OperData.AtsInfoTblAddr == NULL)
+    nulls++;
+  if (SC_OperData.AtsCtrlBlckAddr == NULL)
+    nulls++;
   for (i = 0; i < SC_NUMBER_OF_ATS; i++) {
-    if (SC_OperData.AtsCmdStatusTblAddr[i] == NULL) nulls++;
-    if (SC_OperData.AtsTblAddr[i] == NULL) nulls++;
+    if (SC_OperData.AtsCmdStatusTblAddr[i] == NULL)
+      nulls++;
+    if (SC_OperData.AtsTblAddr[i] == NULL)
+      nulls++;
   }
   for (i = 0; i < SC_NUMBER_OF_RTS; i++) {
-    if (SC_OperData.RtsTblAddr[i] == NULL) nulls++;
+    if (SC_OperData.RtsTblAddr[i] == NULL)
+      nulls++;
   }
   S("sci_pointers null=");
   D(nulls);
   S(" append_null=");
   D(SC_OperData.AppendTblAddr == NULL);
   S("\n");
-
   // ---- SC_AppInit AGAIN: every table name is already taken -----------------------------------
   //
   // The second call re-registers the same thirteen names, and cFE answers
@@ -21771,7 +20901,6 @@ U0 sc_block_app()
   S(" is_success=");
   D(rc == CFE_SUCCESS);
   S("\n");
-
   // ---- the four registration/acquisition functions called DIRECTLY ----------------------------
   //
   // **EVERY ONE OF THESE FIVE CALLS IS HOISTED, AND THE FIRST DRAFT HOISTED NONE OF THEM.** The
@@ -21800,7 +20929,6 @@ U0 sc_block_app()
   S("sci_getload rc=");
   D(rc);
   S("\n");
-
   // ---- SC_LoadDefaultTables and SC_RegisterManageCmds, both void ------------------------------
   //
   // Neither returns anything, so the witness is the EVENT each produces. With no /cf filesystem
@@ -21814,8 +20942,6 @@ U0 sc_block_app()
   S("sci_managecmds registered=");
   D(5 + 2 * SC_NUMBER_OF_ATS + SC_NUMBER_OF_RTS);
   S("\n");
-
-
   // ---- SC_AppMain, the task entry point -------------------------------------------------------
   //
   // **THE LOOP HAS TO BE MADE TO END, AND THE APP HAS TO BE MADE TO SURVIVE EXITING.** SC_AppMain
@@ -21836,7 +20962,6 @@ U0 sc_block_app()
   CFE_ES_Global.SystemState = CFE_ES_SystemState_CORE_READY;
   CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
   CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = CFE_ES_RunStatus_APP_EXIT;
-
   // **THE TWO PASSES FAIL AT DIFFERENT PLACES, AND THE FIRST VERSION OF THESE LINES DID NOT SAY
   // SO.** Both printed `exits=0` and the only thing separating them was the terminating event
   // text above each -- 0xCA000005 for one and 0x4C000007 for the other. That is the "two lines
@@ -21853,7 +20978,6 @@ U0 sc_block_app()
   S(" pipe_made=");
   D(!CFE_ResourceId_Equal(SC_OperData.CmdPipe, CFE_SB_INVALID_PIPE));
   S("\n");
-
   // PASS TWO: release the pipe name so SC_AppInit gets past CreatePipe. The tables stay
   // registered -- they cannot be unregistered without the owning app -- so this ends in the
   // duplicate warning instead, which is the honest state of a second init in one process.
@@ -21867,16 +20991,12 @@ U0 sc_block_app()
   S(" runstatus_is_exit=");
   D(CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest == CFE_ES_RunStatus_APP_EXIT);
   S("\n");
-
   // PUT THE APP TYPE BACK, which docs/ records MD's block forgetting.
   CFE_ES_Global.AppTable[1].Type = save_type;
   CFE_ES_Global.SystemState = save_state;
   CFE_ES_Global.AppTable[1].ControlReq.AppControlRequest = save_req;
-
   fs_noexist = fs_noexist_save;
 }
-
-
 // ======================= DS -- THE EIGHTH cFS APP, ds_table.c ===============================
 //
 // The HolyC half of the ds_block_* exercises in tests/cfs/oracle_ccsdspri.c, line for line.
@@ -21900,25 +21020,21 @@ U0 sc_block_app()
 // the measured mitigation is a separate function per block, which is how these are written.
 DS_DestFileTable_t ds_dest_tbl;
 DS_FilterTable_t ds_filt_tbl;
-
 // The handles DS's tables were registered under, captured by ds_block_manage so ds_block_ainit
 // can unregister them. DS_AppData's own copies are zeroed by DS_AppInitialize's MemSet, and ZERO
 // IS A VALID cFE TABLE HANDLE -- unregistering those would hit a stranger's table.
 I16 ds_mgr_dest_h = CFE_TBL_BAD_TABLE_HANDLE;
 I16 ds_mgr_filt_h = CFE_TBL_BAD_TABLE_HANDLE;
-
 U0 ds_setup()
 {
   MemSet(&DS_AppData, 0, sizeof(DS_AppData));
   MemSet(&ds_dest_tbl, 0, sizeof(ds_dest_tbl));
   MemSet(&ds_filt_tbl, 0, sizeof(ds_filt_tbl));
-
   // ZERO IS A VALID cFE TABLE HANDLE -- by now other apps have registered tables, and a zeroed
   // handle aims DS's Release/Manage/GetAddress at one of theirs.
   DS_AppData.DestFileTblHandle = CFE_TBL_BAD_TABLE_HANDLE;
   DS_AppData.FilterTblHandle = CFE_TBL_BAD_TABLE_HANDLE;
 }
-
 // One GOOD destination entry. No strings: DS_TableVerifyDestFileEntry asks five questions and
 // none is about a name. Any non-zero field is what makes the entry "used".
 U0 ds_dest_entry(I64 i, U16 type, U16 ena, U32 size, U32 age, U32 seq)
@@ -21939,7 +21055,6 @@ U0 ds_filt_entry(I64 i, U32 mid, U8 fileidx, U8 ftype, U16 n, U16 x, U16 o)
   ds_filt_tbl.Packet[i].Filter[0].Algorithm_X = x;
   ds_filt_tbl.Packet[i].Filter[0].Algorithm_O = o;
 }
-
 // ---- THE LEAF VERIFIERS, each at the boundary that separates its two answers ----------------
 //
 // Every one is a single comparison, so the only interesting inputs are the values either side
@@ -21952,9 +21067,7 @@ U0 ds_block_leaf()
   // divergence the day it is not.
   U8 zero[sizeof(DS_FilterParms_t)];
   U8 dirty[sizeof(DS_FilterParms_t)];
-
   ds_setup();
-
   S("ds_vfileidx ");
   D(DS_TableVerifyFileIndex(0));
   S(" ");
@@ -21964,7 +21077,6 @@ U0 ds_block_leaf()
   S(" ");
   D(DS_TableVerifyFileIndex(65535));
   S("\n");
-
   // all-zero is VALID (an unused filter), then N>X, then O>=X at the boundary and below it
   S("ds_vparms ");
   D(DS_TableVerifyParms(0, 0, 0));
@@ -21979,7 +21091,6 @@ U0 ds_block_leaf()
   S(" ");
   D(DS_TableVerifyParms(1, 2, 1));
   S("\n");
-
   // DS_BY_COUNT is 1 and DS_BY_TIME is 2, so 0 is NEITHER -- which is what makes an unset field
   // rejectable, and why 0 is tested first.
   S("ds_vtype ");
@@ -21991,7 +21102,6 @@ U0 ds_block_leaf()
   S(" ");
   D(DS_TableVerifyType(3));
   S("\n");
-
   S("ds_vstate ");
   D(DS_TableVerifyState(DS_DISABLED));
   S(" ");
@@ -21999,7 +21109,6 @@ U0 ds_block_leaf()
   S(" ");
   D(DS_TableVerifyState(2));
   S("\n");
-
   S("ds_vsize ");
   D(DS_TableVerifySize(0));
   S(" ");
@@ -22009,7 +21118,6 @@ U0 ds_block_leaf()
   S(" ");
   D(DS_TableVerifySize(DS_FILE_MIN_SIZE_LIMIT + 1));
   S("\n");
-
   S("ds_vage ");
   D(DS_TableVerifyAge(0));
   S(" ");
@@ -22019,7 +21127,6 @@ U0 ds_block_leaf()
   S(" ");
   D(DS_TableVerifyAge(DS_FILE_MIN_AGE_LIMIT + 1));
   S("\n");
-
   S("ds_vcount ");
   D(DS_TableVerifyCount(0));
   S(" ");
@@ -22027,7 +21134,6 @@ U0 ds_block_leaf()
   S(" ");
   D(DS_TableVerifyCount(DS_MAX_SEQUENCE_COUNT + 1));
   S("\n");
-
   // DS_TableEntryUnused is a BYTE scan, so the interesting case is a byte that is not the first:
   // a field-by-field test would pass a struct dirty only in its padding. Byte 7 is Algorithm_O's
   // high half.
@@ -22042,7 +21148,6 @@ U0 ds_block_leaf()
   D(DS_TableEntryUnused(dirty, 0));
   S("\n");
 }
-
 // ---- THE PER-ENTRY WORKERS, one failure arm each --------------------------------------------
 //
 // ErrorCount IS THE EVENT SUPPRESSOR, not an output: every arm sends its event only while the
@@ -22053,15 +21158,12 @@ U0 ds_block_entry()
 {
   Bool a;
   Bool b;
-
   ds_setup();
-
   ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
   a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[0], 0, 0);
   S("ds_dentry_good ");
   D(a);
   S("\n");
-
   ds_dest_entry(1, 9, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
   a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[1], 1, 0);
   b = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[1], 1, 1);
@@ -22070,7 +21172,6 @@ U0 ds_block_entry()
   S(" ");
   D(b);
   S("\n");
-
   ds_dest_entry(2, DS_BY_TIME, 7, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
   a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[2], 2, 0);
   b = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[2], 2, 1);
@@ -22079,25 +21180,21 @@ U0 ds_block_entry()
   S(" ");
   D(b);
   S("\n");
-
   ds_dest_entry(3, DS_BY_TIME, DS_ENABLED, 1, DS_FILE_MIN_AGE_LIMIT, 0);
   a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[3], 3, 0);
   S("ds_dentry_size ");
   D(a);
   S("\n");
-
   ds_dest_entry(4, DS_BY_TIME, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, 1, 0);
   a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[4], 4, 0);
   S("ds_dentry_age ");
   D(a);
   S("\n");
-
   ds_dest_entry(5, DS_BY_TIME, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, DS_MAX_SEQUENCE_COUNT + 1);
   a = DS_TableVerifyDestFileEntry(&ds_dest_tbl.File[5], 5, 0);
   S("ds_dentry_seq ");
   D(a);
   S("\n");
-
   // THE FILTER ENTRY, and this is where the two limit #28 sites live. FileTableIndex and
   // FilterType are U8 and NASA widens both with a cast; this translation masks. The bad
   // FileTableIndex is checked with a NON-ZERO FilterType beside it on purpose -- that neighbour
@@ -22108,7 +21205,6 @@ U0 ds_block_entry()
   S("ds_fentry_good ");
   D(a);
   S("\n");
-
   ds_filt_entry(1, 0x18F1, 16, DS_BY_TIME, 1, 2, 0);
   a = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[1], 1, 0);
   b = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[1], 1, 1);
@@ -22117,7 +21213,6 @@ U0 ds_block_entry()
   S(" ");
   D(b);
   S("\n");
-
   ds_filt_entry(2, 0x18F2, 1, 9, 1, 2, 0);
   a = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[2], 2, 0);
   b = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[2], 2, 1);
@@ -22126,13 +21221,11 @@ U0 ds_block_entry()
   S(" ");
   D(b);
   S("\n");
-
   ds_filt_entry(3, 0x18F3, 1, DS_BY_COUNT, 3, 2, 0);
   a = DS_TableVerifyFilterEntry(&ds_filt_tbl.Packet[3], 3, 0);
   S("ds_fentry_parms ");
   D(a);
   S("\n");
-
   // an all-zero filter is VALID, and the other three filters of every entry above are all-zero,
   // so this also proves the loop does not reject them
   ds_filt_entry(4, 0x18F4, 0, 0, 0, 0, 0);
@@ -22141,7 +21234,6 @@ U0 ds_block_entry()
   D(a);
   S("\n");
 }
-
 // ---- THE TWO VALIDATION CALLBACKS, whole-table -----------------------------------------------
 //
 // "UNUSED" MEANS A DIFFERENT THING IN EACH: a destination entry is unused when every BYTE is
@@ -22150,21 +21242,17 @@ U0 ds_block_entry()
 U0 ds_block_tbl()
 {
   I32 rc;
-
   ds_setup();
-
   rc = DS_TableVerifyDestFile(&ds_dest_tbl);
   S("ds_dtbl_empty rc=");
   D(rc);
   S("\n");
-
   ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
   ds_dest_entry(1, DS_BY_TIME, DS_DISABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 7);
   rc = DS_TableVerifyDestFile(&ds_dest_tbl);
   S("ds_dtbl_good rc=");
   D(rc);
   S("\n");
-
   // TWO bad entries, so the second one's event is suppressed by the first's count
   ds_dest_entry(2, 9, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
   ds_dest_entry(3, 9, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
@@ -22172,19 +21260,16 @@ U0 ds_block_tbl()
   S("ds_dtbl_bad rc=");
   D(rc);
   S("\n");
-
   rc = DS_TableVerifyFilter(&ds_filt_tbl);
   S("ds_ftbl_empty rc=");
   D(rc);
   S("\n");
-
   ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
   ds_filt_entry(1, 0x18F1, 1, DS_BY_TIME, 0, 0, 0);
   rc = DS_TableVerifyFilter(&ds_filt_tbl);
   S("ds_ftbl_good rc=");
   D(rc);
   S("\n");
-
   ds_filt_entry(2, 0x18F2, 99, DS_BY_COUNT, 1, 2, 0);
   ds_filt_entry(3, 0x18F3, 99, DS_BY_COUNT, 1, 2, 0);
   rc = DS_TableVerifyFilter(&ds_filt_tbl);
@@ -22192,7 +21277,6 @@ U0 ds_block_tbl()
   D(rc);
   S("\n");
 }
-
 // ---- THE HASH INDEX --------------------------------------------------------------------------
 //
 // DS's only real data structure, and the one shape in DS the HolyC compiler had to be fixed for:
@@ -22209,10 +21293,8 @@ U0 ds_block_hash()
   I64 i;
   I64 chain;
   DS_HashLink_t *hl;
-
   ds_setup();
   DS_AppData.FilterTblPtr = &ds_filt_tbl;
-
   S("ds_hashfn ");
   D(DS_TableHashFunction(CFE_SB_ValueToMsgId(0x0000)));
   S(" ");
@@ -22222,16 +21304,13 @@ U0 ds_block_hash()
   S(" ");
   D(DS_TableHashFunction(CFE_SB_ValueToMsgId(0x1AF0)));
   S("\n");
-
   // three ids that COLLIDE, planted at three different filter indices
   ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
   ds_filt_entry(1, 0x19F0, 1, DS_BY_COUNT, 1, 2, 0);
   ds_filt_entry(2, 0x1AF0, 2, DS_BY_COUNT, 1, 2, 0);
   // and one that does not collide with them
   ds_filt_entry(3, 0x1801, 3, DS_BY_COUNT, 1, 2, 0);
-
   DS_TableCreateHash();
-
   // how long is the colliding bucket? 0xF0 = 240. Walking it is the only way to find out, and
   // the walk is the thing under test.
   chain = 0;
@@ -22245,7 +21324,6 @@ U0 ds_block_hash()
   S(" head_idx=");
   D(DS_AppData.HashTable[0xF0]->Index);
   S("\n");
-
   // every planted id must come back with ITS OWN index, not the head's
   S("ds_hash_find ");
   D(DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x18F0)));
@@ -22256,7 +21334,6 @@ U0 ds_block_hash()
   S(" ");
   D(DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x1801)));
   S("\n");
-
   // an id that hashes into the POPULATED bucket but is in no entry -- the walk must run off the
   // end and report DS_INDEX_NONE, which is the failure a "return the head" bug survives
   S("ds_hash_miss ");
@@ -22264,7 +21341,6 @@ U0 ds_block_hash()
   S(" ");
   D(DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x1877)));
   S("\n");
-
   // **DS_TableAddMsgID CALLED ON ITS OWN SPLICES TWO CHAINS TOGETHER, AND THE PINNED COMMIT IS
   // THE FIX FOR IT.** DS_TableCreateHash adds ALL 256 filter entries, used or not, and an unused
   // entry's MessageID is 0 -- which hashes to bucket 0. So bucket 0 holds a 252-link chain of
@@ -22295,7 +21371,6 @@ U0 ds_block_hash()
   S(" head_idx=");
   D(DS_AppData.HashTable[0xF0]->Index);
   S("\n");
-
   // rebuilding clears the lot
   DS_TableCreateHash();
   chain = 0;
@@ -22312,7 +21387,6 @@ U0 ds_block_hash()
   H8(CFE_SB_MsgIdToValue(DS_AppData.HashLinks[0].MessageID));
   S("\n");
 }
-
 // ---- SUBSCRIBE AND UNSUBSCRIBE ---------------------------------------------------------------
 //
 // Both are void, so the return cannot be the witness; SubscriptionsInUse is, and it moves by the
@@ -22328,25 +21402,21 @@ U0 ds_block_sub()
   I64 before;
   I64 after_sub;
   I64 after_unsub;
-
   ds_setup();
   CFE_SB_CreatePipe(&pipe, 8, "DS_TBL_PIPE");
   DS_AppData.CmdPipe = pipe;
   DS_AppData.FilterTblPtr = &ds_filt_tbl;
-
   ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
   ds_filt_entry(1, 0x18F1, 0, DS_BY_COUNT, 1, 2, 0);
-  ds_filt_entry(2, DS_CMD_MID, 0, DS_BY_COUNT, 1, 2, 0);     // must be SKIPPED
+  ds_filt_entry(2, DS_CMD_MID, 0, DS_BY_COUNT, 1, 2, 0); // must be SKIPPED
   ds_filt_entry(3, DS_SEND_HK_MID, 0, DS_BY_COUNT, 1, 2, 0); // must be SKIPPED
   ds_filt_entry(4, 0x18F4, 0, DS_BY_COUNT, 1, 2, 0);
   // entry 5 onwards stays zero -- an invalid MessageID, also skipped
-
   before = CFE_SB_Global.StatTlmMsg.Payload.SubscriptionsInUse;
   DS_TableSubscribe();
   after_sub = CFE_SB_Global.StatTlmMsg.Payload.SubscriptionsInUse;
   DS_TableUnsubscribe();
   after_unsub = CFE_SB_Global.StatTlmMsg.Payload.SubscriptionsInUse;
-
   S("ds_sub added=");
   D(after_sub - before);
   S(" removed=");
@@ -22354,10 +21424,8 @@ U0 ds_block_sub()
   S(" net=");
   D(after_unsub - before);
   S("\n");
-
   CFE_SB_DeletePipe(pipe);
 }
-
 // ---- THE cFE TABLE PLUMBING ------------------------------------------------------------------
 //
 // DS_TableInit registers both tables and then tries to LOAD each from a file that is not there,
@@ -22371,14 +21439,11 @@ U0 ds_block_manage()
 {
   U32 pipe = CFE_SB_INVALID_PIPE;
   I32 rc;
-
   ds_setup();
-
   // THE PIPE COMES FIRST, because that is ds_app.c's order: DS_AppInit creates the command pipe
   // and only then calls DS_TableInit.
   CFE_SB_CreatePipe(&pipe, 8, "DS_MGR_PIPE");
   DS_AppData.CmdPipe = pipe;
-
   rc = DS_TableInit();
   S("ds_init rc=");
   D(rc);
@@ -22399,7 +21464,6 @@ U0 ds_block_manage()
   S(" ferr=");
   D(DS_AppData.FilterTblErrCounter);
   S("\n");
-
   // Manage again with the tables still unloaded: the error counters advance once more, which is
   // what says the NEVER_LOADED arm is being taken rather than nothing happening.
   DS_TableManageDestFile();
@@ -22413,14 +21477,12 @@ U0 ds_block_manage()
   S(" fptr=");
   D(DS_AppData.FilterTblPtr == NULL);
   S("\n");
-
   // NOW GIVE THE TABLES REAL DATA, loaded from an ADDRESS rather than a file -- the only route
   // to a loaded table in this fixture. The destination table must pass its own validation
   // callback to load, so it is filled in first.
   ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 11);
   ds_dest_entry(1, DS_BY_TIME, DS_DISABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 22);
   ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
-
   rc = CFE_TBL_Load(DS_AppData.DestFileTblHandle, CFE_TBL_SRC_ADDRESS, &ds_dest_tbl);
   S("ds_load_dest rc=");
   D(rc);
@@ -22429,7 +21491,6 @@ U0 ds_block_manage()
   S("ds_load_filt rc=");
   D(rc);
   S("\n");
-
   // THE LOCAL COPIES ARE THE POINT. On a successful first acquire DS copies EnableState and
   // SequenceCount out of every destination entry into FileStatus[] -- that copy is what the rest
   // of DS reads. 11 and 22 are the sequence counts planted above.
@@ -22452,12 +21513,10 @@ U0 ds_block_manage()
   S("/");
   D(DS_AppData.FileStatus[1].FileCount);
   S("\n");
-
   // and the hash index was built as a side effect of the filter table arriving
   S("ds_manage_hash find=");
   D(DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x18F0)));
   S("\n");
-
   // THE TWO LOCAL UPDATE FUNCTIONS, reached directly. Their success arm tests `>= CFE_SUCCESS`
   // rather than `==`, because after an update GetAddress returns the positive INFO_UPDATED -- an
   // equality test would take the ERROR arm on the normal path. A GOOD handle then a BAD one is
@@ -22470,21 +21529,17 @@ U0 ds_block_manage()
   S(" fptr=");
   D(DS_AppData.FilterTblPtr != NULL);
   S("\n");
-
   // KEEP THE REAL HANDLES -- after this point DS_AppData's copies are deliberately poisoned, so
   // this is the last moment they are true.
   ds_mgr_dest_h = DS_AppData.DestFileTblHandle;
   ds_mgr_filt_h = DS_AppData.FilterTblHandle;
-
   DS_AppData.DestFileTblHandle = CFE_TBL_BAD_TABLE_HANDLE;
   DS_AppData.FilterTblHandle = CFE_TBL_BAD_TABLE_HANDLE;
   TableDestFileUpdate();
   TableFilterUpdate();
   S("ds_update_badhandle done\n");
-
   CFE_SB_DeletePipe(pipe);
 }
-
 // ---- THE CRITICAL DATA STORE -----------------------------------------------------------------
 //
 // DS_TableCreateCDS ALWAYS RETURNS CFE_SUCCESS -- every failure path sends an event, poisons the
@@ -22498,25 +21553,20 @@ U0 ds_block_manage()
 U0 ds_block_cds()
 {
   I32 rc;
-
   ds_setup();
-
   DS_AppData.FileStatus[0].FileCount = 101;
   DS_AppData.FileStatus[1].FileCount = 202;
   DS_AppData.AppEnableState = 1;
-
   rc = DS_TableCreateCDS();
   S("ds_cds_create rc=");
   D(rc);
   S(" bad=");
   D(CFE_ResourceId_Equal(DS_AppData.DataStoreHandle, CFE_ES_CDS_BAD_HANDLE));
   S("\n");
-
   // scribble over the live values, then re-create: the area already exists, so DS restores
   DS_AppData.FileStatus[0].FileCount = 999;
   DS_AppData.FileStatus[1].FileCount = 888;
   DS_AppData.AppEnableState = 0;
-
   rc = DS_TableCreateCDS();
   S("ds_cds_restore rc=");
   D(rc);
@@ -22527,7 +21577,6 @@ U0 ds_block_cds()
   S(" ena=");
   D(DS_AppData.AppEnableState);
   S("\n");
-
   // update writes the CURRENT values back
   DS_AppData.FileStatus[0].FileCount = 55;
   DS_TableUpdateCDS();
@@ -22538,7 +21587,6 @@ U0 ds_block_cds()
   S(" c0=");
   D(DS_AppData.FileStatus[0].FileCount);
   S("\n");
-
   // WITH A POISONED HANDLE, DS_TableUpdateCDS MUST DO NOTHING AT ALL -- that guard is the only
   // thing between a broken CDS and an error event on every table manage cycle.
   DS_AppData.DataStoreHandle = CFE_ES_CDS_BAD_HANDLE;
@@ -22547,8 +21595,6 @@ U0 ds_block_cds()
   D(CFE_ResourceId_Equal(DS_AppData.DataStoreHandle, CFE_ES_CDS_BAD_HANDLE));
   S("\n");
 }
-
-
 // ---- THE STORE'S OWN WITNESS, and it FAILS LOUDLY against a shared buffer ------------------
 //
 // The file store went from one buffer to per-path slots so DS could keep sixteen destination
@@ -22578,17 +21624,14 @@ U0 fs_block_multifile()
   I64 i;
   I32 ra;
   I32 rb;
-
   for (i = 0; i < 16; i++) {
     bufa[i] = (0xA0 + i) & 0xFF;
     bufb[i] = (0xB0 + i) & 0xFF;
   }
-
   fs_open_fail = 0;
   fs_noexist = 0;
   fs_wr_left = -1;
   fs_read_rc = 0;
-
   // TWO FILES, OPEN AT THE SAME TIME, different lengths.
   OS_OpenCreate(&fa, "/fsw/a.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
   OS_OpenCreate(&fb, "/fsw/b.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
@@ -22601,7 +21644,6 @@ U0 fs_block_multifile()
   S(" distinct=");
   D(fa != fb);
   S("\n");
-
   // THE SEEK THAT MADE THIS NECESSARY: DS_FileUpdateHeader seeks back in ONE destination while
   // others are open. Seek A to 4 and overwrite; B's position must not budge.
   OS_lseek(fa, 4, OS_SEEK_SET);
@@ -22610,10 +21652,8 @@ U0 fs_block_multifile()
   S("fsm_seek wb2=");
   D(ra);
   S("\n");
-
   OS_close(fa);
   OS_close(fb);
-
   // REOPEN EACH AND READ IT BACK. A shared buffer gives both the same bytes.
   OS_OpenCreate(&fa, "/fsw/a.dat", OS_FILE_FLAG_NONE, OS_READ_ONLY);
   MemSet(back, 0, 16);
@@ -22630,7 +21670,6 @@ U0 fs_block_multifile()
   H2(back[11]);
   S("\n");
   OS_close(fa);
-
   OS_OpenCreate(&fb, "/fsw/b.dat", OS_FILE_FLAG_NONE, OS_READ_ONLY);
   MemSet(back, 0, 16);
   rb = OS_read(fb, back, 12);
@@ -22644,7 +21683,6 @@ U0 fs_block_multifile()
   H2(back[7]);
   S("\n");
   OS_close(fb);
-
   // OS_mv RE-KEYS: b.dat's bytes answer to its new name, and the old name is gone. DS's
   // DS_FileCloseDest is the only caller, moving a finished file to a downlink directory.
   ra = OS_mv("/fsw/b.dat", "/dn/b.dat");
@@ -22666,8 +21704,6 @@ U0 fs_block_multifile()
   S("\n");
   OS_close(fb);
 }
-
-
 // ---- CfsStr.HC's THREE NEW PRIMITIVES, COMPARED AGAINST libc -------------------------------
 //
 // StrCat, StrNCat and StrRChr are hand-written in Kernel/Cfs/CfsStr.HC because TempleOS has no
@@ -22680,7 +21716,6 @@ U0 fs_block_multifile()
 // copies of, on the edges a plausible mistake would get wrong -- strncat's bound being on SRC
 // rather than the destination, strrchr returning the LAST match, and strrchr('\0') pointing at
 // the terminator.
-
 // ---- fsd_block: THE DIRECTORY SIMULATION'S WITNESS ----------------------------------------
 //
 // The eleven directory and semaphore calls arrived for FM, and fs_block_multifile is the
@@ -22698,7 +21733,6 @@ I64 fsd_list(U8 *dir, U8 *names, I64 namesz)
   U32 dp = 0;
   os_dirent_t de;
   I64 n = 0, k = 0;
-
   names[0] = 0;
   if (OS_DirectoryOpen(&dp, dir) != 0) {
     StrPrintN(names, namesz, "%s", "OPENFAIL");
@@ -22733,16 +21767,13 @@ U0 fsd_block()
   I64 n0, n1, n2, nn, i;
   I32 r1, r2, r3, r4;
   I64 t1, t2;
-
   fs_open_fail = 0;
   fs_noexist = 0;
   fs_wr_left = -1;
   fs_read_rc = 0;
   fs_diropen_fail = 0;
-
   for (i = 0; i < 8; i++)
     buf[i] = 0xD0 + i;
-
   // A DIRECTORY THAT DOES NOT EXIST CANNOT BE OPENED, and making one twice is an error -- which
   // is how FM_CREATE_DIR_OS_ERR_EID is reached without a fault-injection dial.
   r1 = OS_DirectoryOpen(&dp, "/fsd/nothere");
@@ -22756,7 +21787,6 @@ U0 fsd_block()
   S(" again=");
   D(r2);
   S("\n");
-
   // An EMPTY directory lists zero real entries.
   n0 = fsd_list("/fsd", names, 160);
   S("fsd_empty n=");
@@ -22764,7 +21794,6 @@ U0 fsd_block()
   S(" names=[");
   S(names);
   S("]\n");
-
   // AND THE TWO DOT ENTRIES MUST ACTUALLY BE THERE. `n=0` above is equally true of a simulation
   // that emits nothing at all, so it cannot see their absence -- and their absence is exactly
   // what would make FM_ChildDirRemoveDirCmd call every directory empty.
@@ -22782,7 +21811,6 @@ U0 fsd_block()
   D(r1);
   S("\n");
   OS_DirectoryClose(dp);
-
   // Three files and a subdirectory.
   OS_OpenCreate(&fh, "/fsd/one.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
   OS_write(fh, buf, 8);
@@ -22794,14 +21822,11 @@ U0 fsd_block()
   OS_write(fh, buf, 5);
   OS_close(fh);
   OS_mkdir("/fsd/sub", 0);
-
   // A FILE ONE LEVEL DEEPER IS NOT AN ENTRY OF THE PARENT. Without this, FM's listings would see
   // a flattened tree and its path-length warnings would never fire.
-  OS_OpenCreate(&fh, "/fsd/sub/deep.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE,
-                OS_WRITE_ONLY);
+  OS_OpenCreate(&fh, "/fsd/sub/deep.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
   OS_write(fh, buf, 2);
   OS_close(fh);
-
   n1 = fsd_list("/fsd", names, 160);
   S("fsd_list n=");
   D(n1);
@@ -22814,7 +21839,6 @@ U0 fsd_block()
   S(" names=[");
   S(names);
   S("]\n");
-
   // a trailing slash and a doubled slash name the same directory
   n2 = fsd_list("/fsd/", names, 160);
   nn = fsd_list("/fsd//", names, 160);
@@ -22825,7 +21849,6 @@ U0 fsd_block()
   S(" dbl=");
   D(nn);
   S("\n");
-
   // ==== THE DISCRIMINATING LINE ====
   // Stat a path nobody ever created, with OS_stat answering from the store. It must FAIL, and
   // the directory must afterwards hold exactly what it held before: a stat that created its
@@ -22842,7 +21865,6 @@ U0 fsd_block()
   S(" names=[");
   S(names);
   S("]\n");
-
   // SIZE, MODE AND TIME PER PATH -- the three fields the knobs could not express. The two sizes
   // differ, so a stat that ignored its argument cannot pass; ISDIR separates the subdirectory
   // from the files; and the stamps are ordered because they were written in order.
@@ -22854,7 +21876,7 @@ U0 fsd_block()
   S(" isdir=");
   D(OS_FILESTAT_ISDIR(st) != 0);
   S(" read=");
-  D((OS_FILESTAT_MODE(st) & OS_FILESTAT_MODE_READ) != 0);
+  D ((OS_FILESTAT_MODE(st) & OS_FILESTAT_MODE_READ) != 0);
   S("\n");
   MemSet(&st, 0, sizeof(os_fstat_t));
   OS_stat("/fsd/two.dat", &st);
@@ -22873,7 +21895,6 @@ U0 fsd_block()
   S(" isdir=");
   D(OS_FILESTAT_ISDIR(st) != 0);
   S("\n");
-
   // OS_cp COPIES BYTES, not names: the destination reads back the source's content and the
   // source survives. A missing source is an error rather than an empty new file.
   r1 = OS_cp("/fsd/one.dat", "/fsd/copy.dat");
@@ -22893,7 +21914,6 @@ U0 fsd_block()
   S(" b7=");
   H2(buf[7]);
   S("\n");
-
   // EACH REMOVER TAKES ONLY ITS OWN KIND. A translation that passed a directory to OS_remove, or
   // a file to OS_rmdir, gets an error here instead of a success that looks right.
   r1 = OS_remove("/fsd/sub");
@@ -22906,7 +21926,6 @@ U0 fsd_block()
   S(" absent=");
   D(r3);
   S("\n");
-
   // REMOVE AND REWIND, the shape fm_child.c's delete-all loop depends on: read one entry, remove
   // that exact path, rewind, and the listing must be one shorter. If the reconstructed path did
   // not match the stored one the remove would fail and the rewind would re-emit the same entry
@@ -22934,7 +21953,6 @@ U0 fsd_block()
   S(" now=");
   D(n2 - 2);
   S("\n");
-
   // A CLOSED DIR HANDLE IS NOT A DIRECTORY. This is trap #11 on the directory side: while an
   // unknown file handle fell through to "the current slot", a seek through a closed handle
   // silently succeeded and an entire error arm was unreachable. All three accessors refuse.
@@ -22951,7 +21969,6 @@ U0 fsd_block()
   S(" zero=");
   D(r4);
   S("\n");
-
   // The forced failure, for a directory that DOES exist -- FM has five OS_DirectoryOpen error
   // arms and most of them are reached with a path that is real but unopenable.
   fs_diropen_fail = 1;
@@ -22960,7 +21977,6 @@ U0 fsd_block()
   D(r1);
   S("\n");
   fs_diropen_fail = 0;
-
   // OS_rmdir does not check emptiness, and must not, because FM_ChildDirRemoveDirCmd does that
   // check itself and the event it raises is its own.
   r1 = OS_remove("/fsd/sub/deep.dat");
@@ -22975,7 +21991,6 @@ U0 fsd_block()
   S(" names=[");
   S(names);
   S("]\n");
-
   // THE COUNTING SEMAPHORE TRIO. Counters, not blocks -- a Take that blocked would deadlock the
   // one process that runs both halves of every exercise.
   r1 = OS_CountSemCreate(&sem, "FSD_SEM", 0, 0);
@@ -22990,7 +22005,6 @@ U0 fsd_block()
   S(" nonzero=");
   D(sem != 0);
   S("\n");
-
   // BACK TO THE KNOBS. If fs_stat_bypath were left on -- or had never been consulted -- this
   // line could not report a size the store does not hold for a path the store does not have.
   fs_stat_bypath = 0;
@@ -23004,10 +22018,8 @@ U0 fsd_block()
   D(OS_FILESTAT_SIZE(st));
   S("\n");
   es_stat_size = 0;
-
   fs_cur = keep;
 }
-
 // FM'S MONITOR TABLE, STAGED AS A REAL TABLE FILE.
 //
 // tbl_mkfile cannot do this job: it fills the content with `fill + k`, so entry 1's Type lands on
@@ -23016,13 +22028,11 @@ U0 fsd_block()
 // `CFE_TBL_Load rc=-1` with the event `Validation func reports table invalid`, which is the
 // fixture being refused by the code under test and is correct of both.
 FM_MonitorTable_t fm_tbl_src;
-
 U0 fm_mktbl(U8 *tblname)
 {
   CFE_TBL_CombinedFileHdr_t hdr;
   CFE_TBL_TxnState_t txn;
   U32 fd = 0;
-
   MemSet(&txn, 0, sizeof(CFE_TBL_TxnState_t));
   MemSet(&hdr, 0, sizeof(CFE_TBL_CombinedFileHdr_t));
   CFE_FS_InitHeader(&hdr.Std, "FM Monitor Table", CFE_FS_SubType_TBL_IMG);
@@ -23033,14 +22043,12 @@ U0 fm_mktbl(U8 *tblname)
   hdr.Tbl.Offset = 0;
   hdr.Tbl.NumBytes = sizeof(FM_MonitorTable_t);
   StrNCpy(hdr.Tbl.TableName, tblname, CFE_MISSION_TBL_MAX_FULL_NAME_LEN - 1);
-
   fs_wr_left = -1;
   OS_OpenCreate(&fd, "/ram/fm_monitor.tbl", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
   CFE_TBL_WriteHeaders(&txn, fd, &hdr);
   OS_write(fd, &fm_tbl_src, sizeof(FM_MonitorTable_t));
   OS_close(fd);
 }
-
 // ---- fm_cmd_block: fm_cmds.c's NINETEEN GROUND COMMAND HANDLERS ---------------------------
 //
 // Thirteen of the nineteen only ENQUEUE: they verify, then copy paths into the child task's queue
@@ -23057,13 +22065,12 @@ U0 fm_cmd_reset()
   FM_AppData.ChildWriteIndex = 0;
   FM_AppData.ChildReadIndex = 0;
   FM_AppData.ChildSemaphore = 0x4321;
-  MemSet(FM_AppData.ChildQueue, 0, FM_CHILD_QUEUE_DEPTH * sizeof(FM_ChildQueueEntry_t));
+  MemSet(FM_AppData.ChildQueue, 0, FM_CHILD_QUEUE_DEPTH *sizeof(FM_ChildQueueEntry_t));
 }
 
 U0 fm_cmd_show(U8 *tag)
 {
   FM_ChildQueueEntry_t *q = &FM_AppData.ChildQueue[0];
-
   S("fmk_");
   S(tag);
   S(" acc=");
@@ -23108,7 +22115,6 @@ U0 fm_cmd_block()
   FM_MonitorFilesystemSpaceCmd_t mon;
   FM_SetTableStateCmd_t sts;
   FM_SetPermissionsCmd_t sp;
-
   CFE_TBL_AccessDescriptor_t *ad;
   CFE_TBL_RegistryRec_t *rr;
   FM_MonitorTable_t *tbl;
@@ -23116,13 +22122,11 @@ U0 fm_cmd_block()
   U8 *addr;
   I64 keep_objs;
   I32 st;
-
   fs_stat_bypath = 1;
   fs_open_fail = 0;
   fs_noexist = 0;
   fs_wr_left = -1;
   fs_read_rc = 0;
-
   // The filesystem these commands reason about: a directory, two closed files, one left open and
   // registered with the OS so FM sees it as open, and /fmk/gone.dat which nobody makes.
   OS_mkdir("/fmk", 0);
@@ -23136,7 +22140,6 @@ U0 fm_cmd_block()
   OS_write(fh, "xy", 2);
   keep_objs = es_objs_n;
   es_obj_add(fh, OS_OBJECT_TYPE_OS_STREAM);
-
   // ---- the three that answer immediately ----
   fm_cmd_reset();
   MemSet(&hk, 0, sizeof(FM_SendHkCmd_t));
@@ -23147,12 +22150,10 @@ U0 fm_cmd_block()
   S(" acc=");
   D(FM_AppData.HkTlm.Payload.CommandCounter);
   S("\n");
-
   fm_cmd_reset();
   MemSet(&noop, 0, sizeof(FM_NoopCmd_t));
   FM_NoopCmd(&noop);
   fm_cmd_show("noop");
-
   // ResetCounters zeroes all five, so they are poisoned first and the zeroing is the assertion --
   // a handler that reset only the two parent counters would still read acc=0.
   FM_AppData.HkTlm.Payload.CommandCounter = 11;
@@ -23173,7 +22174,6 @@ U0 fm_cmd_block()
   S(" cwarn=");
   D(FM_AppData.HkTlm.Payload.ChildCommandWarningCounter);
   S("\n");
-
   // ---- Copy: the overwrite argument, both overwrite paths, and the reject ----
   fm_cmd_reset();
   MemSet(&cp, 0, sizeof(FM_CopyFileCmd_t));
@@ -23182,18 +22182,15 @@ U0 fm_cmd_block()
   StrNCpy(cp.Payload.TargetPath, "/fmk/new.dat", CFE_MISSION_MAX_PATH_LEN - 1);
   FM_CopyFileCmd(&cp);
   fm_cmd_show("copy_badovw");
-
   fm_cmd_reset();
   cp.Payload.Overwrite = 0; // target must NOT exist
   FM_CopyFileCmd(&cp);
   fm_cmd_show("copy_ovw0");
-
   fm_cmd_reset();
   cp.Payload.Overwrite = 1; // target must merely not be OPEN
   StrNCpy(cp.Payload.TargetPath, "/fmk/b.dat", CFE_MISSION_MAX_PATH_LEN - 1);
   FM_CopyFileCmd(&cp);
   fm_cmd_show("copy_ovw1");
-
   // and the source that does not exist
   fm_cmd_reset();
   cp.Payload.Overwrite = 0;
@@ -23201,7 +22198,6 @@ U0 fm_cmd_block()
   StrNCpy(cp.Payload.TargetPath, "/fmk/new.dat", CFE_MISSION_MAX_PATH_LEN - 1);
   FM_CopyFileCmd(&cp);
   fm_cmd_show("copy_nosrc");
-
   // ---- Move ----
   fm_cmd_reset();
   MemSet(&mv, 0, sizeof(FM_MoveFileCmd_t));
@@ -23210,7 +22206,6 @@ U0 fm_cmd_block()
   StrNCpy(mv.Payload.TargetPath, "/fmk/moved.dat", CFE_MISSION_MAX_PATH_LEN - 1);
   FM_MoveFileCmd(&mv);
   fm_cmd_show("move");
-
   // ---- Rename: no overwrite argument at all, so the target must not exist ----
   fm_cmd_reset();
   MemSet(&rn, 0, sizeof(FM_RenameFileCmd_t));
@@ -23222,7 +22217,6 @@ U0 fm_cmd_block()
   StrNCpy(rn.Payload.TargetPath, "/fmk/b.dat", CFE_MISSION_MAX_PATH_LEN - 1); // exists
   FM_RenameFileCmd(&rn);
   fm_cmd_show("rename_tgtexists");
-
   // ---- Delete: must be CLOSED, so the open one is refused ----
   fm_cmd_reset();
   MemSet(&del, 0, sizeof(FM_DeleteFileCmd_t));
@@ -23233,7 +22227,6 @@ U0 fm_cmd_block()
   StrNCpy(del.Payload.Path, "/fmk/open.dat", CFE_MISSION_MAX_PATH_LEN - 1);
   FM_DeleteFileCmd(&del);
   fm_cmd_show("delete_open");
-
   // ---- DeleteAll: takes a DIRECTORY, and Source2 gets the separator appended ----
   fm_cmd_reset();
   MemSet(&dela, 0, sizeof(FM_DeleteAllFilesCmd_t));
@@ -23244,7 +22237,6 @@ U0 fm_cmd_block()
   StrNCpy(dela.Payload.Path, "/fmk/a.dat", CFE_MISSION_MAX_PATH_LEN - 1); // a file, not a dir
   FM_DeleteAllFilesCmd(&dela);
   fm_cmd_show("deleteall_notdir");
-
   // ---- Decompress: the one handler that uses snprintf rather than strncpy ----
   fm_cmd_reset();
   MemSet(&dec, 0, sizeof(FM_DecompressFileCmd_t));
@@ -23252,7 +22244,6 @@ U0 fm_cmd_block()
   StrNCpy(dec.Payload.TargetPath, "/fmk/out.dat", CFE_MISSION_MAX_PATH_LEN - 1);
   FM_DecompressFileCmd(&dec);
   fm_cmd_show("decom");
-
   // ---- Concat: three paths, two of them sources ----
   fm_cmd_reset();
   MemSet(&cat, 0, sizeof(FM_ConcatFilesCmd_t));
@@ -23265,7 +22256,6 @@ U0 fm_cmd_block()
   StrNCpy(cat.Payload.SourcePath2, "/fmk/gone.dat", CFE_MISSION_MAX_PATH_LEN - 1);
   FM_ConcatFilesCmd(&cat);
   fm_cmd_show("concat_nosrc2");
-
   // ---- GetFileInfo: carries the stat results into the queue entry ----
   fm_cmd_reset();
   MemSet(&gfi, 0, sizeof(FM_GetFileInfoCmd_t));
@@ -23291,7 +22281,6 @@ U0 fm_cmd_block()
   MemSet(gfi.Payload.Path, 0, CFE_MISSION_MAX_PATH_LEN); // empty -> INVALID
   FM_GetFileInfoCmd(&gfi);
   fm_cmd_show("fileinfo_badname");
-
   // ---- GetOpenFiles: transmits a packet and counts, with no child task involved ----
   fm_cmd_reset();
   MemSet(&gof, 0, sizeof(FM_GetOpenFilesCmd_t));
@@ -23305,7 +22294,6 @@ U0 fm_cmd_block()
   S("] app=[");
   S(FM_AppData.OpenFilesPkt.Payload.OpenFilesList[0].App);
   S("]\n");
-
   // ---- CreateDirectory / DeleteDirectory ----
   fm_cmd_reset();
   MemSet(&mkd, 0, sizeof(FM_CreateDirectoryCmd_t));
@@ -23316,7 +22304,6 @@ U0 fm_cmd_block()
   StrNCpy(mkd.Payload.Path, "/fmk", CFE_MISSION_MAX_PATH_LEN - 1); // already exists
   FM_CreateDirectoryCmd(&mkd);
   fm_cmd_show("mkdir_exists");
-
   fm_cmd_reset();
   MemSet(&rmd, 0, sizeof(FM_DeleteDirectoryCmd_t));
   StrNCpy(rmd.Payload.Path, "/fmk", CFE_MISSION_MAX_PATH_LEN - 1);
@@ -23326,7 +22313,6 @@ U0 fm_cmd_block()
   StrNCpy(rmd.Payload.Path, "/fmk/gone", CFE_MISSION_MAX_PATH_LEN - 1);
   FM_DeleteDirectoryCmd(&rmd);
   fm_cmd_show("rmdir_absent");
-
   // ---- GetDirListFile: the DEFAULT output name when the command leaves it empty ----
   fm_cmd_reset();
   MemSet(&gdf, 0, sizeof(FM_GetDirListFileCmd_t));
@@ -23338,7 +22324,6 @@ U0 fm_cmd_block()
   StrNCpy(gdf.Payload.OutputFilePath, "/fmk/list.out", CFE_MISSION_MAX_PATH_LEN - 1);
   FM_GetDirListFileCmd(&gdf);
   fm_cmd_show("dirfile_named");
-
   // ---- GetDirListPkt: the offset rides along ----
   fm_cmd_reset();
   MemSet(&gdp, 0, sizeof(FM_GetDirListPktCmd_t));
@@ -23347,7 +22332,6 @@ U0 fm_cmd_block()
   gdp.Payload.GetSizeTimeMode = 1;
   FM_GetDirListPktCmd(&gdp);
   fm_cmd_show("dirpkt");
-
   // ---- MonitorFilesystemSpace: the TABLE-UNAVAILABLE arm first ----
   // The monitor table was registered by FM_TableInit and never loaded, so CFE_TBL_GetAddress
   // refuses and this is the only arm reachable until the table has content.
@@ -23359,7 +22343,6 @@ U0 fm_cmd_block()
   S(" err=");
   D(FM_AppData.HkTlm.Payload.CommandErrorCounter);
   S("\n");
-
   // ---- and SetTableState's two argument refusals, which happen BEFORE the table is read ---
   fm_cmd_reset();
   MemSet(&sts, 0, sizeof(FM_SetTableStateCmd_t));
@@ -23382,7 +22365,6 @@ U0 fm_cmd_block()
   S("fmk_setstate_notbl err=");
   D(FM_AppData.HkTlm.Payload.CommandErrorCounter);
   S("\n");
-
   // ---- LOAD THE MONITOR TABLE, so the success arms become reachable ----
   // The table's FULL name and its OWNER are read out of cFE's registry rather than guessed:
   // CFE_TBL_Register prepends the registering app's name, and which app that was depends on the
@@ -23404,7 +22386,6 @@ U0 fm_cmd_block()
   S("]\n");
   if (rr != NULL) {
     CFE_ES_Global.TaskTable[ES_CTX_TASK_SLOT].AppId = rr->OwnerAppId;
-
     // THE STAGED TABLE MUST PASS FM_ValidateTable, because cFE calls it during the load. So
     // entries 0..2 are valid and 3..7 are UNUSED; the INVALID type the walk needs for its
     // CFE_STATUS_NOT_IMPLEMENTED arm is poked in AFTER the load, below.
@@ -23419,13 +22400,11 @@ U0 fm_cmd_block()
     fm_tbl_src.Entries[2].Type = FM_MonitorTableEntry_Type_VOLUME_FREE_SPACE;
     fm_tbl_src.Entries[2].Enabled = FM_TABLE_ENTRY_DISABLED;
     StrNCpy(fm_tbl_src.Entries[2].Name, "/cf", CFE_MISSION_MAX_PATH_LEN - 1);
-
     fm_mktbl(rr->Config.Name);
     st = CFE_TBL_Load(FM_AppData.MonitorTableHandle, CFE_TBL_SRC_FILE, "/ram/fm_monitor.tbl");
     S("fmk_tblload rc=0x");
     H8(st);
     S("\n");
-
     addr = NULL;
     st = CFE_TBL_GetAddress(&addr, FM_AppData.MonitorTableHandle);
     S("fmk_tbladdr rc=0x");
@@ -23443,10 +22422,8 @@ U0 fm_cmd_block()
       StrNCpy(tbl->Entries[3].Name, "/weird", CFE_MISSION_MAX_PATH_LEN - 1);
       // Entries 4..7 stay UNUSED and the walk must clear their report slots, so the report is
       // poisoned first.
-      MemSet(FM_AppData.MonitorReportPkt.Payload.FileSys, 0xCD,
-             FM_TABLE_ENTRY_COUNT * sizeof(FM_MonitorReportEntry_t));
+      MemSet(FM_AppData.MonitorReportPkt.Payload.FileSys, 0xCD, FM_TABLE_ENTRY_COUNT *sizeof(FM_MonitorReportEntry_t));
       CFE_TBL_ReleaseAddress(FM_AppData.MonitorTableHandle);
-
       fm_cmd_reset();
       FM_MonitorFilesystemSpaceCmd(&mon);
       S("fmk_monitor acc=");
@@ -23490,7 +22467,6 @@ U0 fm_cmd_block()
       S(" cleared=");
       D(FM_AppData.MonitorReportPkt.Payload.FileSys[7].Bytes == 0);
       S("\n");
-
       // ---- SetTableState, now that the table is real ----
       fm_cmd_reset();
       sts.Payload.Index = 1;
@@ -23526,7 +22502,6 @@ U0 fm_cmd_block()
     }
     es_ctx_init();
   }
-
   // ---- SetPermissions, the one that passes EventID 0 ----
   fm_cmd_reset();
   MemSet(&sp, 0, sizeof(FM_SetPermissionsCmd_t));
@@ -23538,19 +22513,16 @@ U0 fm_cmd_block()
   MemSet(sp.Payload.Path, 0, CFE_MISSION_MAX_PATH_LEN);
   FM_SetPermissionsCmd(&sp);
   fm_cmd_show("setperm_badname");
-
   // ---- and the CHILD-TASK refusal, which every enqueueing handler shares ----
   fm_cmd_reset();
   FM_AppData.ChildSemaphore = 0;
   StrNCpy(sp.Payload.Path, "/fmk/b.dat", CFE_MISSION_MAX_PATH_LEN - 1);
   FM_SetPermissionsCmd(&sp);
   fm_cmd_show("setperm_nochild");
-
   OS_close(fh);
   es_objs_n = keep_objs;
   fs_stat_bypath = 0;
 }
-
 // ---- fm_child_block: fm_child.c's TWENTY-ONE FUNCTIONS -------------------------------------
 //
 // THE THIRTEEN HANDLERS ARE DRIVEN THROUGH FM_ChildProcess, NOT CALLED DIRECTLY. That is the real
@@ -23572,13 +22544,12 @@ U0 fm_ch_reset()
   FM_AppData.ChildWriteIndex = 0;
   FM_AppData.ChildQueueCountSem = 0x3001;
   FM_AppData.ChildSemaphore = 0x4001;
-  MemSet(FM_AppData.ChildQueue, 0, FM_CHILD_QUEUE_DEPTH * sizeof(FM_ChildQueueEntry_t));
+  MemSet(FM_AppData.ChildQueue, 0, FM_CHILD_QUEUE_DEPTH *sizeof(FM_ChildQueueEntry_t));
 }
 
 U0 fm_ch_fill(U16 cc, U8 *s1, U8 *s2, U8 *tgt)
 {
   FM_ChildQueueEntry_t *q = &FM_AppData.ChildQueue[0];
-
   fm_ch_reset();
   q->CommandCode = cc;
   if (s1 != NULL)
@@ -23610,7 +22581,6 @@ U0 fm_ch_go(U8 *tag)
   D(FM_AppData.HkTlm.Payload.ChildQueueCount);
   S("\n");
 }
-
 // Read a file's whole content back, so a copy or a concat can be asserted by its BYTES rather
 // than by the status the handler returned.
 U0 fm_ch_dump(U8 *tag, U8 *path)
@@ -23618,7 +22588,6 @@ U0 fm_ch_dump(U8 *tag, U8 *path)
   U32 fd = 0;
   U8 buf[40];
   I32 n;
-
   MemSet(buf, 0, 40);
   if (OS_OpenCreate(&fd, path, OS_FILE_FLAG_NONE, OS_READ_ONLY) != OS_SUCCESS) {
     S("fmh_");
@@ -23637,7 +22606,6 @@ U0 fm_ch_dump(U8 *tag, U8 *path)
   S(buf);
   S("]\n");
 }
-
 // ABSENCE IS ASSERTED BY STAT, NOT BY OPENING. A read-only OS_OpenCreate of a path with no slot
 // SUCCEEDS in this fixture -- adoption on first bind is load-bearing for about a dozen pre-DS
 // exercises -- so "the file is gone" cannot be shown by a failed open.
@@ -23645,7 +22613,6 @@ U0 fm_ch_exists(U8 *tag, U8 *path)
 {
   os_fstat_t st;
   I32 rc;
-
   MemSet(&st, 0, sizeof(os_fstat_t));
   rc = OS_stat(path, &st);
   S("fmh_");
@@ -23670,13 +22637,11 @@ U0 fm_child_block()
   CFE_ES_ComputeCRC_Params_t *cp1;
   CFE_ES_ComputeCRC_Params_t *cp2;
   CFE_ES_ComputeCRC_Params_t *cp3;
-
   fs_stat_bypath = 1;
   fs_open_fail = 0;
   fs_noexist = 0;
   fs_wr_left = -1;
   fs_read_rc = 0;
-
   // ---- FM_ChildInit: all four arms, each dialled one layer down ----
   fs_csem_create_rc = -1;
   st = FM_ChildInit();
@@ -23704,7 +22669,6 @@ U0 fm_child_block()
   S(" qsemdef=");
   D(OS_ObjectIdDefined(FM_AppData.ChildQueueCountSem));
   S("\n");
-
   // ---- the filesystem these commands act on ----
   OS_mkdir("/fmh", 0);
   OS_OpenCreate(&fd, "/fmh/src.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
@@ -23717,33 +22681,27 @@ U0 fm_child_block()
   OS_write(fd, "C", 1);
   keep_objs = es_objs_n;
   es_obj_add(fd, OS_OBJECT_TYPE_OS_STREAM);
-
   // ---- the four simple handlers, through the dispatcher ----
   fm_ch_fill(FM_COPY_FILE_CC, "/fmh/src.dat", NULL, "/fmh/copy.dat");
   fm_ch_go("copy");
   fm_ch_dump("copy_bytes", "/fmh/copy.dat");
   fm_ch_fill(FM_COPY_FILE_CC, "/fmh/gone.dat", NULL, "/fmh/x.dat");
   fm_ch_go("copy_err");
-
   fm_ch_fill(FM_MOVE_FILE_CC, "/fmh/copy.dat", NULL, "/fmh/moved.dat");
   fm_ch_go("move");
   fm_ch_fill(FM_MOVE_FILE_CC, "/fmh/gone.dat", NULL, "/fmh/x.dat");
   fm_ch_go("move_err");
-
   fm_ch_fill(FM_RENAME_FILE_CC, "/fmh/moved.dat", NULL, "/fmh/renamed.dat");
   fm_ch_go("rename");
   fm_ch_fill(FM_RENAME_FILE_CC, "/fmh/gone.dat", NULL, "/fmh/x.dat");
   fm_ch_go("rename_err");
-
   fm_ch_fill(FM_DELETE_FILE_CC, "/fmh/renamed.dat", NULL, NULL);
   fm_ch_go("delete");
   fm_ch_fill(FM_DELETE_FILE_CC, "/fmh/gone.dat", NULL, NULL);
   fm_ch_go("delete_err");
-
   // ---- Decompress: ALWAYS fails in this build, and that is the shipping behaviour ----
   fm_ch_fill(FM_DECOMPRESS_FILE_CC, "/fmh/src.dat", NULL, "/fmh/out.dat");
   fm_ch_go("decom");
-
   // ---- Concat: the SEEK TO END is what this asserts. src(AAAAA) + tail(BBB) = AAAAABBB, and a
   // seek that ignored `whence` would land at 0 and produce BBBAA.
   fm_ch_fill(FM_CONCAT_FILES_CC, "/fmh/src.dat", "/fmh/tail.dat", "/fmh/cat.dat");
@@ -23760,13 +22718,11 @@ U0 fm_child_block()
   fm_ch_go("concat_nosrc2");
   fs_noexist = 0;
   fm_ch_exists("concat3_gone", "/fmh/cat3.dat");
-
   // ---- CreateDirectory / DeleteDirectory ----
   fm_ch_fill(FM_CREATE_DIRECTORY_CC, "/fmh/newdir", NULL, NULL);
   fm_ch_go("mkdir");
   fm_ch_fill(FM_CREATE_DIRECTORY_CC, "/fmh/newdir", NULL, NULL); // already there
   fm_ch_go("mkdir_err");
-
   // an EMPTY directory is removable; /fmh is not, and the not-empty arm depends on the simulated
   // reader emitting "." and ".." and FM skipping exactly those.
   fm_ch_fill(FM_DELETE_DIRECTORY_CC, "/fmh/newdir", NULL, NULL);
@@ -23775,14 +22731,12 @@ U0 fm_child_block()
   fm_ch_go("rmdir_notempty");
   fm_ch_fill(FM_DELETE_DIRECTORY_CC, "/fmh/absent", NULL, NULL);
   fm_ch_go("rmdir_noopen");
-
   // ---- DeleteAllFiles: counts deleted, skipped directories and not-deleted files ----
   OS_mkdir("/fmh/keep", 0);
   fm_ch_fill(FM_DELETE_ALL_FILES_CC, "/fmh", "/fmh/", NULL);
   fm_ch_go("deleteall");
   fm_ch_fill(FM_DELETE_ALL_FILES_CC, "/fmh/absent", "/fmh/absent/", NULL);
   fm_ch_go("deleteall_noopen");
-
   // **THE CATCH-ALL CRC PARAMETER BLOCK HAS NEVER BEEN READ BEFORE.** Every caller in the port so
   // far asks for CFE_MISSION_ES_DEFAULT_CRC, which is CFE_ES_CrcType_16_ARC = 1, and that takes
   // CRC_PARAM_TABLE[1]. Type 0 and anything >= CFE_ES_CrcType_MAX both fall through to
@@ -23805,7 +22759,6 @@ U0 fm_child_block()
   S(" t1_real=");
   D(cp3->Algorithm == &CFE_ES_ComputeCRC_Algo_16_ARC);
   S("\n");
-
   // ---- GetFileInfo: the CRC validation arms, then a real CRC ----
   OS_OpenCreate(&fd, "/fmh/crc.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
   OS_write(fd, "0123456789", 10);
@@ -23863,7 +22816,6 @@ U0 fm_child_block()
   FM_AppData.ChildQueue[0].FileInfoCRC = CFE_ES_CrcType_CRC_16;
   fm_ch_go("info_readerr");
   fs_read_rc = 0;
-
   // ---- SetPermissions: and the CurrentCC asymmetry is visible in fmh_setperm's `cur` ----
   fm_ch_fill(FM_SET_PERMISSIONS_CC, "/fmh/crc.dat", NULL, NULL);
   FM_AppData.ChildQueue[0].Mode = 0x1FF;
@@ -23876,7 +22828,6 @@ U0 fm_child_block()
   S("\n");
   fm_ch_fill(FM_SET_PERMISSIONS_CC, "/fmh/gone.dat", NULL, NULL);
   fm_ch_go("setperm_err");
-
   // ---- DirListPkt: the offset, the packet cap, and the too-long warning ----
   fm_ch_fill(FM_GET_DIR_LIST_PKT_CC, "/fmh", "/fmh/", NULL);
   FM_AppData.ChildQueue[0].GetSizeTimeMode = 1;
@@ -23910,7 +22861,6 @@ U0 fm_child_block()
   S("\n");
   fm_ch_fill(FM_GET_DIR_LIST_PKT_CC, "/fmh/absent", "/fmh/absent/", NULL);
   fm_ch_go("dirpkt_noopen");
-
   // ---- DirListFile: the whole FM_ChildDirListFileInit / Loop pair ----
   fm_ch_fill(FM_GET_DIR_LIST_FILE_CC, "/fmh", "/fmh/", "/fmh/list.out");
   FM_AppData.ChildQueue[0].GetSizeTimeMode = 1;
@@ -23943,13 +22893,11 @@ U0 fm_child_block()
   fm_ch_fill(FM_GET_DIR_LIST_FILE_CC, "/fmh", "/fmh/", "/fmh/list5.out");
   fm_ch_go("dirfile_shortentry");
   fs_wr_left = -1;
-
   // ---- the dispatcher's own arms: an UNASSIGNED command code ----
   // 6 and 18 exist as holes precisely because FM's enum is sparse, so 6 is the honest way to
   // reach `default:` -- no translated constant names it.
   fm_ch_fill(6, NULL, NULL, NULL);
   fm_ch_go("badcc");
-
   // ---- FM_ChildSizeTimeMode and FM_ChildSleepStat, directly ----
   sz = 0xAA;
   tm = 0xAA;
@@ -23999,7 +22947,6 @@ U0 fm_child_block()
   S(" till=");
   D(till);
   S("\n");
-
   // ---- FM_ChildDirListFileInit called DIRECTLY, for the handle it returns ----
   dirfd = 0;
   S("fmh_dlfinit rc=");
@@ -24008,7 +22955,6 @@ U0 fm_child_block()
   D(OS_ObjectIdDefined(dirfd));
   S("\n");
   OS_close(dirfd);
-
   // ---- FM_ChildLoop and FM_ChildTask: the three loop arms, then the task wrapper ----
   // The loop ends when ChildQueueCount reaches zero, so with one command queued it runs that
   // command and then reports the empty queue. Nothing in the fixture blocks, so this is the only
@@ -24046,12 +22992,10 @@ U0 fm_child_block()
   S(" exits=");
   D(es_taskexits);
   S("\n");
-
   OS_close(fd);
   es_objs_n = keep_objs;
   fs_stat_bypath = 0;
 }
-
 // ---- fm_disp_block: fm_dispatch.c AND fm_app.c, FM's last two sources --------------------
 //
 // EVERY COMMAND GOES IN THROUGH FM_TaskPipe, not through FM_ProcessGroundCommand, because the
@@ -24066,11 +23010,9 @@ U0 fm_child_block()
 // REFUSED by FM_VerifyCmdLength. A translation that wrote the wrong type's sizeof into one case
 // would not line up in BOTH sweeps.
 U64 fm_pipe_buf[40];
-
 U0 fm_disp_send(U8 *tag, U16 cc, I64 len)
 {
   CFE_SB_Buffer *bp = fm_pipe_buf;
-
   FM_AppData.HkTlm.Payload.CommandCounter = 0;
   FM_AppData.HkTlm.Payload.CommandErrorCounter = 0;
   MemSet(fm_pipe_buf, 0, 40 * 8);
@@ -24100,26 +23042,22 @@ U0 fm_disp_block()
   U8 tblnm[CFE_TBL_MAX_FULL_NAME_LEN];
   CFE_TBL_RegistryRec_t *rrp;
   I64 qgets0;
-
   fs_stat_bypath = 1;
   fs_open_fail = 0;
   fs_noexist = 0;
   fs_wr_left = -1;
   fs_read_rc = 0;
-
   // a directory and one closed file, so the handlers that verify a path can succeed
   OS_mkdir("/fmd", 0);
   OS_OpenCreate(&fd, "/fmd/a.dat", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
   OS_write(fd, "z", 1);
   OS_close(fd);
   keep_objs = es_objs_n;
-
   // make the child task available so the enqueueing handlers reach their accept arms
   FM_AppData.ChildSemaphore = 0x4001;
   FM_AppData.ChildQueueCountSem = 0x3001;
   FM_AppData.HkTlm.Payload.ChildQueueCount = 0;
   FM_AppData.ChildWriteIndex = 0;
-
   // ---- FM_TaskPipe's three arms ----
   MemSet(fm_pipe_buf, 0, 40 * 8);
   CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(0x1FFF), sizeof(FM_NoopCmd_t));
@@ -24128,7 +23066,6 @@ U0 fm_disp_block()
   S("fmd_pipe badmid err=");
   D(FM_AppData.HkTlm.Payload.CommandErrorCounter);
   S("\n");
-
   // the HOUSEKEEPING id goes straight to FM_SendHkCmd and touches neither counter
   MemSet(fm_pipe_buf, 0, 40 * 8);
   CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(FM_SEND_HK_MID), sizeof(FM_SendHkCmd_t));
@@ -24142,7 +23079,6 @@ U0 fm_disp_block()
   S(" open=");
   D(FM_AppData.HkTlm.Payload.OpenFiles);
   S("\n");
-
   // ---- ALL EIGHTEEN COMMANDS AT THEIR OWN LENGTH ----
   // Most reach their handler's reject arm, because the payloads are all zero and an empty path
   // is invalid -- which is the point: what is pinned here is that the dispatcher routed to the
@@ -24167,7 +23103,6 @@ U0 fm_disp_block()
   fm_disp_send("setperm", FM_SET_PERMISSIONS_CC, sizeof(FM_SetPermissionsCmd_t));
   // and the unassigned code, which no constant names
   fm_disp_send("badcc", 6, sizeof(FM_NoopCmd_t));
-
   // ---- THE SAME EIGHTEEN, ONE BYTE TOO LONG ----
   fm_disp_send("len_noop", FM_NOOP_CC, sizeof(FM_NoopCmd_t) + 1);
   fm_disp_send("len_reset", FM_RESET_COUNTERS_CC, sizeof(FM_ResetCountersCmd_t) + 1);
@@ -24187,7 +23122,6 @@ U0 fm_disp_block()
   fm_disp_send("len_monitor", FM_MONITOR_FILESYSTEM_SPACE_CC, sizeof(FM_MonitorFilesystemSpaceCmd_t) + 1);
   fm_disp_send("len_setstate", FM_SET_TABLE_STATE_CC, sizeof(FM_SetTableStateCmd_t) + 1);
   fm_disp_send("len_setperm", FM_SET_PERMISSIONS_CC, sizeof(FM_SetPermissionsCmd_t) + 1);
-
   // ---- FM_AppInit: each failure made to HAPPEN rather than injected into FM ----
   //
   // THE EVS-REGISTER ARM IS THE ONE STEP FM CANNOT REPORT BY EVENT -- a failed CFE_EVS_Register
@@ -24203,7 +23137,6 @@ U0 fm_disp_block()
   S("fmd_init noevs=0x");
   H8(rc0);
   S("\n");
-
   // and the pipe, one layer down in SB's queue create
   sb_queuecreate_rc = -1;
   rc0 = FM_AppInit();
@@ -24211,7 +23144,6 @@ U0 fm_disp_block()
   S("fmd_init nopipe=0x");
   H8(rc0);
   S("\n");
-
   // A SUCCESSFUL init, which registers the pipe, subscribes twice, registers the monitor table
   // and starts the child task. The table is already registered from fm_table_block, so
   // CFE_TBL_Register answers CFE_TBL_WARN_DUPLICATE -- a POSITIVE status, which is not
@@ -24227,7 +23159,6 @@ U0 fm_disp_block()
   S(" childsem=");
   D(OS_ObjectIdDefined(FM_AppData.ChildSemaphore));
   S("\n");
-
   // ---- FM_AppMain ----
   // **THE APP MUST BE A CORE APP FOR CFE_ES_ExitApp TO RETURN**, and a zero exit count is NOT
   // the witness -- for a CORE app ExitApp REFUSES and logs "Cannot Exit CORE Application", which
@@ -24244,7 +23175,6 @@ U0 fm_disp_block()
   S("fmd_main_initfail exits=");
   D(es_taskexits - exits0);
   S("\n");
-
   // ---- AND A RUN WHERE AppInit SUCCEEDS AND THE LOOP BODY ACTUALLY EXECUTES ----
   //
   // **"FM_AppMain ran" and "FM_AppMain's loop ran" are different claims**, and
@@ -24287,14 +23217,11 @@ U0 fm_disp_block()
   S(" childsem=");
   D(OS_ObjectIdDefined(FM_AppData.ChildSemaphore));
   S("\n");
-
   CFE_ES_Global.AppTable[1].Type = save_apptype;
   es_ctx_init();
-
   es_objs_n = keep_objs;
   fs_stat_bypath = 0;
 }
-
 // ---- fm_cu_block: fm_cmd_utils.c's EIGHTEEN FUNCTIONS -------------------------------------
 //
 // THE FLAG IS SET HERE AND CLEARED AT THE END, AND BOTH HALVES OF THAT MATTER.
@@ -24311,7 +23238,6 @@ U0 fm_disp_block()
 U0 fm_cu_state(U8 *tag, U8 *path, I64 bufsz, Bool infocmd)
 {
   U32 st = FM_GetFilenameState(path, bufsz, infocmd);
-
   S("fmu_state ");
   S(tag);
   S(" st=");
@@ -24324,13 +23250,11 @@ U0 fm_cu_state(U8 *tag, U8 *path, I64 bufsz, Bool infocmd)
   D(FM_AppData.FileStatMode);
   S("\n");
 }
-
 // One cell of FM_VerifyFileState's matrix. The event id the failure raises is EventID+offset, so
 // passing a round base makes the FM_FNAME_*_EID_OFFSET value readable straight off the event.
 U0 fm_cu_verify(U8 *tag, U32 want, U8 *path)
 {
   Bool r = FM_VerifyFileState(want, path, CFE_MISSION_MAX_PATH_LEN, 900, "VFS");
-
   S("fmu_vfs ");
   S(tag);
   S(" want=");
@@ -24357,13 +23281,11 @@ U0 fm_cu_block()
   // what they emit is a property of the source rather than of either compiler.
   Bool b0, b1, b2, b3, b4, b5;
   U32 s0, s1;
-
   fs_stat_bypath = 1;
   fs_open_fail = 0;
   fs_noexist = 0;
   fs_wr_left = -1;
   fs_read_rc = 0;
-
   // ---- FM_VerifyOverwrite: 0 and 1 are the only acceptable values ----
   b0 = FM_VerifyOverwrite(0, 901, "OVW");
   b1 = FM_VerifyOverwrite(1, 901, "OVW");
@@ -24375,7 +23297,6 @@ U0 fm_cu_block()
   S(" two=");
   D(b2);
   S("\n");
-
   // ---- the filesystem this block reasons about ----
   // A directory, a file that is closed, a file left OPEN, and a name nobody created.
   OS_mkdir("/fmu", 0);
@@ -24388,7 +23309,6 @@ U0 fm_cu_block()
   // which is ES's, hand-populated, so the count is saved and restored around FM's use of it.
   keep_objs = es_objs_n;
   es_obj_add(fh2, OS_OBJECT_TYPE_OS_STREAM);
-
   // ---- FM_GetFilenameState: all five states, and the FileInfoCmd side effect ----
   fm_cu_state("null", NULL, CFE_MISSION_MAX_PATH_LEN, TRUE);
   fm_cu_state("empty", "", CFE_MISSION_MAX_PATH_LEN, TRUE);
@@ -24404,7 +23324,6 @@ U0 fm_cu_block()
   // FileInfoCmd FALSE: the state is still decided, and the fields must NOT be touched.
   FM_AppData.FileStatSize = 0x5A5A;
   fm_cu_state("noinfo", "/fmu/closed.dat", CFE_MISSION_MAX_PATH_LEN, FALSE);
-
   // ---- FM_GetOpenFilesData and LoadOpenFileData ----
   MemSet(openlist, 0, 4 * sizeof(FM_OpenFilesEntry_t));
   n = FM_GetOpenFilesData(openlist);
@@ -24432,7 +23351,6 @@ U0 fm_cu_block()
   S("] app=[");
   S(openlist[0].App);
   S("]\n");
-
   // ---- FM_VerifyNameValid: the state through, and the event on INVALID ----
   s0 = FM_VerifyNameValid("/fmu/closed.dat", CFE_MISSION_MAX_PATH_LEN, 902, "NV");
   s1 = FM_VerifyNameValid("", CFE_MISSION_MAX_PATH_LEN, 902, "NV");
@@ -24441,7 +23359,6 @@ U0 fm_cu_block()
   S(" bad=");
   D(s1);
   S("\n");
-
   // ---- FM_VerifyFileState: every arm of the switch, and every ErrorDesc ----
   // The event id printed is 900 + the offset, so each line names its own
   // FM_FNAME_*_EID_OFFSET without anything having to print the constant.
@@ -24459,7 +23376,6 @@ U0 fm_cu_block()
   fm_cu_verify("dir/DIREXIST", FM_FileStates_DIR_EXISTS, "/fmu");
   fm_cu_verify("dir/CLOSED", FM_FileStates_CLOSED, "/fmu");
   fm_cu_verify("invalid", FM_FileStates_CLOSED, "");
-
   // ---- the six one-line wrappers, each with the state that makes it TRUE ----
   b0 = FM_VerifyFileClosed("/fmu/closed.dat", CFE_MISSION_MAX_PATH_LEN, 903, "W");
   b1 = FM_VerifyFileExists("/fmu/open.dat", CFE_MISSION_MAX_PATH_LEN, 903, "W");
@@ -24480,7 +23396,6 @@ U0 fm_cu_block()
   S(" dirno=");
   D(b5);
   S("\n");
-
   // ---- FM_VerifyChildTask: all four arms ----
   FM_AppData.ChildSemaphore = 0;
   FM_AppData.HkTlm.Payload.ChildQueueCount = 0;
@@ -24520,7 +23435,6 @@ U0 fm_cu_block()
   S(" src1=0x");
   H2(FM_AppData.ChildQueue[1].Source1[0]);
   S("\n");
-
   // ---- FM_InvokeChildTask: the index advances and WRAPS, the count rises, the sem is given
   FM_AppData.ChildWriteIndex = FM_CHILD_QUEUE_DEPTH - 1;
   FM_AppData.HkTlm.Payload.ChildQueueCount = 0;
@@ -24542,7 +23456,6 @@ U0 fm_cu_block()
   S(" gives=");
   D(fs_csem_give);
   S("\n");
-
   // ---- FM_AppendPathSep: appends, leaves alone, and refuses when there is no room ----
   StrPrintN(buf, CFE_MISSION_MAX_PATH_LEN, "%s", "/fmu");
   FM_AppendPathSep(buf, CFE_MISSION_MAX_PATH_LEN);
@@ -24567,7 +23480,6 @@ U0 fm_cu_block()
   S("fmu_sep noroom=[");
   S(buf);
   S("]\n");
-
   // ---- FM_GetVolumeFreeSpace: both arms ----
   blocks = 0;
   bytes = 0;
@@ -24591,7 +23503,6 @@ U0 fm_cu_block()
   S(" bytes=");
   D(bytes);
   S("\n");
-
   // ---- FM_GetDirectorySpaceEstimate ----
   // /fmu holds closed.dat (10 bytes) and open.dat (3), so a correct sum is 13 and the
   // subdirectory below must NOT be counted. BLOCKS IS LEFT AS IT WAS FOUND -- see the note in
@@ -24626,13 +23537,11 @@ U0 fm_cu_block()
   S(" len=");
   D(StrLen(longdir));
   S("\n");
-
   // Put the world back: the open handle, ES's object table, and the stat mode.
   OS_close(fh2);
   es_objs_n = keep_objs;
   fs_stat_bypath = 0;
 }
-
 // ---- fm_table_block: fm_table_utils.c's TWO FUNCTIONS, AND ALL FIVE OF ITS ARMS -----------
 //
 // FM_ValidateTable sends an event for the FIRST error only, so one table cannot show more than
@@ -24649,7 +23558,6 @@ U0 fm_table_block()
   FM_MonitorTable_t t;
   I32 rc;
   I64 handle; // hoisted: MonitorTableHandle is an I16 member, and the widening belongs here
-
   rc = FM_TableInit();
   handle = FM_AppData.MonitorTableHandle;
   S("fmt_init rc=0x");
@@ -24657,12 +23565,10 @@ U0 fm_table_block()
   S(" handle=");
   D(handle);
   S("\n");
-
   rc = FM_ValidateTable(NULL);
   S("fmt_null rc=");
   D(rc);
   S("\n");
-
   // A good entry, then one of the OTHER in-use type with an empty name -> the EMPTY arm. Both
   // in-use types are exercised here, which is the only place the OR in NASA's first condition
   // is shown to have two live sides.
@@ -24674,7 +23580,6 @@ U0 fm_table_block()
   S("fmt_empty rc=");
   D(rc);
   S("\n");
-
   // An UNTERMINATED name: all 64 bytes non-zero, so the scan reaches OS_MAX_PATH_LEN. This is
   // the arm that depends on the loop bound equalling the field size.
   MemSet(&t, 0, sizeof(FM_MonitorTable_t));
@@ -24686,7 +23591,6 @@ U0 fm_table_block()
   S("fmt_toolong rc=");
   D(rc);
   S("\n");
-
   // THE LIMIT #28 SITE. Type 7 is not one of the three defined values.
   MemSet(&t, 0, sizeof(FM_MonitorTable_t));
   t.Entries[0].Type = FM_MonitorTableEntry_Type_DIRECTORY_ESTIMATE;
@@ -24699,7 +23603,6 @@ U0 fm_table_block()
   S("fmt_badtype rc=");
   D(rc);
   S("\n");
-
   // Every entry UNUSED: no error event at all, and the summary reports eight unused. A zeroed
   // table is what cFE hands an app before the first load, so this is the common case.
   MemSet(&t, 0, sizeof(FM_MonitorTable_t));
@@ -24708,9 +23611,6 @@ U0 fm_table_block()
   D(rc);
   S("\n");
 }
-
-
-
 // ---- fm_block: FM'S FIRST SOURCE, AND THE PROOF OF ITS HEADER SET -------------------------
 //
 // fm_compression_none.c is 46 lines and three functions that return a constant. What it is good
@@ -24738,7 +23638,6 @@ U0 fm_block()
   S("fmc_compress rc=0x");
   H8(FM_Compress_Impl(NULL, "/ram/a.dat", "/ram/a.gz"));
   S("\n");
-
   S("fm_sizes app=");
   D(sizeof(FM_AppData_t));
   S(" dirpkt=");
@@ -24756,7 +23655,6 @@ U0 fm_block()
   S(" entry=");
   D(sizeof(FM_MonitorReportEntry_t));
   S("\n");
-
   // The base+offset chains. `gap` is 279, whose family defines no member at 278.
   S("fm_eids init=");
   D(FM_INIT_INF_EID);
@@ -24773,7 +23671,6 @@ U0 fm_block()
   S(" noff=");
   D(FM_FNAME_NUM_OFFSETS);
   S("\n");
-
   // The command codes, which are enum members upstream. 6 and 18 do not exist.
   S("fm_codes noop=");
   D(FM_NOOP_CC);
@@ -24788,7 +23685,6 @@ U0 fm_block()
   S(" num=");
   D(FM_NUM_COMMANDS);
   S("\n");
-
   S("fm_mids cmd=0x");
   H4(FM_CMD_MID);
   S(" hk=0x");
@@ -24798,7 +23694,6 @@ U0 fm_block()
   S(" mon=0x");
   H4(FM_MONITOR_TLM_MID);
   S("\n");
-
   // The two directory names are the load-bearing strings: fm_child.c skips exactly these in
   // every listing loop, and the simulated OS_DirectoryRead emits exactly these.
   S("fm_strs this=[");
@@ -24812,7 +23707,6 @@ U0 fm_block()
   S("] out=[");
   S(FM_DIR_LIST_FILE_DEFNAME);
   S("]\n");
-
   S("fm_cfgv pktent=");
   D(FM_DIR_LIST_PKT_ENTRIES);
   S(" tblent=");
@@ -24830,14 +23724,12 @@ U0 fm_block()
   S("/");
   D(FM_FileStates_DIR_NOEXIST);
   S("\n");
-
   fm_table_block();
   fm_cu_block();
   fm_cmd_block();
   fm_child_block();
   fm_disp_block();
 }
-
 // ---- ci_block: CI_lab, the TENTH app ------------------------------------------------------
 //
 // ci_lab_passthru_decode.c is gated first, and it is the only one of CI_lab's four sources that
@@ -24876,7 +23768,6 @@ U0 fm_block()
 #define CI_HELD_MAX 1024
 U64 ci_pkt_buf[8];
 U8 *ci_held[CI_HELD_MAX];
-
 // ---- ci_app_block: ci_lab_app.c, CI_lab's five functions -----------------------------------
 //
 // ### THE PIPE BUDGET IS THE CONSTRAINT THAT SHAPED THIS BLOCK
@@ -24910,7 +23801,6 @@ U8 *ci_held[CI_HELD_MAX];
 // transmits it and pass 2's CFE_SB_ReceiveBuffer hands it to CI_LAB_TaskPipe. That is the real
 // uplink path end to end, not a direct call.
 CFE_SB_DestinationD_t *ci_dest[CI_HELD_MAX];
-
 U0 ci_app_block()
 {
   U32 save_appid;
@@ -24928,9 +23818,7 @@ U0 ci_app_block()
   I64 i;
   CFE_SB_MsgId hkmid = CFE_SB_InvalidMsgId();
   I64 hklen = 0;
-
   pipes0 = CFE_SB_Global.StatTlmMsg.Payload.PipesInUse;
-
   // ---- CI_LAB_ResetCounters_Internal, with all four counters POISONED first ----
   // Zero is what they hold already after any TaskInit, so a function that wrote nothing would
   // read exactly the same. The poison is what makes the four stores observable.
@@ -24948,11 +23836,9 @@ U0 ci_app_block()
   S(" ie=");
   D(CI_LAB_Global.HkTlm.Payload.IngestErrors);
   S("\n");
-
   save_apptype = CFE_ES_Global.AppTable[1].Type;
   CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
   es_set_ctx(1);
-
   // ---- RUN A: no app identity, so CFE_EVS_Register refuses and CI_LAB_TaskInit's ONLY
   // un-eventable arm is taken -- a failed register leaves nothing able to send an event, so the
   // system log line is the whole witness. The queue create is refused in the same pass to keep
@@ -24977,7 +23863,6 @@ U0 ci_app_block()
   S(" binds=");
   D(ci_sock_binds);
   S("\n");
-
   // ---- RUN A2: the same create failure WITH an app identity, so CI_LAB_CR_PIPE_ERR_EID is
   // actually emitted and its text is in the transcript. Still costs no pipe. ----
   sb_forget_queue_name("CI_LAB_CMD_PIPE");
@@ -24989,7 +23874,6 @@ U0 ci_app_block()
   S(" pipe=");
   D(CFE_ResourceId_IsDefined(CI_LAB_Global.CommandPipe));
   S("\n");
-
   // ---- RUN B: the pipe is created but the SB pool cannot hand out a destination block, so ALL
   // THREE subscribes fail -- and the socket create fails in the same pass. Four arms.
   //
@@ -25024,7 +23908,6 @@ U0 ci_app_block()
   S(" opens=");
   D(ci_sock_opens);
   S("\n");
-
   // ---- RUN C: the bind fails. The socket OPENS, so the address is initialised and the port is
   // set -- which is what makes ci_sock_port a witness for BASE_UDP_PORT even on this arm.
   sb_forget_queue_name("CI_LAB_CMD_PIPE");
@@ -25042,7 +23925,6 @@ U0 ci_app_block()
   S(" wrongsock=");
   D(ci_recv_wrongsock);
   S("\n");
-
   // ---- RUN D: everything succeeds. ----
   //
   // `depth` is the CI_LAB_PLATFORM_PIPE_DEPTH witness: OS_QueueCreate records what it was handed,
@@ -25079,7 +23961,6 @@ U0 ci_app_block()
   S(" handler=");
   D(ci_delete_handler != NULL);
   S("\n");
-
   // ---- CI_LAB_delete_callback, THROUGH THE POINTER CI_LAB_TaskInit INSTALLED ----
   // Nothing in CI_lab calls it; OSAL does, on task deletion. Calling it any other way would leave
   // `&CI_LAB_delete_callback` unverified, and the "stack frame zeroes a global" family says an
@@ -25093,7 +23974,6 @@ U0 ci_app_block()
   S(" closes=");
   D(ci_sock_closes - closes0);
   S("\n");
-
   // ---- CI_LAB_ReadUpLink: THE ELEVEN-ITERATION LOOP BOUND ----
   //
   // NASA writes `i <= CI_LAB_PLATFORM_MAX_INGEST_PKTS`, so the loop runs ELEVEN times for a
@@ -25127,7 +24007,6 @@ U0 ci_app_block()
   S(" to=");
   D(ci_recv_timeout);
   S("\n");
-
   // ---- the EMPTY socket: one call, nothing read, no counter moves ----
   ci_recv_left = 0;
   recvs0 = ci_sock_recvs;
@@ -25139,7 +24018,6 @@ U0 ci_app_block()
   S(" ie=");
   D(CI_LAB_Global.HkTlm.Payload.IngestErrors);
   S("\n");
-
   // ---- the ALLOCATION failure: GetInputBuffer answers NULL, so the loop breaks BEFORE the
   // socket is read at all. `recvs=0` is what separates this from the empty-socket case.
   //
@@ -25179,7 +24057,6 @@ U0 ci_app_block()
     ++i;
   }
   es_pool_restore(CFE_SB_Global.Mem.PoolHdl);
-
   // ---- the DECODE failure, and it has THREE effects, not one ----
   //
   // A four-byte datagram is shorter than a command header, so CI_LAB_DecodeInputMessage refuses.
@@ -25207,7 +24084,6 @@ U0 ci_app_block()
   S(" nsz=");
   D(CI_LAB_Global.NetBufSize);
   S("\n");
-
   // ---- the LENGTH-MISMATCH decode failure: long enough to be a header, but the header declares
   // more than arrived. Same three effects, a different arm of the decoder. ----
   CI_LAB_ResetCounters_Internal();
@@ -25228,7 +24104,6 @@ U0 ci_app_block()
   D(CI_LAB_Global.NetBufPtr == nb0);
   S("\n");
   ci_recv_hdrlen = 0;
-
   // ---- the TRANSMIT failure, which is the arm where IngestPackets and IngestErrors DISAGREE
   //
   // The datagram now carries CI_LAB_CMD_MID, which CI_LAB_TaskInit subscribed to CI_lab's own
@@ -25271,7 +24146,6 @@ U0 ci_app_block()
   S("\n");
   CI_LAB_Global.NetBufPtr = NULL; // SB owns it now; see the note above
   CI_LAB_Global.NetBufSize = 0;
-
   // ---- CI_LAB_AppMain, AND THE LOOP BODY HAS TO EXECUTE ----
   //
   // TaskInit runs again inside AppMain, so the pipe name is released first. es_run_passes writes
@@ -25319,14 +24193,12 @@ U0 ci_app_block()
   S(" qto=");
   D(sb_last_qget_timeout);
   S("\n");
-
   // **THE `Scheduled` ARM OF AppMain IS NOT REACHABLE YET, AND SAYING SO IS THE POINT.**
   // With Scheduled TRUE, AppMain must not poll the socket at all -- but CI_LAB_TaskInit's own
   // memset clears the flag on entry, and the only thing that sets it is CI_LAB_ReadUplinkCmd in
   // ci_lab_cmds.c, which is not gated. Setting it from the CI_LAB_TaskPipe stand-in would be
   // inventing app behaviour inside a stub, which is how a stub stops standing in for anything. It
   // is driven for real when ci_lab_cmds.c and ci_lab_dispatch.c are gated.
-
   // es_ctx_init re-runs es_app_slot(1, ...), which puts ControlReq.AppControlRequest back to
   // CFE_ES_RunStatus_APP_RUN -- es_run_passes left it at APP_EXIT, and APP_RUN is 1 rather than
   // 0, so a merely-zeroed record would read UNDEFINED and the next exercise's run loop would end
@@ -25350,7 +24222,6 @@ U0 ci_app_block()
   D(CFE_PLATFORM_SB_MAX_PIPES);
   S("\n");
 }
-
 // ---- ci_cmd_block: ci_lab_cmds.c, CI_lab's four command handlers --------------------------
 //
 // ZERO STAND-INS. ci_lab_app.c is gated, so CI_LAB_ResetCounters_Internal and CI_LAB_ReadUpLink
@@ -25367,13 +24238,11 @@ U0 ci_cmd_block()
   I64 recvs0;
   I64 tx0;
   I32 rc0;
-
   // EVERY HANDLER CALL IS HOISTED OUT OF ITS PRINT. All four emit an event, and this half prints
   // incrementally -- so as an argument the event text lands in the MIDDLE of the label.
   // Instances nine and ten of a trap this driver has hit eight times before; C's argument
   // evaluation order is unspecified too, so the hoist is right in both halves.
   MemSet(&stamp, 0, sizeof(CFE_TIME_SysTime));
-
   // ---- CI_LAB_NoopCmd: the counter is INCREMENTED, not set ----
   // Poisoned with 7 first, because a handler that assigned 1 would be indistinguishable from one
   // that incremented 0. The event text carries the version as four decimals, and the last is
@@ -25388,7 +24257,6 @@ U0 ci_cmd_block()
   S(" ce=");
   D(CI_LAB_Global.HkTlm.Payload.CommandErrorCounter);
   S("\n");
-
   // ---- CI_LAB_ResetCountersCmd: all four counters, poisoned first ----
   // And CommandCounter must end at ZERO, not one: the handler sends its event BEFORE clearing,
   // and the dispatcher -- which is what counts an accepted command -- runs after the handler
@@ -25409,7 +24277,6 @@ U0 ci_cmd_block()
   S(" ie=");
   D(CI_LAB_Global.HkTlm.Payload.IngestErrors);
   S("\n");
-
   // ---- CI_LAB_SendHkCmd: the ONE field it copies, in the ONE direction it copies it ----
   //
   // SocketConnected is the only payload field the handler writes, and it writes it FROM the
@@ -25435,7 +24302,6 @@ U0 ci_cmd_block()
   S(" sec=");
   D(stamp.Seconds != 0);
   S("\n");
-
   CI_LAB_Global.SocketConnected = FALSE;
   CI_LAB_Global.HkTlm.Payload.SocketConnected = 0xAA;
   sb_tx_reset();
@@ -25447,7 +24313,6 @@ U0 ci_cmd_block()
   S(" tx=");
   D(sb_tx_since());
   S("\n");
-
   // ---- CI_LAB_ReadUplinkCmd: it LATCHES Scheduled and then reads immediately ----
   //
   // Two claims, and they are separate. `sched=1` is the latch -- nothing in CI_lab ever clears
@@ -25473,7 +24338,6 @@ U0 ci_cmd_block()
   S(" ip=");
   D(CI_LAB_Global.HkTlm.Payload.IngestPackets);
   S("\n");
-
   // The latch is left SET on purpose -- it is what ci_lab_dispatch.c's exercise will need to
   // reach CI_LAB_AppMain's `Scheduled` arm, and clearing it here would hide that nothing in
   // CI_lab clears it. CI_LAB_TaskInit's memset is the only thing that does, and the next AppMain
@@ -25485,7 +24349,6 @@ U0 ci_cmd_block()
     CI_LAB_Global.NetBufSize = 0;
   }
 }
-
 // ---- ci_disp_block: ci_lab_dispatch.c, CI_lab's last three functions ----------------------
 //
 // EVERY PACKET GOES IN THROUGH CI_LAB_TaskPipe and not through CI_LAB_ProcessGroundCommand,
@@ -25502,11 +24365,9 @@ U0 ci_cmd_block()
 // housekeeping request and a scheduler request all leave it alone. That is what makes `cc` the
 // witness for CI_LAB_AppMain's loop body in cil_main.
 U64 ci_pipe_buf[8];
-
 U0 ci_disp_send(U8 *tag, U16 mid, U16 cc, I64 len)
 {
   CFE_SB_Buffer *bp = ci_pipe_buf;
-
   CI_LAB_Global.HkTlm.Payload.CommandCounter = 0;
   CI_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0;
   MemSet(ci_pipe_buf, 0, 8 * 8);
@@ -25530,10 +24391,8 @@ U0 ci_disp_block()
   I64 qgets0;
   I64 recvs0;
   I64 tx0;
-
   // ---- CI_LAB_TaskPipe's FOURTH arm, which is the only source of CI_LAB_MID_ERR_EID ----
   ci_disp_send("badmid", 0x1FFF, CI_LAB_NOOP_CC, sizeof(CI_LAB_NoopCmd_t));
-
   // ---- the two ids that are NOT ground commands ----
   //
   // ONE `if (!CFE_SB_IsValidMsgId(CMD_MID))` FILLS ALL THREE CACHED IDS, so SEND_HK_MID and
@@ -25550,7 +24409,6 @@ U0 ci_disp_block()
   S("cild_hk_tx tx=");
   D(sb_tx_since());
   S("\n");
-
   ci_recv_mid = 0x1899;
   ci_recv_len = 16;
   ci_recv_left = 1;
@@ -25561,7 +24419,6 @@ U0 ci_disp_block()
   S(" sched=");
   D(CI_LAB_Global.Scheduled);
   S("\n");
-
   // ---- the ground commands, each at its OWN length and then one byte longer ----
   //
   // The accept pass and the reject pass are what pin the two ExpectedLength values: a dispatcher
@@ -25575,11 +24432,9 @@ U0 ci_disp_block()
   ci_disp_send("noop_long", CI_LAB_CMD_MID, CI_LAB_NOOP_CC, sizeof(CI_LAB_NoopCmd_t) + 1);
   ci_disp_send("reset", CI_LAB_CMD_MID, CI_LAB_RESET_COUNTERS_CC, sizeof(CI_LAB_ResetCountersCmd_t));
   ci_disp_send("reset_long", CI_LAB_CMD_MID, CI_LAB_RESET_COUNTERS_CC, sizeof(CI_LAB_ResetCountersCmd_t) + 1);
-
   // an unknown function code never reaches the length check, which is why the default arm has to
   // increment the error counter itself
   ci_disp_send("badcc", CI_LAB_CMD_MID, 99, sizeof(CI_LAB_NoopCmd_t));
-
   // CI_LAB_ProcessGroundCommand reached DIRECTLY, with no message id at all in the buffer.
   // NASA's own call site always comes from TaskPipe, but the function is public in
   // ci_lab_dispatch.h and this is the one arm where the `default:` reads back the message id it
@@ -25591,7 +24446,6 @@ U0 ci_disp_block()
   S("cild_direct err=");
   D(CI_LAB_Global.HkTlm.Payload.CommandErrorCounter);
   S("\n");
-
   // ---- CI_LAB_VerifyCmdLength called DIRECTLY, both verdicts ----
   // The dispatcher only ever calls it with a command's own sizeof, so the TRUE arm's return value
   // is never read anywhere above -- the accept is inferred from the handler running.
@@ -25610,7 +24464,6 @@ U0 ci_disp_block()
   S(" err=");
   D(CI_LAB_Global.HkTlm.Payload.CommandErrorCounter);
   S("\n");
-
   // ---- AND NOW CI_LAB_AppMain'S `Scheduled` ARM, WHICH WAS UNREACHABLE UNTIL THIS SOURCE ----
   //
   // The guard is `SocketConnected && !Scheduled`, and CI_LAB_TaskInit's own memset clears
@@ -25650,7 +24503,6 @@ U0 ci_disp_block()
   S(" exits=");
   D(es_taskexits - exits0);
   S("\n");
-
   CFE_ES_Global.AppTable[1].Type = save_apptype;
   es_ctx_init();
   ci_recv_mid = 0x1899;
@@ -25666,7 +24518,6 @@ U0 ci_disp_block()
   D(CFE_PLATFORM_SB_MAX_PIPES);
   S("\n");
 }
-
 // ---- to_block: TO_lab, the ELEVENTH app ---------------------------------------------------
 //
 // to_lab_passthru_encode.c is gated first -- one function, and the only one of TO_lab's four
@@ -25688,7 +24539,6 @@ U0 ci_disp_block()
 // smallest, so it is where the two roundings are most likely to differ.
 U64 to_pkt_buf[8];
 TO_LAB_Subs_t to_subs_probe;
-
 // The F64 bit pattern, through CfsF32.HC's own union -- the same one F64ToF32Bits reads its input
 // with, so nothing new is being trusted here.
 U64 to_f64bits(F64 v)
@@ -25697,14 +24547,12 @@ U64 to_f64bits(F64 v)
   fb.d = v;
   return fb.u;
 }
-
 // sixteen hex digits, which H8 alone cannot print
 U0 H16(U64 v)
 {
   H8(v >> 32);
   H8(v);
 }
-
 // ---- to_app_block: to_lab_app.c, TO_lab's ELEVEN functions ---------------------------------
 //
 // ### THE SUBSCRIPTION TABLE IS WHAT TO_lab HAS THAT CI_lab DOES NOT
@@ -25728,13 +24576,11 @@ U0 H16(U64 v)
 // memset destroys both ids before anything could delete them. `to_pipes` prints the cost.
 TO_LAB_Subs_t to_tbl_src;
 U64 to_tlm_buf[16];
-
 // n valid entries with the given buffer limit, then a zero message id -- which is what
 // TO_LAB_ValidateSubTable and TO_LAB_UpdateSubscriptionsFromTable both read as end-of-table.
 U0 to_fill_subs(I64 n, U16 buflim, U16 firstmid)
 {
   I64 i;
-
   MemSet(&to_tbl_src, 0, sizeof(TO_LAB_Subs_t));
   i = 0;
   while (i < n) {
@@ -25751,7 +24597,6 @@ U0 to_mktbl(U8 *tblname)
   CFE_TBL_CombinedFileHdr_t hdr;
   CFE_TBL_TxnState_t txn;
   U32 fd = 0;
-
   MemSet(&txn, 0, sizeof(CFE_TBL_TxnState_t));
   MemSet(&hdr, 0, sizeof(CFE_TBL_CombinedFileHdr_t));
   CFE_FS_InitHeader(&hdr.Std, "TO Lab Subscriptions", CFE_FS_SubType_TBL_IMG);
@@ -25762,20 +24607,17 @@ U0 to_mktbl(U8 *tblname)
   hdr.Tbl.Offset = 0;
   hdr.Tbl.NumBytes = sizeof(TO_LAB_Subs_t);
   StrNCpy(hdr.Tbl.TableName, tblname, CFE_MISSION_TBL_MAX_FULL_NAME_LEN - 1);
-
   fs_wr_left = -1;
   OS_OpenCreate(&fd, "/cf/to_lab_sub.tbl", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
   CFE_TBL_WriteHeaders(&txn, fd, &hdr);
   OS_write(fd, &to_tbl_src, sizeof(TO_LAB_Subs_t));
   OS_close(fd);
 }
-
 // Free the registry record TO_LAB_init registered and release both pipe names, so the next
 // TO_LAB_init behaves like a fresh boot rather than hitting WARN_DUPLICATE and a name clash.
 U0 to_init_reset()
 {
   CFE_TBL_RegistryRec_t *rrp;
-
   rrp = CFE_TBL_LocateRegRecByName("CFE_EVS.Subscriptions");
   if (rrp != NULL) {
     CFE_TBL_RegRecSetFree(rrp);
@@ -25783,23 +24625,19 @@ U0 to_init_reset()
   sb_forget_queue_name("TO_LAB_CMD_PIPE");
   sb_forget_queue_name("TO_LAB_TLM_PIPE");
 }
-
 // Put ONE telemetry packet on TO_lab's telemetry pipe. The simulated SB queue holds one message,
 // so this is the unit the forwarding loop consumes.
 U0 to_tlm_send(U16 mid, I64 len)
 {
   CFE_SB_Buffer *bp = to_tlm_buf;
-
   MemSet(to_tlm_buf, 0, 16 * 8);
   CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(mid), len);
   CFE_SB_TransmitMsg(&bp->Msg, TRUE);
 }
-
 // and one COMMAND on the command pipe
 U0 to_cmd_send(U16 mid, U16 cc, I64 len)
 {
   CFE_SB_Buffer *bp = to_tlm_buf;
-
   MemSet(to_tlm_buf, 0, 16 * 8);
   CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(mid), len);
   CFE_MSG_SetFcnCode(&bp->Msg, cc);
@@ -25817,23 +24655,18 @@ U0 to_app_block()
   I64 sends0;
   I64 closes0;
   U16 n;
-
   pipes0 = CFE_SB_Global.StatTlmMsg.Payload.PipesInUse;
-
   save_apptype = CFE_ES_Global.AppTable[1].Type;
   CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
   es_set_ctx(1);
-
   fs_stat_bypath = 0;
   fs_open_fail = 0;
   fs_noexist = 0;
   fs_wr_left = -1;
   fs_read_rc = 0;
-
   // three subscriptions, buffer limit 4, starting at an unused telemetry id
   to_fill_subs(3, 4, 0x08A0);
   to_mktbl("CFE_EVS.Subscriptions");
-
   // ---- TO_LAB_init, THE FULL SUCCESS PATH ----
   //
   // Register, Load, GetAddress, both pipes, both command subscriptions, the init event. The
@@ -25858,7 +24691,6 @@ U0 to_app_block()
   S(" sock=");
   D(TO_LAB_Global.suppress_sendto);
   S("\n");
-
   // ---- TO_LAB_UpdateSubscriptionsFromTable, on the table just loaded ----
   //
   // Three valid entries then a terminator, so it subscribes three and then reports the other
@@ -25875,7 +24707,6 @@ U0 to_app_block()
   S(" last=0x");
   H4(CFE_SB_MsgIdToValue(TO_LAB_Global.ActiveSubs[2]));
   S("\n");
-
   // and UNSUBSCRIBING them again: the count is what moved, and ActiveSubCount must go to zero
   // even though the loop walks all fifty slots.
   n = TO_LAB_UnsubscribeFromTlmPipe();
@@ -25886,7 +24717,6 @@ U0 to_app_block()
   S(" first=0x");
   H4(CFE_SB_MsgIdToValue(TO_LAB_Global.ActiveSubs[0]));
   S("\n");
-
   // ---- TO_LAB_ValidateSubTable: the NULL arm, a good table, and a buffer limit over the max
   // EVERY ValidateSubTable CALL IS HOISTED. Two of the four emit an event, and this half prints
   // incrementally -- so as an argument the event text lands in the MIDDLE of the label. Instance
@@ -25896,13 +24726,11 @@ U0 to_app_block()
   S("toa_val_null rc=0x");
   H8(rc);
   S("\n");
-
   to_fill_subs(3, 4, 0x08A0);
   rc = TO_LAB_ValidateSubTable(&to_tbl_src);
   S("toa_val_ok rc=0x");
   H8(rc);
   S("\n");
-
   // 51 is one above TO_LAB_PLATFORM_TLM_PIPE_DEPTH (OS_QUEUE_MAX_DEPTH, 50). Two entries over the
   // limit, so the event fires twice and the verdict is still one failure -- the loop does not
   // break on a bad limit, it keeps going.
@@ -25911,7 +24739,6 @@ U0 to_app_block()
   S("toa_val_buflim rc=0x");
   H8(rc);
   S("\n");
-
   // an EMPTY table: the first entry is the terminator, so the loop breaks immediately and the
   // verdict is SUCCESS. A validator that walked past the terminator would report the forty-nine
   // zero entries as having a zero buffer limit, which is legal, so this arm is only
@@ -25922,7 +24749,6 @@ U0 to_app_block()
   S("toa_val_empty rc=0x");
   H8(rc);
   S("\n");
-
   // ---- TO_LAB_openTLM, both arms ----
   S("toa_opentlm_before dl=");
   D(TO_LAB_Global.downlink_on);
@@ -25931,14 +24757,12 @@ U0 to_app_block()
   S("toa_opentlm sock=");
   D(OS_ObjectIdDefined(TO_LAB_Global.TLMsockid));
   S("\n");
-
   ci_sock_open_rc = OS_ERROR;
   TO_LAB_openTLM();
   ci_sock_open_rc = OS_SUCCESS;
   S("toa_opentlm_fail opens=");
   D(ci_sock_opens);
   S("\n");
-
   // ---- TO_LAB_delete_callback, through the pointer TO_LAB_init installed ----
   //
   // TWO ARMS, and the guard is `downlink_on`. With it FALSE the callback prints and closes
@@ -25951,7 +24775,6 @@ U0 to_app_block()
   S("toa_delete_off closes=");
   D(ci_sock_closes - closes0);
   S("\n");
-
   TO_LAB_Global.downlink_on = TRUE;
   closes0 = ci_sock_closes;
   if (ci_delete_handler != NULL) {
@@ -25960,7 +24783,6 @@ U0 to_app_block()
   S("toa_delete_on closes=");
   D(ci_sock_closes - closes0);
   S("\n");
-
   // ---- TO_LAB_process_commands: an EMPTY pipe, then one message ----
   //
   // It loops until CFE_SB_ReceiveBuffer refuses, with CFE_SB_POLL -- so on an empty pipe it makes
@@ -25972,7 +24794,6 @@ U0 to_app_block()
   S("toa_cmds_empty acc=");
   D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
   S("\n");
-
   // ---- A PACKET ON THE TELEMETRY PIPE, so TO_LAB_forward_telemetry has something to send ----
   //
   // The subscriptions were just removed, so they go back: UpdateSubscriptionsFromTable
@@ -25981,7 +24802,6 @@ U0 to_app_block()
   // do/while exactly one packet -- which is why the MAX_TLM_PKTS bound of fifty is not reachable
   // here and the loop always ends after two passes.
   TO_LAB_UpdateSubscriptionsFromTable();
-
   // (a) NO PACKET. The do/while still runs once -- that is what a do/while does -- so the receive
   // is attempted, fails, and nothing else happens. `sends=0` with the socket OPEN and downlink ON
   // is what separates "no packet" from "send refused".
@@ -25997,7 +24817,6 @@ U0 to_app_block()
   S(" sup=");
   D(TO_LAB_Global.suppress_sendto);
   S("\n");
-
   // (b) A PACKET WITH THE DOWNLINK OFF. OsStatus is set to OS_SUCCESS by the arm that runs, the
   // send is skipped, and the suppress latch must NOT fire -- which is the whole reason NASA sets
   // OsStatus there and not from the send's return.
@@ -26010,7 +24829,6 @@ U0 to_app_block()
   S(" sup=");
   D(TO_LAB_Global.suppress_sendto);
   S("\n");
-
   // (c) A PACKET WITH THE DOWNLINK ON: encode, then send. `size=32` is the length out of the CFE
   // header and not the SB buffer's capacity, `port` is TLM_PORT plus the processor id minus one,
   // and `ip` is the string the EnableOutput destination was set from -- three different things
@@ -26032,7 +24850,6 @@ U0 to_app_block()
   S(" b0=0x");
   H2(to_send_last[0]);
   S("\n");
-
   // (d) THE SEND FAILS, and the latch closes. TO_LAB_TLMOUTSTOP_ERR_EID carries NASA's line 376,
   // and `sup=1` afterwards is the latch -- nothing in to_lab_app.c ever clears it.
   to_send_rc = -1;
@@ -26045,7 +24862,6 @@ U0 to_app_block()
   S(" sup=");
   D(TO_LAB_Global.suppress_sendto);
   S("\n");
-
   // (e) AND WITH THE LATCH SET, a packet arrives and nothing is sent at all -- the outer
   // `suppress_sendto == false` test fails, so the encode is not even attempted.
   to_tlm_send(0x08A0, 32);
@@ -26057,14 +24873,12 @@ U0 to_app_block()
   D(TO_LAB_Global.suppress_sendto);
   S("\n");
   TO_LAB_Global.suppress_sendto = FALSE;
-
   // **TO_LAB_ENCODE_ERR_EID IS UNREACHABLE THROUGH forward_telemetry, AND THAT IS A FACT ABOUT
   // NASA'S CODE.** TO_LAB_EncodeOutputMessage fails only when CFE_MSG_GetSize refuses its
   // pointer, and the only pointer it is ever given here came from CFE_SB_ReceiveBuffer on a
   // SUCCESS return, so it cannot be NULL. The encoder's error arm is driven directly instead --
   // see to_enc_null above -- and the event's own text goes unexercised. Driving it would mean
   // making the encoder lie, which is what a stand-in is for and this is not one.
-
   // ---- TO_LAB_process_commands WITH A MESSAGE, so the loop body runs ----
   //
   // One command lands on the pipe, the real TO_LAB_TaskPipe takes it, the next poll finds the pipe
@@ -26077,7 +24891,6 @@ U0 to_app_block()
   S("toa_cmds acc=");
   D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
   S("\n");
-
   // ---- TO_LAB_ManageTables, both answers ----
   //
   // With no load pending, CFE_TBL_Manage has nothing to apply and GetAddress answers CFE_SUCCESS:
@@ -26096,7 +24909,6 @@ U0 to_app_block()
   S(" tblptr=");
   D(TO_LAB_Global.SubsTblPtr != NULL);
   S("\n");
-
   to_fill_subs(5, 4, 0x08B0);
   to_mktbl("CFE_EVS.Subscriptions");
   rc = CFE_TBL_Load(TO_LAB_Global.SubsTblHandle, CFE_TBL_SRC_FILE, "/cf/to_lab_sub.tbl");
@@ -26111,7 +24923,6 @@ U0 to_app_block()
   S(" last=0x");
   H4(CFE_SB_MsgIdToValue(TO_LAB_Global.ActiveSubs[4]));
   S("\n");
-
   // ---- TO_LAB_init's ERROR ARMS, each made to HAPPEN ----
   //
   // THE EVS-REGISTER ARM IS THE ONE STEP TO_lab CANNOT REPORT BY EVENT -- a failed
@@ -26133,7 +24944,6 @@ U0 to_app_block()
   S(" hdl=");
   D(TO_LAB_Global.SubsTblHandle);
   S("\n");
-
   // A SECOND REGISTRATION OF THE SAME NAME, which is what a re-init really does:
   // CFE_TBL_Register answers CFE_TBL_WARN_DUPLICATE -- a POSITIVE status that is not CFE_SUCCESS
   // -- so the table-error arm fires with NASA's line 157 and every later step is skipped. No pipe
@@ -26142,7 +24952,6 @@ U0 to_app_block()
   S("toa_init_duptbl rc=0x");
   H8(rc);
   S("\n");
-
   // THE LOAD FAILURE: the registry record is freed so Register succeeds again, and the table file
   // is gone, so CFE_TBL_Load refuses and line 171 fires. Still no pipe.
   to_init_reset();
@@ -26152,7 +24961,6 @@ U0 to_app_block()
   S("toa_init_noload rc=0x");
   H8(rc);
   S("\n");
-
   // THE COMMAND-PIPE FAILURE, which is the first arm that gets as far as needing a pipe and then
   // cannot have one. Line 201.
   to_init_reset();
@@ -26164,7 +24972,6 @@ U0 to_app_block()
   S("toa_init_nopipe rc=0x");
   H8(rc);
   S("\n");
-
   // ---- TO_LAB_AppMain, BOTH WAYS ----
   //
   // INIT FAILS, so RunStatus becomes APP_ERROR and CFE_ES_RunLoop returns false on its first
@@ -26184,7 +24991,6 @@ U0 to_app_block()
   S(" sends=");
   D(to_sends - sends0);
   S("\n");
-
   // AND A RUN WHERE INIT SUCCEEDS AND THE LOOP BODY EXECUTES.
   //
   // "TO_LAB_AppMain ran" and "TO_LAB_AppMain's loop ran" are different claims and coverage cannot
@@ -26223,7 +25029,6 @@ U0 to_app_block()
   S(" sup=");
   D(TO_LAB_Global.suppress_sendto);
   S("\n");
-
   CFE_ES_Global.AppTable[1].Type = save_apptype;
   es_ctx_init();
   S("toa_pipes before=");
@@ -26234,7 +25039,6 @@ U0 to_app_block()
   D(CFE_PLATFORM_SB_MAX_PIPES);
   S("\n");
 }
-
 // ---- conv_block: EVERY CONVERSION check_formats CLAIMS IS SUPPORTED, DRIVEN -----------------
 //
 // check_formats reports "all implemented by StrPrintNV" over a set it SCRAPES out of
@@ -26254,7 +25058,6 @@ U0 to_app_block()
 U0 conv_block()
 {
   U8 b[96];
-
   // the four integer conversions and their signed/unsigned split. -7 through %u must render as a
   // 32-BIT unsigned value (4294967289) and not a 64-bit one: C's default argument width is what
   // decides, and getting that wrong cost MM a transcript divergence.
@@ -26262,26 +25065,22 @@ U0 conv_block()
   S("conv_int [");
   S(b);
   S("]\n");
-
   // the length modifiers, where the SAME -7 must render as 64 bits wide
   StrPrintN(b, 96, "ld=%ld lu=%lu lX=%lX zu=%zu", -7, -7, 0xDEADBEEFCAFE, 1234);
   S("conv_long [");
   S(b);
   S("]\n");
-
   // zero padding at three widths, and the 16-wide long form TA uses for an affinity mask
   StrPrintN(b, 96, "a=%08X b=%04X c=%02X d=%016llX", 0x1234, 0x12, 0x7, 0xDEADBEEFCAFEBABE);
   S("conv_pad [");
   S(b);
   S("]\n");
-
   // a character, a string, a NULL string and the escaped percent
   StrPrintN(b, 96, "c=%c s=%s n=%s pct=%%", 'Q', "abc", NULL);
   S("conv_misc [");
   S(b);
   S("]\n");
 }
-
 // ---- to_cmd_block: to_lab_cmds.c's EIGHT ground-command handlers ---------------------------
 //
 // ### EVERY ONE OF THEM RETURNS CFE_SUCCESS, SO THE RETURN IS NOT THE VERDICT
@@ -26303,7 +25102,6 @@ U0 conv_block()
 // built -- the C half out of a `float` member and this half out of a U32 one -- so the chain
 // literal -> conversion -> struct member -> wire is pinned end to end. A store that wrote the
 // right bits to the wrong offset would pass check_padding and fail here.
-
 // the accept/error pair, which is the verdict for every handler in this file
 U0 to_counts(U8 *tag)
 {
@@ -26326,7 +25124,6 @@ U0 to_cmd_block()
   I64 opens0;
   I64 tx0;
   I64 i;
-
   // ---- TO_LAB_EnableOutputCmd ----
   //
   // THE SEVENTEENTH BYTE IS THE POINT. The command carries `char dest_IP[16]` and the global keeps
@@ -26355,7 +25152,6 @@ U0 to_cmd_block()
   S(" acc=");
   D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
   S("\n");
-
   // AND AGAIN WITH THE DOWNLINK ALREADY ON: NASA's comment says it "will just switch destination
   // addresses", so the address changes and NO new socket is opened. `opens=0` is the whole
   // difference between the two arms of that `if`.
@@ -26372,19 +25168,16 @@ U0 to_cmd_block()
   S(" acc=");
   D(TO_LAB_Global.HkTlm.Payload.CommandCounter);
   S("\n");
-
   // ---- TO_LAB_NoopCmd and TO_LAB_ResetCountersCmd ----
   //
   // The reset is poisoned first, and it must end at ZERO rather than one: it clears both counters
   // and does not count itself, and TO_lab's dispatcher does not count for it.
   TO_LAB_NoopCmd(NULL);
   to_counts("noop");
-
   TO_LAB_Global.HkTlm.Payload.CommandCounter = 0x33;
   TO_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0x44;
   TO_LAB_ResetCountersCmd(NULL);
   to_counts("reset");
-
   // ---- TO_LAB_SendHkCmd: a transmit, and NEITHER counter ----
   sb_tx_reset();
   TO_LAB_SendHkCmd(NULL);
@@ -26395,7 +25188,6 @@ U0 to_cmd_block()
   S(" err=");
   D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
   S("\n");
-
   // ---- TO_LAB_SendDataTypesCmd: one value of every C type, read back off the packet ----
   MemSet(&TO_LAB_Global.DataTypesTlm.Payload, 0, sizeof(TO_LAB_DataTypes_Payload_t));
   sb_tx_reset();
@@ -26457,7 +25249,6 @@ U0 to_cmd_block()
     ++i;
   }
   S("\n");
-
   // ---- TO_LAB_AddPacketCmd: ALL FOUR ARMS ----
   //
   // (1) the subscription table is full. ActiveSubCount is set to the maximum, which is what the
@@ -26471,7 +25262,6 @@ U0 to_cmd_block()
   TO_LAB_Global.ActiveSubCount = TO_LAB_MISSION_MAX_SUBSCRIPTIONS;
   TO_LAB_AddPacketCmd(&add);
   to_counts("add_full");
-
   // (2) the buffer limit is at or above the pipe depth. NASA writes `>=`, so the depth ITSELF is
   // refused -- 50 fails and 49 does not, which is the one value that tells a `>=` from a `>`.
   TO_LAB_Global.ActiveSubCount = 0;
@@ -26479,7 +25269,6 @@ U0 to_cmd_block()
   add.Payload.BufLimit = TO_LAB_PLATFORM_TLM_PIPE_DEPTH;
   TO_LAB_AddPacketCmd(&add);
   to_counts("add_buflim");
-
   // (3) a successful subscribe: the stream lands in ActiveSubs and the count moves
   add.Payload.BufLimit = 4;
   TO_LAB_AddPacketCmd(&add);
@@ -26492,7 +25281,6 @@ U0 to_cmd_block()
   S(" err=");
   D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
   S("\n");
-
   // (4) the SAME stream again: the scan finds it, the event says "already exists", and the ACCEPT
   // counter moves -- NASA's comment calls it "not really an error, its a no-op". The count must
   // NOT move a second time, which is what separates this arm from arm 3.
@@ -26504,7 +25292,6 @@ U0 to_cmd_block()
   S(" err=");
   D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
   S("\n");
-
   // ---- TO_LAB_RemovePacketCmd: ALL THREE ARMS ----
   //
   // (1) a stream that is in no slot at all
@@ -26514,7 +25301,6 @@ U0 to_cmd_block()
   rem.Payload.Stream = CFE_SB_ValueToMsgId(0x08FF);
   TO_LAB_RemovePacketCmd(&rem);
   to_counts("rm_missing");
-
   // (2) THE UNSUBSCRIBE ITSELF FAILS, and the first attempt at this arm was wrong.
   //
   // Planting a slot for a stream that was never subscribed does NOT reach it: CFE_SB_Unsubscribe
@@ -26540,7 +25326,6 @@ U0 to_cmd_block()
   S(" err=");
   D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
   S("\n");
-
   // (3) the one added above, removed for real: the slot is cleared and the count comes down.
   rem.Payload.Stream = CFE_SB_ValueToMsgId(0x08C0);
   TO_LAB_RemovePacketCmd(&rem);
@@ -26553,7 +25338,6 @@ U0 to_cmd_block()
   S(" err=");
   D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
   S("\n");
-
   // ---- AND AN UPSTREAM DEFECT, DRIVEN ON PURPOSE: ActiveSubCount UNDERFLOWS ----
   //
   // `--TO_LAB_Global.ActiveSubCount` has no floor, and ActiveSubs and ActiveSubCount are
@@ -26577,7 +25361,6 @@ U0 to_cmd_block()
   H4(CFE_SB_MsgIdToValue(TO_LAB_Global.ActiveSubs[9]));
   S("\n");
   TO_LAB_Global.ActiveSubCount = 0;
-
   // ---- TO_LAB_RemoveAllCmd: the count it reports is TO_LAB_UnsubscribeFromTlmPipe's ----
   //
   // Slot 7 still holds 0x08FE -- the invalid-pipe arm above left it there, which is exactly what
@@ -26600,7 +25383,6 @@ U0 to_cmd_block()
   D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
   S("\n");
 }
-
 // ---- to_disp_block: to_lab_dispatch.c, TO_lab's LAST two functions -------------------------
 //
 // EVERY PACKET GOES IN THROUGH TO_LAB_TaskPipe, because the pipe is what chooses between the
@@ -26623,11 +25405,9 @@ U0 to_cmd_block()
 // assertion, and it is the opposite of CI_lab's equivalent arm, which does count. A translation
 // that "fixed" the asymmetry would pass every static gate.
 U64 to_disp_buf[16];
-
 U0 to_disp_send(U8 *tag, U16 mid, U16 cc, I64 len)
 {
   CFE_SB_Buffer *bp = to_disp_buf;
-
   TO_LAB_Global.HkTlm.Payload.CommandCounter = 0;
   TO_LAB_Global.HkTlm.Payload.CommandErrorCounter = 0;
   MemSet(to_disp_buf, 0, 16 * 8);
@@ -26650,20 +25430,16 @@ U0 to_disp_block()
   I64 exits0;
   I64 addrs0;
   I64 tx0;
-
   save_apptype = CFE_ES_Global.AppTable[1].Type;
   CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
   es_set_ctx(1);
-
   // a destination and an open socket, so the handlers that send have somewhere to go
   StrNCpy(TO_LAB_Global.tlm_dest_IP, "127.0.0.1", TO_LAB_DEST_IP_GLOBAL_LEN - 1);
   TO_LAB_Global.ActiveSubCount = 0;
   MemSet(TO_LAB_Global.ActiveSubs, 0, TO_LAB_MISSION_MAX_SUBSCRIPTIONS * 4);
-
   // ---- TO_LAB_TaskPipe's THIRD arm, the only source of TO_LAB_MID_ERR_EID ----
   // `err=0` is the claim: it sends the event and counts nothing.
   to_disp_send("badmid", 0x1FFF, TO_LAB_NOOP_CC, sizeof(TO_LAB_NoopCmd_t));
-
   // ---- the HOUSEKEEPING id, which goes straight to TO_LAB_SendHkCmd and counts nothing ----
   // ONE `if (!CFE_SB_IsValidMsgId(CMD_MID))` FILLS BOTH CACHED IDS, so SEND_HK_MID is never tested
   // for validity. A translation that filled only the first would send this to the MID_ERR arm
@@ -26674,7 +25450,6 @@ U0 to_disp_block()
   S("tod_hk_tx tx=");
   D(sb_tx_since());
   S("\n");
-
   // ---- ALL SEVEN FUNCTION CODES, each at its own length ----
   //
   // No length check means the sweep every other app runs has nothing to compare, so each code is
@@ -26688,10 +25463,8 @@ U0 to_disp_block()
   to_disp_send("rmpkt", TO_LAB_CMD_MID, TO_LAB_REMOVE_PKT_CC, sizeof(TO_LAB_RemovePacketCmd_t));
   to_disp_send("rmall", TO_LAB_CMD_MID, TO_LAB_REMOVE_ALL_PKT_CC, sizeof(TO_LAB_RemoveAllCmd_t));
   to_disp_send("outena", TO_LAB_CMD_MID, TO_LAB_OUTPUT_ENABLE_CC, sizeof(TO_LAB_EnableOutputCmd_t));
-
   // an unknown function code: the `default:` arm, which DOES count
   to_disp_send("badcc", TO_LAB_CMD_MID, 99, sizeof(TO_LAB_NoopCmd_t));
-
   // ---- AN UNDERSIZED COMMAND, DISPATCHED ANYWAY ----
   //
   // THREE BYTES where TO_LAB_AddPacketCmd_t is sixteen. Every other app in this port refuses this
@@ -26699,7 +25472,6 @@ U0 to_disp_block()
   // the accept counter moves. `acc=1` is the absence of the check -- the only form in which an
   // absence is observable.
   to_disp_send("short", TO_LAB_CMD_MID, TO_LAB_ADD_PKT_CC, 3);
-
   // ---- TO_LAB_ProcessGroundCommand reached DIRECTLY ----
   // NASA's own call site always comes from TaskPipe, but the function is public in
   // to_lab_dispatch.h. The `default:` arm reads back the function code it was NOT routed by.
@@ -26717,7 +25489,6 @@ U0 to_disp_block()
   S("tod_direct err=");
   D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
   S("\n");
-
   // AND THE ZEROED BUFFER ON PURPOSE, now that it is understood: no header at all, so the function
   // code reads 0, so TO_LAB_NoopCmd runs. `acc=1` is that fact, and it is the one arm of this
   // dispatcher a malformed packet reaches without being refused anywhere.
@@ -26730,7 +25501,6 @@ U0 to_disp_block()
   S(" err=");
   D(TO_LAB_Global.HkTlm.Payload.CommandErrorCounter);
   S("\n");
-
   // ---- AND THE WHOLE APP, END TO END, THROUGH ITS OWN MAIN LOOP ----
   //
   // TO_LAB_AppMain with the real dispatcher behind it: init succeeds, the loop turns, and the
@@ -26758,7 +25528,6 @@ U0 to_disp_block()
   S(" count=");
   D(TO_LAB_Global.ActiveSubCount);
   S("\n");
-
   CFE_ES_Global.AppTable[1].Type = save_apptype;
   es_ctx_init();
   S("tod_pipes after=");
@@ -26774,7 +25543,6 @@ U0 to_block()
   U8 *outp;
   I64 outsz;
   I32 rc;
-
   // --- the configuration constants, every one of which reaches a literal through a paste ---
   S("to_cfgv port=");
   D(TO_LAB_MISSION_TLM_PORT);
@@ -26791,13 +25559,11 @@ U0 to_block()
   S(" sync=");
   D(TO_LAB_STARTUP_SYNC_TIMEOUT);
   S("\n");
-
   S("to_perf main=");
   D(TO_LAB_MAIN_TASK_PERF_ID);
   S(" send=");
   D(TO_LAB_SOCKET_SEND_PERF_ID);
   S("\n");
-
   // FOUR TOPIC IDS, TWO VALUES. CMD and HK_TLM share 0x80; SEND_HK and DATA_TYPES share 0x81.
   // CI_lab had one such pair, TO_lab has two, and both are separated only by which converter the
   // message id goes through. `midsame` must be 0 twice.
@@ -26814,7 +25580,6 @@ U0 to_block()
   S("/");
   D(TO_LAB_MISSION_SEND_HK_TOPICID == TO_LAB_MISSION_DATA_TYPES_TOPICID);
   S("\n");
-
   S("to_mids cmd=0x");
   H4(TO_LAB_CMD_MID);
   S(" hk=0x");
@@ -26828,7 +25593,6 @@ U0 to_block()
   S("/");
   D(TO_LAB_SEND_HK_MID == TO_LAB_DATA_TYPES_MID);
   S("\n");
-
   // The seven command codes, which are PLAIN #defines upstream -- TO_lab is the only app in this
   // port whose codes check_constants can compare, because fsw/inc/to_lab_fcncodes.h writes
   // literals and does not include the enum the EDS build uses.
@@ -26847,7 +25611,6 @@ U0 to_block()
   S(" outena=");
   D(TO_LAB_OUTPUT_ENABLE_CC);
   S("\n");
-
   // 28 event ids, 0..27, DENSE -- no gap, unlike CI_lab's missing 15. The first and last pin the
   // ends and `span` is what a renumbering would move.
   S("to_eids res=");
@@ -26863,7 +25626,6 @@ U0 to_block()
   S(" span=");
   D(TO_LAB_SUBSCRIBE_DBG_EID - TO_LAB_EVM_RESERVED);
   S("\n");
-
   S("to_vers ");
   D(TO_LAB_MAJOR_VERSION);
   S(".");
@@ -26881,7 +25643,6 @@ U0 to_block()
   S("] slen=");
   D(TO_LAB_CFG_MAX_VERSION_STR_LEN);
   S("\n");
-
   // Every message and table type. The five empty commands are distinct types with identical
   // layouts, and the dispatcher passes each one's own sizeof to the length check.
   S("to_sizes hk=");
@@ -26905,7 +25666,6 @@ U0 to_block()
   S(" glob=");
   D(sizeof(TO_LAB_GlobalData_t));
   S("\n");
-
   // THE REACHABILITY WITNESS, through a probe instance because to_lab_app.c -- which defines
   // TO_LAB_Global in the C half -- is not gated yet. check_padding proves the two halves DESCRIBE
   // the same object; these are addresses the compiler computed. `dt` is the one that matters: the
@@ -26934,14 +25694,12 @@ U0 to_block()
   S(" cnt=");
   D ((U8 *) & TO_LAB_Global.ActiveSubCount - (U8 *) & TO_LAB_Global);
   S("\n");
-
   // and the deepest reach: the last subscription slot and the last table entry
   S("to_glob_end lastsub=");
   D ((U8 *) & TO_LAB_Global.ActiveSubs[TO_LAB_MISSION_MAX_SUBSCRIPTIONS - 1] - (U8 *) & TO_LAB_Global);
   S(" lasttbl=");
   D ((U8 *) & to_subs_probe.Subs[TO_LAB_MISSION_MAX_SUBSCRIPTIONS - 1] - (U8 *) & to_subs_probe);
   S("\n");
-
   // ---- THE FOUR FLOAT VALUES TO_LAB_SendDataTypesCmd ASSIGNS ----
   // Printed as bits, because that is the only form the two halves can compare: the C half stores
   // a `float` member and prints the bytes back out of it; this half stores F64ToF32Bits of the
@@ -26957,7 +25715,6 @@ U0 to_block()
   S(" df2=0x");
   H16(to_f64bits(.4444));
   S("\n");
-
   // ---- TO_LAB_EncodeOutputMessage: the whole of to_lab_passthru_encode.c ----
   //
   // It returns the pointer it was handed and the size out of the CFE message header. The message
@@ -26978,7 +25735,6 @@ U0 to_block()
   S(" bufsz=");
   D(8 * 8);
   S("\n");
-
   // a DIFFERENT declared size, so `size` is read out of the header every call and not cached
   MemSet(to_pkt_buf, 0, 8 * 8);
   CFE_MSG_Init(&bp->Msg, CFE_SB_ValueToMsgId(TO_LAB_DATA_TYPES_MID), 16);
@@ -26992,7 +25748,6 @@ U0 to_block()
   S(" size=");
   D(outsz);
   S("\n");
-
   // THE ARM WITH NO CHECK ON IT. `&SourceBuffer->Msg` on a NULL buffer is NULL plus zero -- no
   // dereference -- so CFE_MSG_GetSize refuses the pointer and hands back a bad-argument status.
   // The encoder passes that status on AND still writes both out-parameters: a NULL pointer and a
@@ -27009,7 +25764,6 @@ U0 to_block()
   S(" size=");
   D(outsz);
   S("\n");
-
   to_app_block();
   to_cmd_block();
   to_disp_block();
@@ -27025,7 +25779,6 @@ U0 ci_block()
   I32 rc;
   I64 held = 0;
   I64 i;
-
   // --- the configuration constants, all of which reach a literal through a token paste ---
   S("cil_cfgv ingest=");
   D(CI_LAB_PLATFORM_MAX_INGEST);
@@ -27040,13 +25793,11 @@ U0 ci_block()
   S(" port=");
   D(CI_LAB_MISSION_BASE_UDP_PORT);
   S("\n");
-
   S("cil_perf main=");
   D(CI_LAB_MAIN_TASK_PERF_ID);
   S(" rcv=");
   D(CI_LAB_SOCKET_RCV_PERF_ID);
   S("\n");
-
   // THE TWO 0x84s. CMD and HK_TLM share a topic id and MUST NOT share a message id: the command
   // converter ORs 0x1800 and the telemetry one ORs 0x0800. If `midsame` were 1, CI_LAB_TaskInit
   // would subscribe CI_lab's own housekeeping telemetry to its command pipe.
@@ -27061,7 +25812,6 @@ U0 ci_block()
   S(" tidsame=");
   D(CI_LAB_MISSION_CMD_TOPICID == CI_LAB_MISSION_HK_TLM_TOPICID);
   S("\n");
-
   S("cil_mids cmd=0x");
   H4(CI_LAB_CMD_MID);
   S(" hk=0x");
@@ -27073,7 +25823,6 @@ U0 ci_block()
   S(" midsame=");
   D(CI_LAB_CMD_MID == CI_LAB_HK_TLM_MID);
   S("\n");
-
   // The event ids, with the gap stated: 14 then 16, and 15 does not exist.
   S("cil_eids res=");
   D(CI_LAB_RESERVED_EID);
@@ -27094,14 +25843,12 @@ U0 ci_block()
   S(" gap=");
   D(CI_LAB_CMD_LEN_ERR_EID - CI_LAB_SB_SUBSCRIBE_UL_ERR_EID);
   S("\n");
-
   // The command codes, which are enum members upstream and so invisible to check_constants.
   S("cil_codes noop=");
   D(CI_LAB_NOOP_CC);
   S(" reset=");
   D(CI_LAB_RESET_COUNTERS_CC);
   S("\n");
-
   // CI_LAB_MISSION_REV is 0xFF and CI_LAB_NoopCmd prints it through a %d, so it must read 255.
   S("cil_vers ");
   D(CI_LAB_MAJOR_VERSION);
@@ -27120,7 +25867,6 @@ U0 ci_block()
   S("] slen=");
   D(CI_LAB_CFG_MAX_VERSION_STR_LEN);
   S("\n");
-
   // The five message types. The four empty commands are distinct types with identical layouts;
   // CI_LAB_ProcessGroundCommand passes two of these sizeofs to the length check, so they are
   // wire values and not bookkeeping.
@@ -27139,7 +25885,6 @@ U0 ci_block()
   S(" glob=");
   D(sizeof(CI_LAB_GlobalData_t));
   S("\n");
-
   // THE REACHABILITY WITNESS. Seven addresses computed through the probe instance.
   S("cil_glob pipe=");
   D ((U8 *) & CI_LAB_Global.CommandPipe - (U8 *) & CI_LAB_Global);
@@ -27156,7 +25901,6 @@ U0 ci_block()
   S(" nsz=");
   D ((U8 *) & CI_LAB_Global.NetBufSize - (U8 *) & CI_LAB_Global);
   S("\n");
-
   // ---- CI_LAB_GetInputBuffer: the ALLOCATION FAILURE arm ----
   es_pool_exhaust(CFE_SB_Global.Mem.PoolHdl);
   while (held < CI_HELD_MAX) {
@@ -27166,9 +25910,8 @@ U0 ci_block()
     }
     ++held;
   }
-
   bufp = ci_pkt_buf(U8 *); // poison: the failure arm must store NULL over this
-  bufsz = 12345;           // poison: and 0 over this
+  bufsz = 12345; // poison: and 0 over this
   rc = CI_LAB_GetInputBuffer(&bufp, &bufsz);
   S("cil_getbuf_fail rc=");
   D(rc);
@@ -27179,7 +25922,6 @@ U0 ci_block()
   S(" held=");
   D(held);
   S("\n");
-
   i = 0;
   while (i < held) {
     CFE_SB_ReleaseMessageBuffer(ci_held[i](CFE_SB_Buffer *));
@@ -27187,7 +25929,6 @@ U0 ci_block()
     ++i;
   }
   es_pool_restore(CFE_SB_Global.Mem.PoolHdl);
-
   // ---- and the success arm: a real SB buffer, MAX_INGEST bytes of it ----
   bufp = NULL;
   bufsz = 0;
@@ -27199,7 +25940,6 @@ U0 ci_block()
   S(" size=");
   D(bufsz);
   S("\n");
-
   // ---- CI_LAB_DecodeInputMessage: all three arms ----
   //
   // ARM 1, the byte count below a command header. The out-parameter is poisoned with a
@@ -27211,7 +25951,6 @@ U0 ci_block()
   S(" null=");
   D(outp == NULL);
   S("\n");
-
   // ARM 2, the size INSIDE the header larger than the bytes that arrived. NASA hands the buffer
   // pointer back anyway -- the error does not null the out-parameter -- and asserting `same=1`
   // here is what separates this arm from arm 1.
@@ -27224,7 +25963,6 @@ U0 ci_block()
   S(" same=");
   D(outp == bp);
   S("\n");
-
   // ARM 3, accepted. The header declares exactly what arrived, and the SAME address comes back
   // -- that is what "passthrough" means and the one fact a copying decoder would fail.
   MemSet(ci_pkt_buf, 0, 8 * 8);
@@ -27236,7 +25974,6 @@ U0 ci_block()
   S(" same=");
   D(outp == bp);
   S("\n");
-
   // ARM 3 again with the header declaring LESS than arrived, which is explicitly allowed: the
   // test is `>`, not `!=`. A translation that wrote `!=` would pass every arm above.
   MemSet(ci_pkt_buf, 0, 8 * 8);
@@ -27248,14 +25985,12 @@ U0 ci_block()
   S(" same=");
   D(outp == bp);
   S("\n");
-
   // give the ingest buffer back; the fixture is shared with nine other apps
   if (bufp != NULL) {
     S("cil_release rc=");
     D(CFE_SB_ReleaseMessageBuffer(bufp(CFE_SB_Buffer *)));
     S("\n");
   }
-
   ci_app_block();
   ci_cmd_block();
   ci_disp_block();
@@ -27265,7 +26000,6 @@ U0 str_block()
 {
   U8 b[32];
   U8 *p;
-
   MemSet(b, 0, 32);
   StrCpy(b, "dir");
   StrCat(b, "/file");
@@ -27274,7 +26008,6 @@ U0 str_block()
   S("' len=");
   D(StrLen(b));
   S("\n");
-
   // n SMALLER than src: three bytes taken, then a terminator
   MemSet(b, 0, 32);
   StrCpy(b, "ab");
@@ -27286,7 +26019,6 @@ U0 str_block()
   S(" tail=");
   D(b[6]);
   S("\n");
-
   // n LARGER than src: the whole of src, one terminator, no padding
   MemSet(b, 0, 32);
   StrCpy(b, "ab");
@@ -27298,7 +26030,6 @@ U0 str_block()
   S(" tail=");
   D(b[5]);
   S("\n");
-
   // n == 0: nothing appended, still terminated
   MemSet(b, 0, 32);
   StrCpy(b, "ab");
@@ -27308,7 +26039,6 @@ U0 str_block()
   S("' len=");
   D(StrLen(b));
   S("\n");
-
   // StrRChr: LAST of several, which is the only input that proves it is not first-of-several
   StrCpy(b, "/a/bb/ccc/d.dat");
   p = StrRChr(b, '/');
@@ -27328,7 +26058,6 @@ U0 str_block()
   S("str_rchr_nul off=");
   D(p - b);
   S("\n");
-
   // and StrNCpy's two sharp edges, which the translation already relies on everywhere:
   // a short src is NUL-PADDED to n, and a src of n or longer is NOT terminated.
   MemSet(b, 0x7E, 32);
@@ -27348,8 +26077,6 @@ U0 str_block()
   D(b[4] & 0xFF);
   S("\n");
 }
-
-
 // ======================= DS, ds_file.c -- THE APP'S ACTUAL JOB ==============================
 //
 // Thirteen functions: the filter algorithm, filename assembly, the write path with its size and
@@ -27366,7 +26093,6 @@ U0 str_block()
 // they are a second spelling of the table's pair with the same values.
 U64 ds_pktbuf[32];
 CFE_SB_Buffer *ds_make_pkt_last;
-
 U0 ds_dest_name(I64 i, U8 *path, U8 *base, U8 *ext, U8 *move)
 {
   MemSet(ds_dest_tbl.File[i].Pathname, 0, DS_PATHNAME_BUFSIZE);
@@ -27386,20 +26112,17 @@ U0 ds_make_pkt(U32 mid, I64 len, U16 seq)
   CFE_MSG_Init(&ds_make_pkt_last->Msg, CFE_SB_ValueToMsgId(mid), len);
   CFE_MSG_SetSequenceCount(&ds_make_pkt_last->Msg, seq);
 }
-
 // The fixture's own lookup, used only to read a file back BY NAME after DS has closed it -- DS
 // keeps no handle once a file is closed, so there is no other way to see what it wrote.
 I64 fs_len_of(U8 *path)
 {
   I64 i;
-
   for (i = 0; i < FS_SLOTS; i++) {
     if (fs_slot[i].inuse && StrCmp(fs_slot[i].path, path) == 0)
       return fs_slot[i].len;
   }
   return -1;
 }
-
 // ---- THE FILTER ALGORITHM, at every boundary that separates its two answers -----------------
 //
 // Five input errors all mean FILTERED, which is the safe direction. Then the arithmetic -- N of
@@ -27409,9 +26132,7 @@ U0 ds_block_ffilter()
 {
   I64 i;
   I64 passed;
-
   ds_setup();
-
   ds_make_pkt(0x18F0, 16, 0);
   S("dsf_badparms x0=");
   D(DS_IsPacketFiltered(&ds_make_pkt_last->Msg, 1, 1, 0, 0));
@@ -27424,14 +26145,12 @@ U0 ds_block_ffilter()
   S(" badtype=");
   D(DS_IsPacketFiltered(&ds_make_pkt_last->Msg, 9, 1, 5, 0));
   S("\n");
-
   S("dsf_seqsweep ");
   for (i = 0; i < 10; i++) {
     ds_make_pkt(0x18F0, 16, i);
     D(DS_IsPacketFiltered(&ds_make_pkt_last->Msg, DS_BY_COUNT, 2, 5, 1));
   }
   S("\n");
-
   passed = 0;
   for (i = 0; i < 8; i++) {
     ds_make_pkt(0x18F0, 16, i);
@@ -27441,12 +26160,10 @@ U0 ds_block_ffilter()
   S("dsf_seq_all passed=");
   D(passed);
   S("\n");
-
   ds_make_pkt(0x18F0, 16, 2);
   S("dsf_seq_below ");
   D(DS_IsPacketFiltered(&ds_make_pkt_last->Msg, DS_BY_COUNT, 1, 9, 5));
   S("\n");
-
   // TIME-BASED: the filter value is an 11+4 bit merge of the packet timestamp, which is the one
   // place in DS where HolyC's shift precedence could have changed the answer.
   ds_make_pkt(0x18F0, 16, 0);
@@ -27458,15 +26175,12 @@ U0 ds_block_ffilter()
   D(DS_IsPacketFiltered(&ds_make_pkt_last->Msg, DS_BY_TIME, 4095, 4096, 1));
   S("\n");
 }
-
 // ---- FILENAME ASSEMBLY, and the three shapes of its string work -----------------------------
 U0 ds_block_fname()
 {
   U8 seq[DS_TOTAL_FNAME_BUFSIZE];
-
   ds_setup();
   DS_AppData.DestFileTblPtr = &ds_dest_tbl;
-
   MemSet(seq, 0x7E, DS_TOTAL_FNAME_BUFSIZE);
   DS_FileCreateSequence(seq, DS_BY_COUNT, 7);
   S("dsf_seq_count '");
@@ -27487,7 +26201,6 @@ U0 ds_block_fname()
   S("dsf_seq_bad len=");
   D(StrLen(seq));
   S("\n");
-
   // a full name: path without a trailing slash (so the separator is inserted) and an extension
   // without a dot (so the dot is inserted)
   ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 3);
@@ -27497,7 +26210,6 @@ U0 ds_block_fname()
   S("dsf_name_noslash '");
   S(DS_AppData.FileStatus[0].FileName);
   S("'\n");
-
   // path WITH a trailing slash and an extension WITH a dot: neither is inserted twice
   ds_dest_entry(1, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
   ds_dest_name(1, "/ds/", "pkt", ".bin", "");
@@ -27506,7 +26218,6 @@ U0 ds_block_fname()
   S("dsf_name_slash '");
   S(DS_AppData.FileStatus[1].FileName);
   S("'\n");
-
   // an EMPTY path disables the destination and sends its own event
   ds_dest_entry(2, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
   ds_dest_name(2, "", "pkt", "dat", "");
@@ -27517,7 +26228,6 @@ U0 ds_block_fname()
   S(" len=");
   D(StrLen(DS_AppData.FileStatus[2].FileName));
   S("\n");
-
   // a name that does not FIT: the four fields sum past DS_TOTAL_FNAME_BUFSIZE, which is the case
   // NASA's double-width Workname exists to survive
   ds_dest_entry(3, DS_BY_COUNT, DS_ENABLED, DS_FILE_MIN_SIZE_LIMIT, DS_FILE_MIN_AGE_LIMIT, 0);
@@ -27530,21 +26240,18 @@ U0 ds_block_fname()
   D(StrLen(DS_AppData.FileStatus[3].FileName));
   S("\n");
 }
-
 // ---- THE WRITE PATH, AND THE MULTI-DESTINATION CASE THE STORE WAS REBUILT FOR ---------------
 U0 ds_block_fstore()
 {
   ds_setup();
   DS_AppData.DestFileTblPtr = &ds_dest_tbl;
   DS_AppData.FilterTblPtr = &ds_filt_tbl;
-
   ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
   ds_dest_name(0, "/ds", "one", "dat", "");
   ds_dest_entry(1, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
   ds_dest_name(1, "/ds", "two", "dat", "");
   DS_AppData.FileStatus[0].FileState = DS_ENABLED;
   DS_AppData.FileStatus[1].FileState = DS_ENABLED;
-
   // one filter table entry whose FIRST filter aims at destination 0 and SECOND at destination 1,
   // both passing everything -- so a single packet is written to both files
   ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 1, 0);
@@ -27554,7 +26261,6 @@ U0 ds_block_fstore()
   ds_filt_tbl.Packet[0].Filter[1].Algorithm_X = 1;
   ds_filt_tbl.Packet[0].Filter[1].Algorithm_O = 0;
   DS_TableCreateHash();
-
   // an unlisted MessageID is IGNORED, which is a different counter from FILTERED
   ds_make_pkt(0x18EE, 24, 0);
   DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18EE), ds_make_pkt_last);
@@ -27565,7 +26271,6 @@ U0 ds_block_fstore()
   S(" pass=");
   D(DS_AppData.PassedPktCounter);
   S("\n");
-
   // THE PACKET THAT GOES TO BOTH
   ds_make_pkt(0x18F0, 40, 0);
   DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
@@ -27583,7 +26288,6 @@ U0 ds_block_fstore()
   S(" s1=");
   D(DS_AppData.FileStatus[1].FileSize);
   S("\n");
-
   // NOW MAKE THE TWO FILES DIFFER: a larger packet to destination 1 only
   DS_AppData.FileStatus[0].FileState = DS_DISABLED;
   ds_make_pkt(0x18F0, 72, 1);
@@ -27595,7 +26299,6 @@ U0 ds_block_fstore()
   S(" differ=");
   D(DS_AppData.FileStatus[0].FileSize != DS_AppData.FileStatus[1].FileSize);
   S("\n");
-
   // and the files themselves, read back BY NAME. THIS is the assertion the shared buffer could
   // not satisfy: two paths, two different lengths.
   S("dsf_files l0=");
@@ -27605,7 +26308,6 @@ U0 ds_block_fstore()
   S(" distinct=");
   D(fs_len_of("/ds/one00000000.dat") != fs_len_of("/ds/two00000000.dat"));
   S("\n");
-
   // a FILTERED packet: destination 1's filter passes nothing the sequence reaches
   DS_AppData.FileStatus[0].FileState = DS_DISABLED;
   ds_filt_tbl.Packet[0].Filter[1].Algorithm_N = 1;
@@ -27619,14 +26321,12 @@ U0 ds_block_fstore()
   D(DS_AppData.PassedPktCounter);
   S("\n");
 }
-
 // ---- ROLL-OVER ON SIZE AND AGE, THE HEADER UPDATE, AND THE FAILURE PATHS --------------------
 U0 ds_block_froll()
 {
   ds_setup();
   DS_AppData.DestFileTblPtr = &ds_dest_tbl;
   DS_AppData.FilterTblPtr = &ds_filt_tbl;
-
   // A SIZE LIMIT SMALLER THAN TWO PACKETS. The first packet is written without a size test --
   // NASA's comment says that is deliberate, so a MaxFileSize below one packet cannot deadlock --
   // and the second rolls the file over: update header, close, create, write.
@@ -27635,7 +26335,6 @@ U0 ds_block_froll()
   DS_AppData.FileStatus[0].FileState = DS_ENABLED;
   ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 1, 0);
   DS_TableCreateHash();
-
   ds_make_pkt(0x18F0, 200, 0);
   DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
   S("dsf_roll_first size=");
@@ -27645,7 +26344,6 @@ U0 ds_block_froll()
   S(" name='");
   S(DS_AppData.FileStatus[0].FileName);
   S("'\n");
-
   ds_dest_tbl.File[0].MaxFileSize = 128;
   ds_make_pkt(0x18F0, 200, 1);
   DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
@@ -27660,7 +26358,6 @@ U0 ds_block_froll()
   S(" name='");
   S(DS_AppData.FileStatus[0].FileName);
   S("'\n");
-
   // AGE ROLL-OVER
   ds_dest_tbl.File[0].MaxFileSize = 2048;
   DS_FileTestAge(10);
@@ -27677,12 +26374,10 @@ U0 ds_block_froll()
   S(" size=");
   D(DS_AppData.FileStatus[0].FileSize);
   S("\n");
-
   DS_AppData.DestFileTblPtr = NULL;
   DS_FileTestAge(4000);
   S("dsf_age_notable done\n");
   DS_AppData.DestFileTblPtr = &ds_dest_tbl;
-
   // A SHORT WRITE closes the file and DISABLES the destination
   ds_dest_entry(1, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
   ds_dest_name(1, "/ds", "short", "dat", "");
@@ -27700,7 +26395,6 @@ U0 ds_block_froll()
   S(" open=");
   D(OS_ObjectIdDefined(DS_AppData.FileStatus[1].FileHandle));
   S("\n");
-
   // A CREATE THAT FAILS: event, destination disabled, filename cleared
   ds_dest_entry(2, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
   ds_dest_name(2, "/ds", "nope", "dat", "");
@@ -27714,16 +26408,13 @@ U0 ds_block_froll()
   D(StrLen(DS_AppData.FileStatus[2].FileName));
   S("\n");
 }
-
 // ---- THE CLOSE PATH AND ITS MOVE ------------------------------------------------------------
 U0 ds_block_fclose()
 {
   U16 before;
-
   ds_setup();
   DS_AppData.DestFileTblPtr = &ds_dest_tbl;
   DS_AppData.FilterTblPtr = &ds_filt_tbl;
-
   // MOVING IS OFF BY DEFAULT: EnableMoveFiles is zero, so a close leaves the file where it is
   // even when Movename is set.
   ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
@@ -27731,7 +26422,6 @@ U0 ds_block_fclose()
   DS_AppData.FileStatus[0].FileState = DS_ENABLED;
   ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 1, 0);
   DS_TableCreateHash();
-
   ds_make_pkt(0x18F0, 32, 0);
   DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
   DS_AppData.EnableMoveFiles = DS_DISABLED;
@@ -27743,7 +26433,6 @@ U0 ds_block_fclose()
   S(" namelen=");
   D(StrLen(DS_AppData.FileStatus[0].FileName));
   S("\n");
-
   // NOW WITH MOVING ON. The bytes follow the new name and the old name is gone.
   DS_AppData.FileStatus[0].FileState = DS_ENABLED;
   ds_make_pkt(0x18F0, 32, 1);
@@ -27755,7 +26444,6 @@ U0 ds_block_fclose()
   S(" new=");
   D(fs_len_of("/dn/mv00000001.dat"));
   S("\n");
-
   // A MOVE DIRECTORY WITH A TRAILING SLASH has it stripped
   DS_AppData.FileStatus[0].FileState = DS_ENABLED;
   ds_dest_name(0, "/ds", "mv", "dat", "/dn2/");
@@ -27767,7 +26455,6 @@ U0 ds_block_fclose()
   S(" reported='");
   S(DS_AppData.FileStatus[0].FileName);
   S("'\n");
-
   // A FILENAME WITH NO SLASH: StrRChr finds nothing, the move is refused with its own event and
   // the destination stays ENABLED
   DS_AppData.FileStatus[0].FileState = DS_ENABLED;
@@ -27776,7 +26463,6 @@ U0 ds_block_fclose()
   S("dsf_close_noslash state=");
   D(DS_AppData.FileStatus[0].FileState);
   S("\n");
-
   // THE HEADER UPDATE ON ITS OWN, with a closed handle: the seek fails and the ERROR counter
   // moves, which is the arm the roll-over path never takes.
   DS_AppData.FileStatus[0].FileHandle = OS_OBJECT_ID_UNDEFINED;
@@ -27787,8 +26473,6 @@ U0 ds_block_fclose()
   S("\n");
   DS_AppData.EnableMoveFiles = DS_DISABLED;
 }
-
-
 // ======================= DS, ds_cmds.c -- THE GROUND COMMANDS ==============================
 //
 // Twenty handlers, almost all one shape: validate each argument in turn, reject with a counter
@@ -27804,7 +26488,6 @@ U0 ds_block_fclose()
 U64 ds_cmdbuf[48];
 U8 ds_ca_mark;
 U8 ds_cr_mark;
-
 U0 ds_mark()
 {
   ds_ca_mark = DS_AppData.CmdAcceptedCounter;
@@ -27826,16 +26509,13 @@ U8 *ds_cmd()
   MemSet(ds_cmdbuf, 0, 48 * 8);
   return ds_cmdbuf;
 }
-
 // ---- NOOP AND RESET: the two that cannot be rejected ----------------------------------------
 U0 ds_block_cnoop()
 {
   DS_NoopCmd_t *noop;
   DS_ResetCountersCmd_t *reset;
   I64 cleared;
-
   ds_setup();
-
   noop = ds_cmd()(DS_NoopCmd_t *);
   ds_mark();
   DS_NoopCmd(noop);
@@ -27844,7 +26524,6 @@ U0 ds_block_cnoop()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   // RESET CLEARS SIXTEEN COUNTERS AND MUST LEAVE THE REST ALONE. Every one is set to a distinct
   // non-zero value first, and the three things it must NOT touch -- the app enable state, a
   // destination's sequence count and a destination's file state -- are set too.
@@ -27865,16 +26544,9 @@ U0 ds_block_cnoop()
   DS_AppData.AppEnableState = 1;
   DS_AppData.FileStatus[0].FileCount = 777;
   DS_AppData.FileStatus[0].FileState = DS_ENABLED;
-
   reset = ds_cmd()(DS_ResetCountersCmd_t *);
   DS_ResetCountersCmd(reset);
-  cleared = DS_AppData.CmdAcceptedCounter == 0 && DS_AppData.CmdRejectedCounter == 0
-            && DS_AppData.DisabledPktCounter == 0 && DS_AppData.IgnoredPktCounter == 0
-            && DS_AppData.FilteredPktCounter == 0 && DS_AppData.PassedPktCounter == 0
-            && DS_AppData.FileWriteCounter == 0 && DS_AppData.FileWriteErrCounter == 0
-            && DS_AppData.FileUpdateCounter == 0 && DS_AppData.FileUpdateErrCounter == 0
-            && DS_AppData.DestTblLoadCounter == 0 && DS_AppData.DestTblErrCounter == 0
-            && DS_AppData.FilterTblLoadCounter == 0 && DS_AppData.FilterTblErrCounter == 0;
+  cleared = DS_AppData.CmdAcceptedCounter == 0 && DS_AppData.CmdRejectedCounter == 0 && DS_AppData.DisabledPktCounter == 0 && DS_AppData.IgnoredPktCounter == 0 && DS_AppData.FilteredPktCounter == 0 && DS_AppData.PassedPktCounter == 0 && DS_AppData.FileWriteCounter == 0 && DS_AppData.FileWriteErrCounter == 0 && DS_AppData.FileUpdateCounter == 0 && DS_AppData.FileUpdateErrCounter == 0 && DS_AppData.DestTblLoadCounter == 0 && DS_AppData.DestTblErrCounter == 0 && DS_AppData.FilterTblLoadCounter == 0 && DS_AppData.FilterTblErrCounter == 0;
   S("dsc_reset cleared=");
   D(cleared);
   S(" kept_ena=");
@@ -27885,7 +26557,6 @@ U0 ds_block_cnoop()
   D(DS_AppData.FileStatus[0].FileState);
   S("\n");
 }
-
 // ---- THE APP STATE AND THE THREE FILTER COMMANDS --------------------------------------------
 U0 ds_block_cfilter()
 {
@@ -27893,12 +26564,10 @@ U0 ds_block_cfilter()
   DS_SetFilterFileCmd_t *ff;
   DS_SetFilterTypeCmd_t *ft;
   DS_SetFilterParmsCmd_t *fp;
-
   ds_setup();
   DS_AppData.FilterTblPtr = &ds_filt_tbl;
   ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
   DS_TableCreateHash();
-
   st = ds_cmd()(DS_SetAppStateCmd_t *);
   st->Payload.EnableState = 7;
   ds_mark();
@@ -27910,7 +26579,6 @@ U0 ds_block_cfilter()
   S(" state=");
   D(DS_AppData.AppEnableState);
   S("\n");
-
   st = ds_cmd()(DS_SetAppStateCmd_t *);
   st->Payload.EnableState = DS_ENABLED;
   ds_mark();
@@ -27922,7 +26590,6 @@ U0 ds_block_cfilter()
   S(" state=");
   D(DS_AppData.AppEnableState);
   S("\n");
-
   // FILTER FILE: five reject arms in NASA's order, then the accept.
   ff = ds_cmd()(DS_SetFilterFileCmd_t *);
   ff->Payload.MessageID = CFE_SB_ValueToMsgId(0);
@@ -27933,7 +26600,6 @@ U0 ds_block_cfilter()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   ff = ds_cmd()(DS_SetFilterFileCmd_t *);
   ff->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
   ff->Payload.FilterParmsIndex = DS_FILTERS_PER_PACKET;
@@ -27944,7 +26610,6 @@ U0 ds_block_cfilter()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   ff = ds_cmd()(DS_SetFilterFileCmd_t *);
   ff->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
   ff->Payload.FileTableIndex = DS_DEST_FILE_CNT;
@@ -27955,7 +26620,6 @@ U0 ds_block_cfilter()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   DS_AppData.FilterTblPtr = NULL;
   ff = ds_cmd()(DS_SetFilterFileCmd_t *);
   ff->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
@@ -27967,7 +26631,6 @@ U0 ds_block_cfilter()
   D(ds_rej());
   S("\n");
   DS_AppData.FilterTblPtr = &ds_filt_tbl;
-
   // A MESSAGE ID NOT IN THE TABLE IS REFUSED -- this command may only MODIFY.
   ff = ds_cmd()(DS_SetFilterFileCmd_t *);
   ff->Payload.MessageID = CFE_SB_ValueToMsgId(0x18AA);
@@ -27978,7 +26641,6 @@ U0 ds_block_cfilter()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   ff = ds_cmd()(DS_SetFilterFileCmd_t *);
   ff->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
   ff->Payload.FilterParmsIndex = 2;
@@ -27992,7 +26654,6 @@ U0 ds_block_cfilter()
   S(" applied=");
   D(ds_filt_tbl.Packet[0].Filter[2].FileTableIndex);
   S("\n");
-
   // FILTER TYPE: the arm the file command does not have is the TYPE check.
   ft = ds_cmd()(DS_SetFilterTypeCmd_t *);
   ft->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
@@ -28004,7 +26665,6 @@ U0 ds_block_cfilter()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   ft = ds_cmd()(DS_SetFilterTypeCmd_t *);
   ft->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
   ft->Payload.FilterType = DS_BY_TIME;
@@ -28017,7 +26677,6 @@ U0 ds_block_cfilter()
   S(" applied=");
   D(ds_filt_tbl.Packet[0].Filter[0].FilterType);
   S("\n");
-
   // FILTER PARMS: all three at once, and the success event prints the STORED values.
   fp = ds_cmd()(DS_SetFilterParmsCmd_t *);
   fp->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
@@ -28030,7 +26689,6 @@ U0 ds_block_cfilter()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   fp = ds_cmd()(DS_SetFilterParmsCmd_t *);
   fp->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
   fp->Payload.Algorithm_N = 3;
@@ -28050,7 +26708,6 @@ U0 ds_block_cfilter()
   D(ds_filt_tbl.Packet[0].Filter[0].Algorithm_O);
   S("\n");
 }
-
 // ---- THE EIGHT DESTINATION COMMANDS ---------------------------------------------------------
 U0 ds_block_cdest()
 {
@@ -28062,11 +26719,9 @@ U0 ds_block_cdest()
   DS_SetDestSizeCmd_t *dz;
   DS_SetDestAgeCmd_t *da;
   DS_SetDestCountCmd_t *dc;
-
   ds_setup();
   DS_AppData.DestFileTblPtr = &ds_dest_tbl;
   ds_dest_entry(2, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
-
   // EVERY ONE OF THE EIGHT REJECTS A BAD INDEX, so that arm is driven once.
   dt = ds_cmd()(DS_SetDestTypeCmd_t *);
   dt->Payload.FileTableIndex = DS_DEST_FILE_CNT;
@@ -28077,7 +26732,6 @@ U0 ds_block_cdest()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   dt = ds_cmd()(DS_SetDestTypeCmd_t *);
   dt->Payload.FileTableIndex = 2;
   dt->Payload.FileNameType = 9;
@@ -28088,7 +26742,6 @@ U0 ds_block_cdest()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   DS_AppData.DestFileTblPtr = NULL;
   dt = ds_cmd()(DS_SetDestTypeCmd_t *);
   dt->Payload.FileTableIndex = 2;
@@ -28101,7 +26754,6 @@ U0 ds_block_cdest()
   D(ds_rej());
   S("\n");
   DS_AppData.DestFileTblPtr = &ds_dest_tbl;
-
   dt = ds_cmd()(DS_SetDestTypeCmd_t *);
   dt->Payload.FileTableIndex = 2;
   dt->Payload.FileNameType = DS_BY_TIME;
@@ -28114,7 +26766,6 @@ U0 ds_block_cdest()
   S(" applied=");
   D(ds_dest_tbl.File[2].FileNameType);
   S("\n");
-
   // DEST STATE WRITES TWO PLACES, and both are printed.
   ds = ds_cmd()(DS_SetDestStateCmd_t *);
   ds->Payload.FileTableIndex = 2;
@@ -28126,7 +26777,6 @@ U0 ds_block_cdest()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   ds = ds_cmd()(DS_SetDestStateCmd_t *);
   ds->Payload.FileTableIndex = 2;
   ds->Payload.EnableState = DS_DISABLED;
@@ -28143,7 +26793,6 @@ U0 ds_block_cdest()
   S(" same=");
   D(ds_dest_tbl.File[2].EnableState == DS_AppData.FileStatus[2].FileState);
   S("\n");
-
   // THE THREE STRING SETTERS.
   dp = ds_cmd()(DS_SetDestPathCmd_t *);
   dp->Payload.FileTableIndex = 2;
@@ -28157,7 +26806,6 @@ U0 ds_block_cdest()
   S(" applied='");
   S(ds_dest_tbl.File[2].Pathname);
   S("'\n");
-
   db = ds_cmd()(DS_SetDestBaseCmd_t *);
   db->Payload.FileTableIndex = 2;
   StrPrintN(db->Payload.Basename, CFE_MISSION_MAX_FILE_LEN, "%s", "newbase");
@@ -28170,7 +26818,6 @@ U0 ds_block_cdest()
   S(" applied='");
   S(ds_dest_tbl.File[2].Basename);
   S("'\n");
-
   // AN UNTERMINATED, FULL-WIDTH EXTENSION: all eight bytes non-zero. The copy must stop at the
   // destination's width and terminate, so the stored name is seven characters.
   de = ds_cmd()(DS_SetDestExtCmd_t *);
@@ -28187,7 +26834,6 @@ U0 ds_block_cdest()
   S(" applied='");
   S(ds_dest_tbl.File[2].Extension);
   S("'\n");
-
   // SIZE AND AGE each reject below their configured floor.
   dz = ds_cmd()(DS_SetDestSizeCmd_t *);
   dz->Payload.FileTableIndex = 2;
@@ -28199,7 +26845,6 @@ U0 ds_block_cdest()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   dz = ds_cmd()(DS_SetDestSizeCmd_t *);
   dz->Payload.FileTableIndex = 2;
   dz->Payload.MaxFileSize = 4096;
@@ -28212,7 +26857,6 @@ U0 ds_block_cdest()
   S(" applied=");
   D(ds_dest_tbl.File[2].MaxFileSize);
   S("\n");
-
   da = ds_cmd()(DS_SetDestAgeCmd_t *);
   da->Payload.FileTableIndex = 2;
   da->Payload.MaxFileAge = DS_FILE_MIN_AGE_LIMIT - 1;
@@ -28223,7 +26867,6 @@ U0 ds_block_cdest()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   da = ds_cmd()(DS_SetDestAgeCmd_t *);
   da->Payload.FileTableIndex = 2;
   da->Payload.MaxFileAge = 1200;
@@ -28236,7 +26879,6 @@ U0 ds_block_cdest()
   S(" applied=");
   D(ds_dest_tbl.File[2].MaxFileAge);
   S("\n");
-
   // DEST COUNT writes the table, the runtime count AND the CDS.
   dc = ds_cmd()(DS_SetDestCountCmd_t *);
   dc->Payload.FileTableIndex = 2;
@@ -28248,7 +26890,6 @@ U0 ds_block_cdest()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   dc = ds_cmd()(DS_SetDestCountCmd_t *);
   dc->Payload.FileTableIndex = 2;
   dc->Payload.SequenceCount = 4242;
@@ -28264,18 +26905,15 @@ U0 ds_block_cdest()
   D(DS_AppData.FileStatus[2].FileCount);
   S("\n");
 }
-
 // ---- CLOSE, CLOSE ALL AND GET FILE INFO -----------------------------------------------------
 U0 ds_block_cclose()
 {
   DS_CloseFileCmd_t *cf;
   DS_CloseAllCmd_t *ca;
   DS_GetFileInfoCmd_t *gi;
-
   ds_setup();
   DS_AppData.DestFileTblPtr = &ds_dest_tbl;
   DS_AppData.FilterTblPtr = &ds_filt_tbl;
-
   cf = ds_cmd()(DS_CloseFileCmd_t *);
   cf->Payload.FileTableIndex = DS_DEST_FILE_CNT;
   ds_mark();
@@ -28285,7 +26923,6 @@ U0 ds_block_cclose()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   // CLOSING AN ALREADY-CLOSED DESTINATION IS ACCEPTED -- the handler checks only the index.
   cf = ds_cmd()(DS_CloseFileCmd_t *);
   cf->Payload.FileTableIndex = 3;
@@ -28296,7 +26933,6 @@ U0 ds_block_cclose()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   // now with a real open file
   ds_dest_entry(4, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
   ds_dest_name(4, "/ds", "cls", "dat", "");
@@ -28305,7 +26941,6 @@ U0 ds_block_cclose()
   DS_TableCreateHash();
   ds_make_pkt(0x18F0, 32, 0);
   DS_FileStorePacket(CFE_SB_ValueToMsgId(0x18F0), ds_make_pkt_last);
-
   cf = ds_cmd()(DS_CloseFileCmd_t *);
   cf->Payload.FileTableIndex = 4;
   ds_mark();
@@ -28319,7 +26954,6 @@ U0 ds_block_cclose()
   S(" upd=");
   D(DS_AppData.FileUpdateCounter);
   S("\n");
-
   // CLOSE ALL over two open destinations at once.
   DS_AppData.FileStatus[4].FileState = DS_ENABLED;
   ds_dest_entry(5, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
@@ -28338,7 +26972,6 @@ U0 ds_block_cclose()
   S(" o5=");
   D(OS_ObjectIdDefined(DS_AppData.FileStatus[5].FileHandle));
   S("\n");
-
   ca = ds_cmd()(DS_CloseAllCmd_t *);
   ds_mark();
   DS_CloseAllCmd(ca);
@@ -28351,7 +26984,6 @@ U0 ds_block_cclose()
   S(" o5=");
   D(OS_ObjectIdDefined(DS_AppData.FileStatus[5].FileHandle));
   S("\n");
-
   // GET FILE INFO builds a 1,360-byte packet on the stack. The ENABLE STATE arm is driven twice:
   // with no destination table every entry reports DISABLED rather than the stale runtime copy.
   DS_AppData.FileStatus[6].FileState = DS_ENABLED;
@@ -28363,7 +26995,6 @@ U0 ds_block_cclose()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   DS_AppData.DestFileTblPtr = NULL;
   gi = ds_cmd()(DS_GetFileInfoCmd_t *);
   ds_mark();
@@ -28375,7 +27006,6 @@ U0 ds_block_cclose()
   S("\n");
   DS_AppData.DestFileTblPtr = &ds_dest_tbl;
 }
-
 // ---- ADD AND REMOVE MESSAGE ID --------------------------------------------------------------
 U0 ds_block_cmid()
 {
@@ -28383,17 +27013,14 @@ U0 ds_block_cmid()
   DS_RemoveMidCmd_t *rm;
   U32 pipe = CFE_SB_INVALID_PIPE;
   I64 i;
-
   ds_setup();
   CFE_SB_CreatePipe(&pipe, 8, "DS_MID_PIPE");
   DS_AppData.CmdPipe = pipe;
   DS_AppData.FilterTblPtr = &ds_filt_tbl;
-
   // ONE used row and the rest unused, so there is somewhere for an add to go.
   MemSet(&ds_filt_tbl, 0, sizeof(DS_FilterTable_t));
   ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 2, 0);
   DS_TableCreateHash();
-
   am = ds_cmd()(DS_AddMidCmd_t *);
   am->Payload.MessageID = CFE_SB_ValueToMsgId(0);
   ds_mark();
@@ -28403,7 +27030,6 @@ U0 ds_block_cmid()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   DS_AppData.FilterTblPtr = NULL;
   am = ds_cmd()(DS_AddMidCmd_t *);
   am->Payload.MessageID = CFE_SB_ValueToMsgId(0x18B1);
@@ -28415,7 +27041,6 @@ U0 ds_block_cmid()
   D(ds_rej());
   S("\n");
   DS_AppData.FilterTblPtr = &ds_filt_tbl;
-
   // ALREADY PRESENT is refused, and the event names the index it was found at.
   am = ds_cmd()(DS_AddMidCmd_t *);
   am->Payload.MessageID = CFE_SB_ValueToMsgId(0x18F0);
@@ -28426,7 +27051,6 @@ U0 ds_block_cmid()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   // THE ACCEPT: a free row is found, the filters are zeroed, DS subscribes and the hash is
   // REBUILT. The new id must then be findable, which is the assertion a missing rebuild fails.
   am = ds_cmd()(DS_AddMidCmd_t *);
@@ -28442,7 +27066,6 @@ U0 ds_block_cmid()
   S(" filt0=");
   D(ds_filt_tbl.Packet[1].Filter[0].FilterType);
   S("\n");
-
   // A FULL TABLE: every row used, so there is no free one left.
   for (i = 0; i < DS_PACKETS_IN_FILTER_TABLE; i++) {
     ds_filt_tbl.Packet[i].MessageID = CFE_SB_ValueToMsgId(0x1900 + i);
@@ -28457,7 +27080,6 @@ U0 ds_block_cmid()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   // REMOVE: a bad id, an id that is not there, then the accept.
   rm = ds_cmd()(DS_RemoveMidCmd_t *);
   rm->Payload.MessageID = CFE_SB_ValueToMsgId(0);
@@ -28468,7 +27090,6 @@ U0 ds_block_cmid()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   rm = ds_cmd()(DS_RemoveMidCmd_t *);
   rm->Payload.MessageID = CFE_SB_ValueToMsgId(0x18DD);
   ds_mark();
@@ -28478,7 +27099,6 @@ U0 ds_block_cmid()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   rm = ds_cmd()(DS_RemoveMidCmd_t *);
   rm->Payload.MessageID = CFE_SB_ValueToMsgId(0x1905);
   ds_mark();
@@ -28490,19 +27110,15 @@ U0 ds_block_cmid()
   S(" gone=");
   D(DS_TableFindMsgID(CFE_SB_ValueToMsgId(0x1905)));
   S("\n");
-
   CFE_SB_DeletePipe(pipe);
 }
-
 // ---- THE HOUSEKEEPING REQUEST, which is DS's whole periodic cycle ---------------------------
 U0 ds_block_chk()
 {
   DS_SendHkCmd_t *hk;
-
   ds_setup();
   DS_AppData.DestFileTblPtr = &ds_dest_tbl;
   DS_AppData.FilterTblPtr = &ds_filt_tbl;
-
   // THE RATE IS BYTES-SINCE-LAST-REQUEST OVER A CONSTANT PERIOD, and FileGrowth is zeroed
   // afterwards. 400 over DS_SECS_PER_HK_CYCLE (4) is 100, and the SECOND request must report
   // ZERO because the growth was consumed -- which is the half a single call cannot show.
@@ -28510,7 +27126,6 @@ U0 ds_block_chk()
   DS_AppData.FileStatus[1].FileGrowth = 36;
   DS_AppData.CmdAcceptedCounter = 5;
   DS_AppData.PassedPktCounter = 99;
-
   hk = ds_cmd()(DS_SendHkCmd_t *);
   DS_SendHkCmd(hk);
   S("dsc_hk_rate r0=");
@@ -28522,7 +27137,6 @@ U0 ds_block_chk()
   S(" g1=");
   D(DS_AppData.FileStatus[1].FileGrowth);
   S("\n");
-
   hk = ds_cmd()(DS_SendHkCmd_t *);
   DS_SendHkCmd(hk);
   S("dsc_hk_rate2 r0=");
@@ -28530,7 +27144,6 @@ U0 ds_block_chk()
   S(" r1=");
   D(DS_AppData.FileStatus[1].FileRate);
   S("\n");
-
   // **THE HK REQUEST IS ALSO THE CLOCK, and nothing else in DS ages a file.** One request adds
   // exactly DS_SECS_PER_HK_CYCLE (4) to every OPEN file's age, so the first case shows the age
   // moving 0 -> 4 while the file stays open (MaxFileAge is 60). The second drops MaxFileAge to 4
@@ -28548,7 +27161,6 @@ U0 ds_block_chk()
   S(" age=");
   D(DS_AppData.FileStatus[7].FileAge);
   S("\n");
-
   hk = ds_cmd()(DS_SendHkCmd_t *);
   DS_SendHkCmd(hk);
   S("dsc_hk_age_tick open=");
@@ -28556,7 +27168,6 @@ U0 ds_block_chk()
   S(" age=");
   D(DS_AppData.FileStatus[7].FileAge);
   S("\n");
-
   ds_dest_tbl.File[7].MaxFileAge = 4;
   hk = ds_cmd()(DS_SendHkCmd_t *);
   DS_SendHkCmd(hk);
@@ -28567,7 +27178,6 @@ U0 ds_block_chk()
   S(" size=");
   D(DS_AppData.FileStatus[7].FileSize);
   S("\n");
-
   // AND THE FILTER TABLE'S FILENAME COMES OUT OF cFE. With no such table registered,
   // CFE_TBL_GetInfo fails and DS erases the field rather than leaving a stale name -- that arm
   // fires on every request here, and its EVENT TEXT in the transcript is the comparison.
@@ -28584,8 +27194,6 @@ U0 ds_block_chk()
   D(ds_rej());
   S("\n");
 }
-
-
 // ============== DS, ds_dispatch.c + ds_app.c -- THE CYCLE THAT CLOSES THE APP ===============
 //
 // Twenty-six functions across two files that call each other: DS_AppPipe (dispatch) calls
@@ -28603,41 +27211,56 @@ U0 ds_block_chk()
 // run before the loop reads it -- which is the failure mode that note exists for.
 I64 ds_cc_code[19];
 I64 ds_cc_len[19];
-
 U0 ds_cc_fill()
 {
-  ds_cc_code[0] = DS_NOOP_CC;              ds_cc_len[0] = sizeof(DS_NoopCmd_t);
-  ds_cc_code[1] = DS_RESET_COUNTERS_CC;    ds_cc_len[1] = sizeof(DS_ResetCountersCmd_t);
-  ds_cc_code[2] = DS_SET_APP_STATE_CC;     ds_cc_len[2] = sizeof(DS_SetAppStateCmd_t);
-  ds_cc_code[3] = DS_SET_FILTER_FILE_CC;   ds_cc_len[3] = sizeof(DS_SetFilterFileCmd_t);
-  ds_cc_code[4] = DS_SET_FILTER_TYPE_CC;   ds_cc_len[4] = sizeof(DS_SetFilterTypeCmd_t);
-  ds_cc_code[5] = DS_SET_FILTER_PARMS_CC;  ds_cc_len[5] = sizeof(DS_SetFilterParmsCmd_t);
-  ds_cc_code[6] = DS_SET_DEST_TYPE_CC;     ds_cc_len[6] = sizeof(DS_SetDestTypeCmd_t);
-  ds_cc_code[7] = DS_SET_DEST_STATE_CC;    ds_cc_len[7] = sizeof(DS_SetDestStateCmd_t);
-  ds_cc_code[8] = DS_SET_DEST_PATH_CC;     ds_cc_len[8] = sizeof(DS_SetDestPathCmd_t);
-  ds_cc_code[9] = DS_SET_DEST_BASE_CC;     ds_cc_len[9] = sizeof(DS_SetDestBaseCmd_t);
-  ds_cc_code[10] = DS_SET_DEST_EXT_CC;     ds_cc_len[10] = sizeof(DS_SetDestExtCmd_t);
-  ds_cc_code[11] = DS_SET_DEST_SIZE_CC;    ds_cc_len[11] = sizeof(DS_SetDestSizeCmd_t);
-  ds_cc_code[12] = DS_SET_DEST_AGE_CC;     ds_cc_len[12] = sizeof(DS_SetDestAgeCmd_t);
-  ds_cc_code[13] = DS_SET_DEST_COUNT_CC;   ds_cc_len[13] = sizeof(DS_SetDestCountCmd_t);
-  ds_cc_code[14] = DS_CLOSE_FILE_CC;       ds_cc_len[14] = sizeof(DS_CloseFileCmd_t);
-  ds_cc_code[15] = DS_GET_FILE_INFO_CC;    ds_cc_len[15] = sizeof(DS_GetFileInfoCmd_t);
-  ds_cc_code[16] = DS_ADD_MID_CC;          ds_cc_len[16] = sizeof(DS_AddMidCmd_t);
-  ds_cc_code[17] = DS_REMOVE_MID_CC;       ds_cc_len[17] = sizeof(DS_RemoveMidCmd_t);
-  ds_cc_code[18] = DS_CLOSE_ALL_CC;        ds_cc_len[18] = sizeof(DS_CloseAllCmd_t);
+  ds_cc_code[0] = DS_NOOP_CC;
+  ds_cc_len[0] = sizeof(DS_NoopCmd_t);
+  ds_cc_code[1] = DS_RESET_COUNTERS_CC;
+  ds_cc_len[1] = sizeof(DS_ResetCountersCmd_t);
+  ds_cc_code[2] = DS_SET_APP_STATE_CC;
+  ds_cc_len[2] = sizeof(DS_SetAppStateCmd_t);
+  ds_cc_code[3] = DS_SET_FILTER_FILE_CC;
+  ds_cc_len[3] = sizeof(DS_SetFilterFileCmd_t);
+  ds_cc_code[4] = DS_SET_FILTER_TYPE_CC;
+  ds_cc_len[4] = sizeof(DS_SetFilterTypeCmd_t);
+  ds_cc_code[5] = DS_SET_FILTER_PARMS_CC;
+  ds_cc_len[5] = sizeof(DS_SetFilterParmsCmd_t);
+  ds_cc_code[6] = DS_SET_DEST_TYPE_CC;
+  ds_cc_len[6] = sizeof(DS_SetDestTypeCmd_t);
+  ds_cc_code[7] = DS_SET_DEST_STATE_CC;
+  ds_cc_len[7] = sizeof(DS_SetDestStateCmd_t);
+  ds_cc_code[8] = DS_SET_DEST_PATH_CC;
+  ds_cc_len[8] = sizeof(DS_SetDestPathCmd_t);
+  ds_cc_code[9] = DS_SET_DEST_BASE_CC;
+  ds_cc_len[9] = sizeof(DS_SetDestBaseCmd_t);
+  ds_cc_code[10] = DS_SET_DEST_EXT_CC;
+  ds_cc_len[10] = sizeof(DS_SetDestExtCmd_t);
+  ds_cc_code[11] = DS_SET_DEST_SIZE_CC;
+  ds_cc_len[11] = sizeof(DS_SetDestSizeCmd_t);
+  ds_cc_code[12] = DS_SET_DEST_AGE_CC;
+  ds_cc_len[12] = sizeof(DS_SetDestAgeCmd_t);
+  ds_cc_code[13] = DS_SET_DEST_COUNT_CC;
+  ds_cc_len[13] = sizeof(DS_SetDestCountCmd_t);
+  ds_cc_code[14] = DS_CLOSE_FILE_CC;
+  ds_cc_len[14] = sizeof(DS_CloseFileCmd_t);
+  ds_cc_code[15] = DS_GET_FILE_INFO_CC;
+  ds_cc_len[15] = sizeof(DS_GetFileInfoCmd_t);
+  ds_cc_code[16] = DS_ADD_MID_CC;
+  ds_cc_len[16] = sizeof(DS_AddMidCmd_t);
+  ds_cc_code[17] = DS_REMOVE_MID_CC;
+  ds_cc_len[17] = sizeof(DS_RemoveMidCmd_t);
+  ds_cc_code[18] = DS_CLOSE_ALL_CC;
+  ds_cc_len[18] = sizeof(DS_CloseAllCmd_t);
 }
-
 // Build a command on the shared buffer with a given code and declared length.
 CFE_SB_Buffer *ds_cmdpkt(U32 mid, U16 cc, I64 len)
 {
   CFE_SB_Buffer *buf = ds_cmdbuf(CFE_SB_Buffer *);
-
   MemSet(ds_cmdbuf, 0, 48 * 8);
   CFE_MSG_Init(&buf->Msg, CFE_SB_ValueToMsgId(mid), len);
   CFE_MSG_SetFcnCode(&buf->Msg, cc);
   return buf;
 }
-
 // ---- DS_VerifyLength ON ITS OWN --------------------------------------------------------------
 //
 // IT DOES TWO JOBS: returns the comparison AND counts the rejection. The counter moves inside the
@@ -28646,9 +27269,7 @@ U0 ds_block_dverify()
 {
   CFE_SB_Buffer *buf;
   Bool rc;
-
   ds_setup();
-
   buf = ds_cmdpkt(DS_CMD_MID, DS_NOOP_CC, sizeof(DS_NoopCmd_t));
   ds_mark();
   rc = DS_VerifyLength(buf, sizeof(DS_NoopCmd_t), DS_NOOP_CMD_ERR_EID, "NOOP");
@@ -28657,7 +27278,6 @@ U0 ds_block_dverify()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   buf = ds_cmdpkt(DS_CMD_MID, DS_NOOP_CC, sizeof(DS_NoopCmd_t) + 4);
   ds_mark();
   DS_VerifyLength(buf, sizeof(DS_NoopCmd_t), DS_NOOP_CMD_ERR_EID, "NOOP");
@@ -28665,7 +27285,6 @@ U0 ds_block_dverify()
   D(ds_rej());
   S("\n");
 }
-
 // ---- ALL NINETEEN CODES THROUGH THE SWITCH, EACH AT THE RIGHT LENGTH AND ONE SHORT ----------
 U0 ds_block_dswitch()
 {
@@ -28674,7 +27293,6 @@ U0 ds_block_dswitch()
   I64 good_acc = 0;
   I64 bad_rej = 0;
   U8 ds_outcome[32];
-
   ds_setup();
   ds_cc_fill();
   DS_AppData.DestFileTblPtr = &ds_dest_tbl;
@@ -28682,7 +27300,6 @@ U0 ds_block_dswitch()
   ds_dest_entry(0, DS_BY_COUNT, DS_ENABLED, 2048, 3600, 0);
   ds_filt_entry(0, 0x18F0, 0, DS_BY_COUNT, 1, 1, 0);
   DS_TableCreateHash();
-
   // THE WRONG-LENGTH PASS FIRST, so every rejection is attributable: each of the nineteen is one
   // byte short of its own type, so DS_VerifyLength refuses and the handler never runs. The count
   // must be exactly nineteen.
@@ -28695,7 +27312,6 @@ U0 ds_block_dswitch()
   S("dsd_switch_short n=19 rejected=");
   D(bad_rej);
   S("\n");
-
   // THEN THE RIGHT LENGTH, and the outcome is COLLECTED and printed after the loop -- printing
   // as it goes wedges nineteen handler events inside one line, which is the same rule as the
   // printf argument hoisting everywhere else. A SUM is also wrong here: DS_RESET_COUNTERS_CC
@@ -28723,7 +27339,6 @@ U0 ds_block_dswitch()
   S(" accepted=");
   D(good_acc);
   S("\n");
-
   // AND A CODE THAT IS IN NO CASE. The default arm's event formats DS_CMD_MID -- a CONSTANT, not
   // the id it received -- which is correct only because DS_AppPipe reaches this function for that
   // id alone.
@@ -28736,21 +27351,18 @@ U0 ds_block_dswitch()
   D(ds_rej());
   S("\n");
 }
-
 // ---- DS_AppPipe's THREE ARMS, AND THE SELF-STORE --------------------------------------------
 U0 ds_block_dpipe()
 {
   CFE_SB_Buffer *buf;
   U32 ign0;
   U32 pass0;
-
   ds_setup();
   DS_AppData.DestFileTblPtr = &ds_dest_tbl;
   DS_AppData.FilterTblPtr = &ds_filt_tbl;
   DS_AppData.AppEnableState = DS_ENABLED;
   MemSet(&ds_filt_tbl, 0, sizeof(DS_FilterTable_t));
   DS_TableCreateHash();
-
   // ARM 3 FIRST: a packet that is neither of DS's own ids goes straight to storage, and with no
   // filter row for it that is an IGNORE.
   ign0 = DS_AppData.IgnoredPktCounter;
@@ -28759,7 +27371,6 @@ U0 ds_block_dpipe()
   S("dsd_pipe_other ign=");
   D(DS_AppData.IgnoredPktCounter - ign0);
   S("\n");
-
   // ARM 1: the housekeeping id dispatches SendHk. Its witness is the file-growth rate being
   // recomputed, which only DS_SendHkCmd does.
   DS_AppData.FileStatus[0].FileGrowth = 800;
@@ -28770,7 +27381,6 @@ U0 ds_block_dpipe()
   S(" growth=");
   D(DS_AppData.FileStatus[0].FileGrowth);
   S("\n");
-
   // ARM 2: the command id goes through the switch. A NOOP is the cheapest proof.
   buf = ds_cmdpkt(DS_CMD_MID, DS_NOOP_CC, sizeof(DS_NoopCmd_t));
   ds_mark();
@@ -28780,7 +27390,6 @@ U0 ds_block_dpipe()
   S(" r=");
   D(ds_rej());
   S("\n");
-
   // **THE SELF-STORE: DS RECORDS ITS OWN COMMAND TRAFFIC IF THE FILTER TABLE SAYS TO.** After
   // dispatching, DS_AppPipe asks whether that same id is in the filter table and stores the
   // packet if it is -- so putting DS_CMD_MID in the table makes a ground command land in a
@@ -28799,15 +27408,12 @@ U0 ds_block_dpipe()
   D(fs_len_of("/ds/self00000000.dat"));
   S("\n");
 }
-
 // ---- DS_AppStorePacket's THREE ARMS ---------------------------------------------------------
 U0 ds_block_astore()
 {
   CFE_SB_Buffer *buf;
-
   ds_setup();
   buf = ds_cmdpkt(0x18F6, 0, 24);
-
   // DISABLED: DS switched off by command. One counter, one source.
   DS_AppData.AppEnableState = DS_DISABLED;
   DS_AppData.FilterTblPtr = &ds_filt_tbl;
@@ -28819,7 +27425,6 @@ U0 ds_block_astore()
   S(" ign=");
   D(DS_AppData.IgnoredPktCounter);
   S("\n");
-
   // **BOTH TABLES ARE REQUIRED, NOT JUST THE FILTER ONE** -- the test is an OR over the two
   // pointers, because the filter table says WHICH destination and the destination table says
   // what that destination IS. Each is dropped in turn, so neither half of the OR can be the only
@@ -28830,14 +27435,12 @@ U0 ds_block_astore()
   S("dsd_store_nofilter ign=");
   D(DS_AppData.IgnoredPktCounter);
   S("\n");
-
   DS_AppData.FilterTblPtr = &ds_filt_tbl;
   DS_AppData.DestFileTblPtr = NULL;
   DS_AppStorePacket(CFE_SB_ValueToMsgId(0x18F6), buf);
   S("dsd_store_nodest ign=");
   D(DS_AppData.IgnoredPktCounter);
   S("\n");
-
   // AND THE STORED PATH, which reaches DS_FileStorePacket one layer down.
   DS_AppData.DestFileTblPtr = &ds_dest_tbl;
   MemSet(&ds_filt_tbl, 0, sizeof(DS_FilterTable_t));
@@ -28853,7 +27456,6 @@ U0 ds_block_astore()
   D(fs_len_of("/ds/asp00000000.dat"));
   S("\n");
 }
-
 // ---- DS_AppInitialize: SIX STEPS CHAINED ON ONE Result --------------------------------------
 U0 ds_block_ainit()
 {
@@ -28862,9 +27464,7 @@ U0 ds_block_ainit()
   I64 handles_undef;
   U16 port_saved;
   U32 sent_before;
-
   ds_setup();
-
   // THE FIRST FAILURE IS THE ONLY ONE WITHOUT AN EVENT -- CFE_EVS_Register failing means there is
   // nowhere to send an event about it, so NASA writes the system log. Not driven here; the SECOND
   // step is, and it does send an event.
@@ -28878,7 +27478,6 @@ U0 ds_block_ainit()
   S(" move=");
   D(DS_AppData.EnableMoveFiles);
   S("\n");
-
   // THE FIELDS IT WRITES BEFORE IT CAN FAIL ARE STILL WRITTEN: the MemSet, the two configured
   // defaults and all sixteen file handles happen before the first call that can fail. So a
   // half-initialised DS is handed back with its defaults in place and no pipe -- no cleanup.
@@ -28890,7 +27489,6 @@ U0 ds_block_ainit()
   S("dsa_init_fields handles_undef=");
   D(handles_undef);
   S("\n");
-
   // NOW THE FULL PATH. **ITS SUCCESS EVENT PRINTS `data at %p` -- A REAL ADDRESS -- so its text
   // can never match between a native build and a RISC-V one.** The EVS output port is closed
   // around the call and the SEND COUNTER is the witness.
@@ -28935,12 +27533,10 @@ U0 ds_block_ainit()
   S(" handles_undef=");
   D(handles_undef);
   S("\n");
-
   // THE PIPES THIS BLOCK CREATED ARE DELETED. Every other block that creates one does; queue ids
   // are never returned to the pool, so a leak is a permanent charge against the whole run's
   // budget -- the budget that had to be raised from 32 for DS to get a pipe at all.
   CFE_SB_DeletePipe(DS_AppData.CmdPipe);
-
   // THE TWO STRING CONSTANTS NO GATE CHECKS, MADE COMPARABLE. ds_cfg.HC pairs with no NASA
   // header so check_strings does not compare its literals, and check_constants compares only
   // NUMERIC defines. Four of DS's six strings reach the transcript anyway because an event
@@ -28953,15 +27549,12 @@ U0 ds_block_ainit()
   S(DS_FILE_HDR_DESCRIPTION);
   S("'\n");
 }
-
 // ---- DS_AppMain: the loop, and the exit -----------------------------------------------------
 U0 ds_block_amain()
 {
   U32 save_type;
   I64 exits0;
-
   ds_setup();
-
   // **THE APP MUST BE A CORE APP FOR CFE_ES_ExitApp TO RETURN**, and a zero exit count is NOT the
   // witness -- for a CORE app ExitApp REFUSES and logs "Cannot Exit CORE Application", which is
   // the line that proves it was reached. The type is put BACK afterwards, because the next app's
@@ -28969,7 +27562,6 @@ U0 ds_block_amain()
   save_type = CFE_ES_Global.AppTable[1].Type;
   CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_CORE;
   es_set_ctx(1);
-
   // INIT FAILS, so RunStatus becomes APP_ERROR and CFE_ES_RunLoop returns false at once -- the
   // loop body never runs and AppMain goes straight to its termination event, which is CRITICAL
   // and is accompanied by a syslog line.
@@ -28980,7 +27572,6 @@ U0 ds_block_amain()
   S("dsa_main_initfail exits=");
   D(es_taskexits - exits0);
   S("\n");
-
   CFE_ES_Global.AppTable[1].Type = save_type;
 }
 
@@ -37026,8 +35617,7 @@ I64 main()
     //   1: all 25 entries full -- the EntryIndex < MD_INTERFACE_DWELL_TABLE_SIZE bound, which
     //      is the other way out of the loop.
     //   2: terminator first, so all three totals are zero.
-    MemSet(MD_AppData.MD_DwellTables, 0,
-           sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
+    MemSet(MD_AppData.MD_DwellTables, 0, sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
     MD_AppData.MD_DwellTables[0].Entry[0].Length = 1;
     MD_AppData.MD_DwellTables[0].Entry[0].Delay = 10;
     MD_AppData.MD_DwellTables[0].Entry[1].Length = 2;
@@ -37054,8 +35644,7 @@ I64 main()
     }
     // and the neighbour: table 3 was never touched and must still be zero
     S("md_dwell_neigh ");
-    D(MD_AppData.MD_DwellTables[3].AddrCount + MD_AppData.MD_DwellTables[3].DataSize +
-      MD_AppData.MD_DwellTables[3].Rate);
+    D(MD_AppData.MD_DwellTables[3].AddrCount + MD_AppData.MD_DwellTables[3].DataSize + MD_AppData.MD_DwellTables[3].Rate);
     S("\n");
     // --- md_dwell_tbl.c -- WHERE MD MEETS TABLE SERVICES ----------------------------
     // The validation callback the ground's table load is checked by, the three functions under
@@ -37217,8 +35806,7 @@ I64 main()
     // regardless -- and the derived totals come from MD_UpdateDwellControlInfo at the end of
     // it, so this one line also asserts that call happened.
     MemSet(&md_load, 0, sizeof(MD_DwellTableLoad_t));
-    MemSet(MD_AppData.MD_DwellTables, 0,
-           sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
+    MemSet(MD_AppData.MD_DwellTables, 0, sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
     StrCpy(md_load.Signature, "COPY");
     md_load.Signature[6] = 0x7A; // past the NUL, so strncpy's zero-fill is visible
     md_load.Enabled = MD_Dwell_States_ENABLED;
@@ -37252,7 +35840,6 @@ I64 main()
     S(" neigh=");
     D(MD_AppData.MD_DwellTables[0].AddrCount + MD_AppData.MD_DwellTables[0].Rate);
     S("\n");
-
     // --- md_dwell_tbl.c, the three CFE_TBL_GetAddress editors -----------------------
     // These are what make MD an APP rather than a library: each asks Table Services for the
     // ground's buffer, edits it in place, tells tbl the buffer was modified, and releases it.
@@ -37273,8 +35860,7 @@ I64 main()
     md_freed = 0;
     for (md_i = 0; md_i < CFE_PLATFORM_ES_MAX_MEMORY_POOLS; md_i++) {
       md_pr = &CFE_ES_Global.MemPoolTable[md_i];
-      if (CFE_ES_MemPoolRecordIsUsed(md_pr) &&
-          md_pr->BaseAddr == &CFE_TBL_Global.Buf.Partition) {
+      if (CFE_ES_MemPoolRecordIsUsed(md_pr) && md_pr->BaseAddr == &CFE_TBL_Global.Buf.Partition) {
         if (CFE_ES_PoolDelete(md_pr->PoolID) == CFE_SUCCESS) {
           md_freed++;
         }
@@ -37296,9 +35882,7 @@ I64 main()
     CFE_TBL_InitData();
     CFE_TBL_Global.TableTaskAppId = ES_CTX_APPID(1);
     MemSet(MD_AppData.MD_TableHandle, 0, 2 * MD_INTERFACE_NUM_DWELL_TABLES);
-    md_st = CFE_TBL_Register(&MD_AppData.MD_TableHandle[0], "DWELL_TABLE1",
-                             sizeof(MD_DwellTableLoad_t), CFE_TBL_OPT_DEFAULT,
-                             &MD_TableValidationFunc);
+    md_st = CFE_TBL_Register(&MD_AppData.MD_TableHandle[0], "DWELL_TABLE1", sizeof(MD_DwellTableLoad_t), CFE_TBL_OPT_DEFAULT, &MD_TableValidationFunc);
     S("mdt_reg st=");
     D(md_st);
     S(" h=");
@@ -37441,7 +36025,6 @@ I64 main()
     S("mdt_bad_sig ");
     D(md_st);
     S("\n");
-
     // --- md_cmds.c -- the six ground commands ---------------------------------------
     // THE TABLE FROM THE BLOCK ABOVE IS REUSED RATHER THAN RE-REGISTERED. Nothing between here
     // and there memsets CFE_TBL_Global, so MD_AppData.MD_TableHandle[0] is still a registered
@@ -37754,7 +36337,6 @@ I64 main()
     S(md_rb->Signature);
     S("\n");
     CFE_TBL_ReleaseAddress(MD_AppData.MD_TableHandle[0]);
-
     // --- md_dwell_pkt.c -------------------------------------------------------------
     // The part of MD that actually reads memory. Four functions: the loop, the one read, the
     // send, and a three-line reset.
@@ -37775,16 +36357,14 @@ I64 main()
     md_badw[2] = 4;
     md_badw[3] = 3;
     md_sim_fill();
-    MemSet(MD_AppData.MD_DwellTables, 0,
-           sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
+    MemSet(MD_AppData.MD_DwellTables, 0, sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
     MemSet(MD_AppData.MD_DwellPkt, 0, sizeof(MD_DwellPkt_t) * MD_INTERFACE_NUM_DWELL_TABLES);
     // INITIALISE THE PACKET HEADER, because without it MD_SendDwellPkt's transmit is REJECTED
     // and the send path is not exercised at all. The first version of this block MemSet the
     // packet and never called CFE_MSG_Init, so every CFE_SB_TransmitMsg produced
     // `Send Err:Invalid MsgId(0x0)in msg` -- identical on both halves, so the transcript was
     // satisfied while the function under test did nothing. This is what md_app.c does.
-    CFE_MSG_Init(&md_P->TelemetryHeader.Msg, CFE_SB_ValueToMsgId(MD_DWELL_PKT_MID_BASE),
-                 sizeof(MD_DwellPkt_t));
+    CFE_MSG_Init(&md_P->TelemetryHeader.Msg, CFE_SB_ValueToMsgId(MD_DWELL_PKT_MID_BASE), sizeof(MD_DwellPkt_t));
     // (a) one write per width, each into a poisoned packet, neighbours printed
     for (md_n = 0; md_n < 3; md_n++) {
       MemSet(md_P->Payload.Data, 0xEE, MD_INTERFACE_DWELL_TABLE_SIZE * 4);
@@ -37846,8 +36426,7 @@ I64 main()
     // (d) THE LOOP. Three entries of two bytes each, one delay apiece, so Rate is 3 and each
     // wakeup collects exactly one entry; the third fills the packet and sends it. Printed
     // after every call, because the interesting part is the STATE MACHINE and not the packet.
-    MemSet(MD_AppData.MD_DwellTables, 0,
-           sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
+    MemSet(MD_AppData.MD_DwellTables, 0, sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
     MemSet(md_P->Payload.Data, 0xEE, MD_INTERFACE_DWELL_TABLE_SIZE * 4);
     for (md_i = 0; md_i < 3; md_i++) {
       md_T->Entry[md_i].Length = 2;
@@ -37891,7 +36470,7 @@ I64 main()
     // block was reached -- the unmasked difference printed 4294967042. A witness that wraps is
     // not a witness.
     S("md_sent ");
-    D((CFE_SB_Global.HKTlmMsg.Payload.NoSubscribersCounter - md_sends0) & 0xFF);
+    D ((CFE_SB_Global.HKTlmMsg.Payload.NoSubscribersCounter - md_sends0) & 0xFF);
     S("\n");
     CFE_MSG_GetSize(&md_P->TelemetryHeader.Msg, &md_msz);
     S("md_pkt id=");
@@ -37922,8 +36501,7 @@ I64 main()
     // defensive: with every Delay zero, MD_DwellLoop's `while (Countdown == 0)` would reload
     // Countdown with a zero delay after sending and spin forever. The Rate > 0 test is the
     // only thing standing between this app and a hang.
-    MemSet(MD_AppData.MD_DwellTables, 0,
-           sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
+    MemSet(MD_AppData.MD_DwellTables, 0, sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
     for (md_i = 0; md_i < 3; md_i++) {
       md_T->Entry[md_i].Length = 1;
       md_T->Entry[md_i].Delay = 0;
@@ -37946,8 +36524,7 @@ I64 main()
     // (f) THE ALREADY-FULL BRANCH: CurrentEntry >= AddrCount on entry, which NASA reaches when
     // a table is shortened after data was written. It sends immediately and reloads Countdown
     // from the LAST entry's delay.
-    MemSet(MD_AppData.MD_DwellTables, 0,
-           sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
+    MemSet(MD_AppData.MD_DwellTables, 0, sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
     for (md_i = 0; md_i < 3; md_i++) {
       md_T->Entry[md_i].Length = 1;
       md_T->Entry[md_i].Delay = 5 + md_i;
@@ -37979,7 +36556,7 @@ I64 main()
     S(" reads=");
     D(md_sim_reads - md_r0);
     S(" sent=");
-    D((CFE_SB_Global.HKTlmMsg.Payload.NoSubscribersCounter - md_sends0) & 0xFF);
+    D ((CFE_SB_Global.HKTlmMsg.Payload.NoSubscribersCounter - md_sends0) & 0xFF);
     S("\n");
     // --- md_app.c and md_dispatch.c -- MD's startup, loop and front door ------------
     // The last two sources, and a CYCLE: MD_AppMain calls MD_TaskPipe from the dispatcher and
@@ -37998,8 +36575,7 @@ I64 main()
     md_freed = 0;
     for (md_i = 0; md_i < CFE_PLATFORM_ES_MAX_MEMORY_POOLS; md_i++) {
       md_pr = &CFE_ES_Global.MemPoolTable[md_i];
-      if (CFE_ES_MemPoolRecordIsUsed(md_pr) &&
-          md_pr->BaseAddr == &CFE_TBL_Global.Buf.Partition) {
+      if (CFE_ES_MemPoolRecordIsUsed(md_pr) && md_pr->BaseAddr == &CFE_TBL_Global.Buf.Partition) {
         if (CFE_ES_PoolDelete(md_pr->PoolID) == CFE_SUCCESS)
           md_freed++;
       }
@@ -38024,8 +36600,7 @@ I64 main()
     // (a) MD_InitControlStructures: four zeroed blocks with Countdown 1, which is what makes
     // the first wakeup collect rather than wait. The Signature is strncpy'd from "" over the
     // whole field, so a byte DEEP in it must be zero too -- poisoned with 0xCC first.
-    MemSet(MD_AppData.MD_DwellTables, 0xCC,
-           sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
+    MemSet(MD_AppData.MD_DwellTables, 0xCC, sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
     MD_InitControlStructures();
     S("mda_ctrl cd=");
     D(MD_AppData.MD_DwellTables[0].Countdown);
@@ -38217,8 +36792,7 @@ I64 main()
     // MD_SendHkCmd, so the packet's ValidCmdCntr is its witness. A ground command with NOOP
     // moves CommandCounter. An unknown id moves the error counter and nothing else.
     md_sim_fill();
-    MemSet(MD_AppData.MD_DwellTables, 0,
-           sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
+    MemSet(MD_AppData.MD_DwellTables, 0, sizeof(MD_DwellPacketControl_t) * MD_INTERFACE_NUM_DWELL_TABLES);
     MD_AppData.MD_DwellTables[0].Enabled = MD_Dwell_States_ENABLED;
     MD_AppData.MD_DwellTables[0].Entry[0].Length = 2;
     MD_AppData.MD_DwellTables[0].Entry[0].Delay = 1;
@@ -38234,8 +36808,7 @@ I64 main()
     S("\n");
     MD_AppData.CommandCounter = 77;
     MemSet(&md_dcmd, 0, sizeof(MD_JamDwellCmd_t));
-    CFE_MSG_Init(&md_dcmd.Header.Msg, CFE_SB_ValueToMsgId(MD_SEND_HK_MID),
-                 sizeof(MD_SendHkCmd_t));
+    CFE_MSG_Init(&md_dcmd.Header.Msg, CFE_SB_ValueToMsgId(MD_SEND_HK_MID), sizeof(MD_SendHkCmd_t));
     MD_TaskPipe(&md_dcmd);
     S("mdd_pipe_hk valid=");
     D(MD_AppData.HkPkt.Payload.ValidCmdCntr);
@@ -38261,7 +36834,6 @@ I64 main()
     S(" ec=");
     D(MD_AppData.CommandErrorCounter);
     S("\n");
-
     // --- mm_utils.c (MM -- THE SECOND cFS APP) -----------------------------------------
     // Eight functions: the housekeeping reset, the segment break, the two parameter
     // validators, the two alignment checks, the address resolver and the file CRC.
@@ -38281,7 +36853,6 @@ I64 main()
     // "(nil)"), which is a difference between HOSTS and not between halves.
     mmu_A = 0x00100000;
     mmu_perf = &CFE_ES_Global.ResetDataPtr->Perf;
-
     // --- MM_ResetHk. IT CLEARS WHAT THE LAST COMMAND REPORTED AND NOTHING ELSE, which is two
     // properties and not one: the six payload fields go to their cleared values, and the two
     // COUNTERS are untouched -- this runs at the start of every command, so a reset that
@@ -38319,7 +36890,6 @@ I64 main()
     S(" ec=");
     D(MM_AppData.HkTlm.Payload.CommandErrorCounter);
     S("\n");
-
     // --- MM_SegmentBreak. THREE WITNESSES AND NOT ONE DELAY, and the delay is the weakest of
     // them: MM_INTERNAL_PROCESSOR_CYCLE is 0 in this configuration, so summing the MILLISECONDS
     // would be a zero against a zero -- evs_delays counts CALLS for exactly that reason. The
@@ -38353,7 +36923,6 @@ I64 main()
     S(" delays=");
     D(evs_delays - mmu_before);
     S("\n");
-
     // --- the alignment pair. BOTH ARMS MATTER, the same way MD's do: NASA checks the address
     // and then the SIZE, so (A, 6) must be rejected on the size alone.
     S("mmu_a32 ");
@@ -38368,7 +36937,6 @@ I64 main()
     D(MM_Verify16Aligned(mmu_A + 8, 3));
     D(MM_Verify16Aligned(mmu_A, 0));
     S("\n");
-
     // --- MM_VerifyPeekPokeParams, as a grid: three legal widths against the five memory types
     // and one illegal type. THE STATUSES ARE COLLECTED BEFORE THEY ARE PRINTED, because the
     // calls EMIT EVENTS -- a print interleaved with the loop would be cut in half by the first
@@ -38417,7 +36985,6 @@ I64 main()
     S(" ");
     D(mmu_sv[1]);
     S("\n");
-
     // The misalignment arms, which the grid above cannot reach: it uses an 8-aligned address
     // throughout.
     mmu_sv[0] = MM_VerifyPeekPokeParams(mmu_A + 1, MM_MemType_RAM, MM_INTERNAL_WORD_BIT_WIDTH);
@@ -38430,7 +36997,6 @@ I64 main()
     S(" ");
     D(mmu_sv[2]);
     S("\n");
-
     // THE CASE OF %p's HEX DIGITS, WHICH NOTHING ABOVE CAN SEE. Every address in this block is
     // 0x001000xx, so its digits are all 0-4 and rendering %p in UPPER case changed the
     // transcript NOT AT ALL -- driven, and the mutation was invisible. 0x00ABCDEF has every
@@ -38439,7 +37005,6 @@ I64 main()
     S("mmu_pp_hexcase ");
     D(mmu_sv[0]);
     S("\n");
-
     // And the PSP refusing the range. The CALL COUNTER is what says the PSP was really asked:
     // both statuses below would be satisfied by a validator that never called it and returned
     // the stub's code from a local variable.
@@ -38455,7 +37020,6 @@ I64 main()
     S(" calls=");
     D(es_psp_validates - mmu_before);
     S("\n");
-
     // --- MM_VerifyLoadDumpParams, THE GRID. Seven memory types (0 and 6 are not types) against
     // six verification types (5 is not one), at a size of 16 bytes.
     //
@@ -38484,7 +37048,6 @@ I64 main()
       D(mmu_sv[5]);
       S("\n");
     }
-
     // The size boundaries, one pair per limit the grid above could only prove was "bigger than
     // 16". Each pair is MaxSize and MaxSize+1, so it pins the number.
     mmu_sv[0] = MM_VerifyLoadDumpParams(mmu_A, MM_MemType_RAM, 1048576, MM_VERIFY_LOAD);
@@ -38515,7 +37078,6 @@ I64 main()
     S(" zero=");
     D(mmu_sv[3]);
     S("\n");
-
     // The alignment arms, and MEM8's ABSENCE of one. MEM32 and MEM16 check the address and the
     // size; MEM8 has no check at all, because every address is byte aligned -- so the last of
     // these five must be ACCEPTED, and it is the cell that says the three arms were not written
@@ -38536,7 +37098,6 @@ I64 main()
     S(" m8=");
     D(mmu_sv[4]);
     S("\n");
-
     // --- THE MEMORY TYPE'S NAME, which only the last event in the function prints. Five calls,
     // five strings, and nothing else in MM reads MemTypeStr -- so without these five the four
     // StrPrintN call sites could all write "MEM_RAM", or nothing at all, and every line above
@@ -38557,7 +37118,6 @@ I64 main()
     S(" ");
     D(mmu_sv[4]);
     S("\n");
-
     // --- MM_ResolveSymAddr, all three outcomes, as MD's sibling does. The empty-name branch is
     // the one every MM exercise after this one stands on.
     MemSet(&mmu_sa, 0, sizeof(MM_SymAddr_t));
@@ -38606,7 +37166,6 @@ I64 main()
     S(" last=");
     D(mmu_sa.SymName[CFE_MISSION_MAX_PATH_LEN - 1]);
     S("\n");
-
     // --- MM_ComputeCRCFromFile. 450 BYTES, WHICH IS THREE READS of the 200-byte buffer: 200,
     // 200 and 50. One read would not prove the loop folds the previous CRC in, and a file that
     // divided evenly would not prove the SHORT last read is handled -- CFE_ES_CalculateCRC is
@@ -38652,7 +37211,6 @@ I64 main()
     Hx8(mmu_crc);
     S("\n");
     fs_read_rc = 0;
-
     // --- mm_mem8.c -- THE FIRST SOURCE IN THE PORT THAT WRITES MEMORY -----------------------
     // Three functions, one shape: a segment loop that moves up to 200 bytes, then calls
     // MM_SegmentBreak so something else can run. The simulated window is 256 bytes, so 250 is
@@ -38666,7 +37224,6 @@ I64 main()
     // the note at the top of Kernel/Cfs/mm/mm_mem8.HC.
     mm8_A = MD_SIM_WINDOW_BASE;
     mm8_perf = &CFE_ES_Global.ResetDataPtr->Perf;
-
     // --- MM_FillMem8. THE PATTERN IS TRUNCATED TO ONE BYTE and housekeeping reports the
     // TRUNCATED value, so 0xAABBCCDD must come back as 0xDD -- the app telling the operator what
     // it actually wrote rather than what they asked for.
@@ -38712,7 +37269,6 @@ I64 main()
     S(" fnZ=");
     D(MM_AppData.HkTlm.Payload.FileName[0]);
     S("\n");
-
     // A STORE THAT FAILS PART WAY THROUGH, at offset 100. The event prints the address it
     // stopped at; the loop breaks; BytesProcessed never reaches 250, so the SHORT arm turns the
     // status into CFE_PSP_ERROR and HOUSEKEEPING IS LEFT ALONE -- which is why the two HK fields
@@ -38735,7 +37291,6 @@ I64 main()
     S(" dv=0x");
     Hx8(MM_AppData.HkTlm.Payload.DataValue);
     S("\n");
-
     // --- MM_LoadMem8FromFile. The file is 250 bytes of a pattern that is NOT what md_sim_fill
     // leaves behind, so the window's contents after the load say the bytes came from the file
     // rather than from anywhere else.
@@ -38786,7 +37341,6 @@ I64 main()
     S("] fn20=");
     D(MM_AppData.HkTlm.Payload.FileName[20]);
     S("\n");
-
     // A FILE THAT RUNS OUT. 100 bytes against a header claiming 250: the first read asks for 200
     // and gets 100, which is a SHORT READ and not an end of file, so MM_OS_READ_ERR_EID fires
     // with both the count it got and the count it wanted.
@@ -38804,7 +37358,6 @@ I64 main()
     S(" bp=");
     D(MM_AppData.HkTlm.Payload.BytesProcessed);
     S("\n");
-
     // A STORE THAT FAILS DURING A LOAD -- the same branch as the fill's, reached from the other
     // caller, and the one that proves the load's error arm is its own code. It also leaves the
     // window PART written, which the fill's error case cannot show because a fill writes the
@@ -38825,15 +37378,13 @@ I64 main()
     S(" m10=");
     H2(md_sim_mem[10]);
     S("\n");
-
     // --- MM_DumpMem8ToFile. The address comes from the FILE HEADER here, not from a parameter --
     // NASA's own asymmetry with the load above, kept.
     md_sim_fill();
     fs_len = 0;
     fs_pos = 0;
     fs_wr_left = -1;
-    OS_OpenCreate(&mm8_fd, "/ram/mm8.dp", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE,
-                  OS_WRITE_ONLY);
+    OS_OpenCreate(&mm8_fd, "/ram/mm8.dp", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
     MemSet(&mm8_fh, 0, sizeof(MM_LoadDumpFileHeader_t));
     mm8_fh.NumOfBytes = 250;
     mm8_fh.SymAddress.Offset = mm8_A;
@@ -38868,7 +37419,6 @@ I64 main()
     S("] fn20=");
     D(MM_AppData.HkTlm.Payload.FileName[20]);
     S("\n");
-
     // A FILE THAT WILL NOT TAKE IT ALL. 100 bytes of room against 250 to write: the FIRST write
     // asks for 200 and places 100, so MM_OS_WRITE_EXP_ERR_EID fires and HOUSEKEEPING IS NOT
     // UPDATED -- this function tests the STATUS rather than the byte count, the opposite of the
@@ -38876,8 +37426,7 @@ I64 main()
     fs_len = 0;
     fs_pos = 0;
     fs_wr_left = 100;
-    OS_OpenCreate(&mm8_fd, "/ram/mm8.dp", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE,
-                  OS_WRITE_ONLY);
+    OS_OpenCreate(&mm8_fd, "/ram/mm8.dp", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
     mm8_st = MM_DumpMem8ToFile(mm8_fd, "/ram/mm8.dp", &mm8_fh);
     fs_wr_left = -1;
     S("mm8_dump_short st=");
@@ -38887,7 +37436,6 @@ I64 main()
     S(" bp=");
     D(MM_AppData.HkTlm.Payload.BytesProcessed);
     S("\n");
-
     // --- THE LOAD'S BytesRemaining IS int32 AND THE DUMP'S IS uint32, which is NASA's own
     // inconsistency and is NOT an observable one anywhere above -- so here is the input that
     // makes it observable. A header claiming 0xFFFFFFFF bytes:
@@ -38923,8 +37471,7 @@ I64 main()
     fs_len = 0;
     fs_pos = 0;
     fs_wr_left = 0;
-    OS_OpenCreate(&mm8_fd, "/ram/mm8.dp", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE,
-                  OS_WRITE_ONLY);
+    OS_OpenCreate(&mm8_fd, "/ram/mm8.dp", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
     mm8_st = MM_DumpMem8ToFile(mm8_fd, "/ram/mm8.dp", &mm8_fh);
     fs_wr_left = -1;
     S("mm8_dump_unsigned st=");
@@ -38932,8 +37479,6 @@ I64 main()
     S(" len=");
     D(fs_len);
     S("\n");
-
-
     // --- mm_mem16.c and mm_mem32.c -- THE WIDTH TWINS --------------------------------------
     // These two are near-copies of mm_mem8.c, so this block does NOT repeat mem8's cases. It
     // drives the FOUR THINGS THAT DIFFER, because that is the entire argument for NASA keeping
@@ -38958,7 +37503,6 @@ I64 main()
     mmw_A = MD_SIM_WINDOW_BASE;
     MemSet(&mmw_fc, 0, sizeof(MM_FillMemCmd_t));
     mmw_fc.Payload.FillPattern = 0xAABBCCDD;
-
     // ===== MEM16 =====
     md_sim_fill();
     mmw_fc.Payload.NumOfBytes = 250;
@@ -39003,7 +37547,6 @@ I64 main()
     S(" dv=0x");
     Hx8(MM_AppData.HkTlm.Payload.DataValue);
     S("\n");
-
     // REFILL THE FILE BEFORE EVERY LOAD. The dumps below write INTO fs_data, and what they write
     // is md_sim_fill's own pattern -- so a load that read the stale file would place bytes
     // INDISTINGUISHABLE from the window's existing contents, and "m0=40" would be satisfied
@@ -39065,13 +37608,11 @@ I64 main()
     S(" m20=");
     H2(md_sim_mem[20]);
     S("\n");
-
     md_sim_fill();
     fs_len = 0;
     fs_pos = 0;
     fs_wr_left = -1;
-    OS_OpenCreate(&mmw_fd, "/ram/mmw.dp", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE,
-                  OS_WRITE_ONLY);
+    OS_OpenCreate(&mmw_fd, "/ram/mmw.dp", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
     mmw_r = md_sim_reads;
     mmw_st = MM_DumpMem16ToFile(mmw_fd, "/ram/mmw.dp", &mmw_fh);
     S("mm16_dump st=");
@@ -39087,7 +37628,6 @@ I64 main()
     S(" d249=");
     H2(fs_data[249]);
     S("\n");
-
     // ===== MEM32. 248 is the aligned length; 250 is not. =====
     md_sim_fill();
     mmw_fc.Payload.NumOfBytes = 248;
@@ -39132,7 +37672,6 @@ I64 main()
     S(" bp=");
     D(MM_AppData.HkTlm.Payload.BytesProcessed);
     S("\n");
-
     // BIND BEFORE STAGING, matching the C half. "/ram/mmw.ld" is opened by all four of these
     // cases, so only the FIRST is a first bind -- the store's adoption rule fires once and the
     // later three would stage into whatever slot was last opened.
@@ -39185,13 +37724,11 @@ I64 main()
     S(" m20=");
     H2(md_sim_mem[20]);
     S("\n");
-
     md_sim_fill();
     fs_len = 0;
     fs_pos = 0;
     fs_wr_left = -1;
-    OS_OpenCreate(&mmw_fd, "/ram/mmw.dp", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE,
-                  OS_WRITE_ONLY);
+    OS_OpenCreate(&mmw_fd, "/ram/mmw.dp", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
     mmw_r = md_sim_reads;
     mmw_st = MM_DumpMem32ToFile(mmw_fd, "/ram/mmw.dp", &mmw_fh);
     S("mm32_dump st=");
@@ -39207,7 +37744,6 @@ I64 main()
     S(" d247=");
     H2(fs_data[247]);
     S("\n");
-
     // --- mm_dump.c -- the four ways MM gets memory OUT -------------------------------------
     // MM_PeekMem reaches memory through the PSP, so it uses the SIMULATED WINDOW and its two
     // events print only the address the ground supplied -- both fully comparable.
@@ -39228,7 +37764,6 @@ I64 main()
       mmd_src[mmd_k] = (0x10 + mmd_k) & 0xFF;
     }
     md_sim_fill();
-
     // --- MM_PeekMem, the three widths. The data comes out of the simulated window, so every
     // byte in the three events is 0x40 + offset and the ENDIANNESS is part of the comparison: a
     // 32-bit peek at base+4 must read 0x47464544 and not 0x44454647.
@@ -39288,14 +37823,12 @@ I64 main()
     S("mmd_peek_nowidth st=");
     D(mmd_st);
     S("\n");
-
     // --- MM_DumpMemToFile, the GENERIC path: a real array, 250 bytes, two segments.
     fs_len = 0;
     fs_pos = 0;
     fs_wr_left = -1;
     fs_noexist = 0;
-    OS_OpenCreate(&mmd_fd, "/ram/mmd.dp", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE,
-                  OS_WRITE_ONLY);
+    OS_OpenCreate(&mmd_fd, "/ram/mmd.dp", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
     MemSet(&mmd_fh, 0, sizeof(MM_LoadDumpFileHeader_t));
     mmd_fh.NumOfBytes = 250;
     mmd_fh.MemType = MM_MemType_EEPROM;
@@ -39335,8 +37868,7 @@ I64 main()
     fs_len = 0;
     fs_pos = 0;
     fs_wr_left = 100;
-    OS_OpenCreate(&mmd_fd, "/ram/mmd.dp", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE,
-                  OS_WRITE_ONLY);
+    OS_OpenCreate(&mmd_fd, "/ram/mmd.dp", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
     mmd_st = MM_DumpMemToFile(mmd_fd, "/ram/mmd.dp", &mmd_fh);
     fs_wr_left = -1;
     S("mmd_dump_short st=");
@@ -39346,7 +37878,6 @@ I64 main()
     S(" bp=");
     D(MM_AppData.HkTlm.Payload.BytesProcessed);
     S("\n");
-
     // --- MM_WriteFileHeaders. 64 bytes of cFE header then 88 of MM's, and the MM header is
     // MEMSET HERE BY THE DRIVER: its last byte is tail padding, so NASA writes one byte of
     // whatever was on the caller's stack into every dump file. The zero at offset 151 below is
@@ -39355,8 +37886,7 @@ I64 main()
     fs_len = 0;
     fs_pos = 0;
     fs_wr_left = -1;
-    OS_OpenCreate(&mmd_fd, "/ram/mmd.hd", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE,
-                  OS_WRITE_ONLY);
+    OS_OpenCreate(&mmd_fd, "/ram/mmd.hd", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
     MemSet(&mmd_cfh, 0, sizeof(CFE_FS_Header_t));
     mmd_cfh.SubType = 0x4D4D5354;
     StrNCpy(mmd_cfh.Description, "MM dump", CFE_FS_HDR_DESC_MAX_LEN);
@@ -39390,8 +37920,7 @@ I64 main()
     fs_len = 0;
     fs_pos = 0;
     fs_wr_left = 10;
-    OS_OpenCreate(&mmd_fd, "/ram/mmd.hd", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE,
-                  OS_WRITE_ONLY);
+    OS_OpenCreate(&mmd_fd, "/ram/mmd.hd", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
     mmd_st = MM_WriteFileHeaders("/ram/mmd.hd", mmd_fd, &mmd_cfh, &mmd_fh);
     S("mmd_hdrs_short1 st=");
     D(mmd_st);
@@ -39403,8 +37932,7 @@ I64 main()
     fs_len = 0;
     fs_pos = 0;
     fs_wr_left = 64 + 10;
-    OS_OpenCreate(&mmd_fd, "/ram/mmd.hd", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE,
-                  OS_WRITE_ONLY);
+    OS_OpenCreate(&mmd_fd, "/ram/mmd.hd", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
     mmd_st = MM_WriteFileHeaders("/ram/mmd.hd", mmd_fd, &mmd_cfh, &mmd_fh);
     fs_wr_left = -1;
     S("mmd_hdrs_short2 st=");
@@ -39412,7 +37940,6 @@ I64 main()
     S(" len=");
     D(fs_len);
     S("\n");
-
     // --- MM_FillDumpInEventBuffer, all four success arms. The buffer is 16 bytes and NASA clears
     // only the first MM_INTERNAL_MAX_DUMP_INEVENT_BYTES (15) of it, so [15] is a poison byte that
     // must survive -- and [8..14] must be ZERO after an 8-byte request, which is what says the
@@ -39498,7 +38025,6 @@ I64 main()
     S(" b15=");
     H2(mmd_evbuf[15]);
     S("\n");
-
     // --- mm_load.c -- the six ways MM gets data IN ------------------------------------------
     // EEPROM IS A SEPARATE DEVICE AND SO A SECOND SIMULATED REGION. A RAM poke goes through
     // CFE_PSP_MemWrite* into MD_SIM_WINDOW; an EEPROM poke goes through CFE_PSP_EepromWrite*
@@ -39516,7 +38042,6 @@ I64 main()
     MemSet(&mml_pk, 0, sizeof(MM_PokeCmd_t));
     mml_pk.Payload.MemType = MM_MemType_RAM;
     mml_pk.Payload.Data = 0xAABBCCDD;
-
     // --- MM_PokeMem, the three widths into the RAM window. The window's own bytes say which end
     // went first, and the event prints 0x%08X at every width -- which is the asymmetry with the
     // EEPROM path below.
@@ -39586,7 +38111,6 @@ I64 main()
     S("mml_poke_nowidth st=");
     D(mml_st);
     S("\n");
-
     // --- MM_PokeEeprom, the three widths into the OTHER region. Two performance-log entries per
     // call -- the RAM poke has none -- and the success event prints the data AT THE COMMANDED
     // WIDTH, so the same 0xAABBCCDD reads 0xDD, 0xCCDD and 0xAABBCCDD across the three.
@@ -39674,7 +38198,6 @@ I64 main()
     S("mml_poke_eep_err st=");
     D(mml_st);
     S("\n");
-
     // --- MM_LoadMemFromFile, generic, into the real array. THE PERFORMANCE STAMPS ARE
     // CONDITIONAL ON THE FILE HEADER'S MEMORY TYPE -- the only marker in MM taken only sometimes
     // -- so the same call gives perf=2 for EEPROM and perf=0 for RAM, with the segment break's
@@ -39748,7 +38271,6 @@ I64 main()
     S(" bp=");
     D(MM_AppData.HkTlm.Payload.BytesProcessed);
     S("\n");
-
     // --- MM_VerifyLoadFileSize. The expected size is the header's claim PLUS BOTH HEADERS:
     // 250 + 64 + 88 = 402. This is the first thing in the port to READ the stat buffer rather
     // than only OS_stat's return code.
@@ -39771,15 +38293,13 @@ I64 main()
     S("\n");
     es_stat_rc = OS_SUCCESS;
     es_stat_size = 0;
-
     // --- MM_ReadFileHeaders, AS A ROUND TRIP THROUGH MM_WriteFileHeaders. Writing the pair and
     // reading it back is the only test that says the two agree about the layout -- each on its
     // own would pass against a wrong offset.
     fs_len = 0;
     fs_pos = 0;
     fs_wr_left = -1;
-    OS_OpenCreate(&mml_fd, "/ram/mml.hd", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE,
-                  OS_WRITE_ONLY);
+    OS_OpenCreate(&mml_fd, "/ram/mml.hd", OS_FILE_FLAG_CREATE | OS_FILE_FLAG_TRUNCATE, OS_WRITE_ONLY);
     MemSet(&mml_cf, 0, sizeof(CFE_FS_Header_t));
     mml_cf.SubType = 0x4D4D5354;
     MemSet(&mml_fh, 0, sizeof(MM_LoadDumpFileHeader_t));
@@ -39822,7 +38342,6 @@ I64 main()
     S("mml_rt_short2 st=");
     D(mml_st);
     S("\n");
-
     // --- MM_FillMem, AND THE UPSTREAM DEFECT. 200 bytes into an array poisoned with 0xBB.
     // Bytes 0 and 49 must carry the pattern's LOW BYTE; bytes 50 and 199 must carry whatever
     // MM_AppData.FillBuffer held -- which is zero the first time, since it is in BSS and nothing
@@ -39884,7 +38403,6 @@ I64 main()
     S(" mt=");
     D(MM_AppData.HkTlm.Payload.MemType);
     S("\n");
-
     // --- mm_cmds.c -- MM'S FOURTEEN GROUND COMMANDS ----------------------------------------
     // THE MEMORY TYPE DECIDES WHETHER A COMMAND IS COMPARABLE AT ALL, and that is the design of
     // this whole block. Five of the handlers print the resolved address in their SUCCESS event:
@@ -39907,9 +38425,7 @@ I64 main()
     // THE HK PACKET NEEDS ITS MsgId, which is md_app.c's job and mm_app.c's after it. Without it
     // CFE_SB_TransmitMsg refuses with `Send Err:Invalid MsgId(0x0)` -- MD hit that for real
     // twice, and it is the thing that makes a send OBSERVABLE.
-    CFE_MSG_Init(&MM_AppData.HkTlm.TelemetryHeader.Msg, CFE_SB_ValueToMsgId(MM_HK_TLM_MID),
-                 sizeof(MM_HkTlm_t));
-
+    CFE_MSG_Init(&MM_AppData.HkTlm.TelemetryHeader.Msg, CFE_SB_ValueToMsgId(MM_HK_TLM_MID), sizeof(MM_HkTlm_t));
     // --- MM_SendHkCmd. It must NOT move the command counter -- housekeeping arrives once a
     // second and counting it would swamp the number an operator reads.
     MM_AppData.HkTlm.Payload.CommandCounter = 11;
@@ -39923,7 +38439,6 @@ I64 main()
     S(" ec=");
     D(MM_AppData.HkTlm.Payload.CommandErrorCounter);
     S("\n");
-
     // --- MM_NoopCmd and MM_ResetCountersCmd.
     mmc_st = MM_NoopCmd(&mmc_c.Noop);
     S("mmc_noop st=");
@@ -39943,7 +38458,6 @@ I64 main()
     S(" la=");
     D(MM_AppData.HkTlm.Payload.LastAction);
     S("\n");
-
     // --- MM_LookupSymCmd, all three outcomes. The address in the event is the driver's
     // md_sym_addr, a constant, so this is the one command whose address is comparable whatever
     // the memory type -- it never touches memory at all.
@@ -39969,7 +38483,6 @@ I64 main()
     D(MM_AppData.HkTlm.Payload.CommandErrorCounter);
     S("\n");
     md_sym_rc = OS_SUCCESS;
-
     // --- MM_SymTblToFileCmd, all three outcomes. The size limit the stub records is
     // MM_INTERNAL_MAX_DUMP_FILE_DATA_SYMTBL, which no other line in MM reads.
     MemSet(&mmc_c, 0, sizeof(MM_AnyCmd_t));
@@ -39998,7 +38511,6 @@ I64 main()
     D(MM_AppData.HkTlm.Payload.CommandErrorCounter);
     S("\n");
     mm_symdump_rc = OS_SUCCESS;
-
     // --- the two EEPROM bank commands, both outcomes each. The bank number reaches the event,
     // and mm_eep_last_bank says the PSP was really asked for THAT bank.
     MemSet(&mmc_c, 0, sizeof(MM_AnyCmd_t));
@@ -40032,7 +38544,6 @@ I64 main()
     D(MM_AppData.HkTlm.Payload.CommandErrorCounter);
     S("\n");
     mm_eep_lock_rc = CFE_PSP_SUCCESS;
-
     // --- MM_PokeCmd. The RAM arm and the EEPROM arm are two different workers chosen by the
     // memory type, which is the one branch in this handler. Both addresses are window constants
     // because both go through the PSP.
@@ -40080,7 +38591,6 @@ I64 main()
     S("\n");
     mmc_c.Poke.Payload.DestSymAddress.Offset = MM_EEP_WINDOW_BASE + 32;
     mmc_c.Poke.Payload.MemType = MM_MemType_EEPROM;
-
     // A WIDTH THE VERIFIER REFUSES, and then an UNRESOLVABLE SYMBOL -- the two error arms. The
     // second prints the LOCAL COPY of the name, which MM_ResolveSymAddr has NUL-terminated;
     // MM_PeekCmd's twin prints the message's own field instead.
@@ -40096,7 +38606,6 @@ I64 main()
     S("mmc_poke_badsym ec=");
     D(MM_AppData.HkTlm.Payload.CommandErrorCounter);
     S("\n");
-
     // --- MM_PeekCmd, success and its own symbol error.
     MemSet(&mmc_c, 0, sizeof(MM_AnyCmd_t));
     mmc_c.Peek.Payload.MemType = MM_MemType_MEM16;
@@ -40118,7 +38627,6 @@ I64 main()
     D(MM_AppData.HkTlm.Payload.CommandErrorCounter);
     S("\n");
     md_sym_rc = OS_SUCCESS;
-
     // --- MM_LoadMemWIDCmd, THE THREE ERROR ARMS. See the note at the top of this block for why
     // the success path is not here: it is hard-coded to RAM and ends in a memcpy to the resolved
     // address, which the event then prints.
@@ -40148,7 +38656,6 @@ I64 main()
     D(MM_AppData.HkTlm.Payload.CommandErrorCounter);
     S("\n");
     md_sym_rc = OS_SUCCESS;
-
     // --- MM_FillMemCmd. MEM8 for the comparable success path, then THE SECOND UPSTREAM DEFECT.
     md_sim_fill();
     MemSet(&mmc_c, 0, sizeof(MM_AnyCmd_t));
@@ -40216,7 +38723,6 @@ I64 main()
     S(" m70=");
     H2(md_sim_mem[70]);
     S("\n");
-
     // --- MM_DumpMemToFileCmd then MM_LoadMemFromFileCmd, AS A ROUND TRIP. MEM8, so every
     // address is a window constant and both success events are comparable. The dump writes the
     // headers, the data, SEEKS BACK, computes the CRC over what it wrote and REWRITES the headers
@@ -40290,7 +38796,6 @@ I64 main()
     S("mmc_ldfile_badcrc ec=");
     D(MM_AppData.HkTlm.Payload.CommandErrorCounter);
     S("\n");
-
     // --- MM_DumpInEventCmd. THE EVENT TEXT IS THE PAYLOAD: a 13-character header, five
     // characters per byte, and a tail with the address -- all built by repeated
     // CFE_SB_MessageStringGet into one 122-byte buffer. Eight bytes is 13 + 40 + 30 = 83
@@ -40322,7 +38827,6 @@ I64 main()
     S("mmc_dmpev_lim ec=");
     D(MM_AppData.HkTlm.Payload.CommandErrorCounter);
     S("\n");
-
     // --- mm_dispatch.c and mm_app.c -- MM'S FRONT DOOR AND ITS RUN LOOP ---------------------
     // The last two sources. ACYCLIC, unlike MD's pair: mm_app.c calls MM_TaskPipe and
     // mm_dispatch.c calls only mm_cmds.c and mm_utils.c, because MM_SendHkCmd lives in mm_cmds.c
@@ -40338,7 +38842,6 @@ I64 main()
     // AND THE APP MUST BE A **CORE** APP FOR ExitApp TO RETURN. For a CORE app with APP_ERROR,
     // ExitApp REFUSES and logs `Cannot Exit CORE Application` -- that syslog line is the witness
     // that ExitApp was reached, because a zero exit count is also what "never called" looks like.
-
     // --- MM_AppInit, the success path. Five cFE calls and nothing else: MM registers no tables
     // and uses no CDS, which NASA says in four comments of its own. The HK MsgId is read back
     // OUT of the header, because CFE_MSG_Init is the only thing that puts it there.
@@ -40371,7 +38874,6 @@ I64 main()
     S(" mt=");
     D(MM_AppData.HkTlm.Payload.MemType);
     S("\n");
-
     // --- MM_AppMain. The pipe name is taken, so AppInit's CreatePipe refuses and the loop never
     // runs. Three things to read: the pipe event, APP_ERROR in RunStatus, and ExitApp's refusal
     // in the syslog.
@@ -40382,12 +38884,10 @@ I64 main()
     S(" run=");
     D(MM_AppData.RunStatus);
     S("\n");
-
     // --- MM_VerifyCmdLength, both ways. It counts the bad command ITSELF, which is why no
     // handler does -- a length failure never reaches one.
     MemSet(&mma_b, 0, sizeof(MM_LoadMemWIDCmd_t));
-    CFE_MSG_Init(&mma_b.CommandHeader.Msg, CFE_SB_ValueToMsgId(MM_CMD_MID),
-                 sizeof(MM_NoopCmd_t));
+    CFE_MSG_Init(&mma_b.CommandHeader.Msg, CFE_SB_ValueToMsgId(MM_CMD_MID), sizeof(MM_NoopCmd_t));
     MM_AppData.HkTlm.Payload.CommandErrorCounter = 0;
     // THE CALL IS HOISTED OUT OF THE PRINT, and it has to be: the bad-length call EMITS AN
     // EVENT, and C evaluates every printf argument before printing anything -- so on that half
@@ -40406,7 +38906,6 @@ I64 main()
     S(" ec=");
     D(MM_AppData.HkTlm.Payload.CommandErrorCounter);
     S("\n");
-
     // --- MM_ProcessGroundCommand, ALL THIRTEEN CODES plus one that is not a code. The sizes come
     // from `sizeof` rather than being written out, because the switch's expected length IS a
     // sizeof and a hand-copied number would be a second opinion about the layout.
@@ -40415,19 +38914,32 @@ I64 main()
     // own validator -- and none of those refusals prints an address, which is what makes thirteen
     // commands in one loop comparable at all. The counters are the witness:
     // MM_ProcessGroundCommand returns void.
-    mma_cc[0] = MM_NOOP_CC;               mma_sz[0] = sizeof(MM_NoopCmd_t);
-    mma_cc[1] = MM_RESET_COUNTERS_CC;     mma_sz[1] = sizeof(MM_ResetCountersCmd_t);
-    mma_cc[2] = MM_PEEK_CC;               mma_sz[2] = sizeof(MM_PeekCmd_t);
-    mma_cc[3] = MM_POKE_CC;               mma_sz[3] = sizeof(MM_PokeCmd_t);
-    mma_cc[4] = MM_LOAD_MEM_WID_CC;       mma_sz[4] = sizeof(MM_LoadMemWIDCmd_t);
-    mma_cc[5] = MM_LOAD_MEM_FROM_FILE_CC; mma_sz[5] = sizeof(MM_LoadMemFromFileCmd_t);
-    mma_cc[6] = MM_DUMP_MEM_TO_FILE_CC;   mma_sz[6] = sizeof(MM_DumpMemToFileCmd_t);
-    mma_cc[7] = MM_DUMP_IN_EVENT_CC;      mma_sz[7] = sizeof(MM_DumpInEventCmd_t);
-    mma_cc[8] = MM_FILL_MEM_CC;           mma_sz[8] = sizeof(MM_FillMemCmd_t);
-    mma_cc[9] = MM_LOOKUP_SYM_CC;         mma_sz[9] = sizeof(MM_LookupSymCmd_t);
-    mma_cc[10] = MM_SYM_TBL_TO_FILE_CC;   mma_sz[10] = sizeof(MM_SymTblToFileCmd_t);
-    mma_cc[11] = MM_EEPROM_WRITE_ENA_CC;  mma_sz[11] = sizeof(MM_EepromWriteEnaCmd_t);
-    mma_cc[12] = MM_EEPROM_WRITE_DIS_CC;  mma_sz[12] = sizeof(MM_EepromWriteDisCmd_t);
+    mma_cc[0] = MM_NOOP_CC;
+    mma_sz[0] = sizeof(MM_NoopCmd_t);
+    mma_cc[1] = MM_RESET_COUNTERS_CC;
+    mma_sz[1] = sizeof(MM_ResetCountersCmd_t);
+    mma_cc[2] = MM_PEEK_CC;
+    mma_sz[2] = sizeof(MM_PeekCmd_t);
+    mma_cc[3] = MM_POKE_CC;
+    mma_sz[3] = sizeof(MM_PokeCmd_t);
+    mma_cc[4] = MM_LOAD_MEM_WID_CC;
+    mma_sz[4] = sizeof(MM_LoadMemWIDCmd_t);
+    mma_cc[5] = MM_LOAD_MEM_FROM_FILE_CC;
+    mma_sz[5] = sizeof(MM_LoadMemFromFileCmd_t);
+    mma_cc[6] = MM_DUMP_MEM_TO_FILE_CC;
+    mma_sz[6] = sizeof(MM_DumpMemToFileCmd_t);
+    mma_cc[7] = MM_DUMP_IN_EVENT_CC;
+    mma_sz[7] = sizeof(MM_DumpInEventCmd_t);
+    mma_cc[8] = MM_FILL_MEM_CC;
+    mma_sz[8] = sizeof(MM_FillMemCmd_t);
+    mma_cc[9] = MM_LOOKUP_SYM_CC;
+    mma_sz[9] = sizeof(MM_LookupSymCmd_t);
+    mma_cc[10] = MM_SYM_TBL_TO_FILE_CC;
+    mma_sz[10] = sizeof(MM_SymTblToFileCmd_t);
+    mma_cc[11] = MM_EEPROM_WRITE_ENA_CC;
+    mma_sz[11] = sizeof(MM_EepromWriteEnaCmd_t);
+    mma_cc[12] = MM_EEPROM_WRITE_DIS_CC;
+    mma_sz[12] = sizeof(MM_EepromWriteDisCmd_t);
     // The load-from-file command opens a file; make the open FAIL so the branch it takes is the
     // one event rather than whatever fs_data happens to hold.
     fs_noexist = 1;
@@ -40454,15 +38966,13 @@ I64 main()
     fs_noexist = 0;
     // A CODE THAT IS NOT A CODE.
     MemSet(&mma_b, 0, sizeof(MM_LoadMemWIDCmd_t));
-    CFE_MSG_Init(&mma_b.CommandHeader.Msg, CFE_SB_ValueToMsgId(MM_CMD_MID),
-                 sizeof(MM_NoopCmd_t));
+    CFE_MSG_Init(&mma_b.CommandHeader.Msg, CFE_SB_ValueToMsgId(MM_CMD_MID), sizeof(MM_NoopCmd_t));
     CFE_MSG_SetFcnCode(&mma_b.CommandHeader.Msg, 99);
     MM_AppData.HkTlm.Payload.CommandErrorCounter = 0;
     MM_ProcessGroundCommand(&mma_b);
     S("mma_cmd_badcc err=");
     D(MM_AppData.HkTlm.Payload.CommandErrorCounter);
     S("\n");
-
     // MM_ResetHk RUNS BEFORE THE CODE IS EVEN LOOKED AT, so a command whose LENGTH is wrong --
     // which no handler ever sees -- still clears the last action. The 7 below must be gone and
     // the counter must have moved.
@@ -40480,13 +38990,11 @@ I64 main()
     S(" err=");
     D(MM_AppData.HkTlm.Payload.CommandErrorCounter);
     S("\n");
-
     // --- MM_TaskPipe, all three routes. The MsgId cache is filled by the FIRST call; with it
     // unfilled every route falls through to the unknown-id arm, which is what makes the cache
     // load-bearing rather than an optimisation.
     MemSet(&mma_b, 0, sizeof(MM_LoadMemWIDCmd_t));
-    CFE_MSG_Init(&mma_b.CommandHeader.Msg, CFE_SB_ValueToMsgId(MM_CMD_MID),
-                 sizeof(MM_NoopCmd_t));
+    CFE_MSG_Init(&mma_b.CommandHeader.Msg, CFE_SB_ValueToMsgId(MM_CMD_MID), sizeof(MM_NoopCmd_t));
     CFE_MSG_SetFcnCode(&mma_b.CommandHeader.Msg, MM_NOOP_CC);
     MM_AppData.HkTlm.Payload.CommandCounter = 0;
     MM_AppData.HkTlm.Payload.CommandErrorCounter = 0;
@@ -40499,8 +39007,7 @@ I64 main()
     // THE HK ROUTE. MM_SendHkCmd does not move the counter, so the witness is the transmit --
     // the "No subscribers for MsgId 0x887" line below this one.
     MemSet(&mma_b, 0, sizeof(MM_LoadMemWIDCmd_t));
-    CFE_MSG_Init(&mma_b.CommandHeader.Msg, CFE_SB_ValueToMsgId(MM_SEND_HK_MID),
-                 sizeof(MM_SendHkCmd_t));
+    CFE_MSG_Init(&mma_b.CommandHeader.Msg, CFE_SB_ValueToMsgId(MM_SEND_HK_MID), sizeof(MM_SendHkCmd_t));
     MM_AppData.HkTlm.Payload.CommandCounter = 44;
     MM_TaskPipe(&mma_b);
     S("mma_pipe_hk ok=");
@@ -40515,7 +39022,6 @@ I64 main()
     S("mma_pipe_badmid err=");
     D(MM_AppData.HkTlm.Payload.CommandErrorCounter);
     S("\n");
-
     cs_block_utils();
     cs_block_compute();
     cs_block_tblproc();
@@ -40528,7 +39034,6 @@ I64 main()
     cs_block_app_cmds();
     cs_block_dispatch();
     cs_block_app();
-
     lc_block_watch_core();
     lc_block_rpn();
     lc_block_float();
@@ -40538,7 +39043,6 @@ I64 main()
     lc_block_cmds();
     lc_block_dispatch();
     lc_block_app();
-
     hk_block_validate();
     hk_block_tables();
     hk_block_copy();
@@ -40546,7 +39050,6 @@ I64 main()
     hk_block_cmds();
     hk_block_dispatch();
     hk_block_app();
-
     hs_block_utils();
     hs_block_sysmon();
     hs_block_validate();
@@ -40554,7 +39057,6 @@ I64 main()
     hs_block_cmds();
     hs_block_dispatch();
     hs_block_app();
-
     sc_block_loads();
     sc_block_append();
     sc_block_rts();
@@ -40564,7 +39066,6 @@ I64 main()
     sc_block_engine();
     sc_block_dispatch();
     sc_block_app();
-
     fs_block_multifile();
     fsd_block();
     str_block();
@@ -40576,27 +39077,23 @@ I64 main()
     ds_block_sub();
     ds_block_manage();
     ds_block_cds();
-
     ds_block_ffilter();
     ds_block_fname();
     ds_block_fstore();
     ds_block_froll();
     ds_block_fclose();
-
     ds_block_cnoop();
     ds_block_cfilter();
     ds_block_cdest();
     ds_block_cclose();
     ds_block_cmid();
     ds_block_chk();
-
     ds_block_dverify();
     ds_block_dswitch();
     ds_block_dpipe();
     ds_block_astore();
     ds_block_ainit();
     ds_block_amain();
-
     // PUT THE APP TYPE BACK, which MD's block does and this one did not. Nothing after it today
     // but tim_objtab, so both halves agreed and the transcript was green -- but the NEXT app's
     // exercise goes in this same place and would inherit a CORE app and a CORE_READY system
@@ -40605,10 +39102,8 @@ I64 main()
     // is the point.
     CFE_ES_Global.AppTable[1].Type = CFE_ES_AppType_EXTERNAL;
     CFE_ES_Global.SystemState = CFE_ES_SystemState_OPERATIONAL;
-
     ci_block();
     to_block();
-
     S("tim_objtab ");
     S(CFE_TIME_ModuleEntry.Name);
     S(" ");

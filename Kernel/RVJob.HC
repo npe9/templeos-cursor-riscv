@@ -20,10 +20,7 @@
 // demo prints real numbers instead of hanging, which is strictly better than a hang, but it no
 // longer demonstrates the race. That needs Seth tasks per hart — Kernel/Drv/RVSmp.HC already has
 // the hart wake.
-
-CJob *JobQue(I64 (*fp_addr)(U8 *data), U8 *data = NULL,
-             I64 target_cpu = 1, I64 flags = 1 << JOBf_FREE_ON_COMPLETE,
-             I64 job_code = JOBT_CALL, U8 *aux_str = NULL, I64 aux1 = 0, I64 aux2 = 0)
+CJob *JobQue(I64 (*fp_addr)(U8 *data), U8 *data = NULL, I64 target_cpu = 1, I64 flags = 1 << JOBf_FREE_ON_COMPLETE, I64 job_code = JOBT_CALL, U8 *aux_str = NULL, I64 aux1 = 0, I64 aux2 = 0)
 {
   //Run a job. One hart: it runs before this returns. Stock: queue it to target_cpu's Seth task.
   //Set flags to zero if you wish to get the res, as stock documents.

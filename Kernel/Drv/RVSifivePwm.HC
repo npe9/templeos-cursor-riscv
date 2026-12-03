@@ -30,11 +30,9 @@
 #define RV_LED_BLUE  3
 #define RV_LED_D12   0
 #define RV_PWM_SCALE_FREE 2   /* 16-bit ramp at scale 2 is a few kHz: no visible flicker */
-
 #ifndef CONFIG_SIFIVE_PWM1_BASE
 #define CONFIG_SIFIVE_PWM1_BASE 0
 #endif
-
 I64 RVPwmBase()
 {
   return CONFIG_SIFIVE_PWM0_BASE;
@@ -81,7 +79,7 @@ I64 RVPwmFreeSet(I64 ch, I64 duty)
   if (duty >= 255)
     v = 0xFFFF;
   *((base + RV_PWM_CMP0 + ch * 4)(U32 *)) = v;
-  *((base + RV_PWM_CFG)(U32 *)) = RV_PWM_SCALE_FREE | RV_PWM_CFG_ENALWAYS;   // no zerocmp
+  *((base + RV_PWM_CFG)(U32 *)) = RV_PWM_SCALE_FREE | RV_PWM_CFG_ENALWAYS; // no zerocmp
   return 1;
 }
 
@@ -93,7 +91,7 @@ I64 RVPwmAnySet(I64 ch, I64 duty)
   if (!base)
     return -1;
   if (!idx)
-    return 0;                                   // cmp0 is the period here, not a free channel
+    return 0; // cmp0 is the period here, not a free channel
   if (duty < 0)
     duty = 0;
   if (duty > 255)
@@ -120,16 +118,15 @@ I64 RVPwmSet(I64 ch, I64 duty)
     duty = 0;
   if (duty > 255)
     duty = 255;
-  RVPwmWr(RV_PWM_CMP0, 255);                                       // period
+  RVPwmWr(RV_PWM_CMP0, 255); // period
   // MEASURED on a HiFive Unmatched, because the obvious mapping is backwards here. The pin asserts
   // while "counter >= compare", and these LEDs are ACTIVE LOW: with compare 0 the pin is asserted
   // the whole time and the LED is DARK; with the compare out of reach it is never asserted and the
   // LED is fully lit. So brightness rises WITH the compare value, and duty maps straight onto it.
   // Read back live: cmp=0 dark, cmp=0xFFFF bright green, pwms counting.
   if (duty >= 255)
-    RVPwmWr(RV_PWM_CMP0 + ch * 4, 0xFFFF);                         // always lit
-  else
-    RVPwmWr(RV_PWM_CMP0 + ch * 4, duty);                           // 0 = dark
+    RVPwmWr(RV_PWM_CMP0 + ch * 4, 0xFFFF); // always lit
+  else RVPwmWr(RV_PWM_CMP0 + ch * 4, duty); // 0 = dark
   RVPwmWr(RV_PWM_CFG, 8 | RV_PWM_CFG_ZEROCMP | RV_PWM_CFG_ENALWAYS);
   return 1;
 }

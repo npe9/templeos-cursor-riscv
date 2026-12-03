@@ -53,9 +53,9 @@ I64 main()
   if (first[1] == 1)
     r += 1;
   if (second[1] != 1)
-    r += 2;          // the bug, pinned as present
+    r += 2; // the bug, pinned as present
   // And the subtraction, with the bad operand on the left.
   if (second - first == 0)
-    r += 4;          // equal pointers subtract to 0 whatever the scale
+    r += 4; // equal pointers subtract to 0 whatever the scale
   return r;
 }

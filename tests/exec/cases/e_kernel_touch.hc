@@ -19,7 +19,6 @@
 // The attribute is deliberately read back with FileFind rather than remembered: a Touch that
 // updated an in-memory CDirEntry and never called DirNew would pass a weaker test.
 #include "/Kernel/Kernel_RV.PRJ"
-
 I64 main()
 {
   // Boot scaffolding: the sequence RVKMain uses, as tools/survey_demo_one.sh writes it.
@@ -56,25 +55,18 @@ I64 main()
   // ScanFlags() inside Touch needs Define("ST_FILE_ATTRS") and Define("ST_FILE_UTIL_FLAGS");
   // RVKernelInit does not load the define lists, and without this it throws 'Undefined Define'.
   SysDefinesLoad();
-
   FileWrite("B:/T.TXT", "hello", 5);
   FileFind("B:/T.TXT", &de, FUF_JUST_FILES);
   a0 = de.attr;
-
   Touch("B:/T.TXT", "+R");
   FileFind("B:/T.TXT", &de, FUF_JUST_FILES);
   a1 = de.attr;
-
-  Touch("B:/T.TXT", "", , 0x1234567890);
+  Touch("B:/T.TXT", "",, 0x1234567890);
   FileFind("B:/T.TXT", &de, FUF_JUST_FILES);
   a2 = de.attr;
   dt = de.datetime;
-
   // The inner parentheses are load-bearing: `a1 == a0 | RS_ATTR_READ_ONLY` parsed as
   // `(a1 == a0) | 1` would be 1 no matter what Touch did, which is a bit that cannot fail.
-  return (!(a0 & RS_ATTR_READ_ONLY)) * 0x01 +
-         (a1 == (a0 | RS_ATTR_READ_ONLY)) * 0x02 +
-         (dt == 0x1234567890) * 0x04 +
-         (a2 == a1) * 0x08;
+  return (!(a0 & RS_ATTR_READ_ONLY)) * 0x01 + (a1 == (a0 | RS_ATTR_READ_ONLY)) * 0x02 + (dt == 0x1234567890) * 0x04 + (a2 == a1) * 0x08;
   // 0xf when all four hold.
 }

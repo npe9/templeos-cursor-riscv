@@ -314,12 +314,12 @@ public U0 Play(U8 *st, U8 *words = NULL)
       ona = 0;
     if (words && (word = LstSub(i++, words)) && StrCmp(word, " "))
       "%s", word;
-    d = JIFFY_FREQ *music.note_len / music.tempo;
+    d = JIFFY_FREQ * music.note_len / music.tempo;
     if (tie) {
       on_jiffies = d;
       off_jiffies = 0;
     } else {
-      on_jiffies = d *music.stacatto_factor;
+      on_jiffies = d * music.stacatto_factor;
       off_jiffies = d * (1.0 - music.stacatto_factor);
     }
     if (!music.mute)

@@ -21,9 +21,7 @@ I64 RVPciScanBus(I64 bus, I64 depth)
       while (fn < fns) {
         if (RVPciePresent(bus, dev, fn)) {
           cls = RVPcieClass(bus, dev, fn);
-          Print("  %02X.%02X.%02X   0x%04X   0x%04X   %-14s 0x%02X\n",
-                bus, dev, fn, RVPcieVendor(bus, dev, fn), RVPcieRd16(bus, dev, fn, RV_PCI_OFF_DEVICE),
-                RVPcieClassName(cls), cls & 0xFF);
+          Print("  %02X.%02X.%02X   0x%04X   0x%04X   %-14s 0x%02X\n", bus, dev, fn, RVPcieVendor(bus, dev, fn), RVPcieRd16(bus, dev, fn, RV_PCI_OFF_DEVICE), RVPcieClassName(cls), cls & 0xFF);
           n++;
           if ((cls >> 8) == 0x06) {
             // A bridge names the bus behind it in its type-1 header. Only follow a forward edge:

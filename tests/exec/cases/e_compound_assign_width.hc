@@ -25,32 +25,26 @@ class Pair
   I32 a;
   I32 b;
 };
-
 Pair g;
-
 I64 main()
 {
   I64 r = 0;
   U32 three = 3;
-
   // multiply: b must stay 20, not become 40
   g.a = 10;
   g.b = 20;
   g.a *= 2;
   r = r * 100 + g.b;
-
   // subtract with a borrow out of bit 31: b must stay 7, not become 6
   g.a = 0;
   g.b = 7;
   g.a -= 3;
   r = r * 100 + g.b;
-
   // the same borrow with an unsigned operand, which is how the OSAL case was written
   g.a = 0;
   g.b = 9;
   g.a -= three;
   r = r * 100 + g.b;
-
   // and the field itself must still hold the right value
   r = r * 100 + (-g.a);
   return r;
