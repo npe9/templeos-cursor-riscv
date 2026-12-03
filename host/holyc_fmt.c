@@ -897,19 +897,117 @@ static int tok_is_star(const FmtTok *t) {
   return t && t->kind == FT_OP && t->len == 1 && t->s[0] == '*';
 }
 
-/* Pointer star after a type name: Ident/Kw * Ident|*|)  — not binary 0.5*x or )* */
+/* Names the current file declares as VALUES and as TYPES. A formatter has no symbol table,
+ * so `(y * y)` and `(CDoc *doc)` are the same token shape; these sets tell them apart.
+ * Filled once per file by fmt_collect_values. */
+#define FMT_VAL_CAP 8192
+#define FMT_NAME_VALUE 1
+#define FMT_NAME_TYPE 2
+static struct {
+  const char *s;
+  int len;
+  int flags; /* FMT_NAME_* seen for this name */
+} fmt_vals[FMT_VAL_CAP];
+
+static unsigned fmt_name_hash(const char *s, int len) {
+  unsigned h = 2166136261u;
+  int k;
+  for (k = 0; k < len; k++) h = (h ^ (unsigned char)s[k]) * 16777619u;
+  return h;
+}
+
+/* The slot for t's name; NULL when the table is full (then nothing is known about it). */
+static int *fmt_name_slot(const FmtTok *t, int add) {
+  unsigned h = fmt_name_hash(t->s, t->len) & (FMT_VAL_CAP - 1);
+  int probes;
+  for (probes = 0; probes < FMT_VAL_CAP; probes++) {
+    if (!fmt_vals[h].s) {
+      if (!add) return NULL;
+      fmt_vals[h].s = t->s;
+      fmt_vals[h].len = t->len;
+      return &fmt_vals[h].flags;
+    }
+    if (fmt_vals[h].len == t->len && !memcmp(fmt_vals[h].s, t->s, (size_t)t->len))
+      return &fmt_vals[h].flags;
+    h = (h + 1) & (FMT_VAL_CAP - 1);
+  }
+  return NULL;
+}
+
+static void fmt_name_mark(const FmtTok *t, int flag) {
+  int *f = fmt_name_slot(t, 1);
+  if (f) *f |= flag;
+}
+
+/* A value this file declares and never uses as a type. */
+static int fmt_val_has(const FmtTok *t) {
+  int *f = fmt_name_slot(t, 0);
+  return f && (*f & FMT_NAME_VALUE) && !(*f & FMT_NAME_TYPE);
+}
+
+static int tok_is_stmt_start(FmtTok *toks, int i) {
+  return i < 0 || tok_is(&toks[i], FT_PUNCT, ';') || tok_is(&toks[i], FT_PUNCT, '{') ||
+         tok_is(&toks[i], FT_PUNCT, '}');
+}
+
+/* In a run of adjacent identifiers (`public I64 x`, `_extern F U0 F(`) the LAST is the
+ * declared name and the one before it its type. `T *x` with T after a statement start, `(`,
+ * `,` or another identifier marks T a type and x a value. */
+static void fmt_collect_values(FmtTok *toks, int ntoks) {
+  int i;
+  memset(fmt_vals, 0, sizeof(fmt_vals));
+  for (i = 1; i < ntoks; i++) {
+    FmtTok *t = &toks[i], *prev = &toks[i - 1];
+    if (t->kind != FT_IDENT) continue;
+    if (prev->kind == FT_IDENT) {
+      if (i + 1 < ntoks && toks[i + 1].kind == FT_IDENT) continue; /* not the last */
+      if (i + 1 < ntoks && tok_is_star(&toks[i + 1])) {
+        fmt_name_mark(t, FMT_NAME_TYPE); /* public CCtrl *Fn( */
+        continue;
+      }
+      fmt_name_mark(t, FMT_NAME_VALUE);
+      fmt_name_mark(prev, FMT_NAME_TYPE);
+      continue;
+    }
+    if (tok_is_star(prev)) {
+      int j = i - 1;
+      while (j >= 0 && tok_is_star(&toks[j])) j--;
+      if (j >= 0 && toks[j].kind == FT_IDENT &&
+          (tok_is_stmt_start(toks, j - 1) || tok_is(&toks[j - 1], FT_PUNCT, '(') ||
+           tok_is(&toks[j - 1], FT_PUNCT, ',') || toks[j - 1].kind == FT_IDENT)) {
+        if (fmt_val_has(&toks[j])) continue; /* `(y * y)`: y is already a value */
+        fmt_name_mark(t, FMT_NAME_VALUE);
+        fmt_name_mark(&toks[j], FMT_NAME_TYPE);
+      }
+    }
+  }
+}
+
+/* Pointer star after a type name: Ident/Kw * Ident|*|)  — not binary 0.5*x or )*.
+ * After an operator or `return`/`case` (`z = y * y`, `base + i * stride`) a star is always
+ * a multiply. In an ambiguous spot -- after `(`, `,` or at a statement start -- it is a
+ * multiply only when the left name is one this file declares as a value. */
 static int tok_ptr_star(FmtTok *toks, int ntoks, int i) {
-  FmtTok *t = &toks[i], *prev, *next;
+  FmtTok *t = &toks[i], *prev, *next, *pp;
   if (!tok_is_star(t) || i == 0) return 0;
   prev = &toks[i - 1];
   if (!(prev->kind == FT_IDENT || prev->kind == FT_KW)) return 0;
   if (i + 1 >= ntoks) return 1;
   next = &toks[i + 1];
-  if (tok_is_star(next) || next->kind == FT_IDENT || next->kind == FT_KW ||
-      tok_is(next, FT_PUNCT, ')') || tok_is(next, FT_PUNCT, ',') ||
-      tok_is(next, FT_PUNCT, ';') || tok_is(next, FT_PUNCT, '['))
-    return 1;
-  return 0;
+  if (!(tok_is_star(next) || next->kind == FT_IDENT || next->kind == FT_KW ||
+        tok_is(next, FT_PUNCT, ')') || tok_is(next, FT_PUNCT, ',') ||
+        tok_is(next, FT_PUNCT, ';') || tok_is(next, FT_PUNCT, '[')))
+    return 0;
+  /* `(T *)` and `T **` are declarators whatever T is */
+  if (tok_is_star(next) || tok_is(next, FT_PUNCT, ')')) return 1;
+  if (prev->kind != FT_IDENT || i < 2) return 1;
+  pp = &toks[i - 2];
+  if (pp->kind == FT_KW) return !(pp->aux == FK_RETURN || pp->aux == FK_CASE);
+  if (pp->kind == FT_IDENT) return 1; /* public I64 *x, static U8 *buf */
+  if (tok_is(pp, FT_PUNCT, '(') || tok_is(pp, FT_PUNCT, ',') ||
+      pp->kind == FT_COMMENT || pp->kind == FT_PREPROC || tok_is_stmt_start(toks, i - 2))
+    return !fmt_val_has(prev);
+  return 0; /* after an operator, `[`, or a cast's `)` */
 }
 
 static int tok_eq_op(const FmtTok *t, const char *op) {
@@ -1382,6 +1480,7 @@ long long HolyFmtSrc(const char *src, char *out, long long out_cap) {
     return -1;
   }
 
+  fmt_collect_values(L.toks, L.ntoks);
   P.toks = L.toks;
   P.ntoks = L.ntoks;
   P.i = 0;
