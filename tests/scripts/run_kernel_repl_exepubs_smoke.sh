@@ -128,6 +128,22 @@ feed() {
      "ToI64(Va(2,1.5))*1000000+Vb(2,1.5)*10000+ToI64(Vc(2,1.5)*10)*100+Vu(2.5)*10+Vr(7.5);",
      "ToI64(Ve(2,1.5)*100)*1000000000+ToI64(Vg(3)*10)*10000000+Vh(2.5)*1000000+ToI64(Vs(9)*10)*10000+ToI64(Vm(3,0.5)*10)*10;",
      "ToI64(Vn(3,1.5)*100)*10+Vd(2,1.5);",
+     "I64 Dw(I64 p){I64 q=100,m=37,s=-64;q/=7;m%=10;s>>=3;p/=3;p%=4;return ((q*10+m)*10+p)*1000+s+100;}",
+     "I64 Dx(I64 n){U64 u=0xF000000000000000;I64 k=-37;u>>=60;k%=10;n>>=2;n/=-3;return u*10000+(k+100)*100+n+50;}",
+     "F64 Dy(){F64 f=9.0;f/=4.0;f-=0.25;return f;}",
+     "Dw(47);",
+     "Dx(100)*1000+ToI64(Dy*100);",
+     "I64 Ia(I64 x,I64 y){return AbsI64(x)*1000000+MinI64(x,y)*-10000+MaxI64(x,y)*100+SignI64(x)+5;}",
+     "I64 Ib(U64 v){return Bsf(v)*10000+Bsr(v)*100+Bsf(0)+50;}",
+     "I64 Id(U64 n){U64 q=n;I64 r=ModU64(&q,7);return q*100+r;}",
+     "I64 Ie(I64 x){return MinU64(x,5)*1000+MaxU64(x,5)*10+SqrI64(x);}",
+     "I64 It(I64 x){I64 b=32;return Bt(&b,5)*100+ToBool(x)*10+ToBool(0);}",
+     "Ia(-7,3)*10000+Ie(-1);",
+     "Ib(0xF00)*100000+Id(52)*100+It(9);",
+     "I64 P(I64 c){I64 b=32,r;r=c*10+Bts(&b,1);r=r*10+Btr(&b,5);r=r*10+Btc(&b,0);r=r*10+LBts(&b,1);return r*1000+b;}",
+     "P(4);",
+     "I64 c1=4000,b1=32;",
+     "c1+Btr(&b1,5)+b1*10000;",
      "q",
     );
     select(undef,undef,undef,5);
@@ -242,6 +258,21 @@ fi
 for want in 35351077 175606903500 15503; do
   if ! printf '%s\n' "$out" | grep -qx "ans=$want"; then
     echo "FAIL kernel-repl-exepubs smoke — int/F64 conversion (limit #41): no ans=$want" >&2
+    fail=1
+  fi
+done
+# op= forms #43 did not gate, on register locals and a parameter (same ICEquInReg path):
+#   Dw(47): q=100/7=14, m=37%10=7, p=47/3%4=3, s=-64>>3=-8 -> 1473092
+#   Dx(100): U64 u>>=60 is logical =15, k=-37%10=-7, n=100>>2/-3=-8 -> 159342;  Dy: 9/4-0.25 = 2.00
+# Interns with no result operand (#45's class) inside fn bodies, each answering right before:
+#   Ia(-7,3): Abs 7, Min -7, Max 3, Sign -1 -> 7070304;  Ie(-1): MinU64 5, MaxU64 -1, Sqr 1 -> 4991
+#   Ib(0xF00): Bsf 8, Bsr 11, Bsf(0)=-1 -> 81149;  Id(52): 7 rem 3;  It(9): Bt 1, ToBool 1,0 -> 110
+# Bts/Btr/Btc through memory put the old word>>bit in t4, which is REGG_STK_TMP: an operand
+# stacked across the call was overwritten. P(4): r=4*10+0, Btr 1, Btc 0, LBts 1, b=0b11 -> 40101003
+#   and top level 4000+1 with b1=0 -> 4001. The bd6ae4d5 image answered P(4)=21003 and 2.
+for want in 1473092 159342200 70703044991 8114970410 40101003 4001; do
+  if ! printf '%s\n' "$out" | grep -qx "ans=$want"; then
+    echo "FAIL kernel-repl-exepubs smoke — op=/intern shapes in a fn body: no ans=$want" >&2
     fail=1
   fi
 done

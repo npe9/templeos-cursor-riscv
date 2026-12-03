@@ -2528,3 +2528,17 @@ CALL_END returned whatever a0 held. **Fix:** IC_GET_RSP/IC_GET_RBP write a0 (`ad
 then `res` only if one exists. Gate: `make repl-cmp` asserts ans=5794441 -- GetRSP() against sp
 read by an asm fn through a pointer (the indirect call itself moves sp by 24: the pushed fn
 pointer and CALL_INDIRECT's ra save), GetRBP() against s0, and 0 <= fp-sp <= 4096.
+
+## 46. `c + Bts(&b,n)` on the rv64 guest answered `b >> n` -- FIXED 2026-12-03
+
+MEASURED 2026-12-03 on repl-cmp (the bd6ae4d5 image): `I64 c1=4000,b1=32; c1+Btr(&b1,5);`
+answered 2, and `r=c*10+Bts(&b,1)` inside a fn body answered 16 for c=4, b=32. Plain `Bt` and a
+`Bts` whose left operand sat in a register (a parameter) were right. Cause: ICBitOpsCore
+(Compiler/BackB_RV.HC) computed the old bit of a memory BTS/BTR/BTC as `srl t4,word,bit`, and t4
+is REGG_STK_TMP -- the register that holds a stacked operand across the IC. The BR_BT form on a
+constant also materialised the constant in t4. **Fix:** the old bit goes through t3 before t3
+becomes the mask, and the constant goes in t0 (unused on that path). Instruction count unchanged in
+every form, so sizing passes still agree (#44). Rule: no RV emitter writes t4 except to hold the
+stack temporary. Gate: `make repl-cmp` asserts ans=40101003 (Bts/Btr/Btc/LBts chained onto a
+stacked `c*10`) and ans=4001; the same rows also gate `/= %= >>=` on register locals (#43's path)
+and the res_cnt-0 interns (Abs/Min/Max/Sign/Bsf/Bsr/ModU64/MinU64/MaxU64/SqrI64/Bt/ToBool).

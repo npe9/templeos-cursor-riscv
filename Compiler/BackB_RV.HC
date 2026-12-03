@@ -95,10 +95,11 @@ U0 ICBitOpsCore(CIntermediateCode *tmpi, CICArg *ai, CICArg *as, Bool by_val, I6
       in_reg = TRUE;
       vreg = as->reg;
     } else if (as->type & MDF_IMM) {
-      // `imm & (1<<n)` folded to BR_BT on a constant: materialize it.
+      // `imm & (1<<n)` folded to BR_BT on a constant: materialize it. Not in t4:
+      // that is REGG_STK_TMP, a stacked temporary may be live in it.
       in_reg = TRUE;
-      vreg = RV_REG_T4;
-      RVLi(tmpi, RV_REG_T4, as->disp);
+      vreg = RV_REG_T0;
+      RVLi(tmpi, RV_REG_T0, as->disp);
     } else
       ICLea(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, as->type, as->reg, as->disp, rip);
   } else
@@ -131,6 +132,13 @@ U0 ICBitOpsCore(CIntermediateCode *tmpi, CICArg *ai, CICArg *as, Bool by_val, I6
     RVAndi(tmpi, RV_REG_A0, RV_REG_T3, 1);
     return;
   }
+  if (!lock) {
+    // Old bit through t3 before t3 becomes the mask. Never t4: it is REGG_STK_TMP, and
+    // `c+Bts(&b,1)` keeps c there across this IC (it answered b>>1).
+    RVLd(tmpi, RV_REG_T2, RV_REG_T0, 0);
+    RVSrl(tmpi, RV_REG_T3, RV_REG_T2, RV_REG_T1);
+    RVAndi(tmpi, RV_REG_A0, RV_REG_T3, 1);
+  }
   RVAddi(tmpi, RV_REG_T3, RV_REG_ZERO, 1);
   RVSll(tmpi, RV_REG_T3, RV_REG_T3, RV_REG_T1);
   if (lock) {
@@ -146,9 +154,6 @@ U0 ICBitOpsCore(CIntermediateCode *tmpi, CICArg *ai, CICArg *as, Bool by_val, I6
     RVAndi(tmpi, RV_REG_A0, RV_REG_T3, 1);
     return;
   }
-  RVLd(tmpi, RV_REG_T2, RV_REG_T0, 0);
-  RVSrl(tmpi, RV_REG_T4, RV_REG_T2, RV_REG_T1);
-  RVAndi(tmpi, RV_REG_A0, RV_REG_T4, 1);
   if (op == 1)
     RVOr(tmpi, RV_REG_T2, RV_REG_T2, RV_REG_T3);
   else if (op == 2) {
