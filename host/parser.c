@@ -3235,26 +3235,80 @@ static bool ParseAdd(Compiler *cc) {
 }
 
 
+// Splice `IC_LEA marker; IC_PUSH_ARG` in after `before` (NULL: at the head of the stream): the
+// destination of a store whose value the stream ALREADY computes after that point.
+static void SpliceStoreDst(Compiler *cc, CIntermediateCode *before, I64 marker) {
+  CIntermediateCode *sh = cc->ic_head, *st = cc->ic_tail;
+  cc->ic_head = cc->ic_tail = NULL;
+  ICAdd(cc, IC_LEA, marker, RT_I64);
+  ICAdd(cc, IC_PUSH_ARG, 0, RT_I64);
+  CIntermediateCode *h = cc->ic_head, *t = cc->ic_tail;
+  cc->ic_head = sh; cc->ic_tail = st;
+  CIntermediateCode *after = before ? before->next : cc->ic_head;
+  h->last = before; t->next = after;
+  if (before) before->next = h; else cc->ic_head = h;
+  if (after) after->last = t; else cc->ic_tail = t;
+}
+
+static bool IsRelop(int t) {
+  return t == '<' || t == '>' || t == TK_LESS_EQU || t == TK_GREATER_EQU;
+}
+
 static bool ParseComparison(Compiler *cc) {
   if (!ParseAdd(cc)) return false;
-  
-  // HolyC chains relations: `2<=radix<=36` is `2<=radix && radix<=36` with `radix`
-  // evaluated once (IC_CHAIN_CMP keeps the middle operand on the stack).
-  bool chain = false;
-  while (cc->lex.token == '<' || cc->lex.token == '>' ||
-         cc->lex.token == TK_LESS_EQU || cc->lex.token == TK_GREATER_EQU) {
+
+  // HolyC chains relations: `2<=radix<=36` is `2<=radix && radix<=36` with `radix` evaluated
+  // once, and every link compares with ITS OWN operand types, as the `&&` spelling would.
+  // Two lowerings:
+  //  * a FIRST link whose operands are both signed I64: IC_CHAIN_CMP, [a,b] -> [(a<b), b], the
+  //    integer compare every back end lowers (byte-identical to before limit #40's fix);
+  //  * any other link that has a successor (an F64 or U64 operand, or the 2nd+ link of a
+  //    3-long chain): the right operand is stored to a frame temp as it is computed (the store
+  //    spliced in front of it), the link is an ordinary typed compare (EmitBinaryOp: F64,
+  //    unsigned, conversions), and the next link reloads the temp as its left operand.
+  // Limit #40 (docs/HOLYC_STRUCT_LIMITS.md): IC_CHAIN_CMP alone compared an F64's raw bits as an
+  // integer (wrong for negatives and for int/F64 mixes) and a 3-long chain needed IC_CHAIN_AND,
+  // which the x86-64 back end refuses. Pinned by tests/x86/exec/x_chain_f64.hc.
+  bool chain = false;   // a link came before this one
+  bool kept = false;    // the previous link's right operand is in `slot`, not on the stack
+  I64 slot = 0;
+  U8 kept_t = RT_I64;
+  while (IsRelop(cc->lex.token)) {
     int op = cc->lex.token;
     U8 lt = cc->last_expr_type;
+    if (kept) {
+      ICAdd(cc, IC_LEA, slot, RT_I64);
+      ICAdd(cc, IC_DEREF, 0, RT_I64);
+      lt = kept_t;
+    }
     LexNext(cc);
+    CIntermediateCode *before = cc->ic_tail;
     if (!ParseAdd(cc)) return false;
     U8 rt = cc->last_expr_type;
-    bool more = (cc->lex.token == '<' || cc->lex.token == '>' ||
-                 cc->lex.token == TK_LESS_EQU || cc->lex.token == TK_GREATER_EQU);
+    bool more = IsRelop(cc->lex.token);
     int cmp = op == '<' ? IC_LESS : op == '>' ? IC_GREATER : op == TK_LESS_EQU ? IC_LESS_EQU : IC_GREATER_EQU;
-    if (more) {
+    if (more && !chain && lt == RT_I64 && rt == RT_I64) {
       ICAdd(cc, IC_CHAIN_CMP, cmp, RT_I64);
-      if (chain) ICAdd(cc, IC_CHAIN_AND, 0, RT_I64);
+      kept = false;
+      cc->last_expr_type = rt;   // the kept middle operand is the next link's left side
     } else {
+      if (more) {
+        if (!slot) {
+          slot = HOLY_LOCAL_MARKER(cc->locals_size);
+          cc->locals_size += 8;
+        }
+        // store b BEFORE any conversion EmitBinaryOp adds: the next link compares b as itself
+        SpliceStoreDst(cc, before, slot);
+        CIntermediateCode *aic = ICNew(cc, IC_ASSIGN);
+        aic->res.type.raw_type = RT_I64;
+        aic->res.type.mode = MDF_STK;
+        aic->arg1_type_pointed_to = RT_I64;   // all 8 bytes: an F64 is its bits on the eval stack
+        aic->last = cc->ic_tail;
+        aic->next = NULL;
+        if (cc->ic_tail) cc->ic_tail->next = aic; else cc->ic_head = aic;
+        cc->ic_tail = aic;
+        kept_t = rt;
+      }
       switch (op) {
         case '<': EmitBinaryOp(cc, IC_LESS, IC_FLESS, lt, rt, true); break;
         case '>': EmitBinaryOp(cc, IC_GREATER, IC_FGREATER, lt, rt, true); break;
@@ -3262,11 +3316,11 @@ static bool ParseComparison(Compiler *cc) {
         case TK_GREATER_EQU: EmitBinaryOp(cc, IC_GREATER_EQU, IC_FGREATER_EQU, lt, rt, true); break;
       }
       if (chain) ICAdd(cc, IC_AND, 0, RT_I64);
+      kept = more;
+      cc->last_expr_type = RT_I64;
     }
     chain = chain || more;
-    cc->last_expr_type = more ? rt : RT_I64;   // the kept middle operand is the next link's left side
   }
-  
   return true;
 }
 

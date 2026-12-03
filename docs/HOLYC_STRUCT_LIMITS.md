@@ -2350,7 +2350,7 @@ PrsVarLst re-parses a local's initialiser from just after the type, so
 `I64 (*fp)(I64 a)=&F;` is read as the call `(*fp)(I64 a)` and gives "Missing expression".
 Spell it `I64 (*fp)(I64 a); fp=&F;`. A global with an initialiser is fine.
 
-## 40. A chained compare that is 3-long or MIXES F64 and integer answers wrong — OPEN, and SILENT
+## 40. A chained compare that is 3-long or MIXES F64 and integer answers wrong — FIXED on the host and the stack arms; rv64 guest not re-measured
 
 MEASURED 2026-12-02 through the exec oracle (`EXEC_CASES=` a scratch directory,
 `ARMS=x86-64`), each `F(f){if (<chain>) return 1; return 0;}` called on four values whose
@@ -2377,3 +2377,14 @@ made of was still split into branches. So a link that jumped left its pushed ope
 stack, and `IC_PUSH_CMP`, now after an I64 `BR_ZERO`, converted the pushed F64 a second time.
 The prompt smoke holds every row above plus `==`, `!` and the sp drift (Kl).
 **Spelling that works on the host (measured):** `a<f && f<b`.
+
+**Fixed on the host** (rv64 and x86-64, 2026-12-02; host/parser.c ParseComparison). The parser
+emitted `IC_CHAIN_CMP` ([a,b] -> [a cmp b, b]) for every link but the last, and every back end
+lowers it as an INTEGER compare: an F64 operand was compared as its bits, and x86 refused the
+`IC_CHAIN_AND` a 3-long chain needs. Now only the first link of a 2-long all-I64 chain keeps
+`IC_CHAIN_CMP` (unchanged code); any other link stores its right operand once into a hidden
+local, compares with its own operand types (EmitBinaryOp: F64, U64 or signed, as a plain `<`
+does), and the links are ANDed. So a U64 link is now unsigned, as a lone compare is. Pinned by
+tests/x86/exec/x_chain_f64.hc (every row above, a 3-long integer chain, a middle operand with
+a side effect evaluated once, a nested chain); codegen-bytediff changed only
+tests/exec/cases/e_chain_cmp.hc (its `1 < r < 5 < 9` is 3-long).
