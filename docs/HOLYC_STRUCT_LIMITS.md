@@ -2472,8 +2472,18 @@ Measured after, on repl-cmp with `G(a,b)=a*10+b`, `F(a,b,c)=a*10000+b*100+c`,
 `0.5<x<H(1.0,2.0)` = 1/0/0 at x = 2/4/0, and sp read through an asm label (`rsp()`) is the same
 before and after all of them plus a 1000-iteration loop of nested calls. The 711e6372 image
 answers 230, 4367788001, 2280724508 and 1/1/0 there. Gate: `make repl-cmp` asserts ans=23139100,
-72309, 81000 and 777 (sp delta + 777). A nested call whose INNER callee is a CALL_IMPORT has no
-gated line (from the REPL `StrLen` and the other pubs arrive as IC_CALL).
+72309, 81000 and 777 (sp delta + 777). From the REPL `StrLen` and the other pubs arrive as IC_CALL, so the
+CALL_IMPORT side is gated in `make kernel-phase3-smoke` instead: `RVPhase3NestImp`
+(Kernel/RVPhase3.HC) has the guest Cmp build six modules where an `import`ed kernel function
+sits inside an argument list (middle argument of a module-local call, both ends of an import's
+own list, below stacked temporaries, a vararg of MStrPrint, a loop) and expects
+`RVPhase3: nested import OK (6/6 ...)`. The BINs carry the CALL_IMPORT sequence
+(`auipc t1,0; ld t1,12(t1)`, read with tools/read_tosb.py). Negative control, measured: reading
+the stack argument one slot off (`jal_off-k`) answers 1590 for NestImp2 (want 6020) and KTRAPs
+in NestImp5. Two traps for whoever extends it: a kernel function needs an `import` prototype
+in the module (without one the name is only an export symbol and the call is "Invalid lval"),
+and `NULL` is not defined in a bare guest module (`=NULL` in a prototype is "Invalid lval"
+too). Either error KTRAPs phase3 (open), so the probe prints a marker before each Cmp.
 
 ## 43. `r += 10` on a register local FAULTED in a guest-compiled function — FIXED 2026-12-03
 

@@ -88,6 +88,9 @@ EXPECT_RUNTIME="RVPhase3: Runtime OK"
 # -- by the CALLED VALUE, since a missing include used to compile as an empty source. (Its
 # refusal of a missing file is not tested: a guest compile error KTRAPs, see RVPhase3.HC.)
 EXPECT_ASP_INC="RVPhase3: ASP include OK (Arch/Target/ArchProbe -> Arch/riscv, r=0x5A17)."
+# Guest-AOT kernel calls (IC_CALL_IMPORT) nested in argument lists: the only place that emitter
+# runs. A wrong one prints "nested import NestImpN wrong: r=".
+EXPECT_NEST_IMP="RVPhase3: nested import OK (6/6 CALL_IMPORT inside an argument list)."
 EXPECT_ADAMCORE="RVPhase3: StartOS Load AdamCore.BIN OK (guest Cmp FileWrite STR_CONST)."
 EXPECT_STARTOS_BIN="RVPhase3: StartOS Load StartOS.BIN OK"
 EXPECT_SEED="RVPhase3: StartOS Load Seed.BIN OK"
@@ -527,6 +530,7 @@ if printf '%s\n' "$out" | grep -qF "$EXPECT" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_MAKEOS" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_RUNTIME" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_ASP_INC" && \
+   printf '%s\n' "$out" | grep -qF "$EXPECT_NEST_IMP" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_ADAMCORE" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_STARTOS_BIN" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_SEED" && \

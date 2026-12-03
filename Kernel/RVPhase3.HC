@@ -831,6 +831,59 @@ Bool RVPhase3MakeOS()
   RVPhase3Uart("RVPhase3: MakeOS OK (Cmp→BIN→Load→Call MakeOSProbe=42).\n");
   return TRUE;
 }
+// A kernel call inside another call's argument list, compiled by the GUEST Cmp (AOT), where a
+// kernel function is an IC_CALL_IMPORT. The REPL never reaches that emitter (its kernel calls
+// are IC_CALL), so the stack-relative argument reads of limit #42 are proven only here. Each
+// probe puts the import in a different place: the middle argument of a module-local call, both
+// ends of an import's own list, an argument below stacked temporaries, a vararg of MStrPrint,
+// and a loop. Only kernel functions RVCmpImports exports resolve (CeilI64 does not: a
+// guest compile error KTRAPs, limit noted in RVPhase3GuestRuntime). Every argument has its own decimal place, so a shifted one names itself.
+I64 RVPhase3NestCheck(U8 *name, I64 want)
+{
+  I64 val = RVPhase3CallExport(name);
+  if (val == want)
+    return 1;
+  RVPhase3Uart("RVPhase3: nested import ");
+  RVPhase3Uart(name);
+  RVPhase3UartI64(" wrong: r=", val);
+  return 0;
+}
+// One module per shape, a UART marker before each Cmp: a guest compile error KTRAPs (limit
+// noted in RVPhase3GuestRuntime) and the marker is then the only thing naming the shape.
+I64 RVPhase3NestOne(I64 n, U8 *src, I64 want)
+{
+  U8 prj[64], bin[64], name[32];
+  CBinFile *bfh;
+  StrPrint(prj, "A:/Runtime/NestImp%d.PRJ", n);
+  StrPrint(bin, "A:/Runtime/NestImp%d.BIN", n);
+  StrPrint(name, "NestImp%d", n);
+  RVPhase3UartI64("RVPhase3: nested import Cmp NestImp", n);
+  // `import` makes each kernel function HTF_IMPORT, so the guest Cmp emits IC_CALL_IMPORT. Without
+  // a prototype the name is only an export SYMBOL and a call to it is "Invalid lval".
+  src = MStrPrint("import U64 CeilU64(U64 num,U64 to);\n" "import I64 ClampI64(I64 num,I64 lo,I64 hi);\n" "import I64 StrOcc(U8 *src,U8 ch);\n" "import I64 StrCmp(U8 *st1,U8 *st2);\n" "import U8 *MStrPrint(U8 *fmt,...);\n" "import I64 Str2I64(U8 *st,I64 radix=10,U8 **_end_ptr=0);\n%s", src);
+  FileWrite(prj, src, StrLen(src));
+  if (!RVPhase3CmpWrite(prj, bin, "RVPhase3: nested import Cmp FAILED.\n"))
+    return 0;
+  bfh = Load(bin, LDF_JUST_LOAD | LDF_SILENT);
+  if (!bfh || bfh->bin_signature != BIN_SIGNATURE_VAL) {
+    RVPhase3Uart("RVPhase3: nested import Load FAILED.\n");
+    return 0;
+  }
+  return RVPhase3NestCheck(name, want);
+}
+
+U0 RVPhase3NestImp()
+{
+  I64 ok = 0;
+  ok += RVPhase3NestOne(1, "I64 NestG1(I64 a,I64 b,I64 c)\n{\n  return a*10000+b*100+c;\n}\npublic I64 NestImp1()\n{\n  I64 x=3;\n  return NestG1(x,CeilU64(17,5),9);\n}\n", 32009);
+  ok += RVPhase3NestOne(2, "public I64 NestImp2()\n{\n  return ClampI64(Str2I64(\"77\"),15,CeilU64(51,10))*100+ClampI64(Str2I64(\"5\"),CeilU64(11,10),90);\n}\n", 6020);
+  ok += RVPhase3NestOne(3, "I64 NestG3(I64 a,I64 b,I64 c)\n{\n  return a*10000+b*100+c;\n}\npublic I64 NestImp3()\n{\n  U8 *s=\"abab a\";\n  return NestG3(StrOcc(s,'a'),StrCmp(s,s)+7,StrOcc(s,'b'));\n}\n", 30702);
+  ok += RVPhase3NestOne(4, "I64 NestG4(I64 a,I64 b,I64 c)\n{\n  return a*10000+b*100+c;\n}\npublic I64 NestImp4()\n{\n  I64 x=3;\n  return x*2+(x*3+NestG4(1,CeilU64(x,4),Str2I64(\"8\")));\n}\n", 10423);
+  ok += RVPhase3NestOne(5, "public I64 NestImp5()\n{\n  I64 x=3;\n  return (StrCmp(MStrPrint(\"%d-%d\",x,CeilU64(x,10)),\"3-10\")+5)*100+Str2I64(MStrPrint(\"%d\",x*7));\n}\n", 521);
+  ok += RVPhase3NestOne(6, "I64 NestG6(I64 a,I64 b,I64 c)\n{\n  return a*10000+b*100+c;\n}\npublic I64 NestImp6()\n{\n  I64 i,s=0;\n  for (i=0;i<4;i++)\n    s+=NestG6(i,CeilU64(i,2),1);\n  return s;\n}\n", 60804);
+  if (ok == 6)
+    RVPhase3Uart("RVPhase3: nested import OK (6/6 CALL_IMPORT inside an argument list).\n");
+}
 
 Bool RVPhase3GuestRuntime()
 {
@@ -892,6 +945,7 @@ Bool RVPhase3GuestRuntime()
         RVPhase3UartI64("RVPhase3: ASP include wrong value r=", val);
     }
   }
+  RVPhase3NestImp;
   // Svc.BIN — second guest module StartOS Loads (Seed-shaped multi-fun + #include).
   RVPhase3Uart("RVPhase3: Runtime staging A:/Runtime/Svc...\n");
   src = "public I64 RuntimeSvcVal()\n" "{\n" "  return 42;\n" "}\n";
