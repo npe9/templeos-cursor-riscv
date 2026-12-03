@@ -72,6 +72,7 @@ typedef struct FmtNode {
   FmtTok *toks;
   int ntoks;
   int trailing_semi; /* class/union/enum: keep `};` on one line for REPL run_source */
+  int trailing;      /* COMMENT: began on the previous token's line (`I64 len; // bytes`) */
   char *text; /* PREPROC / COMMENT / ASM interior (owned) */
   struct FmtNode **kids;
   int nkids;
@@ -436,6 +437,9 @@ static int fp_skip_comments_into(FmtParse *P, FmtNode *parent) {
     FmtNode *c = fnode_new(fp_kind(P) == FT_PREPROC ? FN_PREPROC : FN_COMMENT);
     if (!c) return 0;
     c->text = fmt_xstrndup(fp_cur(P)->s, fp_cur(P)->len);
+    if (c->kind == FN_COMMENT && P->i > 0 && P->toks[P->i - 1].kind != FT_PREPROC &&
+        P->toks[P->i - 1].kind != FT_COMMENT && P->toks[P->i - 1].line == fp_cur(P)->line)
+      c->trailing = 1;
     if (!c->text) {
       fnode_free(c);
       return 0;
@@ -1319,6 +1323,15 @@ static void emit_node(FmtOut *o, FmtNode *n, int indent, int inline_ok) {
     break;
 
   case FN_COMMENT:
+    /* A trailing comment stays on its line: moved below, it reads as the next line's. */
+    if (n->trailing && o->len >= 2 && o->buf[o->len - 1] == '\n' &&
+        o->buf[o->len - 2] != '\n') {
+      o->len--;
+      fout_emit(o, ' ');
+      fout_emit_s(o, n->text);
+      fout_emit(o, '\n');
+      break;
+    }
     fout_indent(o, indent);
     fout_emit_s(o, n->text);
     fout_emit(o, '\n');
