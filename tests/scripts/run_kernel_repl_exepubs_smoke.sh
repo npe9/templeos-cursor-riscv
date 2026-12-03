@@ -86,6 +86,21 @@ feed() {
      "Ck(-0.5)*1000000+Ck(3.0)*1000+Ck(-1.5);",
      "Ci(1)*1000+Ci(-1)*100+Cn(-1.0,-0.5)*10+Cn(-0.5,-1.0)+7000;",
      "Ce(2.0)*100000+Ce(4.0)*10000+Cd(4.0)*1000+Cd(0.5)*100+Cb(3.0)*10+Cb(9.0);",
+     "I64 G(I64 a,I64 b){return a*10+b;}",
+     "I64 F(I64 a,I64 b,I64 c){return a*10000+b*100+c;}",
+     "F64 H(F64 a,F64 b){return a+b;}",
+     "I64 N1(I64 x){return G(G(2,x),1);}",
+     "I64 N2(I64 a){return a*2+(a*3+(a*4+G(a,1)));}",
+     "I64 N3(I64 x){return F(7,G(2,x),9);}",
+     "I64 N4(F64 x){return 0.5<x<H(1.0,2.0);}",
+     "I64 L(I64 x){I64 i,s=0;for(i=0;i<1000;i++)s=s+G(G(i&1,x),1);return s;}",
+     "asm { RdSpA:: addi a0,sp,0 ret }",
+     "I64 (*rsp)()=RdSpA;",
+     "I64 Sb(I64 x){I64 a,b;a=rsp();N1(x)+N2(x)+N3(x)+N4(x)+L(x);b=rsp();return b-a+777;}",
+     "N1(3)*100000+N2(2)*1000+N4(2.0)*100+N4(4.0)*10+N4(0.0);",
+     "N3(3);",
+     "L(3);",
+     "Sb(3);",
      "q",
     );
     select(undef,undef,undef,5);
@@ -146,6 +161,22 @@ fi
 for want in 110001010 17110 103410; do
   if ! printf '%s\n' "$out" | grep -qx "ans=$want"; then
     echo "FAIL kernel-repl-exepubs smoke — chained compare (limit #40): no ans=$want" >&2
+    fail=1
+  fi
+done
+# HolyC limits #42 and #44 on the rv64 guest, INSIDE function bodies (the prompt has no frame
+# and hid both). #42: CALL_START reset sp to the frame base, so a value already on the eval
+# stack -- an outer call's pushed argument, a stacked temporary, a parked chain operand -- was
+# overwritten by the inner call. #44: ICCall was sized long and emitted short, so a forward
+# label after a call was 16 bytes off (a loop's exit skipped `a0 = s`).
+#   N1(3)=G(23,1)=231  N2(2)=4+(6+(8+21))=39  N4: 0.5<2<3 =1, 0.5<4<3 =0, 0.5<0 =0 (short-circuit)
+#   N3(3)=F(7,23,9)=72309  L(3)=sum over i<1000 of 100*(i&1)+31 = 81000
+#   Sb: sp after the shapes minus sp before, +777 -- a drift of 8 shows as 785.
+#   (GetRSP() cannot read it: in a guest fn body it compiles to NO call, a0 is returned as is.)
+# The 711e6372 image answered N1=230 N2=4367788001 N3=2280724508, the N4 row 110, and L faulted.
+for want in 23139100 72309 81000 777; do
+  if ! printf '%s\n' "$out" | grep -qx "ans=$want"; then
+    echo "FAIL kernel-repl-exepubs smoke — nested call in a fn body (limits #42/#44): no ans=$want" >&2
     fail=1
   fi
 done

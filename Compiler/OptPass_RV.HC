@@ -720,36 +720,19 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
     case IC_CALL_IMPORT :
     // Remat PUSH_RES into a0... If first PUSH_RES is IMM and any STR follows
     // (RTL IC for FileWrite(path,buf,size)), reverse-assign; else LTR.
-    // After _RV_HC_CALL (SP=FP-2048), rebuild SP so ADD_RSP/CALL_END/LEAVE
-    // see the same depth as a non-veneer call (store-then-FileWrite hang).
+    // The argument block is live at sp here (limit #42): stack arguments are read sp-relative
+    // and the _RV_HC_CALL veneer preserves sp. The old code assumed sp = fp - frame - pushes,
+    // which held only because CALL_START reset sp to the frame base and threw away whatever
+    // was already on the eval stack (outer call args, stacked temps).
     tmpf = tmpi->ic_data(CHashFun *);
     call_rip = rip;
     if (cc->flags & CCF_AOT_COMPILE && cc->aotc)
       call_rip += cc->aotc->rip;
     i = 0;
-    if (cc->htc.fun) {
-      i = cc->htc.fun->size;
-      if (i < 0)
-        i = -i;
-    }
-    if (i & 15)
-      i = i + 16 - (i & 15);
-    offset = 16 + i;
-    // ENTER PushRegs(local vars) sit below the frame; keep them in depth.
-    jal_off = 0;
-    if (cc->htc.fun) {
-      j = 0;
-      while (j < 32) {
-        if (cc->htc.fun->used_reg_mask & (REGG_LOCAL_VARS | REGG_LOCAL_NON_PTR_VARS) & (1 << j))
-          jal_off += 8;
-        j++;
-      }
-    }
-    i = 0;
     
     {
       CIntermediateCode *tmpi2 = OptLag(tmpi), *start_c;
-      I64 call_push = 0, back_depth = 0;
+      I64 back_depth = 0;
       start_c = RVCallStartFor(tmpi);
       // Count only pushes that are ours: an argument list containing a call has that call's
       // own pushes in between, and counting them made the arg count too large.
@@ -763,15 +746,6 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
           i++;
         tmpi2 = OptLag(tmpi2);
       }
-      if (start_c) {
-        j = 0;
-        while (j < 32) {
-          if (start_c->ic_data & (1 << j))
-            call_push += 8;
-          j++;
-        }
-      }
-      jal_off += call_push;
     }
     if (tmpf) {
       if (tmpf->arg_cnt > i)
@@ -794,12 +768,16 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
       if (start_i) {
         I64 skip2 = 0;
         tmpi2 = start_i->next;
-        while (tmpi2 && tmpi2 != tmpi && n < 8) {
+        while (tmpi2 && tmpi2 != tmpi) {
           if (!RVCallArgSkip(tmpi2, &skip2) && tmpi2->ic_code > IC_NOP2 && (tmpi2->ic_flags & ICF_PUSH_RES))
             n++;
           tmpi2 = tmpi2->next;
         }
       }
+      // jal_off = every push of ours (the arg block, top of the eval stack); a0..a7 take 8.
+      jal_off = n;
+      if (n > 8)
+        n = 8;
       if (n > i)
         i = n;
       if (i > 8)
@@ -856,13 +834,14 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
             }
             ard = RVAArgReg(arg_slot);
             if (is_va && arg_slot == va_argv_slot) {
-              // Host argv = LEA of this push's FP slot (first ABI vararg).
-              call_rip = -(offset + jal_off + ((k + 1) << 3));
-              if (call_rip >= -2048 && call_rip <= 2047)
-                RVAddi(tmpi, ard, RV_REG_FP, call_rip);
+              // Host argv = LEA of this push's slot (first ABI vararg). Push k of jal_off is
+              // at sp + (jal_off-1-k)*8: the first push is the deepest.
+              call_rip = (jal_off - 1 - k) << 3;
+              if (call_rip <= 2047)
+                RVAddi(tmpi, ard, RV_REG_SP, call_rip);
               else {
                 RVLi(tmpi, RV_REG_T6, call_rip);
-                RVAdd(tmpi, ard, RV_REG_FP, RV_REG_T6);
+                RVAdd(tmpi, ard, RV_REG_SP, RV_REG_T6);
               }
               got_argv = TRUE;
             } else if (tmpi2->ic_code == IC_IMM_I64)
@@ -914,12 +893,12 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
               RVAddi(tmpi, ard, ard, call_rip << 52 >> 52);
             } else if (n >= 2) {
               // n==1: keep a0 from STK push (same Soft Call MenuFpOk r=4 class).
-              call_rip = -(offset + jal_off + ((k + 1) << 3));
-              if (call_rip >= -2048 && call_rip <= 2047)
-                RVLd(tmpi, ard, RV_REG_FP, call_rip);
+              call_rip = (jal_off - 1 - k) << 3;
+              if (call_rip <= 2047)
+                RVLd(tmpi, ard, RV_REG_SP, call_rip);
               else {
                 RVLi(tmpi, RV_REG_T6, call_rip);
-                RVAdd(tmpi, RV_REG_T6, RV_REG_FP, RV_REG_T6);
+                RVAdd(tmpi, RV_REG_T6, RV_REG_SP, RV_REG_T6);
                 RVLd(tmpi, ard, RV_REG_T6, 0);
               }
             }
@@ -943,7 +922,7 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
       call_rip += cc->aotc->rip;
     
     {
-      I64 callee = 0, patch_off = 0, post_sp;
+      I64 callee = 0, patch_off = 0;
       if (tmpf && tmpf->str) {
         tmpex = HashFind(tmpf->str, Fs->hash_table, HTT_EXPORT_SYS_SYM);
         if (tmpex)
@@ -982,14 +961,7 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
         ICU64(tmpi, callee);
         RVJalr(tmpi, RV_REG_RA, RV_REG_T0, 0);
       }
-      // Veneer left SP=FP-2048; match non-veneer depth for ADD_RSP+CALL_END.
-      post_sp = -(offset + jal_off + (i << 3));
-      if (post_sp >= -2048 && post_sp <= 2047)
-        RVAddi(tmpi, RV_REG_SP, RV_REG_FP, post_sp);
-      else {
-        RVLi(tmpi, RV_REG_T6, post_sp);
-        RVAdd(tmpi, RV_REG_SP, RV_REG_FP, RV_REG_T6);
-      }
+      // The veneer preserves sp, so ADD_RSP pops exactly the arg block.
     }
     break;
     case IC_RET :
@@ -1018,6 +990,23 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
     break;
     case IC_LEAVE :
     if (cc->htc.fun) {
+      // Nothing is live at return, so re-derive sp from fp: the s-regs ENTER pushed sit just
+      // below the frame, and a pop from a drifted sp would hand the caller wrong s-regs.
+      offset = tmpi->ic_data;
+      if (offset < 0)
+        offset = -offset;
+      if (offset & 15)
+        offset = offset + 16 - (offset & 15);
+      offset += 16;
+      for (i = 0; i < 32; i++)
+        if (cc->htc.fun->used_reg_mask & (REGG_LOCAL_VARS | REGG_LOCAL_NON_PTR_VARS) & (1 << i))
+          offset += 8;
+      if (offset <= 2048)
+        RVAddi(tmpi, RV_REG_SP, RV_REG_FP, -offset);
+      else {
+        RVLi(tmpi, RV_REG_T6, -offset);
+        RVAdd(tmpi, RV_REG_SP, RV_REG_FP, RV_REG_T6);
+      }
       ICPopRegs(tmpi, cc->htc.fun->used_reg_mask & (REGG_LOCAL_VARS | REGG_LOCAL_NON_PTR_VARS));
     }
     ICLeave(tmpi, tmpi->ic_data);
@@ -1389,33 +1378,9 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
     lb->addr = rip;
     break;
     case IC_CALL_START :
-    /* Mid-function (CALL_IMPORT etc.): guest eval-SP is often junk while FP
-     * from ENTER is valid — rebuild SP below frame + ENTER local PushRegs so
-     * arg pushes do not overwrite saved s-regs (Count→store then FileWrite).
-     * Top-level ExePutS expression JIT has no ENTER; FP is host Call()'s s0
-     * (unreliable with -fomit-frame-pointer). Leave SP as Call() set it —
-     * otherwise SP=FP-16 corrupts the return stack and MakeOSProbe hangs. */
-    if (cc->htc.fun) {
-      I64 fsz = 0, alloc = 0, local_push = 0, jbit = 0;
-      alloc = cc->htc.fun->size;
-      if (alloc < 0)
-        alloc = -alloc;
-      if (alloc & 15)
-        alloc = alloc + 16 - (alloc & 15);
-      fsz = 16 + alloc;
-      while (jbit < 32) {
-        if (cc->htc.fun->used_reg_mask & (REGG_LOCAL_VARS | REGG_LOCAL_NON_PTR_VARS) & (1 << jbit))
-          local_push += 8;
-        jbit++;
-      }
-      fsz += local_push;
-      if (-fsz >= -2048 && -fsz <= 2047)
-        RVAddi(tmpi, RV_REG_SP, RV_REG_FP, -fsz);
-      else {
-        RVLi(tmpi, RV_REG_T6, -fsz);
-        RVAdd(tmpi, RV_REG_SP, RV_REG_FP, RV_REG_T6);
-      }
-    }
+    // No sp reset (limit #42): the eval stack may hold an outer call's pushed arguments, a
+    // stacked temporary or a parked chain operand here, and `sp = fp - frame` overwrote them
+    // (`G(G(2,x),1)` in a function body answered 5). sp is balanced by the ICs themselves.
     ICPushRegs(tmpi, tmpi->ic_data);
     break;
     case IC_CALL_END :

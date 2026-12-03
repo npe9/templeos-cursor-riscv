@@ -2414,7 +2414,8 @@ a branch, and 3- and 4-long chains three temporaries deep. Gate: `make repl-cmp`
 (tests/scripts/run_kernel_repl_exepubs_smoke.sh) asserts ans=110001010, 17110 and 103410 and that
 no IC is reported unimplemented; the image built from 56cb409f answers 0, 7001 and 4411 there.
 **Still wrong on the rv64 guest:** a chain with a CALL among its operands (`0.5<x<H(1.0,2.0)`,
-`F(7, 1<x<G(2,3), 9)`): the parked word is on the machine stack across the call -- limit #42.
+`F(7, 1<x<G(2,3), 9)`): the parked word is on the machine stack across the call -- limit #42
+(fixed since: `0.5<x<H(1.0,2.0)` answers right and is gated).
 
 ## 41. The rv64 guest ignores F64/integer CONVERSION flags outside compares — OPEN, and SILENT
 
@@ -2428,19 +2429,35 @@ other IC drops them silently. **Spelling that works:** `ToF64(i)+f`, `ToI64(...)
 **Fix plan:** apply the flags centrally around each IC (the operands into scratch registers no
 handler uses, the result where the handler stored it), then refuse leftovers as BackStk does.
 
-## 42. On the rv64 guest a value on the evaluation stack does not survive a CALL — OPEN, and SILENT
+## 42. On the rv64 guest a value on the evaluation stack did not survive a CALL — FIXED 2026-12-03
 
 MEASURED 2026-12-03 in a function body, on the image built from 56cb409f: `G(G(2,x),1)` with
-`G(a,b)=a+b`, x=3, answers 5 (6 is right); `a*2+(a*3+(a*4+G(a,1)))` with a=1 answers
-4367733564 (11). On the image with limit #40's fix both are still wrong, and
-`F(7,G(2,x),9)` with `F(a,b,c)=a*100+b*10+c` answers 2280652958 (759); at the prompt (no
-function) `F(7,G(2,3),9);` answers 759. Cause: Compiler/OptPass_RV.HC
-IC_CALL_START resets sp to the frame base (`addi sp, s0, -fsz`, an older workaround for an
-"eval-SP is often junk" symptom), so a pushed call argument, a stacked temporary or a parked
-chain operand below the call is overwritten by the call's own arguments. **Spelling that
-works:** call first into a local (`I64 g=G(2,x); F(7,g,9)` answers 759). **Fix plan:** drop the
-reset (or reset to the frame base minus the words OptPass6 has stacked at that CALL_START) and
-find the junk-sp symptom it hid; gate with the three lines above.
+`G(a,b)=a+b`, x=3, answered 5 (6 is right); `a*2+(a*3+(a*4+G(a,1)))` with a=1 answered
+4367733564 (11). On the image with limit #40's fix both were still wrong, and
+`F(7,G(2,x),9)` with `F(a,b,c)=a*100+b*10+c` answered 2280652958 (759); at the prompt (no
+function) `F(7,G(2,3),9);` answered 759. Cause: Compiler/OptPass_RV.HC IC_CALL_START reset sp
+to the frame base (`addi sp, s0, -fsz`, an older workaround for an "eval-SP is often junk"
+symptom), so a pushed call argument, a stacked temporary or a parked chain operand below the
+call was overwritten by the call's own arguments.
+
+**Fix (Compiler/OptPass_RV.HC, Kernel/Arch/riscv/ArchCmp.HC):** CALL_START no longer touches sp.
+The two places that leaned on the reset were changed with it. (1) IC_CALL_IMPORT read its
+stack arguments at `fp - (frame + ENTER s-regs + pushes)` and, after the `_RV_HC_CALL` veneer
+(which set `sp = fp-2048`), rebuilt sp the same way; it now reads push k of n at
+`sp + (n-1-k)*8`, and the veneer keeps sp (it aligns to 16 for the host callee, saves ra and
+the caller's sp, and restores both), so ADD_RSP pops exactly what was pushed. RVRet42 is now
+exported as `&_RV_RET42`, not `&_RV_HC_CALL+28`. (2) IC_LEAVE re-derives sp from fp before
+popping the s-regs ENTER pushed, so a drift inside a body can never hand the caller wrong
+s-regs. No junk-sp symptom reappeared: the guest smokes (phase3's guest AOT, which is what
+reaches CALL_IMPORT, exepubs, thin-loader, guest-session, asm-repl, cfs, repl-holyc) are green.
+
+Measured after, on repl-cmp with `G(a,b)=a*10+b`, `F(a,b,c)=a*10000+b*100+c`,
+`H(a,b)=a+b` (F64): `G(G(2,x),1)`=231, `a*2+(a*3+(a*4+G(a,1)))`=39 (a=2), `F(7,G(2,x),9)`=72309,
+`0.5<x<H(1.0,2.0)` = 1/0/0 at x = 2/4/0, and sp read through an asm label (`rsp()`) is the same
+before and after all of them plus a 1000-iteration loop of nested calls. The 711e6372 image
+answers 230, 4367788001, 2280724508 and 1/1/0 there. Gate: `make repl-cmp` asserts ans=23139100,
+72309, 81000 and 777 (sp delta + 777). A nested call whose INNER callee is a CALL_IMPORT has no
+gated line (from the REPL `StrLen` and the other pubs arrive as IC_CALL).
 
 ## 43. `r += 10` on an initialised register local FAULTS in a guest-compiled function — OPEN
 
@@ -2449,3 +2466,25 @@ then `Du;` stops with a load access fault at `ld t0, 0x0(t2)` / `addi t0,t0,0xA`
 compound assignment reads `r` through an address it never computed, though `r` lives in s1.
 `if (f>1.0) r+=10;` does the same. Not investigated further.
 
+## 44. A forward branch over a CALL landed 16 bytes late on the rv64 guest — FIXED 2026-12-03
+
+MEASURED 2026-12-03 on repl-cmp (the 711e6372 image too): `I64 L4(I64 x){I64 i,s=0;
+for(i=0;i<3;i++) s=s+G(1,x); return s;}` answered 13 (G's last result, 39 is right). Disasm: the
+loop test `bge s2, t1` jumped into the middle of LEAVE, 16 bytes past `addi a0, s1, 0`. Cause:
+Compiler/BackC_RV.HC ICCall picked `jal` when the target was in reach, else `li`+`jalr`; the
+sizing passes run with buf=NULL, so the target never looked in reach and the long form was sized,
+while the emit pass fitted a 4-byte `jal`. Backward labels are re-set during the emit pass, but
+forward labels keep their sizing-pass address. **Fix:** ICCall has one size (24 bytes) in both
+forms: in reach (+-2 GiB) a pc-relative `auipc`+`jalr` padded with nops, else the callee
+address as a .dword loaded by auipc/ld (the CALL_IMPORT shape). It must stay pc-relative when it
+can: a guest-AOT call within one module has a module-relative target, and an absolute .dword of
+it KTRAPped phase3 (`RuntimeSeedInit`) on the first try. Gate: `make
+repl-cmp` asserts `L(3)`=81000 (a 1000-iteration loop of `s=s+G(G(i&1,x),1)`).
+
+## 45. `GetRSP()` in a guest-compiled function body returns a0, not sp — OPEN, and SILENT
+
+MEASURED 2026-12-03 on repl-cmp: `I64 S8(){return GetRSP();}` disassembles to ENTER and LEAVE
+alone; `I64 S4(I64 x){I64 a; a=GetRSP(); return a&0xFFFF;}` returns x. GetRSP is the
+`_intern IC_GET_RSP` (Compiler/RVExePubs.HC), and OptPass_RV.HC lowers it as a move into `res`;
+in these shapes nothing comes out. **Spelling that works:** `asm { RdSpA:: addi a0,sp,0 ret }`
+then `I64 (*rsp)()=RdSpA;` and call `rsp()`. Not investigated further.

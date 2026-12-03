@@ -520,7 +520,7 @@ Soft — does **not** gate phase3. Load→Call needle:
 | Soft missing other KernelA `#define`s | `TRUE`/`FALSE`/… still absent unless Soft-included or planted into loaded `cmp.asm_hash` |
 | `class` with member arrays / globals | Soft tip `CDolDocGlbls`+const-index plant OK; Kernel `CMenuEntry` Bool `pad[6]` Soft Cmp+Call **OK** (`+cmenuboolpad`) |
 | Nested `#include "Menu_RV"` → AdamLite Call | **OK** if Load→Call **before** flat Menu Load |
-| Guest `FileWrite` inside AdamLite.BIN | **OK** as Count→local then multi-STR `FileWrite` (CALL_IMPORT restores SP after `_RV_HC_CALL`). Guest plants LITE.TXT |
+| Guest `FileWrite` inside AdamLite.BIN | **OK** as Count→local then multi-STR `FileWrite` (the `_RV_HC_CALL` veneer keeps sp — limit #42). Guest plants LITE.TXT |
 | Local `U8 name[32]` | guest Cmp **OK** |
 | Local `U8 *p="lit"; return 1` | guest Cmp **OK** |
 | `*"lit"` / `return *p` / ident walk | guest Cmp+Call **OK** (`CmpU8StarType`: host AOT `type+1` was +1 byte; also prior pack `PREC<<16+i` → ic 0x4000). Ident walk still soft |

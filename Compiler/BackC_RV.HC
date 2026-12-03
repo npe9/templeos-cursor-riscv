@@ -365,14 +365,34 @@ U0 ICCall(CIntermediateCode *tmpi, I64 target_addr, I64 rip)
 {
   /* Direct call. Must preserve ra: expression JIT is `call; ret` without
  * ENTER, so jalr/jal would overwrite ra and ret would spin on itself. */
-  I64 offset;
+  // ONE size in every pass (limit #44). The JIT sizing passes run with buf=NULL, so `rip` is
+  // function-local and a near `jal` looked out of range: they sized the long `li`+`jalr`
+  // form, the emit pass fitted a 4-byte `jal`, and every FORWARD label after the call kept
+  // the sizing-pass address. A loop's exit branch then landed 16 bytes past its label,
+  // skipping `a0 = s` (`for(..) s=s+G(1,x); return s;` returned G's last result).
+  // Both forms are 24 bytes here. In reach (+-2 GiB): pc-relative auipc+jalr, padded -- it must
+  // stay pc-relative, because a guest-AOT call to a function of the same module has a
+  // MODULE-relative target that only a pc-relative call survives Load's relocation with
+  // (an absolute .dword of it KTRAPped phase3's RuntimeSeedInit). Out of reach: the callee
+  // address as a .dword (auipc/ld/jal), as CALL_IMPORT does.
+  I64 offset, hi, lo;
   RVAddi(tmpi, RV_REG_SP, RV_REG_SP, -16);
   RVSd(tmpi, RV_REG_RA, RV_REG_SP, 8);
   offset = target_addr - (rip + tmpi->ic_cnt);
-  if (offset >= -0x100000 && offset <= 0xFFFFF)
-    RVJal(tmpi, RV_REG_RA, offset);
-  else {
-    RVLi(tmpi, RV_REG_T6, target_addr);
+  if (offset >= -0x7FFFF800 && offset < 0x7FFFF800) {
+    hi = (offset + 0x800) >> 12;
+    lo = offset - (hi << 12);
+    RVAuipc(tmpi, RV_REG_T6, hi & 0xFFFFF);
+    RVJalr(tmpi, RV_REG_RA, RV_REG_T6, lo);
+    RVNop(tmpi);
+    RVNop(tmpi);
+    RVNop(tmpi);
+    RVNop(tmpi);
+  } else {
+    RVAuipc(tmpi, RV_REG_T6, 0);
+    RVLd(tmpi, RV_REG_T6, RV_REG_T6, 12);
+    RVJal(tmpi, RV_REG_ZERO, 12);
+    ICU64(tmpi, target_addr);
     RVJalr(tmpi, RV_REG_RA, RV_REG_T6, 0);
   }
   RVLd(tmpi, RV_REG_RA, RV_REG_SP, 8);

@@ -954,13 +954,12 @@ Bool RVPhase3GuestRuntime()
     return FALSE;
   RVPhase3Uart("RVPhase3: Runtime StartOS.BIN ready for StartOS Load.\n");
   // AdamCore: CALL_IMPORT via in-blob _RV_HC_CALL veneer → host HolyC / FileWrite.
-  // RVRet42 sits 28 bytes after _RV_HC_CALL (FP-2048 veneer, no post-SP fix).
   RVCmpExportOne("RVHCCall", &_RV_HC_CALL);
-  RVCmpExportOne("RVRet42", (I64)(&_RV_HC_CALL) + 28);
+  RVCmpExportOne("RVRet42", (I64)(&_RV_RET42));
   RVCmpExportOne("RVHCRet41", &RVHCRet41);
   RVCmpExportOne("RVHCAdd1", &RVHCAdd1);
   RVPhase3UartI64("RVPhase3: RVHCCall=", &_RV_HC_CALL);
-  RVPhase3UartI64("RVPhase3: RVRet42=", (I64)(&_RV_HC_CALL) + 28);
+  RVPhase3UartI64("RVPhase3: RVRet42=", (I64)(&_RV_RET42));
   RVPhase3UartI64("RVPhase3: RVHCRet41=", &RVHCRet41);
   RVPhase3Uart("RVPhase3: Runtime staging A:/Adam/AdamCore...\n");
   // Guest FileWrite multi-STR (RTL remat) plants READY+CORE without MakeAdam.
@@ -1434,7 +1433,7 @@ Bool RVPhase3StartOS()
     return FALSE;
   }
   RVCmpExportOne("RVHCCall", &_RV_HC_CALL);
-  RVCmpExportOne("RVRet42", (I64)(&_RV_HC_CALL) + 28);
+  RVCmpExportOne("RVRet42", (I64)(&_RV_RET42));
   RVCmpExportOne("RVHCRet41", &RVHCRet41);
   RVCmpExportOne("RVHCAdd1", &RVHCAdd1);
   RVCmpExportOne("DirMk", &DirMk);
