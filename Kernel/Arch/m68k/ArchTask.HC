@@ -10,7 +10,10 @@
 //
 // WHAT IS SAVED. The SysV m68k callee-saved d2..d7 and a2..a6. The HolyC m68k back end keeps
 // nothing in a register across a call except the frame pointer a6 (regs.h), so the rest is for
-// the ABI and for asm bodies, not for HolyC. The FP registers are not saved: the back end's F64
+// the ABI and for asm bodies, not for HolyC. THE HOLYC CONTRACT IS NARROWER THAN SysV: compiled
+// HolyC uses d2..d7 and a2 as scratch WITHOUT saving them, so an asm body that calls a HolyC
+// function keeps only a3..a6 across it (measured 2026-12-02 by the keep check in
+// tests/scripts/run_kernel_smoke.sh, which pins "kept=3": a3..a5). The FP registers are not saved: the back end's F64
 // code uses fp0..fp3 only between two instructions of one IC.
 //
 // RVTaskSwitch(save, load): the 14-word context KBootRV's RVSpawn/RVYield plant. Same INDICES

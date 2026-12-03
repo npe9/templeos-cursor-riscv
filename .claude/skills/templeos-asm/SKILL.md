@@ -44,7 +44,9 @@ asm {
 | arm32 | stack; [sp] = last arg, each I64 as (lo, hi) | r0:r1 | (lo, hi) pair |
 | m68k | stack above the return address, (hi, lo) big-endian | d0:d1 (hi:lo) | (hi, lo) pair |
 
-The caller pops in every case. The full table is in SELF_HOST_PER_ISA.md. Re-read it there
+The caller pops in every case. A body that CALLS HolyC keeps, across that call: x86-64 rbx and
+r12-r15, arm64 x19-x28, m68k only a3-a5 (compiled m68k HolyC uses d2-d7 and a2 as unsaved
+scratch; the keep check in run_kernel_smoke.sh pins it). The full table is in SELF_HOST_PER_ISA.md. Re-read it there
 before relying on a row; it is updated when a backend changes.
 
 ## 2. Try an encoding: `holyc-riscv --asm <isa>`
