@@ -63,7 +63,7 @@ line="$(printf '%s\n' "$out" | grep -F "$EXPECT_PREFIX" | head -1)"
 if ! printf '%s\n' "$out" | grep -qF "ZOrder OK"; then
   echo "FAIL kernel-win-zorder smoke — a window painted over the one in front of it:" >&2
   printf '%s\n' "$out" | grep -F "ZOrder" | sed 's/^/  /' >&2
-  echo "  (RVWinMgrDrawIts paints in array-index order; win_z_buf is filled and never read)" >&2
+  echo "  (check RVWinMgrDrawIts paints back to front by w->z; and that the case pens are palette indices)" >&2
   exit 1
 fi
 

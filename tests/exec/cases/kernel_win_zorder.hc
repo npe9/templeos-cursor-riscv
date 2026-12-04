@@ -16,8 +16,11 @@
 // Painting back-to-front by z fixes it; so does a per-cell win_z_buf clip in GrPlot0. Both are
 // checked here by reading the overlap pixel out of the compose buffer.
 #include "/Kernel/Kernel_RV.PRJ"
-#define ZORDER_FRONT_COLOR 0x00FF00FF
-#define ZORDER_BACK_COLOR  0x0000FF00
+// Pens are stock PALETTE INDICES (dc->color.c0.color), not XRGB: an XRGB value's low byte
+// was read as the pen, so 0x00FF00FF became COLOR_MONO and the check compared two unrelated
+// pixels. Two distinct indices, compared through RVColor, cannot be confused that way.
+#define ZORDER_FRONT_COLOR RED
+#define ZORDER_BACK_COLOR  GREEN
 U0 ZOrderFrontDrawIt(CRVWin *w, CRVDC *dc)
 {
   if (!dc)
@@ -100,7 +103,11 @@ I64 main()
   px = 30 * FONT_WIDTH + 4;
   py = 25 * FONT_HEIGHT + 4;
   got = rv_fb.pixels[py * rv_fb.width + px] & 0x00FFFFFF;
-  want = ZORDER_FRONT_COLOR;
+  want = RVColor(ZORDER_FRONT_COLOR) & 0x00FFFFFF;
+  if (want == (RVColor(ZORDER_BACK_COLOR) & 0x00FFFFFF)) {
+    Print("ZOrder setup FAIL front and back pens map to one pixel 0x%06X\n", want);
+    return 1;
+  }
   h = RVFbHash() & 0xFFFFFFFF;
   Print("ZOrder front=%d(z=%d) back=%d(z=%d) overlap=(%d,%d) got=0x%06X want=0x%06X hash=0x%08X\n", front, wf->z, back, wb->z, px, py, got, want, h);
   if (got != want) {
