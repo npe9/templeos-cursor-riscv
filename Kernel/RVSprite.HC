@@ -211,7 +211,7 @@ U0 Sprite3(CRVDC *dc = NULL, I64 x, I64 y, I64 z, U8 *elems, Bool just_one_elem 
       case SPT_TEXT :
       case SPT_TEXT_BOX :
       case SPT_TEXT_DIAMOND :
-      GrPrint(dc, tmpg->ps.x1 + x, tmpg->ps.y1 + y, tmpg->ps.st);
+      GrPrint(dc, tmpg->ps.x1 + x, tmpg->ps.y1 + y, "%s", tmpg->ps.st);
       break;
       case SPT_BITMAP :
       RVSpriteBlotBitmap(dc, tmpg->pwhu.x1 + x, tmpg->pwhu.y1 + y, tmpg->pwhu.width, tmpg->pwhu.height, &tmpg->pwhu.u, tmpg->pwhu.width + 7 & ~7);

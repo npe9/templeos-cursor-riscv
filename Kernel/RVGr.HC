@@ -1193,7 +1193,7 @@ U0 GrPutChar(CRVDC *dc = NULL, I64 x, I64 y, I64 ch)
   dc->color = saved;
 }
 
-U0 GrPrint(CRVDC *dc = NULL, I64 x, I64 y, U8 *st)
+U0 RVGrPrintStr(CRVDC *dc, I64 x, I64 y, U8 *st)
 {
   //Literal string (no formatting). Newline advances by FONT_HEIGHT.
   I64 cx;
@@ -1212,6 +1212,14 @@ U0 GrPrint(CRVDC *dc = NULL, I64 x, I64 y, U8 *st)
     GrPutChar(dc, cx, y, *st++);
     cx += FONT_WIDTH;
   }
+}
+
+U0 GrPrint(CRVDC *dc = NULL, I64 x, I64 y, U8 *fmt,...)
+{
+  //Stock signature (Adam/Gr/GrBitMap.HC): fmt is a Print() format.
+  U8 *buf = StrPrintJoin(NULL, fmt, argc, argv);
+  RVGrPrintStr(dc, x, y, buf);
+  Free(buf);
 }
 
 U0 GrBorder(CRVDC *dc = NULL, I64 x1, I64 y1, I64 x2, I64 y2, I64 step = 1, I64 start = 0)
@@ -1342,7 +1350,7 @@ U0 RVWinFill(I64 x, I64 y, I64 w, I64 h, U32 face, U32 border, U8 *title = NULL)
   GrRect(dc, x, y, w, FONT_HEIGHT + 4);
   if (title) {
     dc->color = YELLOW;
-    GrPrint(dc, x + 4, y + 2, title);
+    GrPrint(dc, x + 4, y + 2, "%s", title);
   }
 }
 // --- CDC copy/diff + 8-bit GR-lite + soft ScrnCast + flat mesh (libs-first) ---
