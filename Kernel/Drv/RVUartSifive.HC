@@ -13,7 +13,7 @@ Bool RVUartPutS(U8 *st)
 // HiFive Unmatched — where this driver is the console — the first keystroke after the REPL banner
 // vanished into the C runtime's stub for it ("2+3;" evaluated as "+3;"). The ring is consulted
 // before the hardware by every reader below.
-#define RV_UART_SOFT_CAP 256
+#define RV_UART_SOFT_CAP 1024 //power of 2; holds a whole RVLineEd line (RV_LED_MAX) typed during an eval
 I64 RVUartSoft = 0;
 U8 RVUartSoftRx[RV_UART_SOFT_CAP];
 I64 RVUartSoftHead = 0;

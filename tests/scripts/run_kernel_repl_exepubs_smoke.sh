@@ -166,6 +166,7 @@ feed() {
      "I64 Wn(I64 c){QueInit(&wq[c-4]);QueIns(&wq[c-3],&wq[c*0]);QueInsRev(&wq[c-2],&wq[0]);return c*10+(wq[0].next==&wq[1])+(wq[0].last==&wq[2])*2;}",
      "I64 Wo(I64 c){QueRem(&wq[c-3]);return c*10+(wq[0].next==&wq[2]);}",
      "Wn(4)*100+Wo(4)+7000000;",
+     "7300000".("+1" x 150).";",
      "q",
     );
     select(undef,undef,undef,5);
@@ -254,6 +255,12 @@ done
 #   579*10000 + 444*10 + 1 = 5794441.  The 540fd3a3 image answered Sr=-96655677, Sf=-96646324.
 if ! printf '%s\n' "$out" | grep -qx "ans=5794441"; then
   echo "FAIL kernel-repl-exepubs smoke — GetRSP()/GetRBP() in a fn body (limit #45): no ans=5794441" >&2
+  fail=1
+fi
+# A 308-character input line. The prompt's line buffer was 160 bytes and the editor dropped every
+# key past 159 without a sound, so the prefix was compiled and the rest (here the ;) was lost.
+if ! printf '%s\n' "$out" | grep -qx "ans=7300150"; then
+  echo "FAIL kernel-repl-exepubs smoke — a 308-char input line: no ans=7300150" >&2
   fail=1
 fi
 # HolyC limit #43 on the rv64 guest: `x op= y` on a REGISTER local or parameter. The back end

@@ -13,7 +13,7 @@
 #define RV_LINE_ED_HC
 #help_index "Term"
 #define RV_LED_HIST 16
-#define RV_LED_MAX 192
+#define RV_LED_MAX 1024
 U8 rv_led_hist[RV_LED_HIST * RV_LED_MAX];
 I64 rv_led_hist_n, rv_led_hist_pos;
 // completion hook: fills `out` with the completion of `word`, returns TRUE if it found one
@@ -236,6 +236,10 @@ public I64 RVLineEd(U8 *buf, I64 max, U8 *prompt = NULL)
       rv_led_pos = cur;
       complete = rv_led_complete_fn;
       j = complete(word, comp, 128);
+      if (j == 1 && i + StrLen(comp) >= max) {
+        RVUartPutS("\a"); //the completion would not fit in buf
+        continue;
+      }
       if (j == 1) {
         // replace [i,cur) with comp
         buf[i] = 0;
@@ -336,8 +340,12 @@ public I64 RVLineEd(U8 *buf, I64 max, U8 *prompt = NULL)
       }
       continue;
     }
-    if (ch < ' ' || ch > 126 || n >= max - 1)
+    if (ch < ' ' || ch > 126)
       continue;
+    if (n >= max - 1) {
+      RVUartPutS("\a"); //full: say so -- a silently dropped key once cut every REPL line at 159
+      continue;
+    }
     i = n;
     while (i > cur) {
       buf[i] = buf[i - 1];

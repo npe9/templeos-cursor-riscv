@@ -50,11 +50,13 @@ public U0 Funs(U8 *filt = NULL)
   UartPutS("Board: Gpio GpioRd(pin) GpioIe(pin,on) GpioWr(pin,val) GpioArm GpioRelease(pin) PowerOff Pci Eth Temp Rtc Sd SdRd(blk) L2 Pwm(ch,duty) PwmOff Morse(a,b,c) LedBlink(ch,n) Led(r,g,b) PwmAny(ch,duty) PwmFree(ch,duty) Dump(addr,lines) Peek(addr) PeekU32(addr) PeekU64(addr) Clk EthAb EthInit EthTx EthRx FlashMap(on)\n");
 }
 I64 dbg_view_ready;
+// The prompt's input line. File scope, not a local of main: growing main's frame is the
+// precondition of HOLYC_STRUCT_LIMITS #22. It was a 160-byte local and cut every line at 159.
+U8 repl_line[RV_LED_MAX];
 I64 main()
 {
   I64 r, n, ok = 0, brk;
   U8 buf[64];
-  U8 line[160];
   CTask *adam = 0x86900000;
   MemSet(adam, 0, sizeof(CTask));
   Fs = adam;
@@ -463,12 +465,12 @@ I64 main()
     // History + Tab completion at the main prompt too (RVUartGetLine has neither). The prompt
     // belongs to the editor now: it redraws the line, and a line longer than the text column
     // scrolls sideways under the cursor rather than running over the sidebar.
-    n = RVLineEd(line, 160, "> ");
+    n = RVLineEd(repl_line, RV_LED_MAX - 1, "> "); //-1: room for the "\n" below
     if (n < 0)
       continue;
     if (n <= 0)
       continue;
-    if (line[0] == 'q' && (!line[1] || line[1] == ';'))
+    if (repl_line[0] == 'q' && (!repl_line[1] || repl_line[1] == ';'))
       break;
     if (RVTrapRecoverArm()) {
       I64 cause = RVTrapRecoverCause();
@@ -508,10 +510,10 @@ I64 main()
     // Give the line back the newline the editor stripped: that newline is what ends the
     // statement (RVLexNewlineSemi), so without it `40+3` reaches the compiler as an unfinished
     // expression and the rule never gets a chance to fire.
-    if (StrLen(line) < 158)
-      StrCat(line, "\n");
+    if (StrLen(repl_line) < RV_LED_MAX - 1)
+      StrCat(repl_line, "\n");
     RVUartIrqInit();
-    r = ExePutS(line);
+    r = ExePutS(repl_line);
     RVUartIrqOff();
     while ((brk = RVUartGetBuffered()) >= 0)
       RVUartSoftEnqueue(brk & 0xFF);

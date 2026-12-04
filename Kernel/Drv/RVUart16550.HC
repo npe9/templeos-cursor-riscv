@@ -11,7 +11,7 @@
 #endif
 #define RV_UART_XON  0x11
 #define RV_UART_XOFF 0x13
-#define RV_UART_SOFT_CAP 256
+#define RV_UART_SOFT_CAP 1024 //power of 2; holds a whole RVLineEd line (RV_LED_MAX) typed during an eval
 I64 RVUartFc = 1;
 I64 RVUartTxPaused = 0;
 I64 RVUartHwFc = 0;
