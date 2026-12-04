@@ -179,25 +179,24 @@ feed() {
      "40+2;",
      "q",
     );
-    # The guest asks the terminal how big it is (CSI 6n) before it lays anything out. Answer as
-    # a 120x40 screen: the reply sits in the UART queue until the probe reads it, and a smoke
-    # that never answers would only ever exercise the 80x25 default.
-    print "\e[40;120R";
-    select(undef,undef,undef,5);
-    for my $x (@l){
-      if ($x =~ s/^\x01//) { print $x; }   # bare key for the in-trap debugger, no newline
-      else { print $x,"\n"; }
-      select(undef,undef,undef,0.8);
-    }
-    select(undef,undef,undef,2);
+    # NUL-separated for tools/guest/feed_prompted.py; a leading \x01 marks a bare key sequence
+    print join("\0", @l);
   '
 }
-out="$(feed | $TIMEOUT 180 "$QEMU" -M virt -m 128M -bios none \
-  -kernel "$T/kp.elf" -nographic 2>&1 | LC_ALL=C tr -d '\r')"
+# Each item is sent only when the guest is back at its prompt and quiet (feed_prompted.py). The
+# old feed sent a line every 0.8 s whatever the guest was doing, and keys typed ahead landed in
+# repaints and in the screens the assertions replay: a different string went missing run to run.
+# The guest asks the terminal how big it is (CSI 6n) before it lays anything out. Answer as a
+# 120x40 screen (--first): the reply sits in the UART queue until the probe reads it, and a
+# smoke that never answers would only ever exercise the 80x25 default.
+feed > "$T/items"
+out="$($TIMEOUT 600 python3 -I "$ROOT/tools/guest/feed_prompted.py" "$T/items" --first '\x1b[40;120R' \
+  -- "$QEMU" -M virt -m 128M -bios none -kernel "$T/kp.elf" -nographic 2>"$T/feed.err" | LC_ALL=C tr -d '\r')"
 
 # Keep the raw stream: when an assertion about a pane fails, the only way to see why is to
 # replay it by hand.
 printf '%s' "$out" > "$OUTDIR/asm_repl_ui.out"
+cp "$T/feed.err" "$OUTDIR/asm_repl_ui.feed"
 
 # Reconstruct the terminal from the escape stream. The renderer only sends cells that CHANGED,
 # so a pane's text is not contiguous in the output: painting "Da (addresses)" over
@@ -299,8 +298,14 @@ need_screen() {
 }
 
 fail=0
+# Every line has to get its prompt back: one that does not means input was typed ahead of the
+# guest again, which is the race this smoke used to lose at random.
+if [ -s "$T/feed.err" ]; then
+  echo "FAIL asm-repl smoke -- the feed lost the prompt (see $OUTDIR/asm_repl_ui.feed)" >&2
+  fail=1
+fi
 need() {
-  if ! printf '%s\n' "$out" | grep -qF -- "$1"; then
+  if ! grep -qF -- "$1" <<<"$out"; then   # not printf | grep -q: grep quits early, printf gets EPIPE
     echo "FAIL asm-repl smoke -- missing: $1" >&2
     fail=1
   fi
@@ -479,6 +484,7 @@ check_layout 76 "resize-mark" "at 120x40" "regs machine memory"
 check_layout 56 "qemu-system-riscv64" "after the resize to 100 columns" "regs machine memory"
 
 if [ "$fail" -ne 0 ]; then
+  sed 's/^/  /' "$T/feed.err" >&2
   printf '%s\n' "$out" | grep -E 'A2|ExePutS|ans=|Except|Error|FAIL|OK|probe|Cmp|Compiler_RV' | head -40 | sed 's/^/  /' >&2
   printf '%s\n' "$out" | tail -30 | sed 's/^/  /' >&2
   exit 1
