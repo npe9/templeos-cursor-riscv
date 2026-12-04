@@ -127,24 +127,24 @@ fi
 # shellcheck disable=SC2086
 case "$LOAD" in
   bios)
-    out="$($TIMEOUT 20 "$QEMU" -M "$QEMU_M" $QEMU_EXTRA_STR -bios "$ELF" -nographic </dev/null 2>&1 | tr -d '\r')" ;;
+    out="$($TIMEOUT 20 "$QEMU" -M "$QEMU_M" $QEMU_EXTRA_STR -bios "$ELF" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')" ;;
   loader)
-    out="$($TIMEOUT 20 "$QEMU" -M "$QEMU_M" $QEMU_EXTRA_STR -device "loader,file=$ELF,cpu-num=0" -nographic </dev/null 2>&1 | tr -d '\r')" ;;
+    out="$($TIMEOUT 20 "$QEMU" -M "$QEMU_M" $QEMU_EXTRA_STR -device "loader,file=$ELF,cpu-num=0" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')" ;;
   ot_kernel)
     # OpenTitan rejects -bios none as a filename; -kernel loads flash @ ENTRY.
-    out="$($TIMEOUT 20 "$QEMU" -M "$QEMU_M" $QEMU_EXTRA_STR -kernel "$ELF" -nographic </dev/null 2>&1 | tr -d '\r')" ;;
+    out="$($TIMEOUT 20 "$QEMU" -M "$QEMU_M" $QEMU_EXTRA_STR -kernel "$ELF" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')" ;;
   jh7110_virt)
     # JH7110 map overlap on virt (same UART/CLINT/PLIC bases; see PLATFORM.md).
-    out="$($TIMEOUT 20 "$QEMU" -M virt -m 128M -bios none -kernel "$ELF" -nographic </dev/null 2>&1 | tr -d '\r')" ;;
+    out="$($TIMEOUT 20 "$QEMU" -M virt -m 128M -bios none -kernel "$ELF" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')" ;;
   board_loader)
     # Real board image at its real link address. -kernel cannot do this: on sifive_u
     # it enters at DRAM base, so a 0x80200000 image would load and never run.
     # The first loader writes the bin, the second sets the boot hart's reset PC.
     out="$($TIMEOUT 20 "$QEMU" -M "$QEMU_M" $QEMU_EXTRA_STR \
             -device "loader,file=$BIN,addr=$BOARD_ENTRY" \
-            -device "loader,addr=$BOARD_ENTRY,cpu-num=$BOARD_HART" -nographic </dev/null 2>&1 | tr -d '\r')" ;;
+            -device "loader,addr=$BOARD_ENTRY,cpu-num=$BOARD_HART" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')" ;;
   *)
-    out="$($TIMEOUT 20 "$QEMU" -M "$QEMU_M" $QEMU_EXTRA_STR -kernel "$ELF" -nographic </dev/null 2>&1 | tr -d '\r')" ;;
+    out="$($TIMEOUT 20 "$QEMU" -M "$QEMU_M" $QEMU_EXTRA_STR -kernel "$ELF" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')" ;;
 esac
 if printf '%s\n' "$out" | grep -qF "plat-smoke: PASS"; then
   if [ -n "$EXTRA_NEEDLE" ] && ! printf '%s\n' "$out" | grep -qF "$EXTRA_NEEDLE"; then

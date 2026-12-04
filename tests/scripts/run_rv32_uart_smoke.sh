@@ -33,7 +33,7 @@ fi
   "$LD" -m elf32lriscv -T "$HARNESS/link_rv32.ld" -nostdlib --no-warn-mismatch -o p0.elf crt0.o blob_in.o ) \
   >/dev/null 2>&1 || { echo "FAIL rv32-uart smoke — link error" >&2; exit 1; }
 
-out="$($TIMEOUT 20 "$QEMU" -M virt -bios none -kernel "$T/p0.elf" -nographic </dev/null 2>&1 | tr -d '\r')"
+out="$($TIMEOUT 20 "$QEMU" -M virt -bios none -kernel "$T/p0.elf" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "$EXPECT" && printf '%s\n' "$out" | grep -qE "$EXPECT2_RE"; then
   echo "RV32 uart smoke: OK"
   exit 0

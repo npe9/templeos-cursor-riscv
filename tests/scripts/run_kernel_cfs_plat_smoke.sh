@@ -81,10 +81,10 @@ if [ "$PROFILE" = board ]; then
   fi
   out="$($TIMEOUT 240 "$QEMU" -M sifive_u -bios none -smp 2 \
           -device "loader,file=$BIN,addr=0x80200000" \
-          -device "loader,addr=0x80200000,cpu-num=1" -nographic </dev/null 2>&1 | tr -d '\r')"
+          -device "loader,addr=0x80200000,cpu-num=1" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 else
   out="$($TIMEOUT 240 "$QEMU" -M "$DEFCONFIG" -m 256M -bios none -kernel "$ELF" -nographic \
-          </dev/null 2>&1 | tr -d '\r')"
+          </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 fi
 
 mkdir -p "$KDIR"

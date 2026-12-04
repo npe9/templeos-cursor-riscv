@@ -394,7 +394,7 @@ feed | $TIMEOUT 75 "$QEMU" -M sifive_u -smp 2 -bios none $DIRTY_ARGS \
   -device "loader,file=$OUTDIR/repl_unmatched.bin,addr=$ENTRY" \
   -device "loader,addr=$ENTRY,cpu-num=1" -nographic >"$R/out.log" 2>&1
 fi
-tr -d '\r' <"$R/out.log" >"$R/out.txt"
+LC_ALL=C tr -d '\r' <"$R/out.log" >"$R/out.txt"
 
 echo "repl-unmatched: UART, last 25 lines:"
 tail -25 "$R/out.txt" | sed 's/^/  uart: /'

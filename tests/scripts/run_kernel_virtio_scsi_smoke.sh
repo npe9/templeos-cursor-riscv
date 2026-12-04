@@ -48,7 +48,7 @@ fi
 
 out="$($TIMEOUT 30 "$QEMU" -M virt -m 256M -bios none -kernel "$T/kp.elf" -nographic \
         -drive file="$T/disk.img",if=none,format=raw,id=hd0 \
-        -device virtio-scsi-device -device scsi-hd,drive=hd0 </dev/null 2>&1 | tr -d '\r')"
+        -device virtio-scsi-device -device scsi-hd,drive=hd0 </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "$EXPECT" || printf '%s\n' "$out" | grep -qF "$EXPECT_READY"; then
   echo "Kernel-virtio-scsi smoke: OK"
   exit 0

@@ -51,7 +51,7 @@ echo "hello-unmatched: $OUT/hello.bin ($(wc -c <"$OUT/hello.bin") bytes) entry $
 run_on() { # $1 = cpu-num
   $TIMEOUT 15 "$QEMU" -M sifive_u -smp 2 -bios none \
     -device "loader,file=$OUT/hello.bin,addr=$ENTRY" \
-    -device "loader,addr=$ENTRY,cpu-num=$1" -nographic </dev/null 2>&1 | tr -d '\r'
+    -device "loader,addr=$ENTRY,cpu-num=$1" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r'
 }
 
 rc=0

@@ -47,7 +47,7 @@ fi
   >/dev/null 2>&1 || { echo "FAIL cfs smoke — link error" >&2; exit 1; }
 
 out="$($TIMEOUT 180 "$QEMU" -M virt -m 256M -bios none -kernel "$T/kp.elf" -nographic \
-        </dev/null 2>&1 | tr -d '\r')"
+        </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 
 rc=0
 # The 22 needles, their four groups and the reason each group is separate all live in

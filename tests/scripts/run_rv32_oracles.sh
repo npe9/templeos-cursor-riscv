@@ -43,7 +43,7 @@ while IFS=$'\t' read -r src want; do
   else
     ( cd "$d" && "$OBJCOPY" -I binary -O elf32-littleriscv blob.bin blob_in.o && \
       "$LD" -m elf32lriscv -T "$HARNESS/link_rv32.ld" -nostdlib --no-warn-mismatch -o p.elf "$T/crt0.o" blob_in.o ) >"$d/ld.log" 2>&1
-    out="$("$TIMEOUT" "$TSEC" "$QEMU" -M virt -bios none -kernel "$d/p.elf" -nographic </dev/null 2>&1 | tr -d '\r')"
+    out="$("$TIMEOUT" "$TSEC" "$QEMU" -M virt -bios none -kernel "$d/p.elf" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
     got="$(printf '%s\n' "$out" | sed -n 's/^ORACLE \([0-9a-f]\{16\}\)$/\1/p' | head -1)"
     if [ -n "$got" ] && [ "$got" = "$want" ]; then st=PASS; n_pass=$((n_pass+1))
     elif [ -n "$got" ] && [ "${got:8}" = "${want:8}" ]; then st=LOW32; n_low=$((n_low+1))

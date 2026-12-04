@@ -42,7 +42,7 @@ fi
   >/dev/null 2>&1 || { echo "FAIL kernel-virtio-input smoke — link error" >&2; exit 1; }
 
 out="$($TIMEOUT 30 "$QEMU" -M virt -m 256M -bios none -kernel "$T/kp.elf" -nographic \
-        -device virtio-keyboard-device </dev/null 2>&1 | tr -d '\r')"
+        -device virtio-keyboard-device </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "$EXPECT"; then
   echo "Kernel-virtio-input smoke: OK"
   exit 0

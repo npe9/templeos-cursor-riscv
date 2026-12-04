@@ -39,7 +39,7 @@ fi
   >/dev/null 2>&1 || { echo "FAIL smp smoke — link error" >&2; exit 1; }
 
 cp "$T/smp.elf" "$OUTDIR/smp.elf"
-out="$($TIMEOUT 20 "$QEMU" -M virt -smp 2 -bios none -kernel "$T/smp.elf" -nographic </dev/null 2>&1 | tr -d '\r')"
+out="$($TIMEOUT 20 "$QEMU" -M virt -smp 2 -bios none -kernel "$T/smp.elf" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "smp-smoke: hart1_count=42 PASS"; then
   echo "SMP smoke: OK"
   exit 0

@@ -84,7 +84,7 @@ fi
 # (and therefore the console device), not which hart runs.
 out="$($TIMEOUT 15 "$QEMU" -M virt -m 256M -smp 2 -bios none \
         -device "loader,file=$BIN,addr=0x80200000" \
-        -device loader,addr=0x80200000,cpu-num=1 -nographic </dev/null 2>&1 | tr -d '\r')"
+        -device loader,addr=0x80200000,cpu-num=1 -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "plat-smoke: PASS"; then
   fail_ctl 2 "the SiFive UART at 0x10010000"
 else
@@ -109,7 +109,7 @@ if "$OBJCOPY" -O binary --only-section=.user_blob "$KDIR/plat.elf" "$T/blob.bin"
     "$OBJCOPY" -O binary "$T/plat_dflt.elf" "$T/plat_dflt.bin"
     out="$($TIMEOUT 15 "$QEMU" -M sifive_u -smp 2 -bios none \
             -device "loader,file=$T/plat_dflt.bin,addr=0x80200000" \
-            -device loader,addr=0x80200000,cpu-num=1 -nographic </dev/null 2>&1 | tr -d '\r')"
+            -device loader,addr=0x80200000,cpu-num=1 -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
     if printf '%s\n' "$out" | grep -qF "ORACLE "; then
       fail_ctl 3 "the C harness UART layout (16550 oracle still printed ORACLE)"
     elif ! printf '%s\n' "$out" | grep -qF "plat-smoke: PASS"; then
@@ -131,7 +131,7 @@ fi
 # the application core and that the crt0 gate is not simply "whatever hart arrives".
 out="$($TIMEOUT 15 "$QEMU" -M sifive_u -smp 2 -bios none \
         -device "loader,file=$BIN,addr=0x80200000" \
-        -device loader,addr=0x80200000,cpu-num=0 -nographic </dev/null 2>&1 | tr -d '\r')"
+        -device loader,addr=0x80200000,cpu-num=0 -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 # The gate is now also expected to SAY so. "Produces no PASS" is satisfied by a dead UART, a bad
 # load address or a hung QEMU just as well as by the gate working, so the control asserts the
 # positive fact too: crt0's BOOT_REPORT_UART path prints "h0" from the hart it turned away. That

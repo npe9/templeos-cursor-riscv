@@ -41,7 +41,7 @@ fi
   >/dev/null 2>&1 || { echo "FAIL fwcfg smoke — link error" >&2; exit 1; }
 
 cp "$T/fwcfg.elf" "$OUTDIR/fwcfg.elf"
-out="$($TIMEOUT 20 "$QEMU" -M virt -bios none -kernel "$T/fwcfg.elf" -nographic </dev/null 2>&1 | tr -d '\r')"
+out="$($TIMEOUT 20 "$QEMU" -M virt -bios none -kernel "$T/fwcfg.elf" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "fwcfg-smoke: PASS"; then
   echo "fw_cfg smoke: OK"
   exit 0

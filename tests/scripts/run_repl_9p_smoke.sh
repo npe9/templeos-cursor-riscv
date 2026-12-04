@@ -60,7 +60,7 @@ for ((t = 0; t < 900; t++)); do
 done
 kill "$qpid" 2>/dev/null || true
 wait "$qpid" 2>/dev/null || true
-out="$(tr -d '\r' <"$log")"
+out="$(LC_ALL=C tr -d '\r' <"$log")"
 rm -f "$log"
 # NinepSmoke returns 0. The guest Compiler_RV REPL prints that as `ans=0`; the hex spelling
 # belonged to the thin JIT image retired in 080f729, which is why this grep never matched again

@@ -58,7 +58,7 @@ fi
 
 # Onboard cadence_gem; user netdev optional (TX works without peers; RX uses LBL).
 out="$($TIMEOUT 30 "$QEMU" -M sifive_u -m 256M -bios none -kernel "$T/kp.elf" -nographic \
-        -nic user </dev/null 2>&1 | tr -d '\r')"
+        -nic user </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "$EXPECT_TX" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_RX" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_PASS"; then

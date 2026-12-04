@@ -227,7 +227,7 @@ kill "$QPID" 2>/dev/null
 QPID=""
 
 POST="$T/post.log"
-tr -d '\r' <"$UART" >"$POST"
+LC_ALL=C tr -d '\r' <"$UART" >"$POST"
 # Show the TAIL, not the head: firmware's banner is ~60 lines and the whole point is
 # what came after the handover. A head -20 window showed only OpenSBI and hid the needles.
 echo "takeover: UART, last 22 lines of $(wc -l <"$POST" | tr -d ' ') (firmware banner above):"

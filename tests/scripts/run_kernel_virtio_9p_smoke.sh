@@ -46,7 +46,7 @@ fi
 
 out="$($TIMEOUT 30 "$QEMU" -M virt -m 256M -bios none -kernel "$T/kp.elf" -nographic \
         -fsdev local,id=fsdev0,path="$T/share",security_model=none \
-        -device virtio-9p-device,fsdev=fsdev0,mount_tag=hostshare </dev/null 2>&1 | tr -d '\r')"
+        -device virtio-9p-device,fsdev=fsdev0,mount_tag=hostshare </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if ! printf '%s\n' "$out" | grep -qF "$EXPECT"; then
   echo "FAIL kernel-virtio-9p smoke — expected line not found:" >&2
   echo "  want: $EXPECT" >&2

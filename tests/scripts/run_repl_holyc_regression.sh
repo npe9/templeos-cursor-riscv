@@ -308,7 +308,7 @@ wait "$feeder" 2>/dev/null || true
 rm -f "$fifo"
 
 # Strip ANSI / CR (harmless on thin path; matches legacy regression hygiene)
-sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$log" | tr -d '\r' >"${log}.clean"
+sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$log" | LC_ALL=C tr -d '\r' >"${log}.clean"
 mv "${log}.clean" "$log"
 
 expect_text "HolyC AOT REPL"

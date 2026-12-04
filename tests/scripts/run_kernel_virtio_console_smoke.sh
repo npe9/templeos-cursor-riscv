@@ -44,7 +44,7 @@ fi
 
 out="$($TIMEOUT 30 "$QEMU" -M virt -m 256M -bios none -kernel "$T/kp.elf" -nographic \
         -chardev file,id=vc0,path="$T/vc.out" -device virtio-serial-device -device virtconsole,chardev=vc0 \
-        </dev/null 2>&1 | tr -d '\r')"
+        </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "$EXPECT" || printf '%s\n' "$out" | grep -qF "$EXPECT_READY"; then
   echo "Kernel-virtio-console smoke: OK"
   exit 0

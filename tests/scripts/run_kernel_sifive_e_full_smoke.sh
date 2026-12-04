@@ -20,7 +20,7 @@ printf '%s\n' "$out"
 ELF="$ROOT/build/kernels/sifive_e/kernel-fe310.elf"
 [ -f "$ELF" ] || { echo "FAIL fe310-full smoke — missing $ELF" >&2; exit 1; }
 
-out="$($TIMEOUT 20 "$QEMU" -M sifive_e -bios none -kernel "$ELF" -nographic </dev/null 2>&1 | tr -d '\r')"
+out="$($TIMEOUT 20 "$QEMU" -M sifive_e -bios none -kernel "$ELF" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 ok=1
 for needle in \
   "fe310-boot: in_dtim" \

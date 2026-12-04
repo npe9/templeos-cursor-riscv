@@ -135,7 +135,7 @@ fi
     "$OUTDIR/crt0.o" "$OUTDIR/oracle_out.o" blob_in.o ) >/dev/null 2>&1 \
   || { echo "FAIL osal-printf — link error" >&2; exit 1; }
 $TIMEOUT 60 "$QEMU" -M virt -m 256M -bios none -kernel "$T/k.elf" -nographic </dev/null 2>&1 \
-  | tr -d '\r' | grep -vE '^ORACLE|terminating on signal' > "$T/hc.txt"
+  | LC_ALL=C tr -d '\r' | grep -vE '^ORACLE|terminating on signal' > "$T/hc.txt"
 
 # --- the property ------------------------------------------------------------------------------
 if ! diff -u "$T/ref.txt" "$T/hc.txt" > "$T/diff.txt"; then

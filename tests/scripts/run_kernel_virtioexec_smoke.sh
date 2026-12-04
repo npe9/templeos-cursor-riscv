@@ -58,7 +58,7 @@ fi
   >/dev/null 2>&1 || { echo "FAIL kernel-virtioexec smoke — link error" >&2; exit 1; }
 
 out="$($TIMEOUT 30 "$QEMU" -M virt -m 256M -bios none -kernel "$T/kp.elf" -nographic \
-        -drive file="$T/disk.img",if=none,format=raw,id=hd0 -device virtio-blk-device,drive=hd0 </dev/null 2>&1 | tr -d '\r')"
+        -drive file="$T/disk.img",if=none,format=raw,id=hd0 -device virtio-blk-device,drive=hd0 </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "$EXPECT" && printf '%s\n' "$out" | grep -qF "$EXPECT2"; then
   echo "Kernel-virtioexec smoke: OK"
   exit 0

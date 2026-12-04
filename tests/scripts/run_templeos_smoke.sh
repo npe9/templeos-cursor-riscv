@@ -23,7 +23,7 @@ check_elf() {
   local want="$2"
   local name="$3"
   local out
-  out="$($TIMEOUT_CMD 5 "$QEMU" -M virt -bios none -kernel "$elf" -nographic </dev/null 2>&1 | tr -d '\r' || true)"
+  out="$($TIMEOUT_CMD 5 "$QEMU" -M virt -bios none -kernel "$elf" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r' || true)"
   if ! echo "$out" | grep -q "ORACLE $want"; then
     echo "FAIL $name — expected ORACLE $want in:" >&2
     echo "$out" >&2

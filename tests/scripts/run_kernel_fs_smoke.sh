@@ -19,7 +19,7 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 if ! HOLYC_INCLUDE_ROOT="$ROOT" "$COMPILER" "$SRC" -o "$T/blob.bin" >/dev/null 2>&1; then echo "FAIL fs smoke — compile" >&2; exit 1; fi
 ( cd "$T" && "$OBJCOPY" -I binary -O elf64-littleriscv blob.bin blob_in.o && "$LD" -T "$HARNESS/link_exec.ld" -nostdlib --no-warn-mismatch -o f.elf "$OUTDIR/crt0.o" "$OUTDIR/oracle_out.o" blob_in.o ) >/dev/null 2>&1 || { echo "FAIL fs smoke — link" >&2; exit 1; }
 python3 -c "open('$T/disk.img','wb').write(b'\x00'*(512*128))"
-run(){ $TIMEOUT 20 "$QEMU" -M virt -bios none -kernel "$T/f.elf" -nographic -drive file=$T/disk.img,format=raw,if=none,id=hd0 -device virtio-blk-device,drive=hd0 </dev/null 2>&1 | tr -d '\r'; }
+run(){ $TIMEOUT 20 "$QEMU" -M virt -bios none -kernel "$T/f.elf" -nographic -drive file=$T/disk.img,format=raw,if=none,id=hd0 -device virtio-blk-device,drive=hd0 </dev/null 2>&1 | LC_ALL=C tr -d '\r'; }
 out1="$(run)"; out2="$(run)"
 if printf '%s\n' "$out1" | grep -qF "fresh disk: formatted" && printf '%s\n' "$out2" | grep -qF "persisted: 2 files, hello.txt='Hello from the RISC-V filesystem!'"; then
   echo "Kernel-fs smoke: OK"; exit 0

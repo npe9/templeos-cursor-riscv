@@ -387,7 +387,7 @@ for ((t = 0; t < 600; t++)); do
 done
 kill "$qpid" 2>/dev/null || true
 wait "$qpid" 2>/dev/null || true
-out="$(tr -d '\r' <"$log")"
+out="$(LC_ALL=C tr -d '\r' <"$log")"
 got="$(echo "$out" | grep -oE 'ans=0x[0-9a-f]{16}' | sed 's/ans=0x//' || true)"
 
 if [ "$got" != "${expected%$'\n'}" ]; then
@@ -414,7 +414,7 @@ for ((t = 0; t < 3000; t++)); do
 done
 kill "$qpid" 2>/dev/null || true
 wait "$qpid" 2>/dev/null || true
-demo_out="$(tr -d '\r' <"$log")"
+demo_out="$(LC_ALL=C tr -d '\r' <"$log")"
 for t in "${EXPECT_TEXT[@]}"; do
   if ! grep -qF -- "$t" "$log"; then
     echo "FAIL REPL smoke — demo output missing: $t" >&2

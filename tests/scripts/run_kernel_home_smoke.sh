@@ -51,7 +51,7 @@ fi
   exit 1
 }
 
-out="$($TIMEOUT 20 "$QEMU" -M virt -bios none -kernel "$T/home.elf" -nographic </dev/null 2>&1 | tr -d '\r')"
+out="$($TIMEOUT 20 "$QEMU" -M virt -bios none -kernel "$T/home.elf" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if ! printf '%s\n' "$out" | grep -qF "$EXPECT_SOFT_DIR"; then
   echo "FAIL kernel-home smoke — SoftCd DirCur ::/ honesty:" >&2
   printf '%s\n' "$out" | grep -v 'import unresolved' | grep -FiE 'SoftCd|DirCur|FAIL' | head -10 | sed 's/^/  got: /' >&2

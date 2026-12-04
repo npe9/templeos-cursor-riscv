@@ -49,7 +49,7 @@ fi
 
 cp "$T/vt.elf" "$OUTDIR/vt.elf"
 
-out="$($TIMEOUT 60 "$QEMU" -M virt -m 128M -bios none -kernel "$T/vt.elf" -nographic </dev/null 2>&1 | tr -d '\r')"
+out="$($TIMEOUT 60 "$QEMU" -M virt -m 128M -bios none -kernel "$T/vt.elf" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 clean="$(printf '%s\n' "$out" | grep -v 'import unresolved')"
 
 # Reconstruct the terminal from the escape stream: the renderer only sends CHANGED cells, so

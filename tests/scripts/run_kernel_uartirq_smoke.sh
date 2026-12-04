@@ -17,7 +17,7 @@ fi
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 if ! HOLYC_INCLUDE_ROOT="$ROOT" "$COMPILER" "$SRC" -o "$T/blob.bin" >/dev/null 2>&1; then echo "FAIL uartirq smoke — compile" >&2; exit 1; fi
 ( cd "$T" && "$OBJCOPY" -I binary -O elf64-littleriscv blob.bin blob_in.o && "$LD" -T "$HARNESS/link_exec.ld" -nostdlib --no-warn-mismatch -o u.elf "$OUTDIR/crt0.o" "$OUTDIR/oracle_out.o" blob_in.o ) >/dev/null 2>&1 || { echo "FAIL uartirq smoke — link" >&2; exit 1; }
-out="$(printf 'hello\n' | $TIMEOUT 20 "$QEMU" -M virt -bios none -kernel "$T/u.elf" -nographic 2>&1 | tr -d '\r')"
+out="$(printf 'hello\n' | $TIMEOUT 20 "$QEMU" -M virt -bios none -kernel "$T/u.elf" -nographic 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "got: 'hello' len=5"; then echo "Kernel-uartirq smoke: OK"; exit 0; fi
 echo "FAIL uartirq smoke — expected input not received:" >&2
 printf '%s\n' "$out" | grep -v 'import unresolved' | head -6 | sed 's/^/  got: /' >&2

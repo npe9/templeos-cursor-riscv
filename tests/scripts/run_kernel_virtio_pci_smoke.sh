@@ -50,7 +50,7 @@ fi
 
 # PCI-only attach so VirtioBlkInit takes VirtioPciBlk (no virtio-blk-device).
 out="$($TIMEOUT 30 "$QEMU" -M virt -m 256M -bios none -kernel "$T/kp.elf" -nographic \
-        -drive file="$T/disk.img",if=none,format=raw,id=hd0 -device virtio-blk-pci,drive=hd0 </dev/null 2>&1 | tr -d '\r')"
+        -drive file="$T/disk.img",if=none,format=raw,id=hd0 -device virtio-blk-pci,drive=hd0 </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "$EXPECT"; then
   echo "Kernel-virtio-pci smoke: OK"
   exit 0

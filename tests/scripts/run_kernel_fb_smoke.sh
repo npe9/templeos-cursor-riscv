@@ -76,7 +76,7 @@ if kill -0 "$qpid" 2>/dev/null && [ -S "$T/qmp.sock" ]; then
 fi
 kill "$qpid" 2>/dev/null || true
 wait "$qpid" 2>/dev/null || true
-out="$(tr -d '\r' < "$ser")"
+out="$(LC_ALL=C tr -d '\r' < "$ser")"
 
 if ! printf '%s\n' "$out" | grep -qF "$EXPECT_PREFIX"; then
   echo "FAIL kernel-fb smoke — no hash line:" >&2

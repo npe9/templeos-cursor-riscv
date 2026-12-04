@@ -100,7 +100,7 @@ grep -q 'listening on' "$T/srv.log" || { echo "FAIL ninep-eth smoke — server d
 # Exactly the invocation run_kernel_sifive_gem_smoke.sh uses and passes with, with the socket
 # backend in place of `-nic user` so there is a real peer on the other end of the GEM.
 out="$($TIMEOUT 60 "$QEMU" -M sifive_u -m 256M -bios none -smp 2 -kernel "$T/kp.elf" -nographic \
-        -nic socket,connect=127.0.0.1:"$PORT" </dev/null 2>&1 | tr -d '\r')"
+        -nic socket,connect=127.0.0.1:"$PORT" </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 wait $SRVPID 2>/dev/null
 
 rc=0

@@ -45,7 +45,7 @@ fi
 
 out="$($TIMEOUT 60 "$QEMU" -M virt -m 256M -bios none -kernel "$T/kp.elf" -nographic \
         -audiodev none,id=snd0 -device virtio-sound-device,audiodev=snd0 \
-        </dev/null 2>&1 | tr -d '\r')"
+        </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "$EXPECT" && printf '%s\n' "$out" | grep -qE 'virtio-snd: tx_ok=[1-9]'; then
   if ! printf '%s\n' "$out" | grep -qE 'virtio-snd: timing_ms=[0-9]+'; then
     echo "FAIL kernel-virtio-snd smoke — missing wall-clock timing needle:" >&2

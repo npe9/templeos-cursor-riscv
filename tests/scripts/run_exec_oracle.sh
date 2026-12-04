@@ -151,7 +151,7 @@ oracle_line() {   # stdin: emulator output -> the hex after "ORACLE ", or empty
   # "Booting from ROM..ORACLE 0000000000001fff" -- a start-anchored match found nothing and
   # reported "printed no ORACLE line", which is indistinguishable from the guest crashing.
   # That cost a debugging detour on code that was already correct.
-  tr -d '\r' | sed -n 's/.*ORACLE \([0-9a-f]\{16\}\).*/\1/p' | head -1
+  LC_ALL=C tr -d '\r' | sed -n 's/.*ORACLE \([0-9a-f]\{16\}\).*/\1/p' | head -1
 }
 
 # compile_arm <arm> <source>: writes $OUT/<arm>.bin, or the refusal to $OUT/<arm>.err

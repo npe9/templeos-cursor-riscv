@@ -54,7 +54,7 @@ fi
   "$LD" -T "$HARNESS/link_exec.ld" -nostdlib --no-warn-mismatch -o kp.elf "$OUTDIR/crt0.o" "$OUTDIR/oracle_out.o" blob_in.o ) \
   >/dev/null 2>&1 || { echo "FAIL kernel-fsshell smoke — link error" >&2; exit 1; }
 
-out="$(printf 'mkdir DOCS\nwrite HELLO.TXT hello world\ndir\ncat HELLO.TXT\ncd DOCS\nwrite NOTE.TXT inside docs\ncat NOTE.TXT\nrun HELLO.PRG\nexit\n' | $TIMEOUT 30 "$QEMU" -M virt -bios none -kernel "$T/kp.elf" -nographic 2>&1 | tr -d '\r')"
+out="$(printf 'mkdir DOCS\nwrite HELLO.TXT hello world\ndir\ncat HELLO.TXT\ncd DOCS\nwrite NOTE.TXT inside docs\ncat NOTE.TXT\nrun HELLO.PRG\nexit\n' | $TIMEOUT 30 "$QEMU" -M virt -bios none -kernel "$T/kp.elf" -nographic 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "$EXPECT" && printf '%s\n' "$out" | grep -qF "$EXPECT2"; then
   echo "Kernel-fsshell smoke: OK"
   exit 0

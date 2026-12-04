@@ -47,7 +47,7 @@ fi
 cp "$T/span.elf" "$OUTDIR/span.elf"
 
 out="$($TIMEOUT 300 "$QEMU" -M virt -m 128M -bios none -kernel "$T/span.elf" \
-  -device ramfb -display none -serial stdio </dev/null 2>&1 | tr -d '\r')"
+  -device ramfb -display none -serial stdio </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 
 if ! printf '%s\n' "$out" | grep -qF "$EXPECT_PREFIX"; then
   echo "FAIL kernel-span smoke — no smoke line:" >&2

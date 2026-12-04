@@ -18,7 +18,7 @@ fi
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 if ! HOLYC_INCLUDE_ROOT="$ROOT" "$COMPILER" "$SRC" -o "$T/blob.bin" >/dev/null 2>&1; then echo "FAIL monitor smoke — compile" >&2; exit 1; fi
 ( cd "$T" && "$OBJCOPY" -I binary -O elf64-littleriscv blob.bin blob_in.o && "$LD" -T "$HARNESS/link_exec.ld" -nostdlib --no-warn-mismatch -o m.elf "$OUTDIR/crt0.o" "$OUTDIR/oracle_out.o" blob_in.o ) >/dev/null 2>&1 || { echo "FAIL monitor smoke — link" >&2; exit 1; }
-out="$( { printf 'c'; sleep 0.5; printf 'c'; sleep 0.5; printf 'q'; } | $TIMEOUT 20 "$QEMU" -M virt -bios none -kernel "$T/m.elf" -nographic 2>&1 | tr -d '\r')"
+out="$( { printf 'c'; sleep 0.5; printf 'c'; sleep 0.5; printf 'q'; } | $TIMEOUT 20 "$QEMU" -M virt -bios none -kernel "$T/m.elf" -nographic 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qE 'c counter=[0-9]+' && printf '%s\n' "$out" | grep -qF "bye final=1"; then echo "Kernel-monitor smoke: OK"; exit 0; fi
 echo "FAIL monitor smoke — expected monitor output not found:" >&2
 printf '%s\n' "$out" | grep -v 'import unresolved' | head -8 | sed 's/^/  got: /' >&2

@@ -59,7 +59,7 @@ fi
   >/dev/null 2>&1 || { echo "FAIL kernel-virtioshell smoke — link error" >&2; exit 1; }
 
 shell() { printf "$1" | $TIMEOUT 30 "$QEMU" -M virt -m 256M -bios none -kernel "$T/kp.elf" -nographic \
-            -drive file="$T/disk.img",if=none,format=raw,id=hd0 -device virtio-blk-device,drive=hd0 2>&1 | tr -d '\r'; }
+            -drive file="$T/disk.img",if=none,format=raw,id=hd0 -device virtio-blk-device,drive=hd0 2>&1 | LC_ALL=C tr -d '\r'; }
 
 out1="$(shell 'mkdir DOCS\nwrite HELLO.TXT hello world\ndir\nexit\n')"   # session 1: create
 out2="$(shell 'dir\ncat HELLO.TXT\nexit\n')"                             # session 2: read back (same disk)

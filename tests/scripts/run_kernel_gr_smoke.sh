@@ -64,7 +64,7 @@ fi
 cp "$T/gr.elf" "$OUTDIR/gr.elf"
 
 out="$($TIMEOUT 40 "$QEMU" -M virt -m 128M -bios none -kernel "$T/gr.elf" \
-  -device ramfb -display none -serial stdio </dev/null 2>&1 | tr -d '\r')"
+  -device ramfb -display none -serial stdio </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 
 if ! printf '%s\n' "$out" | grep -qF "$EXPECT_PREFIX"; then
   echo "FAIL kernel-gr smoke — no hash line:" >&2

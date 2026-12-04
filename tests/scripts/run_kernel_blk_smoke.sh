@@ -19,7 +19,7 @@ if ! HOLYC_INCLUDE_ROOT="$ROOT" "$COMPILER" "$SRC" -o "$T/blob.bin" >/dev/null 2
 ( cd "$T" && "$OBJCOPY" -I binary -O elf64-littleriscv blob.bin blob_in.o && "$LD" -T "$HARNESS/link_exec.ld" -nostdlib --no-warn-mismatch -o b.elf "$OUTDIR/crt0.o" "$OUTDIR/oracle_out.o" blob_in.o ) >/dev/null 2>&1 || { echo "FAIL blk smoke — link" >&2; exit 1; }
 # fresh zeroed disk image
 python3 -c "open('$T/disk.img','wb').write(b'\x00'*(512*64))"
-out="$($TIMEOUT 20 "$QEMU" -M virt -bios none -kernel "$T/b.elf" -nographic -drive file=$T/disk.img,format=raw,if=none,id=hd0 -device virtio-blk-device,drive=hd0 </dev/null 2>&1 | tr -d '\r')"
+out="$($TIMEOUT 20 "$QEMU" -M virt -bios none -kernel "$T/b.elf" -nographic -drive file=$T/disk.img,format=raw,if=none,id=hd0 -device virtio-blk-device,drive=hd0 </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 persisted="$(dd if=$T/disk.img bs=512 skip=5 count=1 2>/dev/null | head -c 14)"
 if printf '%s\n' "$out" | grep -qF "verified=1" && [ "$persisted" = "RISCV-BLOCK-OK" ]; then
   echo "Kernel-blk smoke: OK"; exit 0

@@ -43,7 +43,7 @@ fi
   >/dev/null 2>&1 || { echo "FAIL kernel-virtio-net smoke — link error" >&2; exit 1; }
 
 out="$($TIMEOUT 30 "$QEMU" -M virt -m 256M -bios none -kernel "$T/kp.elf" -nographic \
-        -netdev user,id=net0 -device virtio-net-device,netdev=net0 </dev/null 2>&1 | tr -d '\r')"
+        -netdev user,id=net0 -device virtio-net-device,netdev=net0 </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "$EXPECT_TX" && printf '%s\n' "$out" | grep -qF "$EXPECT_RX"; then
   echo "Kernel-virtio-net smoke: OK"
   exit 0

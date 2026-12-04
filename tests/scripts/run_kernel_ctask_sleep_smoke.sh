@@ -43,7 +43,7 @@ fi
   "$LD" -T "$HARNESS/link_exec.ld" -nostdlib --no-warn-mismatch -o kp.elf "$OUTDIR/crt0.o" "$OUTDIR/oracle_out.o" blob_in.o ) \
   >/dev/null 2>&1 || { echo "FAIL kernel-ctask-sleep smoke — link error" >&2; exit 1; }
 
-out="$($TIMEOUT 30 "$QEMU" -M virt -bios none -kernel "$T/kp.elf" -nographic </dev/null 2>&1 | tr -d '\r')"
+out="$($TIMEOUT 30 "$QEMU" -M virt -bios none -kernel "$T/kp.elf" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "$EXPECT" && printf '%s\n' "$out" | grep -qF "$EXPECT2"; then
   echo "Kernel-ctask-sleep smoke: OK"
   exit 0
