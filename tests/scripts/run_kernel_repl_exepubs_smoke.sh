@@ -144,6 +144,28 @@ feed() {
      "P(4);",
      "I64 c1=4000,b1=32;",
      "c1+Btr(&b1,5)+b1*10000;",
+     "I64 Wa(I64 c){I64 x=-7;return c*10+(c*100+AbsI64(x));}",
+     "I64 Wb(I64 c){return c*10+MaxI64(c*2+1,c*3);}",
+     "I64 Wc(I64 c){return c*10+MinU64(c*2+1,c*3)*SignI64(c-9);}",
+     "I64 Wd(I64 c){return c*1000+ToUpper(c+93);}",
+     "Wa(4)*1000000000+Wb(4)*10000000+Wc(4)*100000+Wd(4);",
+     "I64 We(I64 c){I64 b=0x1F;I64 r=c*10+LBtr(&b,0);return r*1000+b;}",
+     "I64 Wf(I64 c){I64 b=0;I64 r=c*10+LBtc(&b,5);return r*1000+b;}",
+     "I64 Wg(I64 c){I64 b=8;I64 r=c*10;if (Bt(&b,3)) r+=1;return r+c*100*Bt(&b,c-1);}",
+     "We(4)*10000000000+Wf(4)*100000+Wg(4);",
+     "I64 Wh(I64 c){I64 a[4];a[0]=1;a[1]=2;a[2]=3;a[3]=4;SwapI64(&a[c-3],&a[c*0+3]);return a[1]*10+a[3];}",
+     "I64 Wi(I64 c){U8 a[4];a[0]=1;a[1]=2;a[2]=3;a[3]=4;SwapU8(&a[c-3],&a[c*0+3]);return a[1]*10+a[3];}",
+     "I64 Wj(I64 c){U16 a[4];a[0]=1;a[1]=2;a[2]=3;a[3]=4;SwapU16(&a[c-3],&a[c*0+3]);return a[1]*10+a[3];}",
+     "I64 Wk(I64 c){U32 a[4];a[0]=1;a[1]=2;a[2]=3;a[3]=4;SwapU32(&a[c-3],&a[c*0+3]);return a[1]*10+a[3];}",
+     "Wh(4)*1000000+Wi(4)*10000+Wj(4)*100+Wk(4);",
+     "F64 Wl(F64 c){return c*10+Sqrt(c*c)*Sqr(c-2);}",
+     "F64 Wm(F64 c){F64 x=-2.5;return c*10+Abs(x);}",
+     "ToI64(Wl(4.0))*10000+ToI64(Wm(4.0)*10);",
+     "class WQ {WQ *next,*last;};",
+     "WQ wq[4];",
+     "I64 Wn(I64 c){QueInit(&wq[c-4]);QueIns(&wq[c-3],&wq[c*0]);QueInsRev(&wq[c-2],&wq[0]);return c*10+(wq[0].next==&wq[1])+(wq[0].last==&wq[2])*2;}",
+     "I64 Wo(I64 c){QueRem(&wq[c-3]);return c*10+(wq[0].next==&wq[2]);}",
+     "Wn(4)*100+Wo(4)+7000000;",
      "q",
     );
     select(undef,undef,undef,5);
@@ -273,6 +295,21 @@ done
 for want in 1473092 159342200 70703044991 8114970410 40101003 4001; do
   if ! printf '%s\n' "$out" | grep -qx "ans=$want"; then
     echo "FAIL kernel-repl-exepubs smoke — op=/intern shapes in a fn body: no ans=$want" >&2
+    fail=1
+  fi
+done
+# The rest of the inline interns, each with an operand stacked across it (`c*10 + I(...)`) or
+# with stacked ADDRESS arguments (Swap*/Que* take `&a[c-3]`). No defect found on 3d053469; these
+# hold the t4 rule (#46) for every intern the RV back end lowers inline.
+#   Wa..Wd(4): Abs 447, Max(9,12) 52, MinU64*Sign 40-9=31, ToUpper('a') 4065 -> 447523104065
+#   We(4): LBtr bit0 of 0x1F -> 41, b=30;  Wf(4): LBtc bit5 of 0 -> 40, b=32;  Wg(4): Bt const
+#     index in a branch 41, then +400 -> 410304003200441
+#   Wh..Wk(4): SwapI64/U8/U16/U32 of a[1],a[3] -> 42 each -> 42424242
+#   Wl(4.0)=40+4*4=56, Wm(4.0)=42.5 -> 560425;  Wn/Wo: QueInit/Ins/InsRev 43, QueRem 41 -> 7004341
+# Keep each fed line under 159 characters: the REPL cuts longer lines there (see the handoff).
+for want in 447523104065 410304003200441 42424242 560425 7004341; do
+  if ! printf '%s\n' "$out" | grep -qx "ans=$want"; then
+    echo "FAIL kernel-repl-exepubs smoke — inline intern over a stacked operand: no ans=$want" >&2
     fail=1
   fi
 done
