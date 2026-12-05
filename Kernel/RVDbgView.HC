@@ -548,8 +548,10 @@ I64 DbgTrapHook(I64 cause, I64 epc, I64 tval)
     if (ch != 'r') {
       // Not ours: hand the byte back through the soft RX ring so the REPL still sees the line
       // the operator was typing. Swallowing it made a fed line arrive one character short,
-      // which looks like the line silently vanished.
-      RVUartSoftEnqueue(ch);
+      // which looks like the line silently vanished. Unget, not Enqueue: the read that got this
+      // key drained the rest of the line into the ring BEHIND it, and appending put it after
+      // the newline -- the REPL saw an empty line, then this key glued to the NEXT line.
+      RVUartSoftUnget(ch);
       break;
     }
     Dbg;

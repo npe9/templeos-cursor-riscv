@@ -85,6 +85,17 @@ U0 RVUartSoftEnqueue(I64 ch)
   RVUartSoftHead = nh;
 }
 
+U0 RVUartSoftUnget(I64 ch)
+{ //Push a byte back at the FRONT of the soft ring: the next read returns it. SoftEnqueue appends,
+  // so a key handed back after a drain had already queued the rest of the line came out AFTER it
+  // (the fault debugger's foreign key: `s\n` reached the REPL as `\n`, then `s`).
+  I64 nt = (RVUartSoftTail - 1) & (RV_UART_SOFT_CAP - 1);
+  if (nt == RVUartSoftHead)
+    return;
+  RVUartSoftRx[nt] = ch;
+  RVUartSoftTail = nt;
+}
+
 U0 RVUartRxDrain()
 {
   I64 ch;
