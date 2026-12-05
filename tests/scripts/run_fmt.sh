@@ -36,6 +36,13 @@ if [[ ! -s "$LIST" ]]; then
   echo "error: holyc_fmt_paths.sh produced no files" >&2
   exit 1
 fi
+# The GATE judges what is committed, as GitHub Actions does: an untracked work-in-progress file
+# made a local `make ci` red that the pushed tree is not. `make fmt` still formats every file.
+if [[ "$MODE" == "check" ]]; then
+  git -C "$ROOT" ls-files >"$TMP/tracked"
+  grep -Fxf "$TMP/tracked" "$LIST" >"$LIST.t" || true
+  mv "$LIST.t" "$LIST"
+fi
 
 fail=0
 changed=0
