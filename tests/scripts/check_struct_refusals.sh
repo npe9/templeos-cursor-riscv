@@ -50,16 +50,21 @@ if "$COMPILER" "$D/sizeof_arrow.hc" -o /dev/null >/dev/null 2>&1; then
   rc=1
 fi
 
-# `fn(args)->member` resolves the arrow against the type of the call's FIRST ARGUMENT, not its
-# return type, and refuses with a diagnostic naming the wrong class. Refusing is correct -- the
-# alternative is a silent wrong load mid-expression -- and the workaround is a hoisted local.
+# `fn(args)->member` is ACCEPTED when the call returns a single-star class pointer (asserted by
+# value in tests/exec/cases/e_call_arrow_member.hc). With any other return type there is no class
+# to take the member from -- the arguments' class used to stand in, silently -- so it is refused.
 # docs/HOLYC_STRUCT_LIMITS.md #17.
-if "$COMPILER" "$D/call_arrow_member.hc" -o /dev/null >/dev/null 2>&1; then
-  echo "FAIL struct-refusals — fn(args)->member was ACCEPTED. If that is deliberate, this file" >&2
-  echo "  moves to tests/exec/cases with its value asserted, and the hoisted locals in the cFS" >&2
-  echo "  driver can be inlined -- see docs/HOLYC_STRUCT_LIMITS.md #17." >&2
+if "$COMPILER" "$D/call_arrow_nonclass.hc" -o /dev/null >/dev/null 2>&1; then
+  echo "FAIL struct-refusals — '->' on a call returning a NON-class pointer was ACCEPTED; the member" >&2
+  echo "  would resolve against the arguments' class or none (offset 0) -- limit #17" >&2
   rc=1
+else
+  msg=$("$COMPILER" "$D/call_arrow_nonclass.hc" -o /dev/null 2>&1 | head -1)
+  case "$msg" in
+    *"not a class pointer"*) ;;
+    *) echo "FAIL struct-refusals — call_arrow_nonclass.hc refused for the WRONG reason: $msg" >&2; rc=1 ;;
+  esac
 fi
 
-[ "$rc" = 0 ] && echo "struct-refusals: >8-byte class return refused, <=8-byte and pointer returns accepted, undeclared ALL-CAPS statement refused, sizeof-through-arrow refused, call-arrow-member refused"
+[ "$rc" = 0 ] && echo "struct-refusals: >8-byte class return refused, <=8-byte and pointer returns accepted, undeclared ALL-CAPS statement refused, sizeof-through-arrow refused, call-arrow on a non-class return refused"
 exit $rc

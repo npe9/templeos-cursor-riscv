@@ -617,8 +617,10 @@ static void DerefDroppingAddressSlot(Compiler *cc) {
             t->ic_code == IC_DIV || t->ic_code == IC_MOD ||
             t->ic_code == IC_AND || t->ic_code == IC_OR  || t->ic_code == IC_XOR ||
             t->ic_code == IC_SHL || t->ic_code == IC_SHR || t->ic_code == IC_USHR ||
-            t->ic_code == IC_PUSH_ARG || t->ic_code == IC_IMM_I64 || t->ic_code == IC_DEREF))
+            t->ic_code == IC_PUSH_ARG || t->ic_code == IC_IMM_I64 || t->ic_code == IC_DEREF ||
+            t->ic_code == IC_CALL_END))
     ICAdd(cc, IC_EVAL_DROP, 8, RT_I64);   // IC_DEREF: `p->m` at offset 0 — the pointer value's slot
+                                          // IC_CALL_END: `Fn()->m` at offset 0 — the call pushed it
   ICAdd(cc, IC_DEREF, 0, RT_I64);
 }
 
@@ -1379,8 +1381,10 @@ static void SetCallResultPtr(Compiler *cc, CHashFun *func) {
     // A class pointee has no primitive size: without the class, `Fn()+k` scaled by 8.
     cc->expr_elem_size = func->ptr_stars_cnt == 1 && func->ret_pointee_class ?
                          func->ret_pointee_class->size : 0;
-    if (func->ptr_stars_cnt == 1 && func->ret_pointee_class)
+    if (func->ptr_stars_cnt == 1 && func->ret_pointee_class) {
       cc->last_expr_class = func->ret_pointee_class;   // so `(Fn()+k)->m` finds m
+      cc->call_class_just_loaded = true;               // so `Fn()->m` may skip the extra load
+    }
     cc->expr_pointee = func->ret_pointed_to;
     cc->call_ptr_just_loaded = true;
   } else {
@@ -1422,7 +1426,7 @@ static bool EmitNoParenCall(Compiler *cc, CHashFun *func) {
 static bool ParsePrimary(Compiler *cc) {
   cc->var_just_loaded = false;
   cc->global_just_loaded = false;
-  cc->call_ptr_just_loaded = false; cc->str_lit_just_loaded = false;
+  cc->call_ptr_just_loaded = false; cc->call_class_just_loaded = false; cc->str_lit_just_loaded = false;
   bool addr_of = cc->addr_of_ident;
   cc->addr_of_ident = false;
   // Default: no global variable context until we identify one
@@ -2997,8 +3001,19 @@ static bool ParsePostfix(Compiler *cc) {
       char *member_name = strdup(cc->lex.token_str);
       
       // First dereference the pointer — unless the auto-deref already loaded it, or the operand
-      // is a parenthesised expression, whose value IS the pointer.
-      if (!on_paren_value && !(cc->flags & CCF_RAX) && !(cc->ic_tail && cc->ic_tail->ic_code == IC_DEREF)) {
+      // is a parenthesised expression, whose value IS the pointer, or a call, whose RESULT is
+      // the pointer. `Fn()->m` / bare `DocPut->flags` used to load through the returned pointer
+      // first (its first word taken as the base), so a NULL first word trapped at the member
+      // offset and any other first word read a wrong object silently; `(Fn())->m` was right.
+      bool on_call_value = cc->ic_tail && cc->ic_tail->ic_code == IC_CALL_END;
+      if (on_call_value && !cc->call_class_just_loaded) {
+        // No class-pointer return to resolve the member against: last_expr_class is whatever
+        // the arguments left (limit #17), and a NULL class means offset 0 with no diagnostic.
+        Error(cc, "'->' on a call whose return type is not a class pointer");
+        return false;
+      }
+      if (!on_paren_value && !on_call_value && !(cc->flags & CCF_RAX) &&
+          !(cc->ic_tail && cc->ic_tail->ic_code == IC_DEREF)) {
         ICAdd(cc, IC_DEREF, 0, RT_I64);
       }
       

@@ -838,7 +838,36 @@ miscompiled would be worse, and that is the direction a careless fix would take 
 asserting the value. The arrow form is valid C, NASA uses it, and the substitution above is a
 deviation that only exists because of this.
 
-## 17. `fn(args)->member` resolves the arrow against the FIRST ARGUMENT's type — OPEN, and with a SCALAR argument it is SILENT
+## 17. `fn(args)->member` resolves the arrow against the FIRST ARGUMENT's type — FIXED 2026-12-04 for a class-pointer return; refused otherwise
+
+**Status 2026-12-04: FIXED.** Two defects, both gone:
+
+1. *Class.* The member was looked up in the class the ARGUMENTS left behind. A call that returns
+   a single-star class pointer now sets that class (`SetCallResultPtr`), so the member resolves
+   against the return type.
+2. *One load too many.* After that, `Fn()->m` compiled. However, the arrow still dereferenced the
+   returned pointer before adding the member offset, as if the call had returned the ADDRESS of
+   a pointer. The arrow now treats an `IC_CALL_END` tail as a value, the way it already treated
+   a parenthesised one. At offset 0 the call's pushed result is dropped
+   (`DerefDroppingAddressSlot`). `Fn()->m` and `(Fn())->m` now compile byte-identically.
+   This is the bug stock code hit: Psalmody's `if (DocPut) DocPut->flags|=DOCF_FORM;` faulted
+   at mtval 0x58, the offset of `flags` added to the first word of the CDoc. Any non-NULL
+   first word read a different object **silently**.
+
+`tests/exec/cases/e_call_arrow_member.hc` asserts eight shapes by value, with a decoy in every
+first word so a stray load gives a wrong byte, not a trap. The shapes are: the original
+`GetA(&b,1)->y`, a scalar-argument accessor at offset 0 and at offset 2, a bare `Cur->x`, a
+chain through an offset-0 pointer, `|=` and `=` through the call, and the parenthesised form.
+The old compiler traps on it.
+
+**Still refused, on purpose:** `->` on a call that does NOT return a single-star class pointer
+(`I64 *Fn()`, a call through a function-pointer member, whose return class is not recorded).
+The error is `'->' on a call whose return type is not a class pointer`, pinned by
+`tests/holyc/refused/call_arrow_nonclass.hc`. Before, the arguments' class stood in silently.
+Hoist such a call into a typed local.
+
+The history below is the record of how it was found.
+
 
 ```c
 class A { U32 x; U32 y; };
@@ -855,7 +884,7 @@ names a class that has nothing to do with the expression, which makes the first 
 
 **It refuses rather than miscompiling**, and that is the whole reason this is a limit and not a
 defect report. Reading `y` at `B`'s offset for `y`, or at any offset of its own, would be a
-silent wrong load in the middle of an expression. `tests/holyc/refused/call_arrow_member.hc`
+silent wrong load in the middle of an expression. `tests/holyc/refused/call_arrow_member.hc` (now `tests/exec/cases/e_call_arrow_member.hc`)
 pins the refusal.
 
 **The workaround is a local**, and it compiles:
