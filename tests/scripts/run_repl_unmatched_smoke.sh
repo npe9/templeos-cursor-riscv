@@ -330,16 +330,10 @@ trap - EXIT
 # it enters at DRAM base, so a 0x80200000 image would load and never be entered.
 R="$(mktemp -d)"
 trap 'rm -rf "$R"' EXIT
-# Pace the input: the REPL's line editor drops characters on unpaced input, and stdin must
-# not arrive while CInit is still running.
-feed() {
-  perl -e '
-    $|=1;
-    select(undef,undef,undef,6);
-    for my $x ("2+3;", "\"%d %d\\n\",7;", "Clk;", "EthAb;", "9*9;", "q") { print $x,"\n"; select(undef,undef,undef,1.2); }
-    select(undef,undef,undef,3);
-  '
-}
+# Each line goes in only when the guest is back at its prompt and quiet (tools/guest/feed_prompted.py):
+# a fixed per-line delay typed ahead of a slow guest and lost characters run to run.
+# items: NUL-separated; \x01 = bare keys, \x02 = a line that wedges (no prompt comes back).
+items() { printf '%s\0' "$@" > "$R/items"; }
 # Poison the heap-control window first, so the payload loader that follows wins everywhere
 # the two overlap and only the window the image treats as pristine is left dirty.
 DIRTY_ARGS=""
@@ -361,38 +355,27 @@ fi
 # still enabled, which left the ISR eating every later keystroke).
 # This is a QEMU TWIN, not the board image: it is built with UART0 on PLIC source 4 because that
 # is where -M sifive_u puts it. The board's 39 is unreachable here.
+FIRST=()
 if [ -n "${TOS_REPL_CTRLC:-}" ]; then
-  mkfifo "$R/in"
-  ( for i in $(seq 1 300); do sleep 0.1; grep -q "type HolyC; 'q' quits" "$R/out.log" 2>/dev/null && break; done
-    sleep 1; printf 'I64 i; while(1) i++;\n'; sleep 4; printf '\003'; sleep 4
-    printf '2+3;\n'; sleep 3; printf 'q\n'; sleep 2 ) > "$R/in" &
-  feeder=$!
-  # shellcheck disable=SC2086
-  $TIMEOUT 75 "$QEMU" -M sifive_u -smp 2 -bios none $DIRTY_ARGS \
-    -device "loader,file=$OUTDIR/repl_unmatched.bin,addr=$ENTRY" \
-    -device "loader,addr=$ENTRY,cpu-num=1" -nographic <"$R/in" >"$R/out.log" 2>&1
-  wait $feeder 2>/dev/null
+  items $'\x02I64 i; while(1) i++;' $'\x01\x03' '2+3;' 'q'
+elif [ -n "${TOS_REPL_CPR:-}" ]; then
+  # Same lines as the default feed, so one needle list serves both modes: the cursor reply glued
+  # to the first keystrokes, sent the moment the banner is printed, then the missing-argument
+  # format string that must report Except:StrPrint.
+  FIRST=(--first '\x1b[40;120R2+3;\n' --first-after "type HolyC; 'q' quits")
+  items '"%d %d\n",7;' 'Clk;' 'EthAb;' '9*9;' 'q'
+else
+  items '2+3;' '"%d %d\n",7;' 'Clk;' 'EthAb;' '9*9;' 'q'
+fi
+# shellcheck disable=SC2086
+$TIMEOUT 200 python3 -I "$ROOT/tools/guest/feed_prompted.py" "$R/items" ${FIRST[@]+"${FIRST[@]}"} --total 180 \
+  -- "$QEMU" -M sifive_u -smp 2 -bios none $DIRTY_ARGS \
+  -device "loader,file=$OUTDIR/repl_unmatched.bin,addr=$ENTRY" \
+  -device "loader,addr=$ENTRY,cpu-num=1" -nographic >"$R/out.log" 2>"$R/feed.err"
+if [ -n "${TOS_REPL_CTRLC:-}" ]; then
   echo "repl-unmatched: CTRL-C -- wedged in while(1), ^C sent, then asked to evaluate 2+3"
 elif [ -n "${TOS_REPL_CPR:-}" ]; then
-  mkfifo "$R/in"
-  ( for i in $(seq 1 300); do sleep 0.1; grep -q "type HolyC; 'q' quits" "$R/out.log" 2>/dev/null && break; done
-    # Same lines as the default feeder, so one needle list serves both modes: the cursor reply glued
-    # to the first keystrokes, then the missing-argument format string that must report Except:StrPrint.
-    printf '\033[40;120R2+3;\n'; sleep 1.5; printf '"%%d %%d\\n",7;\n'; sleep 1.5
-    printf 'Clk;\n'; sleep 1.5; printf 'EthAb;\n'; sleep 2.5
-    printf '9*9;\n'; sleep 1.5; printf 'q\n'; sleep 3 ) > "$R/in" &
-  feeder=$!
-  # shellcheck disable=SC2086
-  $TIMEOUT 75 "$QEMU" -M sifive_u -smp 2 -bios none $DIRTY_ARGS \
-    -device "loader,file=$OUTDIR/repl_unmatched.bin,addr=$ENTRY" \
-    -device "loader,addr=$ENTRY,cpu-num=1" -nographic <"$R/in" >"$R/out.log" 2>&1
-  wait $feeder 2>/dev/null
   echo "repl-unmatched: CPR -- terminal reply ESC[40;120R sent in the startup probe window, keystrokes right behind it"
-else
-# shellcheck disable=SC2086
-feed | $TIMEOUT 75 "$QEMU" -M sifive_u -smp 2 -bios none $DIRTY_ARGS \
-  -device "loader,file=$OUTDIR/repl_unmatched.bin,addr=$ENTRY" \
-  -device "loader,addr=$ENTRY,cpu-num=1" -nographic >"$R/out.log" 2>&1
 fi
 LC_ALL=C tr -d '\r' <"$R/out.log" >"$R/out.txt"
 
@@ -400,6 +383,11 @@ echo "repl-unmatched: UART, last 25 lines:"
 tail -25 "$R/out.txt" | sed 's/^/  uart: /'
 
 rc=0
+if [ -s "$R/feed.err" ]; then
+  echo "FAIL repl-unmatched -- the feed lost the prompt:" >&2
+  sed 's/^/  /' "$R/feed.err" >&2
+  rc=1
+fi
 # "prints a prompt" is not "works". ans=5 is the REPL having COMPILED and EVALUATED 2+3.
 # "Except:StrPrint": a format string with more conversions than arguments THROWS (stock
 # StrPrintJoin), and the REPL must say so instead of printing nothing and ans=0.
