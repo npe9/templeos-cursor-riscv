@@ -39,7 +39,11 @@ def driver_roots():
         if not name.endswith(".sh"):
             continue
         text = open(os.path.join(SCRIPTS, name), encoding="utf-8", errors="replace").read()
-        for m in re.finditer(r'^\s*SRC_HC="\$ROOT/([^"]+)"', text, re.M):
+        # SRC_HC: the differential drivers. PLAT_SRC: the board smokes (PSP, OSAL, cfs-plat),
+        # which pass their HolyC inline -- `bout="$(PLAT_SRC="$ROOT/..." ...` -- so it is not
+        # at the start of a line. Reading SRC_HC alone reported the PSP and OSAL backends as
+        # unwired while three smokes compiled them.
+        for m in re.finditer(r'(?:^\s*SRC_HC|\bPLAT_SRC)="\$ROOT/([^"]+)"', text, re.M):
             cand = os.path.normpath(os.path.join(ROOT, m.group(1)))
             if os.path.isfile(cand):
                 roots.append(cand)
@@ -51,12 +55,11 @@ def driver_roots():
 # A reason is required: "not wired yet" with no account of what is blocking it is how a
 # permanent exception gets written as a temporary one.
 UNWIRED_OK = {
-    "Kernel/Cfs/CfsApps.HC":
-        "the hand-written TempleOS cFS demo apps, not a translation of NASA code; they are "
-        "built by the kernel image, not by a differential driver.",
-    "Kernel/Cfs/CfsSb.HC":
-        "the hand-written software bus the demo apps run on, predating the 1:1 translation; "
-        "it goes away when the translated SB can host them.",
+    "Kernel/Cfs/CfsImage.HC":
+        "the whole-image include order (cFE + OSAL + kernel + PSP + OSAL backend), not a "
+        "translation; its one consumer is the cFE boot demo (tests/exec/cases/"
+        "kernel_cfe_boot_demo.hc), still WIP and not driven by any smoke. Unblocked when that "
+        "demo gets a smoke with PLAT_SRC naming it.",
 }
 
 
