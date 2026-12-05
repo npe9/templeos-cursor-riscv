@@ -35,33 +35,20 @@ trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/share"
 printf 'hello from 9p' >"$T/share/test.txt"
 
-# Paced, one line at a time: the product REPL's line editor drops characters on unpaced input
-# (run_asm_repl_smoke.sh has the same note), which turned 4919 into 919 here.
-feed() {
-  perl -e '
-    $|=1;
-    select(undef,undef,undef,3);
-    for my $x ("NinepSmoke();", "4919;") {
-      print $x,"\n";
-      select(undef,undef,undef,1.2);
-    }
-    select(undef,undef,undef,2);
-  '
-}
-log="$(mktemp)"
-feed | $TIMEOUT_CMD 90 "$QEMU" -M virt -m 256M -bios none -kernel "$ELF" -nographic \
+# One line at a time, each sent only when the guest is back at its prompt
+# (tools/guest/feed_prompted.py). Typed ahead of the guest, characters got lost: 4919 became 919.
+printf 'NinepSmoke();\0004919;' >"$T/items"
+log="$T/log"
+$TIMEOUT_CMD 300 python3 -I "$ROOT/tools/guest/feed_prompted.py" "$T/items" \
+  -- "$QEMU" -M virt -m 256M -bios none -kernel "$ELF" -nographic \
   -fsdev local,id=fsdev0,path="$T/share",security_model=none \
-  -device virtio-9p-device,fsdev=fsdev0,mount_tag=hostshare >"$log" 2>&1 &
-qpid=$!
-for ((t = 0; t < 900; t++)); do
-  if grep -qE 'ans=(0|0x0+)$' "$log" 2>/dev/null; then break; fi
-  kill -0 "$qpid" 2>/dev/null || break
-  sleep 0.1
-done
-kill "$qpid" 2>/dev/null || true
-wait "$qpid" 2>/dev/null || true
+  -device virtio-9p-device,fsdev=fsdev0,mount_tag=hostshare >"$log" 2>"$T/feed.err"
+if [ -s "$T/feed.err" ]; then
+  echo "FAIL REPL-9p smoke — the feed lost the prompt:" >&2
+  sed 's/^/  /' "$T/feed.err" >&2
+  exit 1
+fi
 out="$(LC_ALL=C tr -d '\r' <"$log")"
-rm -f "$log"
 # NinepSmoke returns 0. The guest Compiler_RV REPL prints that as `ans=0`; the hex spelling
 # belonged to the thin JIT image retired in 080f729, which is why this grep never matched again
 # once build/repl-holyc.elf became an alias for repl-cmp.elf. Accept either.

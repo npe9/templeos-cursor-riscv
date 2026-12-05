@@ -169,15 +169,22 @@ feed() {
      "7300000".("+1" x 150).";",
      "q",
     );
-    select(undef,undef,undef,5);
-    for my $x (@l){ print $x,"\n"; select(undef,undef,undef,0.8); }
-    select(undef,undef,undef,2);
+    print join("\0", @l);   # NUL-separated items for tools/guest/feed_prompted.py
   '
 }
-out="$(feed | $TIMEOUT 180 "$QEMU" -M virt -m 128M -bios none \
-  -kernel "$T/kp.elf" -nographic 2>&1 | LC_ALL=C tr -d '\r')"
+# Each line is sent only when the guest is back at its prompt and quiet; a fixed per-line
+# delay typed ahead of a slow guest and lost characters run to run.
+feed > "$T/items"
+out="$($TIMEOUT 600 python3 -I "$ROOT/tools/guest/feed_prompted.py" "$T/items" \
+  -- "$QEMU" -M virt -m 128M -bios none \
+  -kernel "$T/kp.elf" -nographic 2>"$T/feed.err" | LC_ALL=C tr -d '\r')"
 
 fail=0
+if [ -s "$T/feed.err" ]; then
+  echo "FAIL kernel-repl-exepubs smoke -- the feed lost the prompt:" >&2
+  sed 's/^/  /' "$T/feed.err" >&2
+  fail=1
+fi
 need() {
   if ! printf '%s\n' "$out" | grep -qF "$1"; then
     echo "FAIL kernel-repl-exepubs smoke — missing: $1" >&2

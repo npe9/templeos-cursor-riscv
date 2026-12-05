@@ -9,7 +9,7 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 QEMU="${QEMU_SYSTEM_RISCV:-qemu-system-riscv64}"
 OUT="$(mktemp -d /tmp/dump-changes.XXXXXX)"
 LOG="$(mktemp /tmp/dump-changes-log.XXXXXX)"
-trap 'rm -rf "$OUT"; rm -f "$LOG"' EXIT
+trap 'rm -rf "$OUT"; rm -f "$LOG" "$LOG.items" "$LOG.feed"' EXIT
 
 TIMEOUT_CMD=""
 if command -v timeout >/dev/null 2>&1; then
@@ -30,46 +30,39 @@ python3 "$ROOT/tools/uart_recv_dump.py" --selftest
 
 make -C "$ROOT" hc-repl >/dev/null
 
-# Paced, one line at a time. The product REPL's line editor drops and reorders characters on
-# unpaced input -- run_asm_repl_smoke.sh carries the same note -- which showed up here as Rename
-# running before the file it renames existed while FsChanges already reported seq=521 from the
-# fill loop further down the script. DcFill520 gets a long pause because it is 520 writes.
+# One line at a time, each sent only when the guest is back at its prompt
+# (tools/guest/feed_prompted.py). A fixed pause per line typed ahead of a slow guest: it showed up
+# here as Rename running before the file it renames existed while FsChanges already reported
+# seq=521 from the fill loop further down the script.
 feed() {
   perl -e '
-    $|=1;
-    select(undef,undef,undef,4);
     my @l = (
-      [q{FileWrite("Home/dc.hc","p2body",6);}, 1.5],
-      [q{DumpChanges;}, 2.0],
-      [q{Rename("Home/dc.hc","Home/dc2.hc");}, 1.5],
-      [q{FsChanges;}, 1.5],
-      [q{U0 DcFill520() { I64 wi; for (wi = 0; wi < 520; wi++) FileWrite("Home/wrap.hc", "x", 1); }}, 2.0],
-      [q{DcFill520;}, 12.0],
-      [q{FsLog(32);}, 2.0],
-      [q{FileWrite("Home/p6.hc","p6",2);}, 1.5],
-      [q{FsReplay;}, 3.0],
-      [q{Recover;}, 3.0],
-      [q{FsChanges;}, 2.0],
-      [q{4919;}, 2.0],
+      q{FileWrite("Home/dc.hc","p2body",6);},
+      q{DumpChanges;},
+      q{Rename("Home/dc.hc","Home/dc2.hc");},
+      q{FsChanges;},
+      q{U0 DcFill520() { I64 wi; for (wi = 0; wi < 520; wi++) FileWrite("Home/wrap.hc", "x", 1); }},
+      q{DcFill520;},
+      q{FsLog(32);},
+      q{FileWrite("Home/p6.hc","p6",2);},
+      q{FsReplay;},
+      q{Recover;},
+      q{FsChanges;},
+      q{4919;},
     );
-    for my $e (@l) {
-      print $e->[0], "\n";
-      select(undef,undef,undef,$e->[1]);
-    }
-    select(undef,undef,undef,3);
+    print join("\0", @l);   # NUL-separated items for tools/guest/feed_prompted.py
   '
 }
 
-feed | $TIMEOUT_CMD 180 "$QEMU" -M virt -m 256M -bios none \
-  -kernel "$ROOT/build/repl-holyc.elf" -nographic >"$LOG" 2>&1 &
-qpid=$!
-for ((t = 0; t < 900; t++)); do
-  if grep -qE 'ans=(4919|0x0*1337)$' "$LOG" 2>/dev/null; then break; fi
-  kill -0 "$qpid" 2>/dev/null || break
-  sleep 0.1
-done
-kill "$qpid" 2>/dev/null || true
-wait "$qpid" 2>/dev/null || true
+feed > "$LOG.items"
+$TIMEOUT_CMD 600 python3 -I "$ROOT/tools/guest/feed_prompted.py" "$LOG.items" --item-timeout 120 \
+  -- "$QEMU" -M virt -m 256M -bios none \
+  -kernel "$ROOT/build/repl-holyc.elf" -nographic >"$LOG" 2>"$LOG.feed"
+if [ -s "$LOG.feed" ]; then
+  echo "FAIL dump-changes-smoke — the feed lost the prompt:" >&2
+  sed 's/^/  /' "$LOG.feed" >&2
+  exit 1
+fi
 
 # 4919 = 0x1337. The guest Compiler_RV REPL prints it in decimal; the hex spelling belonged to
 # the thin JIT image retired in 080f729. Accept either.

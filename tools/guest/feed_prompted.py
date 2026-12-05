@@ -8,7 +8,8 @@ the items separated by NUL bytes. An item that starts with \\x01 is a bare key s
 it is; any other item is a line and gets a newline. After each item the driver waits until the
 guest is back at a prompt ('>', 'asm>', '...', 'crash>' as the last screen row, with the panes'
 cursor moves read as row breaks -- tools/guest/hc.py's own test) AND its output has been quiet
-for a moment. A bare item with no newline may not bring a prompt back, so for those quiet is
+for a moment -- or is sitting in the fault debugger's one-key wait ('[dbg] g=go'),
+which gives up after a few seconds. A bare item with no newline may not bring a prompt back, so for those quiet is
 enough. The last item (the one that leaves the REPL) gets no prompt wait: the driver waits for 2 s
 of quiet and stops CMD.
 
@@ -78,7 +79,10 @@ def main():
             if not pump(0.05):
                 return 'exited'
             quiet = time.time() - last_rx >= quiet_for
-            if quiet and (not need_prompt or (at_prompt(tail) and not in_dbg(tail))):
+            # The fault debugger waiting for ONE key is a stopping point too: it gives up after
+            # DBGV_WAIT_SEC, so an item meant for it (\x01g, or a foreign key it hands back to
+            # the REPL) has to go now, not after the prompt returns.
+            if quiet and (not need_prompt or in_dbg(tail) or at_prompt(tail)):
                 return 'ok'
         return 'timeout'
 
