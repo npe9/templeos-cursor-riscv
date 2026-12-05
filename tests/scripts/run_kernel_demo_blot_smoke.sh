@@ -15,26 +15,18 @@ EXPECT_PREFIX="RVDemo Blot smoke hash="
 # rendering moved and the pins that disagree were simply stale. If one moves again, find the
 # commit that moved it before touching this line — a framebuffer hash cannot tell you whether
 # the picture got better or worse.
-# THIS PIN IS SENSITIVE TO ONE STRUCT'S SIZE, and that is now measured rather than suspected.
-# Four I64 pads in CRVDC with NO logic reproduce a change exactly; growing the gr globals does
-# not. Parity phase 3 ran that second experiment at 300x the magnitude — stock CGrGlbls replaced
-# CGrMsGlbls and `gr` went from 96 to 10,512 bytes (measured from HOLYC_MAP: gr@0x2ce298, next
-# global c32_eflags@0x2d0ba8), shifting every global after it by 10,416 bytes — and this hash did
-# not move, nor did any scene hash or any other pinned picture. Parity phase 2 gave the other half:
-# CColorROPU32 is U32-based so sizeof(CRVDC) was unchanged, and this hash held.
+# Re-pinned 2026-12-05: 0x85CE6339 -> 0x6ED0C06E. Bisected to 0846a2a4 (an integer literal did
+# not clear the host compiler's pointer state). Blot.HC calls GrCircle(img2, 256 - 30, ...),
+# GrLine3(img2, 256 + 128, ...) and GrRect(img2, 256 - 20, ...): a literal-first argument after a
+# pointer argument, which the bug scaled by sizeof(CDC). That is why this hash used to "track
+# sizeof(CRVDC)" — the old pin was a MISCOMPILED picture: two horizontal blue lines and nothing
+# else. Since 0846a2a4 it is the stock picture: the blue X, the yellow square in the middle and
+# the ring of red brush blots (looked at with tools/fb_scanout_hash.py --png; scanout = compose).
+# The same fix moved four kernel-gr-scenes rows (tests/gr_scene_hashes.tsv), same shape.
 #
-# So it is NOT "fragile to layout". It tracks sizeof(CRVDC) specifically, which is a much smaller
-# thing to find: the DC is what RVDCNew allocates and what the flood fill walks. Look there.
-# The picture stays equivalent across those moves — the same two blue lines, ~5460 non-black
-# pixels, differences confined to line jitter (tools/fb_scanout_hash.py --png).
-#
-# Eliminated so far: RNG (Blot calls none, seed is fixed), unzeroed DC structs and bodies
-# (RVDCNew CAllocs both), CAlloc itself (it MemSets), and flood-fill queue drops
-# (rv_gr_ff_dropped is 0 on this path). Re-pinned 2026-09-24 for the stock CDC fields.
-#
-# Do not re-pin without looking at the PNG: a hash cannot tell you whether the picture got
-# better or worse, and both renders are already suspect for a flood-filled blot demo.
-PINNED_HASH="0x85CE6339"
+# Do not re-pin without looking at the PNG and bisecting to the commit that moved it: a hash
+# cannot tell you whether the picture got better or worse.
+PINNED_HASH="0x6ED0C06E"
 
 GCC="${RISCV_GCC:-riscv64-unknown-elf-gcc}"
 OBJCOPY="${RISCV_OBJCOPY:-riscv64-unknown-elf-objcopy}"

@@ -3,14 +3,18 @@
 # Regenerate: GR_SCENE_PIN=1 make kernel-gr-scenes-smoke
 # The x86 column is blank until someone boots stock TempleOS and runs the same case;
 # when it is filled, a row where the two differ IS the parity gap for that primitive.
+# 2026-12-05: line, line_thick, rect, fill_circle re-pinned. Bisected to 0846a2a4 (a literal did
+# not clear the host compiler's pointer state): Gr*(dc, 4 + i * 10, ...) scaled the literal-first
+# argument by sizeof(CRVDC), so the old rows were miscompiled pictures (fill_circle drew 0 pixels).
+# The new ones were rendered and match the scene source.
 #scene	rv_hash	x86_hash
 plot	FEF2B216062799A5	
 hline	03912ECA0862DA09	
-line	A1D8FD34756C6783	
-line_thick	50C492B35261905B	
-rect	78C7E455F7E16765	
+line	1F1F2CB3A9CD026D	
+line_thick	D1FCD65735DF8545	
+rect	CFBAFEF9C36A3003	
 circle	9E5015D620BB8225	
-fill_circle	6E431751526DE325	
+fill_circle	795FFC3F650EBFC4	
 flood_fill	67526A585B9B7585	
 tri	65ACF61ABE314A36	
 blot	67B30BA9F54F4C25	
