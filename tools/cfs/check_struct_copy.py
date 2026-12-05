@@ -162,7 +162,12 @@ ALLOW = {
 
 # Right-hand sides whose base name this gate cannot resolve, each with the reason. An entry is
 # a claim that the name is not a class-by-value, and a stale one fails.
-UNRESOLVED_OK = {}
+UNRESOLVED_OK = {
+    "Kernel/Cfs/osalimpl/RVCfsOsal.HC:201":
+        "rhs is RVCritEnter, a paren-less call of a runtime built-in (bootstrap/holy_rt.h "
+        "HolyRVCritEnter, 0 args, returns I64: the saved interrupt state). No HolyC declaration "
+        "exists for this gate to read; it is a scalar, never a class by value.",
+}
 
 
 def statements(src):
