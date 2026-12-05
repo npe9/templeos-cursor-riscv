@@ -16,7 +16,9 @@ m68k       1
 # cannot move until the LAST asm{} block is gone: the X2a migration (docs/MULTIARCH.md 3aq/3ar)
 # would read as zero progress for 49 of its 50 steps. This caps what actually moves. Same rule:
 # it may fall and must never rise.
-occ:IC_RAW_RV  228
+# 228 -> 232 (2026-12-05): 0f046fc8's _RV_HC_CALL veneer keeps sp for limit #42 (aligns, saves
+# ra + sp, restores both): 7 -> 11 words, all in the ASP; gap: stays 0.
+occ:IC_RAW_RV  232
 
 # THE GAP CAP. Of the occ: words above, those OUTSIDE Kernel/Arch/. Words inside it are the ASP,
 # one ISA's own bodies, which another arm replaces with its own Kernel/Arch/<isa>/ rather than
@@ -31,7 +33,7 @@ raw:Kernel/Arch/riscv/ArchSmp.HC:RVAmoAddI64 2
 raw:Kernel/Arch/riscv/ArchSmp.HC:RVHartId 2
 raw:Kernel/Arch/riscv/ArchSmp.HC:RVSmpMsieEnable 3
 raw:Kernel/Arch/riscv/ArchIrq.HC:RvSetMEIE 4
-raw:Kernel/Arch/riscv/ArchCmp.HC:_RV_HC_CALL 7
+raw:Kernel/Arch/riscv/ArchCmp.HC:_RV_HC_CALL 11
 raw:Kernel/Arch/riscv/ArchCmp.HC:_RV_RET42 2
 raw:Kernel/Arch/riscv/ArchUtils.HC:_GET_MCAUSE 2
 raw:Kernel/Arch/riscv/ArchCall.HC:Call 10
