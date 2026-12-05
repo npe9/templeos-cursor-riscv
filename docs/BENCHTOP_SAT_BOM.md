@@ -299,7 +299,7 @@ FRAM, then an SPI ADC with a potentiometer, then the watchdog.
 
 The whole stack behind this list is now **all eleven cFS apps, the cFE core and OSAL**,
 translated 1:1 from NASA's C into HolyC for RISC-V and held to a byte-identical differential
-transcript of **7,358 lines across 24 static gates**. It also now *runs on the target*: the
+transcript of **7,358 lines across 25 static gates**. It also now *runs on the target*: the
 simulated spacecraft builds for qb50 and produces a transcript identical to virt's and to the
 Unmatched's on all 52 mission lines (`make cfs-plat-agree`), so nothing on this list is being
 chosen against software that has only ever run on a host. Every part above replaces one simulated

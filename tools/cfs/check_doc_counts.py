@@ -27,9 +27,14 @@ WORDS = {
 }
 
 
+NOT_APPS = ("cfe", "osal", "psp", "osalimpl")
+
+
 def measured_apps() -> int:
     d = ROOT / "Kernel" / "Cfs"
-    return len([p for p in d.iterdir() if p.is_dir() and p.name not in ("cfe", "osal")])
+    # Not apps: NASA's cFE core and OSAL, and this port's own PSP and OSAL backend (psp/,
+    # osalimpl/). Counting the last two made "eleven apps" measure as thirteen.
+    return len([p for p in d.iterdir() if p.is_dir() and p.name not in NOT_APPS])
 
 
 def measured_gates() -> int:
@@ -73,7 +78,7 @@ def main() -> int:
         ("app count (word)",
          re.compile(r"all (\w+) cFS apps", re.I),
          WORDS.get(apps, str(apps)),
-         f"{apps} dirs under Kernel/Cfs (excluding cfe/ and osal/)"),
+         f"{apps} dirs under Kernel/Cfs (excluding cfe/, osal/, psp/, osalimpl/)"),
         ("CDS customers phrasing",
          re.compile(r"four of the (\w+) apps now call `CFE_ES_RegisterCDS`"),
          WORDS.get(apps, str(apps)),
