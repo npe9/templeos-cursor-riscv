@@ -410,6 +410,25 @@ public U0 RVVtResizeReports(I64 on)
 //   of the reply are pushed back, because the operator may have typed ahead.
 // SEE ALSO
 //   rv_vt_term_rows  rv_vt_term_cols  AsmUiLayout
+// What the probe read that was not its reply, in arrival order. It is handed back at the FRONT of
+// the input when the probe ends. Appending each byte to the soft ring as it was read (the old way)
+// ROTATED typed-ahead input: the probe takes from the ring's front, so for 300 ms it moved bytes
+// from front to back, and `csrw 0x3B0, t0` reached the asm REPL as `c0, t0` + Enter, with
+// `x3Bsrw 0` in front of the next line.
+#define RV_VT_STASH_CAP 256
+U8 rv_vt_stash[RV_VT_STASH_CAP];
+I64 rv_vt_stash_n = 0;
+U0 RVVtStash(I64 ch)
+{
+  if (rv_vt_stash_n < RV_VT_STASH_CAP)
+    rv_vt_stash[rv_vt_stash_n++] = ch;
+}
+
+U0 RVVtStashGiveBack()
+{ //last byte first, so the next read returns the first one stashed
+  while (rv_vt_stash_n > 0)
+    RVUartSoftUnget(rv_vt_stash[--rv_vt_stash_n]);
+}
 // Re-emit a number the probe already parsed, as the digits it was read from (leading zeros lost,
 // which no terminal sends). Only used to hand a half-read reply back to the line editor.
 U0 RVLedPushDigits(I64 v)
@@ -417,7 +436,7 @@ U0 RVLedPushDigits(I64 v)
   U8 d[24];
   I64 n = 0;
   if (!v) {
-    RVUartSoftEnqueue('0');
+    RVVtStash('0');
     return;
   }
   while (v > 0) {
@@ -425,7 +444,7 @@ U0 RVLedPushDigits(I64 v)
     v /= 10;
   }
   while (n > 0)
-    RVUartSoftEnqueue(d[--n]);
+    RVVtStash(d[--n]);
 }
 I64 rv_vt_probe_rtt_ms = 0; // how long the terminal took to answer the last probe that it answered
 // RVVtProbeBudget -- how long a per-prompt probe may wait
@@ -452,6 +471,7 @@ public I64 RVVtProbeSize(I64 ms = 300)
   RVVtPut('n');
   RVVtRestoreCur();
   RVVtFlush;
+  rv_vt_stash_n = 0;
   t0 = *(I64 *)(CONFIG_CLINT_BASE + CONFIG_CLINT_MTIME_OFF);
   deadline = t0 + ms * (CONFIG_TIMEBASE_FREQ / 1000);
   while (*(I64 *)(CONFIG_CLINT_BASE + CONFIG_CLINT_MTIME_OFF) < deadline) {
@@ -465,15 +485,15 @@ public I64 RVVtProbeSize(I64 ms = 300)
         // it ("[98;133R") ended up in the operator's first line on the HiFive Unmatched.
         deadline = *(I64 *)(CONFIG_CLINT_BASE + CONFIG_CLINT_MTIME_OFF) + 200 * (CONFIG_TIMEBASE_FREQ / 1000);
       } else
-        RVUartSoftEnqueue(ch);
+        RVVtStash(ch);
       continue;
     }
     if (st == 1) {
       if (ch == '[') {
         st = 2;
       } else {
-        RVUartSoftEnqueue(27);
-        RVUartSoftEnqueue(ch);
+        RVVtStash(27);
+        RVVtStash(ch);
         st = 0;
       }
       continue;
@@ -494,6 +514,7 @@ public I64 RVVtProbeSize(I64 ms = 300)
       // Sanity: a terminal smaller than this cannot hold any of these panes, and one this large
       // is a reply we misread. Either way the defaults are better than the answer.
       RVVtSizeSet(r, c);
+      RVVtStashGiveBack;
       // TRUE means the terminal answered, not that the size changed
       return rv_vt_probe_ok;
     }
@@ -506,16 +527,17 @@ public I64 RVVtProbeSize(I64 ms = 300)
   // CSI parser (which understands "ESC [ r ; c R") gets the whole sequence instead of its tail.
   // Eating the ESC and leaving "[98;133R" is how that text got pasted into the first line typed.
   if (st >= 1) {
-    RVUartSoftEnqueue(27);
+    RVVtStash(27);
     if (st >= 2) {
-      RVUartSoftEnqueue('[');
+      RVVtStash('[');
       RVLedPushDigits(r);
       if (st == 3) {
-        RVUartSoftEnqueue(';');
+        RVVtStash(';');
         RVLedPushDigits(c);
       }
     }
   }
+  RVVtStashGiveBack;
   return FALSE;
 }
 

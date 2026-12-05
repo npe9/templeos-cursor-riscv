@@ -9,7 +9,7 @@ Bool RVUartPutS(U8 *st)
   return RVSifiveUartPutS(st);
 }
 // Soft RX ring, same shape as RVUart16550.HC's. It is not optional: RVDocVT's cursor-position
-// probe (ESC[6n) pushes back any byte that is not the reply with RVUartSoftEnqueue, and on the
+// probe (ESC[6n) hands back any byte that is not the reply with RVUartSoftUnget, and on the
 // HiFive Unmatched — where this driver is the console — the first keystroke after the REPL banner
 // vanished into the C runtime's stub for it ("2+3;" evaluated as "+3;"). The ring is consulted
 // before the hardware by every reader below.

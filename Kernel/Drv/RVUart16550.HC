@@ -19,6 +19,13 @@ I64 RVUartSoft = 0;
 U8 RVUartSoftRx[RV_UART_SOFT_CAP];
 I64 RVUartSoftHead = 0;
 I64 RVUartSoftTail = 0;
+// Bytes handed BACK (RVUartSoftUnget): a stack every reader serves before anything else. The
+// front of the soft ring is not the front of the input here, because RVUartTryGet serves the
+// runtime's IRQ ring first -- a byte "pushed to the front" of the soft ring came out after
+// everything the ISR had queued meanwhile.
+#define RV_UART_BACK_CAP 256
+U8 RVUartBack[RV_UART_BACK_CAP];
+I64 RVUartBackN = 0;
 U8 *RVUartReg(I64 idx)
 {
   return CONFIG_UART_BASE + (idx << CONFIG_UART_REG_SHIFT);
@@ -86,14 +93,31 @@ U0 RVUartSoftEnqueue(I64 ch)
 }
 
 U0 RVUartSoftUnget(I64 ch)
-{ //Push a byte back at the FRONT of the soft ring: the next read returns it. SoftEnqueue appends,
-  // so a key handed back after a drain had already queued the rest of the line came out AFTER it
-  // (the fault debugger's foreign key: `s\n` reached the REPL as `\n`, then `s`).
-  I64 nt = (RVUartSoftTail - 1) & (RV_UART_SOFT_CAP - 1);
+{ //Hand a byte back: the next read returns it. SoftEnqueue appends, so a key handed back after a
+  // drain had already queued the rest of the line came out AFTER it (the fault debugger's foreign
+  // key: `s\n` reached the REPL as `\n`, then `s`). Several bytes go back LAST first.
+  I64 nt;
+  if (RVUartBackN < RV_UART_BACK_CAP) {
+    RVUartBack[RVUartBackN++] = ch;
+    return;
+  }
+  nt = (RVUartSoftTail - 1) & (RV_UART_SOFT_CAP - 1);
   if (nt == RVUartSoftHead)
     return;
   RVUartSoftRx[nt] = ch;
   RVUartSoftTail = nt;
+}
+// Move what the RX interrupt already queued (the runtime's ring) into the soft ring. Called with
+// interrupts masked, before every FIFO read that feeds the soft ring: those ISR bytes are OLDER
+// than anything still in the FIFO. Without it two queues held one stream -- bytes polled during a
+// pane repaint sat in the soft ring while later keys went to the runtime ring and were read FIRST
+// ("aui<Tab> a1, 0x1" reached the asm REPL as "a" + Enter). Returns at once while the RX
+// interrupt is off (RVUartGetBuffered answers -1).
+U0 RVUartTakeIrqRing()
+{
+  I64 ch;
+  while ((ch = RVUartGetBuffered()) >= 0)
+    RVUartSoftEnqueue(ch & 0xFF);
 }
 
 U0 RVUartRxDrain()
@@ -103,6 +127,8 @@ U0 RVUartRxDrain()
   // nested timer/UART IRQ can re-read stale RBR and soft-enqueue a duplicate.
   PUSHFD;
   CLI;
+  if (RVUartSoft)
+    RVUartTakeIrqRing;
   while (RVUartIn(5) & 1) {
     ch = RVUartIn(0) & 0xFF;
     if (RVUartFc) {
@@ -130,6 +156,7 @@ U0 RVUartFcPoll()
     return;
   PUSHFD;
   CLI;
+  RVUartTakeIrqRing;
   while (RVUartIn(5) & 1) {
     ch = RVUartIn(0) & 0xFF;
     if (RVUartFc) {
@@ -163,8 +190,12 @@ Bool RVUartPutS(U8 *st)
 
 Bool RVUartDataReady()
 {
-  if (RVUartSoft && RVUartSoftHead != RVUartSoftTail)
+  if (RVUartBackN > 0)
     return TRUE;
+  if (RVUartSoft) {
+    RVUartRxDrain; //the IRQ ring and the FIFO, in arrival order
+    return RVUartSoftHead != RVUartSoftTail;
+  }
   return (RVUartIn(5) & 1) != 0;
 }
 
@@ -176,10 +207,10 @@ I64 RVUartTryGet()
   // poller sees it. Every consumer polls through here, so take from that ring first: without
   // this, keystrokes raced the ISR and simply vanished, and the more output the kernel wrote
   // the more often the ISR won. Returns -1 when the interrupt is off, so nothing changes for
-  // builds/boards that never call RVUartIrqInit.
-  ch = RVUartGetBuffered();
-  if (ch >= 0)
-    return ch & 0xFF;
+  // builds/boards that never call RVUartIrqInit. Handed-back bytes come before both. With the soft
+  // ring on, RVUartRxDrain moves the runtime's ring into it first, so one queue holds the stream.
+  if (RVUartBackN > 0)
+    return RVUartBack[--RVUartBackN];
   if (RVUartSoft) {
     RVUartRxDrain;
     if (RVUartSoftHead == RVUartSoftTail)
@@ -189,6 +220,9 @@ I64 RVUartTryGet()
     RVUartSoftTail = nt;
     return ch & 0xFF;
   }
+  ch = RVUartGetBuffered();
+  if (ch >= 0)
+    return ch & 0xFF;
   if (!(RVUartIn(5) & 1))
     return -1;
   ch = RVUartIn(0) & 0xFF;
