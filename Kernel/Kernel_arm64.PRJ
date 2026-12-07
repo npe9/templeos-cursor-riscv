@@ -14,6 +14,7 @@ kernel_cfg = KCfgNew;
 #include "Drv/Arm64VirtConf.HH"
 #include "KernelCore.PRJ"
 #include "Drv/Pl011.HC"   // the board UART, behind KBootRV's console interface
+#include "Arch/arm64/ArchTimer" // ASP: GetTSC, ArmTimerFreq (mrs)
 #include "Drv/Arm64GenTimer.HC" // GetTSC over CNTVCT_EL0
 #include "KBootRV"        // portable boot init: tables, console, MAlloc/Free over the arena
 #include "Arch/arm64/ArchTask" // the context switches (RVTaskSwitch, RVCtxSw)

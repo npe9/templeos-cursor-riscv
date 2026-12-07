@@ -1,16 +1,8 @@
 // The board timer on a PC: the TSC, calibrated against the PIT. The board-timer functions
 // Drv/RVTimer.HC provides on RISC-V, as Drv/Arm64GenTimer.HC does on AArch64.
 //
-// GetTSC: a monotonic tick count in units of CONFIG_TIMEBASE_FREQ (the RVTimer.HC contract). Here
-// it is rdtsc, edx:eax joined. raw-bytes-check holds the bytes to `x86_64-elf-as`.
-asm {
-	GetTSC::
-	ISA x86-64;
-	rdtsc
-	shl rdx, 32
-	or rax, rdx
-	ret
-}
+// GetTSC (rdtsc) is in Kernel/Arch/x86_64/ArchTimer.HC, the ASP, included by Kernel_x86_64.PRJ
+// before this file.
 // X86TscCalibrate: count TSC ticks across a PIT channel-2 one-shot of X86_PIT_CAL_TICKS (50 ms at
 // the PIT's fixed 1193182 Hz), store the rate in x86_tsc_freq (= CONFIG_TIMEBASE_FREQ, see
 // Drv/X86PcConf.HH) and return it. Channel 2 is the one whose output a program can READ (port

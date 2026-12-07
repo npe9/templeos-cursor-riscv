@@ -14,6 +14,7 @@ kernel_cfg = KCfgNew;
 #include "Drv/X86PcConf.HH"
 #include "KernelCore.PRJ"
 #include "Drv/Uart16550Pio.HC" // COM1, behind KBootRV's console interface
+#include "Arch/x86_64/ArchTimer" // ASP: GetTSC (rdtsc)
 #include "Drv/X86Tsc.HC"       // GetTSC over rdtsc, calibrated against the PIT
 #include "KBootRV"             // portable boot init: tables, console, MAlloc/Free over the arena
 #include "Arch/x86_64/ArchTask" // the context switches (RVTaskSwitch, RVCtxSw)

@@ -22,5 +22,3 @@
 # Board timer drivers from the x86-64/arm64 K1+K2 bring-up (64605eac, fb7c957e, 2026-11-25): one
 # counter read each (rdtsc / mrs cntvct_el0, cntfrq_el0). Their home is Kernel/Arch/<isa>/; moving
 # them needs the x86 and arm64 kernel smokes re-run.
-1 Kernel/Drv/X86Tsc.HC
-2 Kernel/Drv/Arm64GenTimer.HC
