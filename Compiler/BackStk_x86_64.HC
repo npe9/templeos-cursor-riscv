@@ -293,6 +293,42 @@ U0 BSAHoldPush(CIntermediateCode *tmpi)
   X86Push(tmpi, X86_RDX);
 }
 
+// PORT I/O: in/out take the port in dx and the data in al/ax/eax. rax is the logical REG_RAX
+// and rdx is the chain hold, so both are saved around the instruction.
+U0 BSAPortIn(CIntermediateCode *tmpi, I64 bits)
+{
+  X86Push(tmpi, X86_RAX);
+  X86Push(tmpi, X86_RDX);
+  X86MovRR(tmpi, X86_RDX, X86_A);
+  BSB(tmpi, 0x31); //xor eax, eax: the read is zero-extended
+  BSB(tmpi, 0xC0);
+  if (bits == 16)
+    BSB(tmpi, 0x66);
+  if (bits == 8)
+    BSB(tmpi, 0xEC); //in al, dx
+  else
+    BSB(tmpi, 0xED); //in ax/eax, dx
+  X86MovRR(tmpi, X86_A, X86_RAX);
+  X86Pop(tmpi, X86_RDX);
+  X86Pop(tmpi, X86_RAX);
+}
+
+U0 BSAPortOut(CIntermediateCode *tmpi, I64 bits)
+{
+  X86Push(tmpi, X86_RAX);
+  X86Push(tmpi, X86_RDX);
+  X86MovRR(tmpi, X86_RDX, X86_A);
+  X86MovRR(tmpi, X86_RAX, X86_B);
+  if (bits == 16)
+    BSB(tmpi, 0x66);
+  if (bits == 8)
+    BSB(tmpi, 0xEE); //out dx, al
+  else
+    BSB(tmpi, 0xEF); //out dx, ax/eax
+  X86Pop(tmpi, X86_RDX);
+  X86Pop(tmpi, X86_RAX);
+}
+
 U0 X86AluAB(CIntermediateCode *tmpi, I64 opc)
 {
   //A = A op B, the "op r/m64, r64" form (01 add, 29 sub, 21 and, 09 or, 31 xor, 39 cmp, 85 test).

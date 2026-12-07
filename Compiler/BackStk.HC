@@ -107,6 +107,35 @@ Bool BSUns(CIntermediateCode *tmpi)
   return tmpi->ic_class && tmpi->ic_class->raw_type & RTF_UNSIGNED;
 }
 
+// PORT I/O (PortInU8.. / PortOutU8..: `_intern IC_PORT_*`, planted as IC_IN_*/IC_OUT_*). The
+// operands are always loaded, so the eval stack stays balanced on every arm. BSAPortIn leaves the
+// read ZERO-EXTENDED in A (x86-64: in al/ax/eax,dx); an arm with no port space answers 0, and its
+// BSAPortOut drops the write, as the host back ends do (tests/x86/exec/x_portio.hc). An OUT's
+// own value is 0 on every arm. Like every `_intern` with res_cnt 0 (CInit.HC), the IC stands
+// between CALL_START and CALL_END and has NO result operand: its value goes to the return
+// register, where the CALL_END after it takes it (upstream OptPass789A; the rv64 guest's
+// GetRSP, limit #45). A store to the null res would emit nothing and the call would answer
+// whatever the return register held.
+U0 BSPortIn(CIntermediateCode *tmpi, I64 bits)
+{
+  BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+  BSAPortIn(tmpi, bits);
+  BSARetFromA(tmpi);
+  BSStoreRes(tmpi, BS_A);
+}
+
+U0 BSPortOut(CIntermediateCode *tmpi, I64 bits)
+{
+  //arg1 is the VALUE and arg2 the PORT: measured by x_portio on x86-64 (the scratch-register
+  //round trips fail with the two swapped), which is the order the host pops them in too.
+  BSLoadArg(tmpi, BS_B, &tmpi->arg1);
+  BSLoadArg(tmpi, BS_A, &tmpi->arg2);
+  BSAPortOut(tmpi, bits);
+  BSAImm(tmpi, BS_A, 0);
+  BSARetFromA(tmpi);
+  BSStoreRes(tmpi, BS_A);
+}
+
 U0 BSBinary(CIntermediateCode *tmpi, I64 op)
 {
   BSLoadArg(tmpi, BS_B, &tmpi->arg2);
@@ -536,7 +565,6 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     case IC_END :
     case IC_END_EXP :
     case IC_CALL_END2 :
-    case IC_HOLYC_TYPECAST :
     break;
     case IC_PUSH_CMP :
     // The value is already on the machine stack (BSCmpLoad); upstream converts it in place.
@@ -550,7 +578,11 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     lb = tmpi->ic_data;
     lb->addr = rip;
     break;
-    //IC_ADDR's arg1 already holds the address (upstream lowers it as IC_MOV too).
+    //IC_ADDR's arg1 already holds the address (upstream lowers it as IC_MOV too). A cast that
+    //survived the passes (`(x)(T)`, and every prefix `(T)x`: OptPass012 keeps a was-paren cast)
+    //is a move as well, as in stock OptPass789A: lowered as nothing, its result slot was never
+    //written and the next IC read a stale value (Kp answered 1000, not 11111).
+    case IC_HOLYC_TYPECAST :
     case IC_ADDR :
     case IC_MOV :
     BSLoadArg(tmpi, BS_A, &tmpi->arg1);
@@ -912,6 +944,24 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     break;
     case IC_SUB_CALL :
     BSASubCall(tmpi, rip, BSMiscAddr(OptLabelFwd(tmpi->ic_data)));
+    break;
+    case IC_IN_U8 :
+    BSPortIn(tmpi, 8);
+    break;
+    case IC_IN_U16 :
+    BSPortIn(tmpi, 16);
+    break;
+    case IC_IN_U32 :
+    BSPortIn(tmpi, 32);
+    break;
+    case IC_OUT_U8 :
+    BSPortOut(tmpi, 8);
+    break;
+    case IC_OUT_U16 :
+    BSPortOut(tmpi, 16);
+    break;
+    case IC_OUT_U32 :
+    BSPortOut(tmpi, 32);
     break;
     case IC_SWITCH :
     BSSwitch(tmpi, rip, FALSE);

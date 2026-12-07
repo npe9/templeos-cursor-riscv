@@ -823,14 +823,21 @@ ON/OFF (Compiler/StkPubs.HC); m68k copies a narrow parameter to its slot's HEAD 
 as the host does, instead of redirecting accesses to the tail, which `&param` could not follow
 (x_params_addr, x_redef_params read 0), in the varargs prologue too (`Vn(U8 a,...)` answered 2,
 not 902; now a prompt line).
-What stops the other 31, the same on all three arms:
-* FRONT END, host dialect the guest lacks: C prefix casts `(U64)x` (14 cases, 10 of them inside
-  Kernel/KUtilsPortable.HC), a call through a pointer variable `fp(a)` (3), a local redeclared
+2026-12-07: the guest front end takes C prefix casts `(T)x` (PrsPrefixCast: a relabel as
+`(x)(T)`, plus the host's sub-word narrowing; prompt line Kp), and BackStk lowers the port ICs
+(IN_*/OUT_*: `in`/`out` on x86-64, read 0 / write dropped on arm64 and m68k, as the host; the
+value goes to the return register for CALL_END, since these interns have no result operand).
+BackStk also lowers a surviving IC_HOLYC_TYPECAST as a move, as stock OptPass789A does; it was
+lowered as nothing, so `(x)(T)` and every prefix cast left the result slot unwritten (Kp read
+1000). 32/61 per arm (x_f64contract, x_portio). The 10 KUtilsPortable cases now stop at
+`IC_XCHG_I64` (below); what stops them after it is not measured.
+What stops the other 29, the same on all three arms:
+* FRONT END, host dialect the guest lacks: a call through a pointer variable `fp(a)` (3), a local redeclared
   in a sibling block (x_pair_wide), STI/CLI statements (x_rflags), kernel classes absent at the
   prompt (`CTask`, x_try), harness-only `_extern _CALL` / `__imp_` (x_callptr, x_import_call), and the host's
   `IC_XCHG_I64` (x_xchg): an ATOMIC exchange the guest has no IC for (stock's `IC_SWAP_I64` is a
   non-atomic swap of two pointees, so it is deliberately NOT planted as that).
-* BACK END, named refusals: OUT_U8, RDTSC, INVLPG, LBTS, and CALL_INDIRECT2 of a
+* BACK END, named refusals: RDTSC, INVLPG, LBTS, and CALL_INDIRECT2 of a
   varargs call with more fixed arguments than registers (m68k: ENTER body > IC_BODY_SIZE; m68k
   also refuses a bit string's address, M12b).
 * KNOWN (differs.tsv, each row stating the guest's exact answer): the host narrows a return

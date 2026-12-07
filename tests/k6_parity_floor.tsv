@@ -1,9 +1,9 @@
 # K6 floor (tests/scripts/run_k6_parity.sh): per stack arm, the LOWER BOUND on exec cases
 # (tests/x86/exec/x_*.hc) whose guest-compiled answer equals the host --target answer. It may
-# rise and must never fall. Measured 2026-12-03: 30/61 on each arm; the rest stop in the guest
-# FRONT END (prefix casts, fp(args), block-scoped duplicate locals, kernel classes absent at the
+# rise and must never fall. Measured 2026-12-07: 32/61 on each arm (prefix casts and port I/O
+# lowered); the rest stop in the guest FRONT END (IC_XCHG_I64 in KUtilsPortable, ?:, fp(args), block-scoped duplicate locals, kernel classes absent at the
 # prompt, harness-only _extern/__imp_) or at a named back-end refusal, plus 3 KNOWN differences
 # (tests/k6_parity_differs.tsv).
-x86-64	30
-arm64	30
-m68k	30
+x86-64	32
+arm64	32
+m68k	32

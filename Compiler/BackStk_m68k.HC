@@ -511,6 +511,19 @@ U0 BSAImm(CIntermediateCode *tmpi, I64 which, I64 imm)
   M68ImmD(tmpi, hi + 1, imm & 0xFFFFFFFF);
 }
 
+// PORT I/O: this arm has no port space. A read is 0 and a write is dropped, as the host back
+// end lowers IC_PORT_* here (the operands were loaded by the neutral BSPortIn/BSPortOut).
+U0 BSAPortIn(CIntermediateCode *tmpi, I64 bits)
+{
+  no_warn bits;
+  BSAImm(tmpi, BS_A, 0);
+}
+
+U0 BSAPortOut(CIntermediateCode *tmpi, I64 bits)
+{
+  no_warn tmpi, bits;
+}
+
 U0 BSASwapAB(CIntermediateCode *tmpi)
 {
   //exg d0,d2; exg d1,d3

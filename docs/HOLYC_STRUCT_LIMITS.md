@@ -2578,3 +2578,14 @@ every form, so sizing passes still agree (#44). Rule: no RV emitter writes t4 ex
 stack temporary. Gate: `make repl-cmp` asserts ans=40101003 (Bts/Btr/Btc/LBts chained onto a
 stacked `c*10`) and ans=4001; the same rows also gate `/= %= >>=` on register locals (#43's path)
 and the res_cnt-0 interns (Abs/Min/Max/Sign/Bsf/Bsr/ModU64/MinU64/MaxU64/SqrI64/Bt/ToBool).
+
+## 47. A U64 compare on the rv64 guest is SIGNED -- OPEN (found 2026-12-07)
+
+MEASURED on repl-cmp built from the 2026-12-07 tree: `U64 u=-1; u<5;` answers 1, and so do
+`(d)(U64)<5` and `(U64)d<5` for `I64 d=-1`. The host emits IC_ULESS for all three (that is why
+Kernel/KUtilsPortable.HC's `(U64)addr < 1 << 16` is load-bearing), and the stack arms answer 0
+(BSUns reads OptPass012's ICF_USE_UNSIGNED). A U64 `>>` IS logical on rv64 (`(U64)d>>60` is 15).
+So the rv64 guest's compare lowering does not see the unsignedness OptFixupBinaryOp1 found;
+OptPass_RV/BackC_RV test the compare's own `ic_class`, not ICF_USE_UNSIGNED -- unconfirmed which
+path drops it. Not caused by prefix casts: the plain U64 local shows it. Effect: an address with
+bit 63 set takes KUtilsPortable's PORT branch on a guest-compiled rv64 build.

@@ -18,15 +18,20 @@ enter the monitor deliberately, or `fault` to trap into it. The monitor prints
 `mcause` / `mepc` / `mtval` and accepts `md 0x<addr> <n>` (**hex** address with
 the `0x`, **decimal** length), `mw`, `regs`, `bt`, `dump`, `go`, `reboot`.
 
-## HolyC typecasts are POSTFIX
+## Typecasts: postfix is native, prefix is accepted
 
-This is the thing that bites first. `*(U32*)0x0` is C; HolyC rejects it with
-`Use TempleOS postfix typecasting`. The cast goes *after* the value:
+Stock TempleOS writes the cast *after* the value and rejected the C form with
+`Use TempleOS postfix typecasting`. This port's guest front end (Compiler/PrsExp.HC,
+PrsPrefixCast) also accepts the C prefix form, as the host compiler does:
 
 ```
-*(U32*)0x0;      // WRONG — "Use TempleOS postfix typecasting at U32"
-*0x0(U32 *);     // right
+*0x0(U32 *);     // postfix, stock HolyC
+*(U32 *)0x0;     // prefix, the same access
 ```
+
+Both relabel (`(I64)f` on an F64 gives its bits, not a conversion; use ToI64). A prefix cast
+to a sub-word integer also narrows, as the host does: `(U8)0x1FF` is 255, `(I8)0x80` is -128.
+A prefix cast to a function pointer or an array is refused: use the postfix form.
 
 ## Verified on this build
 

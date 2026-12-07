@@ -133,6 +133,68 @@ CIntermediateCode *PrsAddOp(CCmpCtrl *cc,I64 stk_op,CHashClass *tmpc)
   return tmpi;
 }
 
+I64 PrsPrefixCast(CCmpCtrl *cc,CPrsStk *ps,I64 *max_prec,I64 *unary_pre_prec)
+{//The host dialect's C-style `(T)x` / `(T *)x` (stock TempleOS refuses it).
+//It is a unary prefix op: PE_DO_UNARY_OP applies it to the finished operand as
+//`(x)(T)`, a relabel, plus the host's sub-word narrowing (PrsPrefixCastApply).
+  CHashClass *tmpc=cc->hash_entry;
+  CHashFun *fun_ptr=NULL;
+  CArrayDim tmpad2;
+  I64 mode=PRS0_TYPECAST|PRS1_NULL;
+
+  Lex(cc); //skip type name
+  tmpad2.next=NULL;
+  tmpc=PrsType(cc,&tmpc,&mode,NULL,NULL,&fun_ptr,NULL,&tmpad2,0);
+  if (fun_ptr || tmpad2.next)
+    LexExcept(cc,"Prefix cast to a fun ptr or array: use a postfix cast at ");
+  if (cc->token!=')')
+    LexExcept(cc,"Missing ')' at ");
+  Lex(cc); //skip )
+  if (PREC_UNARY_PRE>*max_prec)
+    *max_prec=PREC_UNARY_PRE;
+  *unary_pre_prec=PREC_UNARY_PRE;
+  PrsPush(ps,tmpc);
+  PrsPush(ps,IC_HOLYC_TYPECAST+0x10000*PREC_UNARY_PRE);
+  return PE_UNARY_TERM2;
+}
+
+U0 PrsPrefixCastApply(CCmpCtrl *cc,CHashClass *tmpc)
+{//`(T)x` on the value x left: relabel as `(x)(T)` does (ic_data=1: was paren).
+//A sub-word integer T then narrows, as the host's ApplyCast does: U8/U16/U32
+//mask, I8/I16/I32 sign-extend. Pointers, I64/U64 and F64 only relabel.
+  I64 bits=0;
+
+  ICAdd(cc,IC_HOLYC_TYPECAST,1,tmpc);
+  if (tmpc->ptr_stars_cnt)
+    return;
+  switch (tmpc->raw_type) {
+    case RT_I8:
+    case RT_U8:
+      bits=8;
+      break;
+    case RT_I16:
+    case RT_U16:
+      bits=16;
+      break;
+    case RT_I32:
+    case RT_U32:
+      bits=32;
+      break;
+  }
+  if (!bits)
+    return;
+  if (tmpc->raw_type==RT_U8 || tmpc->raw_type==RT_U16 ||
+	tmpc->raw_type==RT_U32) {
+    ICAdd(cc,IC_IMM_I64,(1<<bits)-1,cmp.internal_types[RT_I64]);
+    ICAdd(cc,IC_AND,0,cmp.internal_types[RT_U64]);
+  } else {
+    ICAdd(cc,IC_IMM_I64,64-bits,cmp.internal_types[RT_I64]);
+    ICAdd(cc,IC_SHL,0,cmp.internal_types[RT_I64]);
+    ICAdd(cc,IC_IMM_I64,64-bits,cmp.internal_types[RT_I64]);
+    ICAdd(cc,IC_SHR,0,cmp.internal_types[RT_I64]);
+  }
+}
+
 U0 PrsExpression2(CCmpCtrl *cc,I64 *_max_prec,CPrsStk *ps)
 {
   I64 i,cur_op,stk_op,state,max_prec=PREC_NULL,unary_pre_prec,paren_prec,
@@ -218,6 +280,9 @@ pe_check_binary_ops2:
 	  PrsPush(ps,cc->coc.coc_head.last->ic_class);
 	  PrsPush(ps,cur_op);
 	  goto pe_unary_term1;
+	} else if (stk_op.u16[0]==IC_HOLYC_TYPECAST) {
+	  PrsPrefixCastApply(cc,tmpc); //tmpc: the class PrsPrefixCast pushed
+	  goto pe_check_binary_ops2;
 	} else {
 	  tmpi=cc->coc.coc_head.last;
 	  tmpc=tmpi->ic_class;
@@ -849,7 +914,7 @@ I64 PrsUnaryTerm(CCmpCtrl *cc,CPrsStk *ps,CMemberLst **_local_var,
     case '(':
       if (Lex(cc)==TK_IDENT && cc->hash_entry &&
 	    cc->hash_entry->type & (HTT_CLASS|HTT_INTERNAL_TYPE))
-	LexExcept(cc,"Use TempleOS postfix typecasting at ");
+	return PrsPrefixCast(cc,ps,max_prec,unary_pre_prec);
       else {
 	if (PREC_TERM>*max_prec)
 	  *max_prec=PREC_TERM;
