@@ -663,6 +663,7 @@ p4_sib:
 	case IC_SWAP_U16:
 	case IC_SWAP_U32:
 	case IC_SWAP_I64:
+	case IC_LXCHG_I64:
 	case IC_QUE_INIT:
 	case IC_QUE_INS:
 	case IC_QUE_INS_REV:

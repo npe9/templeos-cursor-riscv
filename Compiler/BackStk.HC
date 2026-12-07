@@ -136,6 +136,44 @@ U0 BSPortOut(CIntermediateCode *tmpi, I64 bits)
   BSStoreRes(tmpi, BS_A);
 }
 
+// ATOMIC EXCHANGE (LXchgI64's body: `_intern IC_XCHG_I64 I64 XchgPrimI64(I64 *dst, I64 d)`,
+// planted as IC_LXCHG_I64). BSAXchg stores B at the address in A and leaves the OLD value in A,
+// atomically: x86-64 xchg [A],B (a memory xchg is locked), arm64 an ldaxr/stlxr loop, m68k a
+// cas2.l loop -- the host back ends' forms. A res_cnt-0 intern, as the port group above: the
+// value goes to the return register for CALL_END. Operand order as OUT's: arg1 is the second
+// parameter (d), arg2 the first (dst); measured by x_xchg (with the two swapped it FAULTs at
+// address 0: the store goes through d).
+U0 BSXchg(CIntermediateCode *tmpi)
+{
+  BSLoadArg(tmpi, BS_B, &tmpi->arg1);
+  BSLoadArg(tmpi, BS_A, &tmpi->arg2);
+  BSAXchg(tmpi);
+  BSARetFromA(tmpi);
+  BSStoreRes(tmpi, BS_A);
+}
+
+// LOCKED BIT OPS (LBts/LBtr/LBtc's bodies: `_intern IC_LOCK_BT* Bool LBt*Prim(U8 *bit_field,
+// I64 bit)`, planted as IC_LBTS/LBTR/LBTC). BSALockBit sets/clears/flips bit (bit&7) of the BYTE
+// at A + (B >> 3) (arithmetic: a negative bit is below the field) atomically and leaves the OLD
+// bit, exactly 0 or 1, in A: x86-64 lock bt* on the aligned dword holding that byte, arm64 an
+// ldaxrb/stlxrb loop, m68k a cas.b loop -- the host back ends' forms. op: 0 set, 1 reset, 2
+// complement. Operands and result as BSXchg (arg1 the bit, arg2 the field). OptPass4 folds a
+// field `&local` into arg2 itself and marks the IC ICF_BY_VAL (stock x86 bt takes a memory
+// operand), so then the field is arg2's ADDRESS, not its value.
+U0 BSLockBit(CIntermediateCode *tmpi, I64 op)
+{
+  BSLoadArg(tmpi, BS_B, &tmpi->arg1);
+  if (tmpi->ic_flags & ICF_BY_VAL) {
+    if ((tmpi->arg2.type & MDG_MASK) != MDF_DISP)
+      BSRefuse(tmpi, "a locked bit op on a by-value field that is not a DISP operand");
+    BSALea(tmpi, BS_A, tmpi->arg2.reg, tmpi->arg2.disp);
+  } else
+    BSLoadArg(tmpi, BS_A, &tmpi->arg2);
+  BSALockBit(tmpi, op);
+  BSARetFromA(tmpi);
+  BSStoreRes(tmpi, BS_A);
+}
+
 U0 BSBinary(CIntermediateCode *tmpi, I64 op)
 {
   BSLoadArg(tmpi, BS_B, &tmpi->arg2);
@@ -402,6 +440,23 @@ I64 BSLabelAddr(CIntermediateCode *tmpi)
   return lb->addr;
 }
 
+// A branch's or JMP's target, through the label's forwarding chain as stock's back end resolves
+// it (BackB.HC ICCmpAndBranch, OptPass789A IC_JMP: OptLabelFwd). OptPass012 forwards a label
+// that is directly followed by a JMP to the JMP's own target (lb->fwd). Read without the chain,
+// `if (a) { if (b) return x; } else y;` fell into the else when b was false, on x86-64 and arm64
+// alike (K6 x_lbit answered 1E46, not 1FFF); following it fixed that. A block whose last
+// statement is not such an if was right either way.
+I64 BSBrAddr(CIntermediateCode *tmpi)
+{
+  CCodeMisc *lb = tmpi->ic_data;
+  if (!lb)
+    return 0;
+  lb = OptLabelFwd(lb);
+  if (lb->addr == INVALID_PTR)
+    return 0;
+  return lb->addr;
+}
+
 I64 BSMiscAddr(CCodeMisc *cm)
 {
   if (!cm || cm->addr == INVALID_PTR)
@@ -455,7 +510,7 @@ U0 BSBranch(CIntermediateCode *tmpi, I64 cond, I64 rip, Bool two)
     BSLoadArg(tmpi, BS_A, &tmpi->arg1);
   } else
     BSLoadArg(tmpi, BS_A, &tmpi->arg1);
-  BSABr(tmpi, cond, rip, BSLabelAddr(tmpi));
+  BSABr(tmpi, cond, rip, BSBrAddr(tmpi));
   // The *2 forms (chained compares, 1<i<j) leave arg2 in res on the fall-through path.
   if (two && tmpi->res.type & MDG_MASK)
     BSAStore(tmpi, BS_B, tmpi->res.type, tmpi->res.reg, tmpi->res.disp);
@@ -887,7 +942,7 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     BSBranch(tmpi, BS_GE, rip, TRUE);
     break;
     case IC_JMP :
-    BSAJmp(tmpi, rip, BSLabelAddr(tmpi));
+    BSAJmp(tmpi, rip, BSBrAddr(tmpi));
     break;
     case IC_CALL_START :
     // ic_data: the logical registers live across the call, saved here, restored at CALL_END.
@@ -962,6 +1017,18 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     break;
     case IC_OUT_U32 :
     BSPortOut(tmpi, 32);
+    break;
+    case IC_LXCHG_I64 :
+    BSXchg(tmpi);
+    break;
+    case IC_LBTS :
+    BSLockBit(tmpi, 0);
+    break;
+    case IC_LBTR :
+    BSLockBit(tmpi, 1);
+    break;
+    case IC_LBTC :
+    BSLockBit(tmpi, 2);
     break;
     case IC_SWITCH :
     BSSwitch(tmpi, rip, FALSE);

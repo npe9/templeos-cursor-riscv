@@ -234,7 +234,10 @@ class CIntermediateStruct
 #define IC_COS			0xB6
 #define IC_TAN			0xB7
 #define IC_ATAN			0xB8
-#define IC_ICS_NUM		0xB9
+// An ATOMIC 64-bit exchange returning the old value (LXchgI64's body; the host's IC_XCHG_I64,
+// planted at the stack arms' prompt under that name by StkPubs.HC). Not IC_SWAP_I64.
+#define IC_LXCHG_I64		0xB9
+#define IC_ICS_NUM		0xBA
 
 #define KW_INCLUDE	0
 #define KW_DEFINE	1

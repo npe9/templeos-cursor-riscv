@@ -524,6 +524,69 @@ U0 BSAPortOut(CIntermediateCode *tmpi, I64 bits)
   no_warn tmpi, bits;
 }
 
+// ATOMIC EXCHANGE: the host's cas2.l loop. A's lo (d1) is the address: a1 the high long, a2 the
+// low (+4, big-endian). a2 is the hold's high word, so it is saved around the sequence. cas2
+// reloads d0:d1 when it loses, and the loop retries; d0:d1 = A ends as the old value. Words
+// from m68k-elf-as -m68040:
+//   movea.l d1,a1; move.l a2,-(sp); lea 4(a1),a2; move.l (a1),d0; move.l (a2),d1;
+//   L: cas2.l d0:d1,d2:d3,(a1):(a2); bne.s L; movea.l (sp)+,a2
+U0 BSAXchg(CIntermediateCode *tmpi)
+{
+  M68W(tmpi, 0x2241);
+  M68W(tmpi, 0x2F0A);
+  M68W(tmpi, 0x45E9);
+  M68W(tmpi, 0x0004);
+  M68W(tmpi, 0x2011);
+  M68W(tmpi, 0x2212);
+  M68W(tmpi, 0x0EFC);
+  M68W(tmpi, 0x9080);
+  M68W(tmpi, 0xA0C1);
+  M68W(tmpi, 0x66F8);
+  M68W(tmpi, 0x245F);
+}
+
+// LOCKED BIT OP: the host's cas.b loop on the ONE BYTE field + (bit >> 3). a1 = the byte
+// (d1 + the low long of the 64-bit bit >> 3, which is (lo >> 3) | (hi << 29)), d3 = bit & 7,
+// d2 = the mask, d0 the old byte, d1 the new one. RESET is (old | mask) ^ mask: no data
+// register is free for ~mask. cas.b reloads d0 when it loses. A ends as 0:old bit. Words from
+// m68k-elf-as -m68040:
+//   movea.l d1,a1; move.l d3,d0; lsr.l #3,d0; move.l d2,d1; ror.l #3,d1;
+//   andi.l #$E0000000,d1; or.l d1,d0; adda.l d0,a1; andi.l #7,d3; moveq #1,d2; lsl.l d3,d2
+//   move.b (a1),d0; L: move.l d0,d1; or.l d2,d1 | or.l d2,d1 + eor.l d2,d1 | eor.l d2,d1
+//   cas.b d0,d1,(a1); bne.s L; and.l d2,d0; lsr.l d3,d0; move.l d0,d1; moveq #0,d0
+U0 BSALockBit(CIntermediateCode *tmpi, I64 op)
+{
+  M68W(tmpi, 0x2241);
+  M68W(tmpi, 0x2003);
+  M68W(tmpi, 0xE688);
+  M68W(tmpi, 0x2202);
+  M68W(tmpi, 0xE699);
+  M68W(tmpi, 0x0281);
+  M68L(tmpi, 0xE0000000);
+  M68W(tmpi, 0x8081);
+  M68W(tmpi, 0xD3C0);
+  M68W(tmpi, 0x0283);
+  M68L(tmpi, 7);
+  M68W(tmpi, 0x7401);
+  M68W(tmpi, 0xE7AA);
+  M68W(tmpi, 0x1011);
+  M68W(tmpi, 0x2200);
+  if (op != 2)
+    M68W(tmpi, 0x8282);
+  if (op != 0)
+    M68W(tmpi, 0xB581);
+  M68W(tmpi, 0x0AD1);
+  M68W(tmpi, 0x0040);
+  if (op == 1)
+    M68W(tmpi, 0x66F4);
+  else
+    M68W(tmpi, 0x66F6);
+  M68W(tmpi, 0xC082);
+  M68W(tmpi, 0xE6A8);
+  M68W(tmpi, 0x2200);
+  M68W(tmpi, 0x7000);
+}
+
 U0 BSASwapAB(CIntermediateCode *tmpi)
 {
   //exg d0,d2; exg d1,d3

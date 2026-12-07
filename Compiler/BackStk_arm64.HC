@@ -289,6 +289,45 @@ U0 BSAPortOut(CIntermediateCode *tmpi, I64 bits)
   no_warn tmpi, bits;
 }
 
+// ATOMIC EXCHANGE: the host's exclusive pair (no LSE swpal on an ARMv8.0 core). x12 takes the
+// old value; the store status is w16 (IP0), which must differ from the data and base registers,
+// and is not x13 (the hold). Words from aarch64-elf-as:
+//   ldaxr x12,[x9]; stlxr w16,x10,[x9]; cbnz w16,<ldaxr>; mov x9,x12
+U0 BSAXchg(CIntermediateCode *tmpi)
+{
+  A64W(tmpi, 0xC85FFC00 | (A64_A << 5) | A64_T);
+  A64W(tmpi, 0xC800FC00 | (A64_IP0 << 16) | (A64_A << 5) | A64_B);
+  A64W(tmpi, 0x35000000 | ((-2 & 0x7FFFF) << 5) | A64_IP0);
+  A64Mov(tmpi, A64_A, A64_T);
+}
+
+// LOCKED BIT OP: the host's ldaxrb/stlxrb loop on the ONE BYTE x9 + (x10 >> 3). x10 becomes
+// the mask, x12 the old byte, w17 the new byte, w16 the store status (x13 is the hold). Words
+// from aarch64-elf-as:
+//   asr x12,x10,#3; add x9,x9,x12; and x10,x10,#7; mov x12,#1; lsl x10,x12,x10
+//   L: ldaxrb w12,[x9]; orr|bic|eor w17,w12,w10; stlxrb w16,w17,[x9]; cbnz w16,L
+//   and w12,w12,w10; cmp w12,#0; cset x9,ne
+U0 BSALockBit(CIntermediateCode *tmpi, I64 op)
+{
+  A64W(tmpi, 0x9343FD4C);
+  A64W(tmpi, 0x8B0C0129);
+  A64W(tmpi, 0x9240094A);
+  A64W(tmpi, 0xD280002C);
+  A64W(tmpi, 0x9ACA218A);
+  A64W(tmpi, 0x085FFD2C);
+  if (op == 0)
+    A64W(tmpi, 0x2A0A0191);
+  else if (op == 1)
+    A64W(tmpi, 0x0A2A0191);
+  else
+    A64W(tmpi, 0x4A0A0191);
+  A64W(tmpi, 0x0810FD31);
+  A64W(tmpi, 0x35FFFFB0);
+  A64W(tmpi, 0x0A0A018C);
+  A64W(tmpi, 0x7100019F);
+  A64W(tmpi, 0x9A9F07E9);
+}
+
 U0 BSASwapAB(CIntermediateCode *tmpi)
 {
   A64Mov(tmpi, A64_T, A64_A);

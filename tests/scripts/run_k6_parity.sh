@@ -66,7 +66,8 @@ for a in $ARMS; do
        f[2]=="AGREE" && (f[1] in d) { sub(/AGREE/, "STALE") }
        { print }' "$DIFFERS" "$OUT/$a.txt" >"$OUT/$a.cls"
   mv "$OUT/$a.cls" "$OUT/$a.txt"
-  bad="$(awk '$2=="DISAGREE"||$2=="TRANSFER"||$2=="NOANSWER"||$2=="NOEXPECT"||$2=="STALE"' "$OUT/$a.txt")"
+  # FAULT too: a guest crash is never an answer (a selected run used to print OK over one).
+  bad="$(awk '$2=="DISAGREE"||$2=="FAULT"||$2=="TRANSFER"||$2=="NOANSWER"||$2=="NOEXPECT"||$2=="STALE"' "$OUT/$a.txt")"
   agree="$(awk '$2=="AGREE"' "$OUT/$a.txt" | wc -l | tr -d ' ')"
   if [ -n "$bad" ]; then
     echo "k6-parity: FAIL $a --" >&2

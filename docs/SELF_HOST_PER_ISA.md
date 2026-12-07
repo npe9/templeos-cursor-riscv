@@ -829,17 +829,26 @@ not 902; now a prompt line).
 value goes to the return register for CALL_END, since these interns have no result operand).
 BackStk also lowers a surviving IC_HOLYC_TYPECAST as a move, as stock OptPass789A does; it was
 lowered as nothing, so `(x)(T)` and every prefix cast left the result slot unwritten (Kp read
-1000). 32/61 per arm (x_f64contract, x_portio). The 10 KUtilsPortable cases now stop at
-`IC_XCHG_I64` (below); what stops them after it is not measured.
-What stops the other 29, the same on all three arms:
+1000). 32/61 per arm (x_f64contract, x_portio).
+2026-12-07, later: BackStk lowers the atomic exchange (`IC_XCHG_I64`, planted as the guest's own
+`IC_LXCHG_I64`, not `IC_SWAP_I64`: xchg on x86-64, ldaxr/stlxr on arm64, cas2.l on m68k) and the
+locked bit ops LBTS/LBTR/LBTC (lock bt* on the aligned dword, ldaxrb/stlxrb, cas.b), the host
+back ends' forms. Branches and JMPs now follow label forwarding (`OptLabelFwd`), as stock's back
+end does: OptPass012 forwards a label that is followed by a JMP, and without the chain
+`if (a) { if (b) return x; } else y;` fell into the else (x_lbit answered 1E46 on x86-64 and
+arm64). 34/61 on x86-64 and arm64 (x_xchg, x_lbit), 33 on m68k (x_xchg; x_lbit stops in the front
+end: `g_f + 1` is not taken as a pointer by the M12b width rule). The gate now fails on a FAULT.
+The 10 KUtilsPortable cases now stop at `HLT;` (SysHlt), and behind it GetFlagsPrim/SetFlagsPrim/
+InvlPgPrim (not lowered) and ToI64/ToF64 (not declared at the prompt). MEASURED on x86-64 with
+those four bodies removed and the two declared: 9 of the 10 agree; x_explog disagrees (an F64
+answer, not yet explained).
+What stops the other 27, the same on all three arms:
 * FRONT END, host dialect the guest lacks: a call through a pointer variable `fp(a)` (3), a local redeclared
   in a sibling block (x_pair_wide), STI/CLI statements (x_rflags), kernel classes absent at the
-  prompt (`CTask`, x_try), harness-only `_extern _CALL` / `__imp_` (x_callptr, x_import_call), and the host's
-  `IC_XCHG_I64` (x_xchg): an ATOMIC exchange the guest has no IC for (stock's `IC_SWAP_I64` is a
-  non-atomic swap of two pointees, so it is deliberately NOT planted as that).
-* BACK END, named refusals: RDTSC, INVLPG, LBTS, and CALL_INDIRECT2 of a
+  prompt (`CTask`, x_try), harness-only `_extern _CALL` / `__imp_` (x_callptr, x_import_call).
+* BACK END, named refusals: RDTSC, INVLPG, and CALL_INDIRECT2 of a
   varargs call with more fixed arguments than registers (m68k: ENTER body > IC_BODY_SIZE; m68k
-  also refuses a bit string's address, M12b).
+  also refuses a bit string's address that is an array plus an int, M12b: x_lbit).
 * KNOWN (differs.tsv, each row stating the guest's exact answer): the host narrows a return
   value to its declared type and the guest does not -- the rv64 guest neither, so it is not
   BackStk's (x_narrow); a host AOT layout assertion (x_far_data); the guest LEXER reads

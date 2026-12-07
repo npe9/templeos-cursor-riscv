@@ -313,6 +313,51 @@ U0 BSAPortIn(CIntermediateCode *tmpi, I64 bits)
   X86Pop(tmpi, X86_RAX);
 }
 
+// ATOMIC EXCHANGE: xchg [r10], r11 (4D 87 1A; a memory xchg is locked without a prefix), then
+// A = the old value. Bytes from x86_64-elf-as.
+U0 BSAXchg(CIntermediateCode *tmpi)
+{
+  BSB(tmpi, 0x4D);
+  BSB(tmpi, 0x87);
+  BSB(tmpi, 0x1A);
+  X86MovRR(tmpi, X86_A, X86_B);
+}
+
+// LOCKED BIT OP: the host's LockBitOpDword on r10 (field) / r11 (bit), rcx borrowed and put
+// back. lock bt{s,r,c} on the aligned dword holding byte field+(bit>>3), at bit
+// (addr&3)*8+(bit&7); setc + movzx make the old bit exactly 0 or 1. Bytes from x86_64-elf-as.
+U0 BSALockBit(CIntermediateCode *tmpi, I64 op)
+{
+  //push rcx; mov rcx,r11; sar rcx,3; add r10,rcx; and r11d,7; mov ecx,r10d; and ecx,3;
+  //shl ecx,3; add r11d,ecx; and r10,-4; lock (REX.RB) 0F
+  BSW32(tmpi, 0xD9894C51);
+  BSW32(tmpi, 0x03F9C148);
+  BSW32(tmpi, 0x41CA0149);
+  BSW32(tmpi, 0x4407E383);
+  BSW32(tmpi, 0xE183D189);
+  BSW32(tmpi, 0x03E1C103);
+  BSW32(tmpi, 0x49CB0141);
+  BSW32(tmpi, 0xF0FCE283);
+  BSB(tmpi, 0x45);
+  BSB(tmpi, 0x0F);
+  if (op == 0)
+    BSB(tmpi, 0xAB); //bts
+  else if (op == 1)
+    BSB(tmpi, 0xB3); //btr
+  else
+    BSB(tmpi, 0xBB); //btc
+  BSB(tmpi, 0x1A); //[r10], r11d
+  BSB(tmpi, 0x41); //setc r10b
+  BSB(tmpi, 0x0F);
+  BSB(tmpi, 0x92);
+  BSB(tmpi, 0xC2);
+  BSB(tmpi, 0x45); //movzx r10d, r10b
+  BSB(tmpi, 0x0F);
+  BSB(tmpi, 0xB6);
+  BSB(tmpi, 0xD2);
+  BSB(tmpi, 0x59); //pop rcx
+}
+
 U0 BSAPortOut(CIntermediateCode *tmpi, I64 bits)
 {
   X86Push(tmpi, X86_RAX);
