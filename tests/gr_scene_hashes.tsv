@@ -14,7 +14,10 @@ line	1F1F2CB3A9CD026D
 line_thick	D1FCD65735DF8545	
 rect	CFBAFEF9C36A3003	
 circle	9E5015D620BB8225	
-fill_circle	795FFC3F650EBFC4	
+# 2026-12-07: fill_circle re-pinned. GrFillCircle now fills one GrHLine per row (stock's shape)
+# instead of concentric outlines: 192 pinholes filled, 0 pixels lost, no row's edge moved
+# (rendered before and after with tests/scratch/gr_scene_dump.hc).
+fill_circle	DCEA4A74C97443CC	
 flood_fill	67526A585B9B7585	
 tri	65ACF61ABE314A36	
 blot	67B30BA9F54F4C25	

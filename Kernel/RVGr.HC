@@ -833,20 +833,42 @@ Bool GrCircle3(CRVDC *dc = NULL, I64 cx, I64 cy, I64 cz, I64 radius, I64 step = 
 
 U0 GrFillCircle(CRVDC *dc = NULL, I64 cx, I64 cy, I64 rad)
 {
-  //Filled disk via concentric outlines (MassSpring masses; not FloodFill).
-  I64 r;
-  I64 saved_thick;
+  //Filled disk as one GrHLine per row, like stock GrFillCircle (Adam/Gr/GrPrimatives.HC). The
+  // half-widths come from GrCircle's own midpoint walk, so the disk covers exactly the outline
+  // GrCircle draws. Each row is drawn once. Concentric outlines used to leave pinholes.
+  I64 x, y, err, e2, d, *hw;
   if (!dc)
     dc = rv_gr.dc;
   if (!dc || !dc->body || rad < 0)
     return;
   if (dc->flags & DCF_DONT_DRAW)
     return;
-  saved_thick = dc->thick;
-  dc->thick = 1;
-  for (r = rad; r >= 0; r--)
-    GrCircle(dc, cx, cy, r);
-  dc->thick = saved_thick;
+  hw = CAlloc ((rad + 1) * sizeof(I64));
+  if (!hw)
+    return;
+  // The walk visits (x,y) with x from -rad up to 0 and y from 0 up to rad. GrCircle plots it
+  // rotated four ways, so the rows d above and below the centre get half-width -x where y==d and
+  // y where -x==d. y never passes rad while x<0, but the index is checked: a heap overrun is silent.
+  x = -rad;
+  y = 0;
+  err = 2 - 2 * rad;
+  do {
+    if (y <= rad && -x > hw[y])
+      hw[y] = -x;
+    if (y > hw[-x])
+      hw[-x] = y;
+    e2 = err;
+    if (e2 <= y)
+      err += ++y * 2 + 1;
+    if (e2 > x || err > y)
+      err += ++x * 2 + 1;
+  } while (x < 0);
+  GrHLine(dc, cx - hw[0], cx + hw[0], cy);
+  for (d = 1; d <= rad; d++) {
+    GrHLine(dc, cx - hw[d], cx + hw[d], cy - d);
+    GrHLine(dc, cx - hw[d], cx + hw[d], cy + d);
+  }
+  Free(hw);
 }
 
 class CRVFFPt
