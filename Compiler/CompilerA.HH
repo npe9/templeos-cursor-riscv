@@ -237,7 +237,9 @@ class CIntermediateStruct
 // An ATOMIC 64-bit exchange returning the old value (LXchgI64's body; the host's IC_XCHG_I64,
 // planted at the stack arms' prompt under that name by StkPubs.HC). Not IC_SWAP_I64.
 #define IC_LXCHG_I64		0xB9
-#define IC_ICS_NUM		0xBA
+// The host's `HLT;` statement (IC_HLT): one halt, planted at the stack arms' prompt as HltPrim().
+#define IC_LHLT			0xBA
+#define IC_ICS_NUM		0xBB
 
 #define KW_INCLUDE	0
 #define KW_DEFINE	1

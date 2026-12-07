@@ -587,6 +587,47 @@ U0 BSALockBit(CIntermediateCode *tmpi, I64 op)
   M68W(tmpi, 0x7000);
 }
 
+// SYSTEM OPS (BSSysOp): SR is the interrupt-status word; `move sr,dn` writes the low WORD only,
+// so A is cleared first. INVLPG is the host's: pflush (a1) under DFC 5 then 1, DFC put back (B,
+// d2:d3, is dead here). HLT is stop #$2000, which LOADS SR (not wfi's semantics; host M68Stop).
+// Words from m68k-elf-as -m68040.
+U0 BSAGetFlags(CIntermediateCode *tmpi)
+{
+  M68W(tmpi, 0x7000); //moveq #0,d0
+  M68W(tmpi, 0x7200); //moveq #0,d1
+  M68W(tmpi, 0x40C1); //move.w sr,d1
+}
+
+U0 BSASetFlags(CIntermediateCode *tmpi)
+{
+  M68W(tmpi, 0x46C1); //move.w d1,sr
+}
+
+U0 BSAInvlPg(CIntermediateCode *tmpi)
+{
+  //movea.l d1,a1; movec dfc,d2; moveq #5,d3; movec d3,dfc; pflush (a1);
+  //moveq #1,d3; movec d3,dfc; pflush (a1); movec d2,dfc
+  M68W(tmpi, 0x2241);
+  M68W(tmpi, 0x4E7A);
+  M68W(tmpi, 0x2001);
+  M68W(tmpi, 0x7605);
+  M68W(tmpi, 0x4E7B);
+  M68W(tmpi, 0x3001);
+  M68W(tmpi, 0xF509);
+  M68W(tmpi, 0x7601);
+  M68W(tmpi, 0x4E7B);
+  M68W(tmpi, 0x3001);
+  M68W(tmpi, 0xF509);
+  M68W(tmpi, 0x4E7B);
+  M68W(tmpi, 0x2001);
+}
+
+U0 BSAHlt(CIntermediateCode *tmpi)
+{
+  M68W(tmpi, 0x4E72); //stop #$2000
+  M68W(tmpi, 0x2000);
+}
+
 U0 BSASwapAB(CIntermediateCode *tmpi)
 {
   //exg d0,d2; exg d1,d3
@@ -1073,8 +1114,11 @@ U0 M68NarrowParamsToHead(CIntermediateCode *tmpi, I64 nargs)
   tmpm = bs_enter_fun->member_lst_and_root;
   while (tmpm && i < nargs) {
     w = 8;
+    //Through OptClassFwd: a typed union (`U16i union U16 {...}`, as the kernel and x_subelem
+    //redeclare the integers) has its scalar type only on its fwd_class, so its own raw_type
+    //said nothing, the copy was skipped and every such U16/U32 parameter read 0.
     if (tmpm->member_class && !tmpm->dim.next)
-      w = M68Width(tmpm->member_class->raw_type);
+      w = M68Width(OptClassFwd(tmpm->member_class)->raw_type);
     if (w < 8) {
       if (w == 1)
         sz = M68_SZB;

@@ -174,6 +174,36 @@ U0 BSLockBit(CIntermediateCode *tmpi, I64 op)
   BSStoreRes(tmpi, BS_A);
 }
 
+// THE SYSTEM OPS the kernel's portable bodies use (Kernel/KUtilsPortable.HC: GetRFlags,
+// SetRFlags, InvlPg, SysHlt), in the host back ends' forms. Each is a res_cnt-0 intern (the
+// value goes to the return register). GET reads the interrupt-status word (x86-64 RFLAGS, arm64
+// DAIF, m68k SR zero-extended); SET writes it; INVLPG invalidates every address space's entry
+// for one page; HLT is one halt (hlt / wfi / stop #$2000), which no K6 row runs.
+U0 BSSysOp(CIntermediateCode *tmpi, I64 ic)
+{
+  switch (ic) {
+    case IC_GET_RFLAGS :
+    BSAGetFlags(tmpi);
+    break;
+    case IC_SET_RFLAGS :
+    BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+    BSASetFlags(tmpi);
+    BSAImm(tmpi, BS_A, 0);
+    break;
+    case IC_INVLPG :
+    BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+    BSAInvlPg(tmpi);
+    BSAImm(tmpi, BS_A, 0);
+    break;
+    case IC_LHLT :
+    BSAHlt(tmpi);
+    BSAImm(tmpi, BS_A, 0);
+    break;
+  }
+  BSARetFromA(tmpi);
+  BSStoreRes(tmpi, BS_A);
+}
+
 U0 BSBinary(CIntermediateCode *tmpi, I64 op)
 {
   BSLoadArg(tmpi, BS_B, &tmpi->arg2);
@@ -883,14 +913,19 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     case IC_DEREF :
     BSDeref(tmpi);
     break;
+    //ToF64/ToI64 (`_intern IC_TO_F64/IC_TO_I64`, KernelB.HH) are res_cnt-0 interns like the port
+    //group: the value must reach the return register for CALL_END. Stored to res alone, the call
+    //answered whatever that register held (ToI64(-87.3) read 0x41B57B0; Exp(-60.0) was a NaN).
     case IC_TO_F64 :
     BSLoadArg(tmpi, BS_A, &tmpi->arg1);
     BSACvt(tmpi, BS_A, TRUE);
+    BSARetFromA(tmpi);
     BSStoreRes(tmpi, BS_A);
     break;
     case IC_TO_I64 :
     BSLoadArg(tmpi, BS_A, &tmpi->arg1);
     BSACvt(tmpi, BS_A, FALSE);
+    BSARetFromA(tmpi);
     BSStoreRes(tmpi, BS_A);
     break;
     case IC_BR_ZERO :
@@ -1029,6 +1064,12 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     break;
     case IC_LBTC :
     BSLockBit(tmpi, 2);
+    break;
+    case IC_GET_RFLAGS :
+    case IC_SET_RFLAGS :
+    case IC_INVLPG :
+    case IC_LHLT :
+    BSSysOp(tmpi, tmpi->ic_code);
     break;
     case IC_SWITCH :
     BSSwitch(tmpi, rip, FALSE);

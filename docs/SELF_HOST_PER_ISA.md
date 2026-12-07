@@ -838,15 +838,22 @@ end does: OptPass012 forwards a label that is followed by a JMP, and without the
 `if (a) { if (b) return x; } else y;` fell into the else (x_lbit answered 1E46 on x86-64 and
 arm64). 34/61 on x86-64 and arm64 (x_xchg, x_lbit), 33 on m68k (x_xchg; x_lbit stops in the front
 end: `g_f + 1` is not taken as a pointer by the M12b width rule). The gate now fails on a FAULT.
-The 10 KUtilsPortable cases now stop at `HLT;` (SysHlt), and behind it GetFlagsPrim/SetFlagsPrim/
-InvlPgPrim (not lowered) and ToI64/ToF64 (not declared at the prompt). MEASURED on x86-64 with
-those four bodies removed and the two declared: 9 of the 10 agree; x_explog disagrees (an F64
-answer, not yet explained).
-What stops the other 27, the same on all three arms:
+Then the system ops the KUtilsPortable bodies need: IC_GET_RFLAGS/SET_RFLAGS (RFLAGS via
+pushfq/popfq, DAIF, SR), IC_INVLPG (invlpg; the host's ubfx + tlbi vaae1is + dsb/isb; pflush under
+DFC 5 then 1), and the host's `HLT;` statement as a new guest IC (IC_LHLT: hlt, wfi, stop #$2000),
+planted at the prompt as `HltPrim()` behind a prompt-only `#define HLT`. ToI64/ToF64 are declared
+at the prompt, and BackStk now returns their value in the return register: like every res_cnt-0
+intern they have no result operand, so a call read whatever the register held (ToI64(-87.3)
+answered 0x41B57B0 and KUtilsPortable's Exp(-60.0) a NaN; x_explog's 200 values were checked one
+by one against a Python replica that reproduces the host hash). m68k's narrow-parameter prologue
+read the declared class's raw_type, which a typed union (`U16i union U16`) carries only on its
+fwd_class, so every such U16/U32 parameter read 0 (x_subelem); now through OptClassFwd.
+45/61 on x86-64 and arm64, 44 on m68k (the ten KUtilsPortable cases and x_invlpg).
+What stops the other 13 to 14, the same on all three arms:
 * FRONT END, host dialect the guest lacks: a call through a pointer variable `fp(a)` (3), a local redeclared
   in a sibling block (x_pair_wide), STI/CLI statements (x_rflags), kernel classes absent at the
   prompt (`CTask`, x_try), harness-only `_extern _CALL` / `__imp_` (x_callptr, x_import_call).
-* BACK END, named refusals: RDTSC, INVLPG, and CALL_INDIRECT2 of a
+* BACK END, named refusals: RDTSC and CALL_INDIRECT2 of a
   varargs call with more fixed arguments than registers (m68k: ENTER body > IC_BODY_SIZE; m68k
   also refuses a bit string's address that is an array plus an int, M12b: x_lbit).
 * KNOWN (differs.tsv, each row stating the guest's exact answer): the host narrows a return

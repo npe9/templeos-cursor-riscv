@@ -190,6 +190,13 @@ U0 BSInternName(U8 *host_name, I64 guest_ic)
   Free(src);
 }
 
+U0 BSInternDecl(U8 *fmt, I64 guest_ic)
+{
+  U8 *src = MStrPrint(fmt, guest_ic);
+  ExePutS(src);
+  Free(src);
+}
+
 U0 BSInternNames()
 {
   BSInternName("IC_PORT_IN_U8", IC_IN_U8);
@@ -209,6 +216,14 @@ U0 BSInternNames()
   BSInternName("IC_SET_FLAGS", IC_SET_RFLAGS);
   BSInternName("IC_INVLPG", IC_INVLPG);
   BSInternName("IC_GET_TSC", IC_RDTSC);
+  // KernelB.HH's conversions, which kernel sources call without declaring (KUtilsPortable's
+  // Exp/Ln), and the host's `HLT;` statement (SysHlt) as a call to a planted intern. The
+  // define is the prompt's only: a halt in an asm{} block is spelled `hlt` (case matters to a
+  // macro, not to the assembler's mnemonic match).
+  BSInternDecl("public _intern %d I64 ToI64(F64 d);\n", IC_TO_I64);
+  BSInternDecl("public _intern %d F64 ToF64(I64 i);\n", IC_TO_F64);
+  BSInternDecl("public _intern %d U0 HltPrim();\n", IC_LHLT);
+  ExePutS("#define HLT HltPrim()\n");
   // and KernelA.HH's own first constants, which every kernel source assumes (x_lbit stopped at
   // an undefined FALSE)
   BSInternName("NULL", NULL);

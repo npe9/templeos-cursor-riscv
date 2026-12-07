@@ -328,6 +328,32 @@ U0 BSALockBit(CIntermediateCode *tmpi, I64 op)
   A64W(tmpi, 0x9A9F07E9);
 }
 
+// SYSTEM OPS (BSSysOp): DAIF is the interrupt-status word. INVLPG is the host's all-ASID form:
+// ubfx x9,x9,#12,#44; dsb ishst; tlbi vaae1is,x9; dsb ish; isb. Words from aarch64-elf-as.
+U0 BSAGetFlags(CIntermediateCode *tmpi)
+{
+  A64W(tmpi, 0xD53B4220 | A64_A); //mrs x9,daif
+}
+
+U0 BSASetFlags(CIntermediateCode *tmpi)
+{
+  A64W(tmpi, 0xD51B4220 | A64_A); //msr daif,x9
+}
+
+U0 BSAInvlPg(CIntermediateCode *tmpi)
+{
+  A64W(tmpi, 0xD34CDD29);
+  A64W(tmpi, 0xD5033A9F);
+  A64W(tmpi, 0xD5088369);
+  A64W(tmpi, 0xD5033B9F);
+  A64W(tmpi, 0xD5033FDF);
+}
+
+U0 BSAHlt(CIntermediateCode *tmpi)
+{
+  A64W(tmpi, 0xD503207F); //wfi
+}
+
 U0 BSASwapAB(CIntermediateCode *tmpi)
 {
   A64Mov(tmpi, A64_T, A64_A);

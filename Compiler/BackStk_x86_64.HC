@@ -358,6 +358,29 @@ U0 BSALockBit(CIntermediateCode *tmpi, I64 op)
   BSB(tmpi, 0x59); //pop rcx
 }
 
+// SYSTEM OPS (BSSysOp). Bytes from x86_64-elf-as.
+U0 BSAGetFlags(CIntermediateCode *tmpi)
+{
+  BSB(tmpi, 0x9C); //pushfq
+  X86Pop(tmpi, X86_A);
+}
+
+U0 BSASetFlags(CIntermediateCode *tmpi)
+{
+  X86Push(tmpi, X86_A);
+  BSB(tmpi, 0x9D); //popfq
+}
+
+U0 BSAInvlPg(CIntermediateCode *tmpi)
+{
+  BSW32(tmpi, 0x3A010F41); //invlpg [r10]
+}
+
+U0 BSAHlt(CIntermediateCode *tmpi)
+{
+  BSB(tmpi, 0xF4);
+}
+
 U0 BSAPortOut(CIntermediateCode *tmpi, I64 bits)
 {
   X86Push(tmpi, X86_RAX);
