@@ -280,6 +280,19 @@ U0 BSASwapAB(CIntermediateCode *tmpi)
   X86ModRR(tmpi, X86_B, X86_A);
 }
 
+// THE HOLD (BSLogical: a chained compare's parked word, lifted off the stack across one IC).
+// rdx: no logical register, and the only primitives that borrow it (a global's address in
+// BSALoad/BSAStore, DIV) never run inside a chain's &&, whose operands are temporaries.
+U0 BSAHoldPop(CIntermediateCode *tmpi)
+{
+  X86Pop(tmpi, X86_RDX);
+}
+
+U0 BSAHoldPush(CIntermediateCode *tmpi)
+{
+  X86Push(tmpi, X86_RDX);
+}
+
 U0 X86AluAB(CIntermediateCode *tmpi, I64 opc)
 {
   //A = A op B, the "op r/m64, r64" form (01 add, 29 sub, 21 and, 09 or, 31 xor, 39 cmp, 85 test).

@@ -283,6 +283,18 @@ U0 BSASwapAB(CIntermediateCode *tmpi)
   A64Mov(tmpi, A64_B, A64_T);
 }
 
+// THE HOLD (BSLogical: a chained compare's parked word, lifted off the stack across one IC).
+// x13: no logical register; only BSAEnterVa uses it, at a function's entry.
+U0 BSAHoldPop(CIntermediateCode *tmpi)
+{
+  A64Pop(tmpi, 13);
+}
+
+U0 BSAHoldPush(CIntermediateCode *tmpi)
+{
+  A64Push(tmpi, 13);
+}
+
 U0 BSAOp(CIntermediateCode *tmpi, I64 op)
 {
   switch (op) {

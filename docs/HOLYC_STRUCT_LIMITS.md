@@ -2405,6 +2405,13 @@ rule there: an ordered F64 compare does not merge into its branch, but the `&&` 
 made of was still split into branches. So a link that jumped left its pushed operand on the
 stack, and `IC_PUSH_CMP`, now after an I64 `BR_ZERO`, converted the pushed F64 a second time.
 The prompt smoke holds every row above plus `==`, `!` and the sp drift (Kl).
+A second cause, fixed 2026-12-07: a 3+-long chain under ONE stacked temporary was wrong in value
+form, integer or F64. `(x>0)+(0<x<3<5)` on 4 answered 2 (1 is right): the chain's first `&&` ran
+with the next link's parked word on top of the stack and popped it as an operand. BSLogical now
+lifts the parked word into a per-arm hold register (BSAHoldPop/BSAHoldPush: rdx, x13, a2:a5)
+under BSParkAbove, the rv64 guest's RVParkAbove test. Measured on all three arms: 3- and 4-long
+chains, integer and F64, one to three temporaries deep, in a loop with no sp drift, and in a branch.
+The prompt smoke holds it as Kc/Kd/Ke (ans=433236).
 **Spelling that works on the host (measured):** `a<f && f<b`.
 
 **Fixed on the host** (rv64 and x86-64, 2026-12-02; host/parser.c ParseComparison). The parser

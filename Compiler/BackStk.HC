@@ -185,9 +185,27 @@ U0 BSCmpSet(CIntermediateCode *tmpi, I64 cond)
   BSCmpStore(tmpi);
 }
 
+Bool BSParkAbove(CIntermediateCode *tmpi)
+{
+  //A 3+-long chain is ((a<b && b<c) && c<d): when its first && runs, the middle link has
+  //already parked c (the IC_PUSH_CMP right after this &&), so an operand of this && that is on
+  //the stack lies UNDER the parked word. Without the lift, `(x>0)+(0<x<3<5)` popped the parked
+  //3 as an operand (limit #40; the rv64 guest's RVParkAbove, the same test).
+  CIntermediateCode *n;
+  if (!(tmpi->ic_flags & ICF_POP_CMP) || !((tmpi->arg1.type | tmpi->arg2.type) & MDF_STK))
+    return FALSE;
+  n = tmpi->next;
+  while (n && n->ic_code && n->ic_code <= IC_NOP2)
+    n = n->next;
+  return n && n->ic_code == IC_PUSH_CMP;
+}
+
 U0 BSLogical(CIntermediateCode *tmpi, I64 op)
 {
   //&&, ||, ^^ on values already computed: normalise both to 0/1, then combine.
+  Bool park = BSParkAbove(tmpi);
+  if (park)
+    BSAHoldPop(tmpi);
   BSLoadArg(tmpi, BS_B, &tmpi->arg2);
   BSLoadArg(tmpi, BS_A, &tmpi->arg1);
   BSAUnary(tmpi, BS_BOOL);
@@ -195,6 +213,8 @@ U0 BSLogical(CIntermediateCode *tmpi, I64 op)
   BSAUnary(tmpi, BS_BOOL);
   BSAOp(tmpi, op);
   BSStoreRes(tmpi, BS_A);
+  if (park)
+    BSAHoldPush(tmpi);
 }
 
 U0 BSUnaryIC(CIntermediateCode *tmpi, I64 op)

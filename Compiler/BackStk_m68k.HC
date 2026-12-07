@@ -518,6 +518,24 @@ U0 BSASwapAB(CIntermediateCode *tmpi)
   M68W(tmpi, 0xC343);
 }
 
+// THE HOLD (BSLogical: a chained compare's parked word, lifted off the stack across one IC).
+// a2:a5 (hi:lo): no logical register; a2 is used only by BSAEnterVa at a function's entry and
+// a5 by nothing. The host back end never keeps a value in either (regs.h: a2 is its unwind
+// scratch, a3-a5 untouched), and the helpers save what they use.
+U0 BSAHoldPop(CIntermediateCode *tmpi)
+{
+  //movea.l (sp)+,a2; movea.l (sp)+,a5
+  M68W(tmpi, 0x245F);
+  M68W(tmpi, 0x2A5F);
+}
+
+U0 BSAHoldPush(CIntermediateCode *tmpi)
+{
+  //move.l a5,-(sp); move.l a2,-(sp)
+  M68W(tmpi, 0x2F0D);
+  M68W(tmpi, 0x2F0A);
+}
+
 U0 M68Helper(CIntermediateCode *tmpi, U8 *fn)
 {
   //movea.l #fn,a1; jsr (a1)
