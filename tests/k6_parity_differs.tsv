@@ -6,4 +6,3 @@
 # is still a DISAGREE: a row waives one stated value, never the case.
 x_narrow	*	1C0	FRONT END: the host narrows a return value to the function's declared type (I8 F(){return 0x1FF;} is -1); the guest front end, as stock TempleOS, returns the whole register; so does the rv64 guest (repl-cmp: I8 N(0x1FF) answers 511), so it is not BackStk's. Bits 0-5 (the six truncating rows) differ; the in-range rows agree
 x_far_data	*	3B	LAYOUT: bit 2 asserts a global lies >= 0x180000 bytes past another, which is the host AOT image's layout; the guest JIT allocates each global separately. Not a code property
-x_f64_conv	*	FFFFF	FRONT END: the guest lexer reads 4611686018427387904.0 as 0xC3A999999999999A (its integer digits times 10 for the '.0' wrap I64); the host reads 2^62. The rv64 guest reads the same wrong bits, so it is the shared lexer. Bit 20 differs; every conversion row agrees

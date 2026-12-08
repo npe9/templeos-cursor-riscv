@@ -647,8 +647,12 @@ lex_float_start:
 	k=0;
 	while (TRUE) {
 	  if (Bt(char_bmp_dec_numeric,ch)) {
-	    i=i*10+ch-'0';
-	    k++;
+	    // A fraction digit past I64's reach is below F64's precision
+	    // anyway: drop it, or 4611686018427387904.0 wraps (i*10).
+	    if (i<=(0x7FFFFFFFFFFFFFFF-9)/10) {
+	      i=i*10+ch-'0';
+	      k++;
+	    }
 	  } else {
 	    if (ch=='e' || ch=='E')
 	      break;

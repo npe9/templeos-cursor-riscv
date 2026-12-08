@@ -888,6 +888,12 @@ forms on x86-64; stp pairs, base-offset ldr and a copy loop past three values on
 straddling the last argument register (F = 4, 5, 6, 8), on all three arms. Only guest-to-guest
 calls are exercised; the layout is the host's by construction, not by a mixed call.
 
+Then 54/62 on x86-64 and arm64, 53/62 on m68k (2026-12-08). The guest lexer (Compiler/Lex.HC,
+shared with the rv64 guest) multiplied the mantissa by 10 for every fraction digit, so the
+`.0` of `4611686018427387904.0` wrapped I64 and the literal read 0xC3A999999999999A. A fraction
+digit that no longer fits is now dropped (it is below F64's precision at that size), and the
+literal is 2^62 as on the host: x_f64_conv agrees and leaves differs.tsv.
+
 **arm64 status (2026-11-25): K1, K2, K3 and K4 done.**
 * `Kernel/KernelCore.PRJ` is the neutral core, moved verbatim out of `Kernel_RV.PRJ` (its lines
   17-167). The rv64 REPL image is byte-identical across the move.
