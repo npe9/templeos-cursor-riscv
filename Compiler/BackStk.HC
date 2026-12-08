@@ -560,6 +560,29 @@ U0 BSBranch(CIntermediateCode *tmpi, I64 cond, I64 rip, Bool two)
     BSAStore(tmpi, BS_B, tmpi->res.type, tmpi->res.reg, tmpi->res.disp);
 }
 
+U0 BSBrBit(CIntermediateCode *tmpi, I64 cond, I64 rip)
+{
+  //OptPass3 turns BR_AND_ZERO / BR_AND_NOT_ZERO with a ONE-BIT immediate mask into BR_NOT_BT /
+  //BR_BT by value (ICF_BY_VAL), the immediate rewritten to the bit's INDEX. Test the mask again.
+  //A bit-string branch (Bt on memory, not by value) is not lowered.
+  CICArg *v, *b;
+  if (!(tmpi->ic_flags & ICF_BY_VAL))
+    BSRefuse(tmpi, "a bit-string branch (not by value)");
+  if ((tmpi->arg1.type & MDG_MASK) == MDF_IMM) {
+    b = &tmpi->arg1;
+    v = &tmpi->arg2;
+  } else if ((tmpi->arg2.type & MDG_MASK) == MDF_IMM) {
+    b = &tmpi->arg2;
+    v = &tmpi->arg1;
+  } else
+    BSRefuse(tmpi, "a bit branch without an immediate bit index");
+  if (!(0 <= b->disp < 64))
+    BSRefuse(tmpi, "a bit branch index out of range");
+  BSLoadArg(tmpi, BS_A, v);
+  BSAImm(tmpi, BS_B, 1 << b->disp);
+  BSABr(tmpi, cond, rip, BSBrAddr(tmpi));
+}
+
 CIntermediateCode *BSCallStart(CIntermediateCode *tmpi)
 {
   //The CALL_START that opens this call, skipping nested calls.
@@ -958,6 +981,12 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     break;
     case IC_BR_AND_NOT_ZERO :
     BSBranch(tmpi, BS_ANDNZ, rip, FALSE);
+    break;
+    case IC_BR_BT :
+    BSBrBit(tmpi, BS_ANDNZ, rip);
+    break;
+    case IC_BR_NOT_BT :
+    BSBrBit(tmpi, BS_ANDZ, rip);
     break;
     case IC_BR_EQU_EQU :
     BSBranch(tmpi, BS_EQ, rip, FALSE);

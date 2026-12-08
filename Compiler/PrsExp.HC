@@ -83,10 +83,81 @@ CArrayDim *cmp_be_sub_dim=NULL;
 #define PE_POP_ALL1		11
 #define PE_POP_ALL2		12
 
+// `c ? a : b`, as the host's ParseTernary: the condition is everything that binds tighter than
+// an assignment, each arm a whole expression. Upstream TempleOS has no ?:, and its tree-shaped
+// optimizer has no value that crosses a label, so the arms meet in a hidden 8-byte FRAME TEMP:
+//   c; BR_ZERO else; tmp=a; JMP done; else: tmp=b; done: tmp
+// Each arm's store is a whole expression statement (END_EXP), so no value is left pending at a
+// label. The temp's class is known only after both arms, so its ICs are patched then: a pointer
+// arm gives its pointer class, an F64 arm (with a non-pointer other) F64, otherwise I64.
+CIntermediateCode *PrsTernaryRef(CCmpCtrl *cc,I64 off)
+{//[RBP+off] as a local variable's load: RBP, IMM, ADD, DEREF. PrsTernaryCls sets the classes.
+  CIntermediateCode *res=ICAdd(cc,IC_RBP,0,cmp.internal_types[RT_PTR]);
+  ICAdd(cc,IC_IMM_I64,off,cmp.internal_types[RT_PTR]);
+  ICAdd(cc,IC_ADD,0,cmp.internal_types[RT_PTR]);
+  ICAdd(cc,IC_DEREF,0,cmp.internal_types[RT_I64]);
+  return res;
+}
+
+U0 PrsTernaryCls(CIntermediateCode *tmpi,CHashClass *tmpc)
+{
+  tmpi->ic_class=tmpc+1;
+  tmpi=tmpi->next;
+  tmpi->ic_class=tmpc+1;
+  tmpi=tmpi->next;
+  tmpi->ic_class=tmpc+1;
+  tmpi=tmpi->next;
+  tmpi->ic_class=tmpc;
+}
+
+// Value-position `l && r` and `l || r`, short-circuit as on the host. Upstream TempleOS takes
+// both operands of IC_AND_AND/IC_OR_OR already evaluated (OptPass789A), so only an if/while/for
+// condition short-circuits there (OptLib turns a root AND_AND/OR_OR into branches): those stay
+// as they are (CCF_COND), as do constant expressions (no frame). Anywhere else the operator is
+// begun at its token, once its left operand is complete (PrsExpression2 pe_push_lower: a frame
+// temp, BR_ZERO/BR_NOT_ZERO to `sc` on l, the temp's offset in the op's high half), and finished
+// here when the operator is popped:
+//   r; BR_ZERO sc; tmp=1; JMP done; sc: tmp=0; done: tmp        (||: NOT_ZERO, 0 and 1 swapped)
+// Each store is a whole expression (END_EXP), as an arm of ?: is.
+CIntermediateCode *PrsShortCircuit(CCmpCtrl *cc,I64 stk_op,CCodeMisc *lb_sc)
+{
+  I64 off=-(stk_op>>32),is_or=0;
+  CHashClass *c=cmp.internal_types[RT_I64];
+  CCodeMisc *lb_done=COCMiscNew(cc,CMT_LABEL);
+  CIntermediateCode *tmpi;
+  if (stk_op.u16[0]==IC_OR_OR)
+    is_or=1;
+  if (is_or)
+    ICAdd(cc,IC_BR_NOT_ZERO,lb_sc,0);
+  else
+    ICAdd(cc,IC_BR_ZERO,lb_sc,0);
+  tmpi=PrsTernaryRef(cc,off);
+  cc->coc.coc_head.last->ic_code=IC_NOP1;
+  PrsTernaryCls(tmpi,c);
+  ICAdd(cc,IC_IMM_I64,1-is_or,c);
+  ICAdd(cc,IC_ASSIGN,0,c);
+  ICAdd(cc,IC_END_EXP,0,0,ICF_RES_NOT_USED);
+  ICAdd(cc,IC_JMP,lb_done,0);
+  ICAdd(cc,IC_LABEL,lb_sc,0);
+  tmpi=PrsTernaryRef(cc,off);
+  cc->coc.coc_head.last->ic_code=IC_NOP1;
+  PrsTernaryCls(tmpi,c);
+  ICAdd(cc,IC_IMM_I64,is_or,c);
+  ICAdd(cc,IC_ASSIGN,0,c);
+  ICAdd(cc,IC_END_EXP,0,0,ICF_RES_NOT_USED);
+  ICAdd(cc,IC_LABEL,lb_done,0);
+  tmpi=PrsTernaryRef(cc,off);
+  PrsTernaryCls(tmpi,c);
+  cc->flags&=~(CCF_RAX|CCF_ARRAY|CCF_FUN_EXP);
+  return cc->coc.coc_head.last;
+}
+
 CIntermediateCode *PrsAddOp(CCmpCtrl *cc,I64 stk_op,CHashClass *tmpc)
 {
   CIntermediateCode *tmpi=cc->coc.coc_head.last;
   Bool div_sizeof=FALSE;
+  if (stk_op.u8[3]&ECF_LOWER_SC)
+    return PrsShortCircuit(cc,stk_op,tmpc);
   switch (stk_op.u16[0]) {
     case IC_ADD:
       if (tmpc->ptr_stars_cnt && !tmpi->ic_class->ptr_stars_cnt &&
@@ -193,33 +264,6 @@ U0 PrsPrefixCastApply(CCmpCtrl *cc,CHashClass *tmpc)
     ICAdd(cc,IC_IMM_I64,64-bits,cmp.internal_types[RT_I64]);
     ICAdd(cc,IC_SHR,0,cmp.internal_types[RT_I64]);
   }
-}
-
-// `c ? a : b`, as the host's ParseTernary: the condition is everything that binds tighter than
-// an assignment, each arm a whole expression. Upstream TempleOS has no ?:, and its tree-shaped
-// optimizer has no value that crosses a label, so the arms meet in a hidden 8-byte FRAME TEMP:
-//   c; BR_ZERO else; tmp=a; JMP done; else: tmp=b; done: tmp
-// Each arm's store is a whole expression statement (END_EXP), so no value is left pending at a
-// label. The temp's class is known only after both arms, so its ICs are patched then: a pointer
-// arm gives its pointer class, an F64 arm (with a non-pointer other) F64, otherwise I64.
-CIntermediateCode *PrsTernaryRef(CCmpCtrl *cc,I64 off)
-{//[RBP+off] as a local variable's load: RBP, IMM, ADD, DEREF. PrsTernaryCls sets the classes.
-  CIntermediateCode *res=ICAdd(cc,IC_RBP,0,cmp.internal_types[RT_PTR]);
-  ICAdd(cc,IC_IMM_I64,off,cmp.internal_types[RT_PTR]);
-  ICAdd(cc,IC_ADD,0,cmp.internal_types[RT_PTR]);
-  ICAdd(cc,IC_DEREF,0,cmp.internal_types[RT_I64]);
-  return res;
-}
-
-U0 PrsTernaryCls(CIntermediateCode *tmpi,CHashClass *tmpc)
-{
-  tmpi->ic_class=tmpc+1;
-  tmpi=tmpi->next;
-  tmpi->ic_class=tmpc+1;
-  tmpi=tmpi->next;
-  tmpi->ic_class=tmpc+1;
-  tmpi=tmpi->next;
-  tmpi->ic_class=tmpc;
 }
 
 CHashClass *PrsTernaryJoin(CHashClass *c1,CHashClass *c2)
@@ -421,7 +465,10 @@ pe_do_binary_op:
 	    break;
 	  case IC_AND_AND:
 	  case IC_OR_OR:
-	    ICAdd(cc,IC_NOP1,0,cmp.internal_types[RT_I64]);
+	    if (cc->htc.fun && !(cc->flags&CCF_COND))
+	      cur_op.u8[3]|=ECF_LOWER_SC; //see PrsShortCircuit
+	    else
+	      ICAdd(cc,IC_NOP1,0,cmp.internal_types[RT_I64]);
 	    break;
 	}
 	if (cc->flags & CCF_FUN_EXP) {
@@ -477,7 +524,8 @@ pe_pop_higher:
 	  ICAdd(cc,IC_NOP1,0,cmp.internal_types[RT_I64]);
 	  ICAdd(cc,IC_PUSH_CMP,0,tmpc);
 	  cur_op.u8[3]|=ECF_HAS_PUSH_CMP;
-	} else if (cur_op.u16[0]==IC_AND_AND || cur_op.u16[0]==IC_OR_OR)
+	} else if ((cur_op.u16[0]==IC_AND_AND || cur_op.u16[0]==IC_OR_OR) &&
+	      !(cur_op.u8[3]&ECF_LOWER_SC))
 	  ICAdd(cc,IC_NOP1,0,cmp.internal_types[RT_I64]);
 	goto pe_pop_higher;
 
@@ -485,6 +533,19 @@ pe_pop_higher:
 pe_push_lower:
 	PrsPush(ps,tmpc);
 	PrsPush(ps,stk_op);
+	if (cur_op.u8[3]&ECF_LOWER_SC) {
+	  //The left operand of a value-position &&,|| is complete: branch on it (PrsShortCircuit).
+	  cc->htc.fun->size=(cc->htc.fun->size-8)&~7;
+	  cur_op+=(-cc->htc.fun->size)<<32;
+	  tern_else=COCMiscNew(cc,CMT_LABEL);
+	  if (cur_op.u16[0]==IC_OR_OR)
+	    ICAdd(cc,IC_BR_NOT_ZERO,tern_else,0);
+	  else
+	    ICAdd(cc,IC_BR_ZERO,tern_else,0);
+	  PrsPush(ps,tern_else);
+	  PrsPush(ps,cur_op);
+	  goto pe_unary_term1;
+	}
 	PrsPush(ps,cc->coc.coc_head.last->ic_class);
 	PrsPush(ps,cur_op);
 	goto pe_unary_term1;

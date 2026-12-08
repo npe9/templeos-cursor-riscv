@@ -463,8 +463,10 @@ U0 PrsIf(CCmpCtrl *cc,I64 try_cnt,CCodeMisc *lb_break)
   if (cc->token!='(')
     LexExcept(cc,"Expecting '(' at ");
   Lex(cc);
+  cc->flags|=CCF_COND; //a root &&,|| is OptLib's branch (PrsShortCircuit)
   if (!PrsExpression(cc,NULL,FALSE))
     throw('Compiler');
+  cc->flags&=~CCF_COND;
   if (cc->token!=')')
     LexExcept(cc,"Missing ')' at ");
   Lex(cc);
@@ -501,8 +503,10 @@ U0 PrsWhile(CCmpCtrl *cc,I64 try_cnt)
   Lex(cc);
   lb=COCMiscNew(cc,CMT_LABEL);
   ICAdd(cc,IC_LABEL,lb,0);
+  cc->flags|=CCF_COND; //a root &&,|| is OptLib's branch (PrsShortCircuit)
   if (!PrsExpression(cc,NULL,FALSE))
     throw('Compiler');
+  cc->flags&=~CCF_COND;
   if (cc->token!=')')
     LexExcept(cc,"Missing ')' at ");
   Lex(cc);
@@ -534,8 +538,10 @@ U0 PrsDoWhile(CCmpCtrl *cc,I64 try_cnt)
   if (Lex(cc)!='(')
     LexExcept(cc,"Expecting '(' at ");
   Lex(cc);
+  cc->flags|=CCF_COND; //a root &&,|| is OptLib's branch (PrsShortCircuit)
   if (!PrsExpression(cc,NULL,FALSE))
     throw('Compiler');
+  cc->flags&=~CCF_COND;
   if (cc->token!=')')
     LexExcept(cc,"Missing ')' at ");
   ICAdd(cc,IC_BR_NOT_ZERO,lb,0);
@@ -558,8 +564,10 @@ U0 PrsFor(CCmpCtrl *cc,I64 try_cnt)
   lb=COCMiscNew(cc,CMT_LABEL);
   lb_cont=COCMiscNew(cc,CMT_LABEL);
   ICAdd(cc,IC_LABEL,lb,0);
+  cc->flags|=CCF_COND; //a root &&,|| is OptLib's branch (PrsShortCircuit)
   if (!PrsExpression(cc,NULL,FALSE))
     throw('Compiler');
+  cc->flags&=~CCF_COND;
   lb_done=COCMiscNew(cc,CMT_LABEL);
   ICAdd(cc,IC_BR_ZERO,lb_done,0);
   if (cc->token!=';')

@@ -1638,6 +1638,7 @@ public class CAutoCompleteDictGlbls
 #define IC_BODY_SIZE			0x83
 
 #define ECF_HAS_PUSH_CMP		0x01 //for 50<i<j<=100 exps
+#define ECF_LOWER_SC			0x02 //value-position &&,|| branches (PrsShortCircuit)
 
 U16 class CICType
 {
@@ -2152,6 +2153,7 @@ class CLexHashTableContext
 #define CCF_KEEP_AT_SIGN	0x400
 #define CCF_NO_CHAR_CONST	0x800
 #define CCf_PASS_TRACE_PRESENT	12
+#define CCF_COND		0x0000002000 //parsing an if/while/for condition
 #define CCF_NOT_CONST		0x0000020000
 #define CCF_NO_REG_OPT		0x0000040000
 #define CCF_IN_QUOTES		0x0000080000
