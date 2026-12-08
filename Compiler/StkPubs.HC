@@ -224,6 +224,10 @@ U0 BSInternNames()
   BSInternDecl("public _intern %d F64 ToF64(I64 i);\n", IC_TO_F64);
   BSInternDecl("public _intern %d U0 HltPrim();\n", IC_LHLT);
   ExePutS("#define HLT HltPrim()\n");
+  BSInternDecl("public _intern %d U0 CliPrim();\n", IC_LCLI);
+  BSInternDecl("public _intern %d U0 StiPrim();\n", IC_LSTI);
+  ExePutS("#define CLI CliPrim()\n");
+  ExePutS("#define STI StiPrim()\n");
   // and KernelA.HH's own first constants, which every kernel source assumes (x_lbit stopped at
   // an undefined FALSE)
   BSInternName("NULL", NULL);

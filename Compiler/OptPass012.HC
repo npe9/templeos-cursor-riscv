@@ -1239,6 +1239,8 @@ args.
       case IC_SWAP_I64:
       case IC_LXCHG_I64:
       case IC_LHLT:
+      case IC_LCLI:
+      case IC_LSTI:
       case IC_IN_U32:
       case IC_IN_U16:
       case IC_IN_U8:

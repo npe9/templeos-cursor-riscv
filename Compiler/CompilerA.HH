@@ -239,7 +239,11 @@ class CIntermediateStruct
 #define IC_LXCHG_I64		0xB9
 // The host's `HLT;` statement (IC_HLT): one halt, planted at the stack arms' prompt as HltPrim().
 #define IC_LHLT			0xBA
-#define IC_ICS_NUM		0xBB
+// The host's `CLI;` and `STI;` statements (IC_CLI/IC_STI): mask and unmask interrupts, planted
+// at the stack arms' prompt as CliPrim() and StiPrim().
+#define IC_LCLI			0xBB
+#define IC_LSTI			0xBC
+#define IC_ICS_NUM		0xBD
 
 #define KW_INCLUDE	0
 #define KW_DEFINE	1

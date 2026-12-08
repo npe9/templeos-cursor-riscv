@@ -628,6 +628,17 @@ U0 BSAHlt(CIntermediateCode *tmpi)
   M68W(tmpi, 0x2000);
 }
 
+U0 BSAIrq(CIntermediateCode *tmpi, Bool on)
+{
+  if (on) {
+    M68W(tmpi, 0x027C); //andi.w #$F8FF,sr (IPL 0)
+    M68W(tmpi, 0xF8FF);
+  } else {
+    M68W(tmpi, 0x007C); //ori.w #$0700,sr (IPL 7)
+    M68W(tmpi, 0x0700);
+  }
+}
+
 U0 BSASwapAB(CIntermediateCode *tmpi)
 {
   //exg d0,d2; exg d1,d3

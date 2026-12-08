@@ -178,7 +178,8 @@ U0 BSLockBit(CIntermediateCode *tmpi, I64 op)
 // SetRFlags, InvlPg, SysHlt), in the host back ends' forms. Each is a res_cnt-0 intern (the
 // value goes to the return register). GET reads the interrupt-status word (x86-64 RFLAGS, arm64
 // DAIF, m68k SR zero-extended); SET writes it; INVLPG invalidates every address space's entry
-// for one page; HLT is one halt (hlt / wfi / stop #$2000), which no K6 row runs.
+// for one page; HLT is one halt (hlt / wfi / stop #$2000), which no K6 row runs. CLI and STI
+// mask and unmask interrupts (cli/sti, msr daifset/daifclr #2, ori/andi to SR's IPL).
 U0 BSSysOp(CIntermediateCode *tmpi, I64 ic)
 {
   switch (ic) {
@@ -197,6 +198,14 @@ U0 BSSysOp(CIntermediateCode *tmpi, I64 ic)
     break;
     case IC_LHLT :
     BSAHlt(tmpi);
+    BSAImm(tmpi, BS_A, 0);
+    break;
+    case IC_LCLI :
+    BSAIrq(tmpi, FALSE);
+    BSAImm(tmpi, BS_A, 0);
+    break;
+    case IC_LSTI :
+    BSAIrq(tmpi, TRUE);
     BSAImm(tmpi, BS_A, 0);
     break;
   }
@@ -1074,6 +1083,8 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     case IC_SET_RFLAGS :
     case IC_INVLPG :
     case IC_LHLT :
+    case IC_LCLI :
+    case IC_LSTI :
     BSSysOp(tmpi, tmpi->ic_code);
     break;
     case IC_SWITCH :

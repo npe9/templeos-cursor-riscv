@@ -354,6 +354,14 @@ U0 BSAHlt(CIntermediateCode *tmpi)
   A64W(tmpi, 0xD503207F); //wfi
 }
 
+U0 BSAIrq(CIntermediateCode *tmpi, Bool on)
+{
+  if (on)
+    A64W(tmpi, 0xD50342FF); //msr daifclr, #2
+  else
+    A64W(tmpi, 0xD50342DF); //msr daifset, #2
+}
+
 U0 BSASwapAB(CIntermediateCode *tmpi)
 {
   A64Mov(tmpi, A64_T, A64_A);

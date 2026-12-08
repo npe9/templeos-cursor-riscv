@@ -458,6 +458,8 @@ here1:
 	case IC_SWAP_I64:
 	case IC_LXCHG_I64:
 	case IC_LHLT:
+	case IC_LCLI:
+	case IC_LSTI:
 	case IC_QUE_INIT:
 	case IC_QUE_INS:
 	case IC_QUE_INS_REV:

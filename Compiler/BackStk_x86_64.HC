@@ -381,6 +381,15 @@ U0 BSAHlt(CIntermediateCode *tmpi)
   BSB(tmpi, 0xF4);
 }
 
+U0 BSAIrq(CIntermediateCode *tmpi, Bool on)
+{
+  //sti / cli
+  if (on)
+    BSB(tmpi, 0xFB);
+  else
+    BSB(tmpi, 0xFA);
+}
+
 U0 BSAPortOut(CIntermediateCode *tmpi, I64 bits)
 {
   X86Push(tmpi, X86_RAX);
