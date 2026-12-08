@@ -877,6 +877,17 @@ x86-64 rdtsc with edx:eax joined, arm64 `mrs cntvct_el0`, m68k a 64-bit word in 
 image that advances by one per read, as the host's (x_tsc). The kernel smoke's back-end refusal
 probe moved to IC_BSF (`_intern 126`).
 
+Then 53/62 on x86-64 and arm64, 52/62 on m68k (2026-12-08). A varargs call or definition whose
+wire arguments (the fixed ones, argc, argv) outnumber the registers no longer refuses: the rest
+go on the stack as the host passes any call, argument 6 (x86-64) or 8 (arm64) at the call's sp,
+and the caller pops them. x86-64 pushes those words below the slots and the varargs entry reads
+argc/argv as memory operands off the entry rsp; arm64 stores them at [sp+8j] as its wide
+non-varargs call does and its entry loads them from x17. Both had to fit IC_BODY_SIZE: disp8
+forms on x86-64; stp pairs, base-offset ldr and a copy loop past three values on arm64
+(x_varargs12). The new x_varargs_wide holds the boundary x_varargs12 skips, argc and argv
+straddling the last argument register (F = 4, 5, 6, 8), on all three arms. Only guest-to-guest
+calls are exercised; the layout is the host's by construction, not by a mixed call.
+
 **arm64 status (2026-11-25): K1, K2, K3 and K4 done.**
 * `Kernel/KernelCore.PRJ` is the neutral core, moved verbatim out of `Kernel_RV.PRJ` (its lines
   17-167). The rv64 REPL image is byte-identical across the move.

@@ -794,6 +794,45 @@ U0 BSAAddSp(CIntermediateCode *tmpi, I64 bytes)
   X86AddRsp(tmpi, bytes);
 }
 I64 x86_arg_regs[6] = {X86_RDI, X86_RSI, X86_RDX, X86_RCX, X86_R8, X86_R9};
+U0 X86RspOp(CIntermediateCode *tmpi, I64 rex, I64 op, I64 r, I64 disp)
+{
+  //[rsp+disp] with the short disp8 form when it fits: an IC body has 131 bytes.
+  if (rex)
+    X86Rex(tmpi, 1, r, X86_RSP);
+  BSB(tmpi, op);
+  if (disp >= -128 && disp < 128) {
+    BSB(tmpi, 0x44 | ((r & 7) << 3));
+    BSB(tmpi, 0x24);
+    BSB(tmpi, disp);
+  } else
+    X86ModMem(tmpi, r, X86_RSP, disp);
+}
+
+U0 X86CallVaWide(CIntermediateCode *tmpi, I64 va_slot)
+{
+  //A varargs call with more wire arguments (the fixed ones, argc, argv) than registers. The
+  //host passes them as any other call: 0-5 in registers, 6 and up at [rsp], [rsp+8].. at the
+  //call, and the caller pops them. Those k words are pushed below the slots, last first, so
+  //the slots (and the values argv points at) stay put. r10 holds the target; r11 is free.
+  I64 i, j = 0, k = va_slot + 2 - 6;
+  // lea r11, [rsp+8*(va_slot+1)] (argv, the inline values after argc); push r11
+  X86RspOp(tmpi, 1, 0x8D, X86_R11, (va_slot + 1) * 8);
+  X86Push(tmpi, X86_R11);
+  j++;
+  for (i = va_slot; i >= 6; i--) {
+    // push qword [rsp+d]
+    X86RspOp(tmpi, 0, 0xFF, 6, (i + j) * 8);
+    j++;
+  }
+  for (i = 0; i < 6; i++)
+    X86RspOp(tmpi, 1, 0x8B, x86_arg_regs[i], (i + k) * 8);
+  // call r10
+  X86Rex(tmpi, 0, 0, X86_R10);
+  BSB(tmpi, 0xFF);
+  X86ModRR(tmpi, 2, X86_R10);
+  X86AddRsp(tmpi, k * 8);
+}
+
 U0 BSACall(CIntermediateCode *tmpi, I64 target, I64 n, I64 va_slot, I64 how)
 {
   //Slot i ([rsp+8i]) is argument i. A varargs callee gets the fixed arguments and argc in
@@ -810,8 +849,10 @@ U0 BSACall(CIntermediateCode *tmpi, I64 target, I64 n, I64 va_slot, I64 how)
   }
   if (va_slot >= 0) {
     regs = va_slot + 1;
-    if (regs + 1 > 6)
-      BSRefuse(tmpi, "a varargs call with more than 4 fixed arguments");
+    if (regs + 1 > 6) {
+      X86CallVaWide(tmpi, va_slot);
+      return;
+    }
   } else if (regs > 6)
     regs = 6;
   for (i = 0; i < regs; i++)
@@ -867,6 +908,61 @@ U0 BSALeave(CIntermediateCode *tmpi, I64 nargs, I64 frame)
   BSB(tmpi, 0xC3);
 }
 
+U0 X86EnterVaWide(CIntermediateCode *tmpi, I64 n, I64 f)
+{
+  //BSAEnterVa when argv (and maybe argc and the last fixed ones) came on the stack: wire
+  //argument i >= 6 is at [rax+8(i-6)] once the return address is popped and rax is the entry
+  //rsp. Every argument register may be live, so argc and argv are read as memory operands.
+  I64 i;
+  X86Pop(tmpi, X86_R10);
+  X86MovRR(tmpi, X86_RAX, X86_RSP);
+  // r11 = argv + argc*8
+  if (n < 6)
+    X86MovRR(tmpi, X86_R11, x86_arg_regs[n]);
+  else
+    X86Load(tmpi, X86_R11, RT_I64, X86_RAX, (n - 6) * 8);
+  BSB(tmpi, 0x49);
+  BSB(tmpi, 0xC1);
+  BSB(tmpi, 0xE3);
+  BSB(tmpi, 3);
+  // add r11, [rax+argv]
+  X86Rex(tmpi, 1, X86_R11, X86_RAX);
+  BSB(tmpi, 0x03);
+  X86ModMem(tmpi, X86_R11, X86_RAX, (n + 1 - 6) * 8);
+  // L: cmp r11, [rax+argv] (7); jbe D (2); sub r11, 8 (4); push qword [r11] (3); jmp L (2)
+  X86Rex(tmpi, 1, X86_R11, X86_RAX);
+  BSB(tmpi, 0x3B);
+  X86ModMem(tmpi, X86_R11, X86_RAX, (n + 1 - 6) * 8);
+  BSB(tmpi, 0x76);
+  BSB(tmpi, 9);
+  BSB(tmpi, 0x49);
+  BSB(tmpi, 0x83);
+  BSB(tmpi, 0xEB);
+  BSB(tmpi, 8);
+  BSB(tmpi, 0x41);
+  BSB(tmpi, 0xFF);
+  BSB(tmpi, 0x33);
+  BSB(tmpi, 0xEB);
+  BSB(tmpi, 0xEE);
+  // the fixed arguments and argc, last first: the stack ones by push qword [rax+d]
+  for (i = n; i >= 0; i--) {
+    if (i < 6)
+      X86Push(tmpi, x86_arg_regs[i]);
+    else {
+      // push qword [rax+d8]
+      BSB(tmpi, 0xFF);
+      BSB(tmpi, 0x70);
+      BSB(tmpi, (i - 6) * 8);
+    }
+  }
+  X86Push(tmpi, X86_R10);
+  X86Push(tmpi, X86_RBP);
+  X86MovRR(tmpi, X86_RBP, X86_RSP);
+  X86AddRsp(tmpi, -f);
+  X86Store(tmpi, X86_RBX, RT_I64, X86_RSP, 0);
+  X86Store(tmpi, X86_RAX, RT_I64, X86_RSP, 8);
+}
+
 U0 BSAEnterVa(CIntermediateCode *tmpi, I64 n, I64 frame)
 {
   //A varargs definition: n fixed arguments, then argc and argv (a pointer) in registers. The
@@ -875,8 +971,10 @@ U0 BSAEnterVa(CIntermediateCode *tmpi, I64 n, I64 frame)
   //The entry rsp (rax: free at entry) is kept at [rbp-f+8] for BSALeaveVa, which cannot
   //size the block from argc (the body may assign it).
   I64 i, f = X86Frame(frame), rc, rv;
-  if (n + 2 > 6)
-    BSRefuse(tmpi, "a varargs function with more than 4 fixed parameters");
+  if (n + 2 > 6) {
+    X86EnterVaWide(tmpi, n, f);
+    return;
+  }
   rc = x86_arg_regs[n];
   rv = x86_arg_regs[n + 1];
   X86Pop(tmpi, X86_R10);

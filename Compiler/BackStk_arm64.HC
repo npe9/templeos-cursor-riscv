@@ -646,13 +646,41 @@ U0 BSACall(CIntermediateCode *tmpi, I64 target, I64 n, I64 va_slot, I64 how)
   if (va_slot >= 0) {
     regs = va_slot + 1;
     nva = n - regs;
-    if (regs + 1 > 8)
-      BSRefuse(tmpi, "a varargs call with more than 6 fixed arguments");
     // Pack the varargs values into an 8-byte array in place (each store lands at or below
-    // the slot it reads, which is already consumed), then argv = its address.
-    for (i = 0; i < nva; i++) {
-      A64SpLdr(tmpi, A64_T, (regs + i) * 16);
-      A64SpStr(tmpi, A64_T, regs * 16 + i * 8);
+    // the slot it reads, which is already consumed), then argv = its address. Past three
+    // values a loop is shorter (an IC body has 131 bytes; Print's shape has many values).
+    if (nva > 3) {
+      // add x13, sp, #16regs; mov x14, x13; movz x15, #nva
+      A64W(tmpi, 0x91000000 | ((regs * 16) << 10) | (A64_SP << 5) | 13);
+      A64Mov(tmpi, 14, 13);
+      A64W(tmpi, 0xD2800000 | (nva << 5) | 15);
+      // L: ldr x12, [x13], #16; str x12, [x14], #8; subs x15, x15, #1; b.ne L
+      A64W(tmpi, 0xF8410400 | (13 << 5) | A64_T);
+      A64W(tmpi, 0xF8008400 | (14 << 5) | A64_T);
+      A64W(tmpi, 0xF1000400 | (15 << 5) | 15);
+      A64W(tmpi, 0x54FFFFA1);
+    } else
+      for (i = 0; i < nva; i++) {
+        A64SpLdr(tmpi, A64_T, (regs + i) * 16);
+        A64SpStr(tmpi, A64_T, regs * 16 + i * 8);
+      }
+    if (regs + 1 > 8) {
+      // More wire arguments (the fixed ones, argc, argv) than registers: as the wide call
+      // below, argument 8+j goes to [sp + 8j], argv last. Every store lands below what is
+      // still to be read: the words end at 8(regs-7), the packed values start at 16 regs.
+      for (i = 0; i < 8; i++)
+        A64SpLdr(tmpi, i, i * 16);
+      for (i = 8; i < regs; i++) {
+        A64SpLdr(tmpi, A64_T, i * 16);
+        A64SpStr(tmpi, A64_T, (i - 8) * 8);
+      }
+      // add x12, sp, #regs*16
+      A64W(tmpi, 0x91000000 | ((regs * 16) << 10) | (A64_SP << 5) | A64_T);
+      A64SpStr(tmpi, A64_T, (regs - 8) * 8);
+      A64SpStr(tmpi, A64_LR, (regs - 7) * 8);
+      A64W(tmpi, 0xD63F0000 | (A64_IP0 << 5));
+      A64SpLdr(tmpi, A64_LR, (regs - 7) * 8);
+      return;
     }
   } else if (regs > 8) {
     // Arguments 9 and up go on the stack as the host passes them: 8-byte words from the sp at
@@ -745,30 +773,53 @@ U0 BSAEnterVa(CIntermediateCode *tmpi, I64 n, I64 frame)
   //x<n+1>. The block is x29/x30, the fixed arguments, argc, then the argc values copied from
   //argv, rounded to 16: [x29 + 16 + 8i] as the front end expects. Its size is known only at
   //run time, so the entry sp (x17) is kept at [sp+8], the free half of x19's 16 bytes.
-  I64 i, f = A64Frame(frame), k = 16 + 8 * (n + 1);
-  if (n + 2 > 8)
-    BSRefuse(tmpi, "a varargs function with more than 6 fixed parameters");
+  //With more than 6 fixed, argc (if n >= 8) and argv are wire arguments 8 and up, at
+  //[x17 + 8(i-8)] (the host's stack words, the caller pops them): argc goes to x14 (the loop
+  //counts it down, so its block word is copied from the stack again) and argv to x16 (IP0,
+  //dead at entry); the fixed ones from 8 are copied through x15.
+  I64 i, f = A64Frame(frame), k = 16 + 8 * (n + 1), rc = n, rv = n + 1;
   // mov x17, sp
   A64W(tmpi, 0x910003F1);
-  // x11 = (argc*8 + k + 15) & ~15: lsl x11, x<n>, #3; add x11, x11, #k+15; and x11, x11, #~15
-  A64W(tmpi, 0xD37DF000 | (n << 5) | A64_P);
+  if (n >= 8) {
+    // ldr x14, [x17, #8(n-8)]
+    A64W(tmpi, 0xF9400000 | ((n - 8) << 10) | (17 << 5) | 14);
+    rc = 14;
+  }
+  if (n + 1 >= 8) {
+    A64W(tmpi, 0xF9400000 | ((n + 1 - 8) << 10) | (17 << 5) | A64_IP0);
+    rv = A64_IP0;
+  }
+  // x11 = (argc*8 + k + 15) & ~15: lsl x11, x<rc>, #3; add x11, x11, #k+15; and x11, x11, #~15
+  A64W(tmpi, 0xD37DF000 | (rc << 5) | A64_P);
   A64W(tmpi, 0x91000000 | ((k + 15) << 10) | (A64_P << 5) | A64_P);
   A64W(tmpi, 0x927CEC00 | (A64_P << 5) | A64_P);
   // sub sp, sp, x11
   A64W(tmpi, 0xCB2063FF | (A64_P << 16));
   // x13 = sp + k; x14 = argc
   A64W(tmpi, 0x91000000 | (k << 10) | (A64_SP << 5) | 13);
-  A64Mov(tmpi, 14, n);
+  if (rc != 14)
+    A64Mov(tmpi, 14, rc);
   // L: cbz x14, D; ldr x15, [argv], #8; str x15, [x13], #8; sub x14, x14, #1; b L; D:
   A64W(tmpi, 0xB4000000 | (5 << 5) | 14);
-  A64W(tmpi, 0xF8408400 | ((n + 1) << 5) | 15);
+  A64W(tmpi, 0xF8408400 | (rv << 5) | 15);
   A64W(tmpi, 0xF8008400 | (13 << 5) | 15);
   A64W(tmpi, 0xD1000400 | (14 << 5) | 14);
   A64W(tmpi, 0x17FFFFFC);
-  A64SpStr(tmpi, A64_FP, 0);
-  A64SpStr(tmpi, A64_LR, 8);
-  for (i = 0; i <= n; i++)
-    A64SpStr(tmpi, i, 16 + i * 8);
+  // stp x29, x30, [sp]; then the register arguments in pairs (an IC body has 131 bytes)
+  A64W(tmpi, 0xA9000000 | (A64_LR << 10) | (A64_SP << 5) | A64_FP);
+  for (i = 0; i <= n; i++) {
+    if (i < 8 && i + 1 <= n && i + 1 < 8) {
+      // stp x<i>, x<i+1>, [sp, #16+8i]
+      A64W(tmpi, 0xA9000000 | ((2 + i) << 15) | ((i + 1) << 10) | (A64_SP << 5) | i);
+      i++;
+    } else if (i < 8)
+      A64SpStr(tmpi, i, 16 + i * 8);
+    else {
+      // ldr x15, [x17, #8(i-8)]
+      A64W(tmpi, 0xF9400000 | ((i - 8) << 10) | (17 << 5) | 15);
+      A64SpStr(tmpi, 15, 16 + i * 8);
+    }
+  }
   // mov x29, sp; sp = x29 - f
   A64W(tmpi, 0x910003FD);
   A64Imm(tmpi, A64_T, f);
