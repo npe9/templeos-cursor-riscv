@@ -936,6 +936,7 @@ Bool PrsStmt(CCmpCtrl *cc,I64 try_cnt=0,
   U8 *import_name;
   CHashFun *tmp_untry;
   CAOT *tmpaot;
+  CMemberLst *blk_last;
   if (cmp_flags&CMPF_ONE_ASM_INS) {
     if (cc->flags&CCF_AOT_COMPILE || cc->aot_depth)
       PrsAsmBlk(cc,CMPF_ONE_ASM_INS);
@@ -947,9 +948,15 @@ Bool PrsStmt(CCmpCtrl *cc,I64 try_cnt=0,
       while (cc->token==',')
 	Lex(cc);
       if (cc->token=='{') {
+	//Block scope, as the host: the block's locals close at its '}' (MemberBlkClose).
+	blk_last=NULL;
+	if (cc->htc.local_var_lst)
+	  blk_last=cc->htc.local_var_lst->last_in_member_lst;
 	Lex(cc);
 	while (cc->token!='}' && cc->token!=TK_EOF)
 	  PrsStmt(cc,try_cnt,lb_break);
+	if (blk_last && cc->htc.local_var_lst)
+	  MemberBlkClose(blk_last->next);
 	if (cc->lex_include_stk==cc->fun_lex_file)
 	  cc->max_line=cc->lex_include_stk->line_num;
 	if (Lex(cc)!=',') return fsp_flags&FSF_ASM;

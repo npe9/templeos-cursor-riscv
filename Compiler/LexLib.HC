@@ -66,16 +66,22 @@ CMemberLstMeta *MemberMetaFind(U8 *needle_str,CMemberLst *haystack_member_lst)
 
 CMemberLst *MemberFind(U8 *needle_str,CHashClass *haystack_class)
 {//Find class member. See $LK,"ClassRep",A="MN:ClassRep"$() and $LK,"DocForm",A="MN:DocForm"$().
+  //A local whose block has ended (MLF_CLOSED) loses to a later local of the same name, which
+  //MemberAdd put in its left subtree: the walk goes on. Alone, it is still found, as upstream.
   I64 i, guard = 256;
-  CMemberLst *tmpm;
+  CMemberLst *tmpm,*closed=NULL;
   do {
     tmpm=haystack_class->member_lst_and_root;
     while (tmpm) {
       if (--guard <= 0)
 	return NULL; // RV: corrupt member BST must not hang guest Cmp of class
       if (!(i=StrCmp(tmpm->str,needle_str))) {
-	tmpm->use_cnt++;
-	return tmpm;
+	if (!(tmpm->flags&MLF_CLOSED)) {
+	  tmpm->use_cnt++;
+	  return tmpm;
+	}
+	if (!closed)
+	  closed=tmpm;
       }
       if (i<=0)
 	tmpm=tmpm->left;
@@ -83,7 +89,17 @@ CMemberLst *MemberFind(U8 *needle_str,CHashClass *haystack_class)
 	tmpm=tmpm->right;
     }
   } while (haystack_class=haystack_class->base_class);
-  return NULL;
+  if (closed)
+    closed->use_cnt++;
+  return closed;
+}
+
+U0 MemberBlkClose(CMemberLst *tmpm)
+{//The locals declared inside a { } block that just ended: a sibling block may reuse the names.
+  while (tmpm) {
+    tmpm->flags|=MLF_CLOSED;
+    tmpm=tmpm->next;
+  }
 }
 
 CMemberLst *MemberClassBaseFind(CHashClass *needle_class,
@@ -107,7 +123,7 @@ U0 MemberAdd(CCmpCtrl *cc,CMemberLst *tmpm,CHashClass *tmpc,I64 mode)
   U8 *st=tmpm->str;
   CMemberLst **tmpm1,*tmpm2;
 
-  if (MemberFind(st,tmpc) && StrCmp(st,"pad") &&
+  if ((tmpm2=MemberFind(st,tmpc)) && !(tmpm2->flags&MLF_CLOSED) && StrCmp(st,"pad") &&
 	StrCmp(st,"reserved") && StrCmp(st,"_anon_"))
     LexExcept(cc,"Duplicate member at ");
   tmpm1=&tmpc->member_lst_and_root;
