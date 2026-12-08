@@ -390,6 +390,25 @@ U0 BSAIrq(CIntermediateCode *tmpi, Bool on)
     BSB(tmpi, 0xFA);
 }
 
+U0 BSAGetTsc(CIntermediateCode *tmpi)
+{
+  //rdtsc; shl rdx,32; or rax,rdx; mov A,rax -- rax and rdx saved around it, as BSAPortOut
+  X86Push(tmpi, X86_RAX);
+  X86Push(tmpi, X86_RDX);
+  BSB(tmpi, 0x0F);
+  BSB(tmpi, 0x31);
+  BSB(tmpi, 0x48);
+  BSB(tmpi, 0xC1);
+  BSB(tmpi, 0xE2);
+  BSB(tmpi, 0x20);
+  BSB(tmpi, 0x48);
+  BSB(tmpi, 0x09);
+  BSB(tmpi, 0xD0);
+  X86MovRR(tmpi, X86_A, X86_RAX);
+  X86Pop(tmpi, X86_RDX);
+  X86Pop(tmpi, X86_RAX);
+}
+
 U0 BSAPortOut(CIntermediateCode *tmpi, I64 bits)
 {
   X86Push(tmpi, X86_RAX);

@@ -871,6 +871,12 @@ varargs entry too (x_call_args12, x_varargs12). Left: `?:` (x_arrowparen), sibli
 locals, STI/CLI, CTask, the harness-only cases, RDTSC, and on x86-64/arm64 a varargs call with
 more than 4 fixed arguments (more than the argument registers hold); m68k's x_lbit (M12b).
 
+Then 51/61 on all three arms (2026-12-08). CLI/STI lowered as planted interns (x_rflags);
+sibling `{ }` blocks may reuse a local's name (x_pair_wide); IC_RDTSC lowered as GetTSC's body:
+x86-64 rdtsc with edx:eax joined, arm64 `mrs cntvct_el0`, m68k a 64-bit word in the compiler
+image that advances by one per read, as the host's (x_tsc). The kernel smoke's back-end refusal
+probe moved to IC_BSF (`_intern 126`).
+
 **arm64 status (2026-11-25): K1, K2, K3 and K4 done.**
 * `Kernel/KernelCore.PRJ` is the neutral core, moved verbatim out of `Kernel_RV.PRJ` (its lines
   17-167). The rv64 REPL image is byte-identical across the move.

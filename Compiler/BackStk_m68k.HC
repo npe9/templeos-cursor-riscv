@@ -628,6 +628,29 @@ U0 BSAHlt(CIntermediateCode *tmpi)
   M68W(tmpi, 0x2000);
 }
 
+// The 68040 has no counter. As the host back end (be_m68k.c IC_GET_TSC), a 64-bit word that
+// advances by one per read: monotonic, which a `GetTSC > stamp + delta` caller needs, but NOT
+// time. The host keeps it at stmt_lock_addr + 8; the guest compiler keeps its own word, one per
+// image. Not interrupt-atomic: a read that interrupts this one can repeat a value, never go back.
+I64 bs_m68k_tsc = 0;
+
+U0 BSAGetTsc(CIntermediateCode *tmpi)
+{
+  //movea.l #&bs_m68k_tsc,a1; move.l (a1),d0; move.l 4(a1),d1; moveq #1,d3; moveq #0,d2;
+  //add.l d3,d1; addx.l d2,d0; move.l d0,(a1); move.l d1,4(a1)  (B is free here)
+  M68ImmA(tmpi, M68_A1, &bs_m68k_tsc);
+  M68W(tmpi, 0x2011);
+  M68W(tmpi, 0x2229);
+  M68W(tmpi, 0x0004);
+  M68W(tmpi, 0x7601);
+  M68W(tmpi, 0x7400);
+  M68W(tmpi, 0xD283);
+  M68W(tmpi, 0xD182);
+  M68W(tmpi, 0x2280);
+  M68W(tmpi, 0x2341);
+  M68W(tmpi, 0x0004);
+}
+
 U0 BSAIrq(CIntermediateCode *tmpi, Bool on)
 {
   if (on) {

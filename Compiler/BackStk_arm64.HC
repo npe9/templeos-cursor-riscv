@@ -354,6 +354,11 @@ U0 BSAHlt(CIntermediateCode *tmpi)
   A64W(tmpi, 0xD503207F); //wfi
 }
 
+U0 BSAGetTsc(CIntermediateCode *tmpi)
+{
+  A64W(tmpi, 0xD53BE040 | A64_A); //mrs A, cntvct_el0
+}
+
 U0 BSAIrq(CIntermediateCode *tmpi, Bool on)
 {
   if (on)
