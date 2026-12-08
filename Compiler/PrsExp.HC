@@ -652,6 +652,26 @@ I64 PrsFunCall(CCmpCtrl *cc,CPrsStk *ps,Bool indirect,CHashFun *tmpf)
     is_first_arg=FALSE;
     tmpm=tmpm->next;
   }
+  if (indirect && !tmpf->arg_cnt && !tmpm && needs_right_paren &&
+	cc->token!=')') {
+    //A fun ptr declared with an EMPTY list, `I64 (*fp)();`, takes whatever
+    //args the call gives, as on the host (host/parser.c, the local and
+    //global fun ptr calls): each is pushed as a plain value.
+    do {
+      if (!is_first_arg) {
+	if (cc->token==',')
+	  Lex(cc);
+	else
+	  LexExcept(cc,"Expecting ',' at ");
+      }
+      COCInit(cc);
+      if (!PrsExpression(cc,NULL,FALSE,ps))
+	throw('Compiler');
+      COCPush(cc);
+      is_first_arg=FALSE;
+      argc_cnt++;
+    } while (cc->token==',');
+  }
   if (tmpm && tmpm->flags & MLF_DOT_DOT_DOT) {
     COCInit(cc);
     tmpi=ICAdd(cc,IC_IMM_I64,0,tmpm->member_class);

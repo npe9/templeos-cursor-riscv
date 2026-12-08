@@ -861,6 +861,16 @@ What stops the other 13 to 14, the same on all three arms:
   BackStk's (x_narrow); a host AOT layout assertion (x_far_data); the guest LEXER reads
   `4611686018427387904.0` as 0xC3A999999999999A (x_f64_conv).
 
+Then 48/61 on all three arms (2026-12-07). A call through a fun ptr declared with an EMPTY list,
+`I64 (*fp)(); ... fp(5)`, took zero arguments in the guest front end and failed "Missing ')'";
+the host ignores a fun ptr's list, so the guest now pushes whatever arguments such a call gives
+(x_fnptr, x_call_args8, x_call_args12). `$$` (IC_RIP) is a PC-relative lea of the IC's own
+address. m68k's ENTER copied each argument with two unrolled moves, 8 bytes each, so a
+12-argument function outgrew IC_BODY_SIZE; past 4 arguments it is now a dbra loop, in the
+varargs entry too (x_call_args12, x_varargs12). Left: `?:` (x_arrowparen), sibling-block
+locals, STI/CLI, CTask, the harness-only cases, RDTSC, and on x86-64/arm64 a varargs call with
+more than 4 fixed arguments (more than the argument registers hold); m68k's x_lbit (M12b).
+
 **arm64 status (2026-11-25): K1, K2, K3 and K4 done.**
 * `Kernel/KernelCore.PRJ` is the neutral core, moved verbatim out of `Kernel_RV.PRJ` (its lines
   17-167). The rv64 REPL image is byte-identical across the move.

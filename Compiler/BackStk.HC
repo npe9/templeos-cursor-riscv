@@ -688,6 +688,11 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     BSAImm(tmpi, BS_A, tmpi->ic_data);
     BSStoreRes(tmpi, BS_A);
     break;
+    case IC_RIP :
+    //`$$`: this IC's own address, PC-relative so it holds wherever the code is placed.
+    BSALeaPc(tmpi, BS_A, rip, rip);
+    BSStoreRes(tmpi, BS_A);
+    break;
     case IC_STR_CONST :
     BSALeaPc(tmpi, BS_A, rip, BSLabelAddr(tmpi));
     BSStoreRes(tmpi, BS_A);

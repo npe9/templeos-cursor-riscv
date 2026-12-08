@@ -1137,12 +1137,27 @@ U0 BSAEnter(CIntermediateCode *tmpi, I64 nargs, I64 frame)
 {
   //movea.l (sp)+,a1 (the return address); then argument i of n, at sp+8(n-1-i), copied in
   //the front end's order (the last first, so argument 0 ends nearest).
+  //Past 4 arguments the unrolled copy (8 bytes each) is a loop, or a 12-argument function's
+  //ENTER outgrows IC_BODY_SIZE. a2 walks the entry area from the last argument up; d6 counts.
+  //Both are free at an entry (BSAEnterVa says why).
   I64 i, pushed = 0;
   M68PopR(tmpi, M68_A1);
-  for (i = nargs - 1; i >= 0; i--) {
-    M68CopyPair(tmpi, pushed + (nargs - 1 - i) * 8);
-    pushed += 8;
-  }
+  if (nargs > 4) {
+    //movea.l sp,a2; moveq #n-1,d6; L: move.l 4(a2),-(sp); move.l (a2),-(sp); addq.l #8,a2;
+    //dbra d6,L
+    M68MvRR(tmpi, M68_A2, M68_SP);
+    M68Moveq(tmpi, M68_D6, nargs - 1);
+    M68W(tmpi, 0x2F2A);
+    M68W(tmpi, 0x0004);
+    M68W(tmpi, 0x2F12);
+    M68W(tmpi, 0x508A);
+    M68W(tmpi, 0x51CE);
+    M68W(tmpi, 0xFFF6);
+  } else
+    for (i = nargs - 1; i >= 0; i--) {
+      M68CopyPair(tmpi, pushed + (nargs - 1 - i) * 8);
+      pushed += 8;
+    }
   M68FrameTail(tmpi, M68Frame(frame, 8));
   M68NarrowParamsToHead(tmpi, nargs);
 }
@@ -1188,11 +1203,23 @@ U0 BSAEnterVa(CIntermediateCode *tmpi, I64 n, I64 frame)
   M68PushZero(tmpi);
   //the fixed arguments, from the entry area: movea.l d5,a2
   M68MvRR(tmpi, M68_A2, M68_D5);
-  for (i = n - 1; i >= 0; i--) {
-    M68Mv(tmpi, M68_SZL, M68_MPRE, 7, 0, M68_MDISP, M68_A2, 16 + (n - 1 - i) * 8 + 4);
-    M68Mv(tmpi, M68_SZL, M68_MPRE, 7, 0, M68_MDISP, M68_A2, 16 + (n - 1 - i) * 8);
-    pushed += 8;
-  }
+  if (n > 4) {
+    //As BSAEnter's loop, from the last fixed argument at 16(a2): lea 16(a2),a2; moveq #n-1,d6;
+    //L: move.l 4(a2),-(sp); move.l (a2),-(sp); addq.l #8,a2; dbra d6,L
+    M68Lea(tmpi, M68_A2, M68_A2, 16);
+    M68Moveq(tmpi, M68_D6, n - 1);
+    M68W(tmpi, 0x2F2A);
+    M68W(tmpi, 0x0004);
+    M68W(tmpi, 0x2F12);
+    M68W(tmpi, 0x508A);
+    M68W(tmpi, 0x51CE);
+    M68W(tmpi, 0xFFF6);
+  } else
+    for (i = n - 1; i >= 0; i--) {
+      M68Mv(tmpi, M68_SZL, M68_MPRE, 7, 0, M68_MDISP, M68_A2, 16 + (n - 1 - i) * 8 + 4);
+      M68Mv(tmpi, M68_SZL, M68_MPRE, 7, 0, M68_MDISP, M68_A2, 16 + (n - 1 - i) * 8);
+      pushed += 8;
+    }
   M68FrameTail(tmpi, M68Frame(frame, 16));
   //move.l d5,8(sp)
   M68Mv(tmpi, M68_SZL, M68_MDISP, 7, 8, M68_MD, M68_D5, 0);
