@@ -195,12 +195,53 @@ U0 PrsPrefixCastApply(CCmpCtrl *cc,CHashClass *tmpc)
   }
 }
 
+// `c ? a : b`, as the host's ParseTernary: the condition is everything that binds tighter than
+// an assignment, each arm a whole expression. Upstream TempleOS has no ?:, and its tree-shaped
+// optimizer has no value that crosses a label, so the arms meet in a hidden 8-byte FRAME TEMP:
+//   c; BR_ZERO else; tmp=a; JMP done; else: tmp=b; done: tmp
+// Each arm's store is a whole expression statement (END_EXP), so no value is left pending at a
+// label. The temp's class is known only after both arms, so its ICs are patched then: a pointer
+// arm gives its pointer class, an F64 arm (with a non-pointer other) F64, otherwise I64.
+CIntermediateCode *PrsTernaryRef(CCmpCtrl *cc,I64 off)
+{//[RBP+off] as a local variable's load: RBP, IMM, ADD, DEREF. PrsTernaryCls sets the classes.
+  CIntermediateCode *res=ICAdd(cc,IC_RBP,0,cmp.internal_types[RT_PTR]);
+  ICAdd(cc,IC_IMM_I64,off,cmp.internal_types[RT_PTR]);
+  ICAdd(cc,IC_ADD,0,cmp.internal_types[RT_PTR]);
+  ICAdd(cc,IC_DEREF,0,cmp.internal_types[RT_I64]);
+  return res;
+}
+
+U0 PrsTernaryCls(CIntermediateCode *tmpi,CHashClass *tmpc)
+{
+  tmpi->ic_class=tmpc+1;
+  tmpi=tmpi->next;
+  tmpi->ic_class=tmpc+1;
+  tmpi=tmpi->next;
+  tmpi->ic_class=tmpc+1;
+  tmpi=tmpi->next;
+  tmpi->ic_class=tmpc;
+}
+
+CHashClass *PrsTernaryJoin(CHashClass *c1,CHashClass *c2)
+{
+  c1=OptClassFwd(c1);
+  c2=OptClassFwd(c2);
+  if (c1->ptr_stars_cnt)
+    return c1;
+  if (c2->ptr_stars_cnt)
+    return c2;
+  if (c1->raw_type==RT_F64 || c2->raw_type==RT_F64)
+    return cmp.internal_types[RT_F64];
+  return cmp.internal_types[RT_I64];
+}
+
 U0 PrsExpression2(CCmpCtrl *cc,I64 *_max_prec,CPrsStk *ps)
 {
   I64 i,cur_op,stk_op,state,max_prec=PREC_NULL,unary_pre_prec,paren_prec,
-	unary_post_prec,left_prec=PREC_MAX;
-  CIntermediateCode *tmpi;
-  CHashClass *tmpc;
+	unary_post_prec,left_prec=PREC_MAX,tern_off;
+  CIntermediateCode *tmpi,*tern_ref1,*tern_ref2,*tern_as1,*tern_as2;
+  CHashClass *tmpc,*tern_c1;
+  CCodeMisc *tern_else,*tern_done;
   CMemberLst *local_var;
   CArrayDim *tmpad=NULL;
 
@@ -308,6 +349,63 @@ pe_check_binary_ops2:
 pe_do_binary_op:
 	PrsPush(ps,tmpc);
 	PrsPush(ps,stk_op);
+	if (!cur_op && cc->token=='?') {
+	  //?: (see PrsTernaryRef). Apply the pending operators that bind tighter than an
+	  //assignment: they are the condition's. An assignment's lval stays pending.
+	  while (TRUE) {
+	    stk_op=PrsPop(ps);
+	    tmpc=PrsPop(ps);
+	    if (!stk_op.u16[0] || stk_op.u8[2]&~ASSOC_MASK>=PREC_ASSIGN) {
+	      PrsPush(ps,tmpc);
+	      PrsPush(ps,stk_op);
+	      break;
+	    }
+	    PrsAddOp(cc,stk_op,tmpc);
+	  }
+	  //The temp lives in the function's frame. A top-level statement has none, and a
+	  //constant expression (LexExpression2Bin hides htc.fun while it parses one) runs on
+	  //the compiler's own: refuse rather than write through someone else's frame.
+	  if (!cc->htc.fun)
+	    LexExcept(cc,"?: needs a function's frame at ");
+	  cc->htc.fun->size=(cc->htc.fun->size-8)&~7;
+	  tern_off=cc->htc.fun->size;
+	  tern_else=COCMiscNew(cc,CMT_LABEL);
+	  tern_done=COCMiscNew(cc,CMT_LABEL);
+	  ICAdd(cc,IC_BR_ZERO,tern_else,0);
+	  Lex(cc); //skip ?
+	  tern_ref1=PrsTernaryRef(cc,tern_off);
+	  cc->coc.coc_head.last->ic_code=IC_NOP1;
+	  PrsPush(ps,0);
+	  PrsPush(ps,0);
+	  PrsExpression2(cc,NULL,ps);
+	  tern_c1=cc->coc.coc_head.last->ic_class;
+	  tern_as1=ICAdd(cc,IC_ASSIGN,0,cmp.internal_types[RT_I64]);
+	  ICAdd(cc,IC_END_EXP,0,0,ICF_RES_NOT_USED);
+	  ICAdd(cc,IC_JMP,tern_done,0);
+	  if (cc->token!=':')
+	    LexExcept(cc,"Expecting ':' at ");
+	  Lex(cc); //skip :
+	  ICAdd(cc,IC_LABEL,tern_else,0);
+	  tern_ref2=PrsTernaryRef(cc,tern_off);
+	  cc->coc.coc_head.last->ic_code=IC_NOP1;
+	  PrsPush(ps,0);
+	  PrsPush(ps,0);
+	  PrsExpression2(cc,NULL,ps);
+	  tmpc=PrsTernaryJoin(tern_c1,cc->coc.coc_head.last->ic_class);
+	  tern_as2=ICAdd(cc,IC_ASSIGN,0,tmpc);
+	  ICAdd(cc,IC_END_EXP,0,0,ICF_RES_NOT_USED);
+	  ICAdd(cc,IC_LABEL,tern_done,0);
+	  tmpi=PrsTernaryRef(cc,tern_off);
+	  PrsTernaryCls(tern_ref1,tmpc);
+	  PrsTernaryCls(tern_ref2,tmpc);
+	  PrsTernaryCls(tmpi,tmpc);
+	  tern_as1->ic_class=tmpc;
+	  cc->flags&=~(CCF_RAX|CCF_ARRAY|CCF_FUN_EXP);
+	  paren_prec=PREC_NULL;
+	  if (PREC_TERM>max_prec)
+	    max_prec=PREC_TERM;
+	  goto pe_check_binary_ops1;
+	}
 	if (!cur_op)
 	  goto pe_pop_all1;
 
@@ -1354,7 +1452,8 @@ U8 *LexExpression2Bin(CCmpCtrl *cc,I64 *_type=NULL)
 {//Compile cc expression. You call the code.
   U8 *res;
   I64 size, old_flags=cc->flags;
-  Bool old_trace=Btr(&cc->flags,CCf_PASS_TRACE_PRESENT);
+  CHashFun *old_fun;
+  Bool ok,old_trace=Btr(&cc->flags,CCf_PASS_TRACE_PRESENT);
   /* RV: array dims / const exprs call this during AOT Cmp. With
    * CCF_AOT_COMPILE set, OptPass emit is module-reloc oriented and
    * Call(machine_code) of U8 name[24] hung guest Cmp of class/globals.
@@ -1362,7 +1461,12 @@ U8 *LexExpression2Bin(CCmpCtrl *cc,I64 *_type=NULL)
   cc->flags&=~CCF_AOT_COMPILE;
   COCPush(cc);
   COCInit(cc);
-  if (PrsExpression(cc,NULL,FALSE)) {
+  //No frame of its own (no IC_ENTER): it runs now, on the compiler's. ?: checks htc.fun.
+  old_fun=cc->htc.fun;
+  cc->htc.fun=NULL;
+  ok=PrsExpression(cc,NULL,FALSE);
+  cc->htc.fun=old_fun;
+  if (ok) {
     ICAdd(cc,IC_RETURN_VAL,0,0);
     ICAdd(cc,IC_RET,0,0);
     res=COCCompile(cc,&size,NULL,_type);
