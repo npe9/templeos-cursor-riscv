@@ -228,6 +228,12 @@ U0 BSInternNames()
   BSInternDecl("public _intern %d U0 StiPrim();\n", IC_LSTI);
   ExePutS("#define CLI CliPrim()\n");
   ExePutS("#define STI StiPrim()\n");
+  BSInternDecl("public _intern %d U0 PushFdPrim();\n", IC_LPUSHFD);
+  BSInternDecl("public _intern %d U0 PopFdPrim();\n", IC_LPOPFD);
+  ExePutS("#define PUSHFD PushFdPrim()\n");
+  ExePutS("#define POPFD PopFdPrim()\n");
+  BSInternDecl("public _intern %d U0 PausePrim();\n", IC_LPAUSE);
+  ExePutS("#define PAUSE PausePrim()\n");
   // and KernelA.HH's own first constants, which every kernel source assumes (x_lbit stopped at
   // an undefined FALSE)
   BSInternName("NULL", NULL);

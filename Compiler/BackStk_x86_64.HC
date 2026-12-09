@@ -381,6 +381,12 @@ U0 BSAHlt(CIntermediateCode *tmpi)
   BSB(tmpi, 0xF4);
 }
 
+U0 BSAPause(CIntermediateCode *tmpi)
+{
+  BSB(tmpi, 0xF3); //pause
+  BSB(tmpi, 0x90);
+}
+
 U0 BSAIrq(CIntermediateCode *tmpi, Bool on)
 {
   //sti / cli

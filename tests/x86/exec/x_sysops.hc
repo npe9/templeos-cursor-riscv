@@ -127,7 +127,15 @@ I64 g_d[24];
  * snapshot -- and on arm32, x86 and m68k the CONDITION flags share the parked word with the
  * interrupt bit, so the row would report a difference that the compare, not STI, produced.
  * g_zero is a global and HolyC re-loads a global on every reference, so this is a real
- * load-and-compare at runtime rather than a folded constant. */
+ * load-and-compare at runtime rather than a folded constant.
+ *
+ * A COMPARE IS NOT ENOUGH ON m68k: its X (extend) flag is set only by ARITHMETIC, never by
+ * cmp, tst or move, so it carried in from whichever add or subtract ran last -- and that
+ * differed at the fourth snapshot. Measured on the guest compiler's m68k code, the parked SR
+ * read 0x2714 / 0x2714 / 0x2014 / 0x2704 (entry, CLI, STI, CLI again): the IPL right every
+ * time, X lost at the last, so row 0x40000 failed on a flag CLI never touches. Hence the
+ * `g_sink = g_zero + 1` after the compare: an add with the same operands on every pass, which
+ * leaves X (and every arm's carry) the same before each Snap(). */
 I64 g_zero;
 I64 g_sink;
 
@@ -176,6 +184,7 @@ I64 FlagTrack()
     if (g_zero == 0) {
       g_sink = 1;
     }
+    g_sink = g_zero + 1;
     Snap();
     if (i == 0) {
       dst = g_e;

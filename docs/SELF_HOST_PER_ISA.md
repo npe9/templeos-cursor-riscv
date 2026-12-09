@@ -894,6 +894,13 @@ shared with the rv64 guest) multiplied the mantissa by 10 for every fraction dig
 digit that no longer fits is now dropped (it is below F64's precision at that size), and the
 literal is 2^62 as on the host: x_f64_conv agrees and leaves differs.tsv.
 
+Then 58/64 on x86-64 and arm64, 57/64 on m68k (2026-12-08). PUSHFD/POPFD (IC_LPUSHFD/IC_LPOPFD,
+planted as PushFdPrim/PopFdPrim) park the interrupt-status word in one machine-stack slot and
+restore it; PAUSE (IC_LPAUSE) is pause / yield / nop. x_sysops agrees on all three arms after
+one fixture fix: m68k's X flag is set only by arithmetic, so the guest's parked SR differed at
+the fourth snapshot (0x2704 vs entry 0x2714) for a reason CLI never touches. The fixture now
+ends each pass with an add of the same operands, so X is equal before every Snap().
+
 **arm64 status (2026-11-25): K1, K2, K3 and K4 done.**
 * `Kernel/KernelCore.PRJ` is the neutral core, moved verbatim out of `Kernel_RV.PRJ` (its lines
   17-167). The rv64 REPL image is byte-identical across the move.

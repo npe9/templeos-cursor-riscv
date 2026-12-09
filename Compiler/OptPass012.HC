@@ -1241,6 +1241,9 @@ args.
       case IC_LHLT:
       case IC_LCLI:
       case IC_LSTI:
+      case IC_LPUSHFD:
+      case IC_LPOPFD:
+      case IC_LPAUSE:
       case IC_IN_U32:
       case IC_IN_U16:
       case IC_IN_U8:

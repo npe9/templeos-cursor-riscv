@@ -182,6 +182,9 @@ U0 BSLockBit(CIntermediateCode *tmpi, I64 op)
 // mask and unmask interrupts (cli/sti, msr daifset/daifclr #2, ori/andi to SR's IPL). RDTSC is
 // GetTSC's body (`_intern IC_GET_TSC`): x86-64 rdtsc with edx:eax joined, arm64 cntvct_el0, and
 // on m68k, which has no counter, the host's software counter (advances by one per read).
+// PUSHFD parks the GET word in one machine-stack slot (the arm's STK push, as an IC result is
+// pushed) and POPFD pops it back through SET: balanced within a statement list, as on the host.
+// PAUSE is the spin hint (pause / yield / nop).
 U0 BSSysOp(CIntermediateCode *tmpi, I64 ic)
 {
   switch (ic) {
@@ -208,6 +211,20 @@ U0 BSSysOp(CIntermediateCode *tmpi, I64 ic)
     break;
     case IC_LSTI :
     BSAIrq(tmpi, TRUE);
+    BSAImm(tmpi, BS_A, 0);
+    break;
+    case IC_LPUSHFD :
+    BSAGetFlags(tmpi);
+    BSAStore(tmpi, BS_A, MDF_STK, 0, 0);
+    BSAImm(tmpi, BS_A, 0);
+    break;
+    case IC_LPOPFD :
+    BSALoad(tmpi, BS_A, MDF_STK, 0, 0);
+    BSASetFlags(tmpi);
+    BSAImm(tmpi, BS_A, 0);
+    break;
+    case IC_LPAUSE :
+    BSAPause(tmpi);
     BSAImm(tmpi, BS_A, 0);
     break;
     case IC_RDTSC :
@@ -1119,6 +1136,9 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     case IC_LHLT :
     case IC_LCLI :
     case IC_LSTI :
+    case IC_LPUSHFD :
+    case IC_LPOPFD :
+    case IC_LPAUSE :
     case IC_RDTSC :
     BSSysOp(tmpi, tmpi->ic_code);
     break;

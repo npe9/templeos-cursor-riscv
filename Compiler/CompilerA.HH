@@ -243,7 +243,13 @@ class CIntermediateStruct
 // at the stack arms' prompt as CliPrim() and StiPrim().
 #define IC_LCLI			0xBB
 #define IC_LSTI			0xBC
-#define IC_ICS_NUM		0xBD
+// The host's `PUSHFD;` and `POPFD;` statements (IC_PUSHFD/IC_POPFD): park the interrupt-status
+// word on the machine stack and restore it, planted as PushFdPrim() and PopFdPrim().
+#define IC_LPUSHFD		0xBD
+#define IC_LPOPFD		0xBE
+// The host's `PAUSE;` statement (IC_PAUSE): a spin hint, planted as PausePrim().
+#define IC_LPAUSE		0xBF
+#define IC_ICS_NUM		0xC0
 
 #define KW_INCLUDE	0
 #define KW_DEFINE	1

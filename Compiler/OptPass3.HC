@@ -460,6 +460,9 @@ here1:
 	case IC_LHLT:
 	case IC_LCLI:
 	case IC_LSTI:
+	case IC_LPUSHFD:
+	case IC_LPOPFD:
+	case IC_LPAUSE:
 	case IC_QUE_INIT:
 	case IC_QUE_INS:
 	case IC_QUE_INS_REV:

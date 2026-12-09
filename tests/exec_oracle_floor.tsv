@@ -10,7 +10,7 @@
 #
 # arm      min agreeing cases
 x86-64     64
-rv32       61
+rv32       64
 arm64      64
-arm32      61
+arm32      64
 m68k       64

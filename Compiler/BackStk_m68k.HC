@@ -651,6 +651,11 @@ U0 BSAGetTsc(CIntermediateCode *tmpi)
   M68W(tmpi, 0x0004);
 }
 
+U0 BSAPause(CIntermediateCode *tmpi)
+{
+  M68W(tmpi, 0x4E71); //nop
+}
+
 U0 BSAIrq(CIntermediateCode *tmpi, Bool on)
 {
   if (on) {
