@@ -688,7 +688,7 @@ I64 PrsFunCall(CCmpCtrl *cc,CPrsStk *ps,Bool indirect,CHashFun *tmpf)
   I64 i,argc_cnt,dft_val;
   Bool is_first_arg=TRUE,needs_right_paren,is_print,is_putchars,
 	is_template_fun;
-  CHashClass *tmpc2,*last_class=NULL;
+  CHashClass *tmpc2,*last_class=NULL,*bit_pre=NULL;
   CMemberLst *tmpm;
   I64 bit_be=0; //M12b: 1 = a bit-string call on a big-endian arm, then (w-1)<<3+1
   CCodeCtrl *tmpcbh,*tmpcbh1;
@@ -791,13 +791,22 @@ I64 PrsFunCall(CCmpCtrl *cc,CPrsStk *ps,Bool indirect,CHashFun *tmpf)
 	  ICAdd(cc,IC_IMM_I64,bit_be-1,cmp.internal_types[RT_I64]);
 	  ICAdd(cc,IC_XOR,0,cmp.internal_types[RT_I64]);
 	}
+	//M12b: OptPass012 relabels `p+1` with the int operand's class (OptFixupBinaryOp1 keeps
+	//the higher raw type, the right one on a tie), so the address's pointee is read here,
+	//where PrsAddOp gave the sum the pointer's class, as the host's PtrElemInfo does.
+	if (bit_be==1 && tmpf->arg_cnt-i==1)
+	  bit_pre=OptClassFwd(cc->coc.coc_head.last->ic_class);
 	COCPush(cc);
 	cc->pass=0;	 OptPass012(cc);
 	cc->pass=1; tmpi=OptPass012(cc);
 	COCPop(cc);
 	last_class=OptClassFwd(tmpi->ic_class);
-	if (bit_be==1 && tmpf->arg_cnt-i==1)
-	  bit_be=((CmpBitStrWidth(cc,last_class)-1)<<3)+1;
+	if (bit_be==1 && tmpf->arg_cnt-i==1) {
+	  if (last_class->ptr_stars_cnt || !bit_pre)
+	    bit_be=((CmpBitStrWidth(cc,last_class)-1)<<3)+1;
+	  else
+	    bit_be=((CmpBitStrWidth(cc,bit_pre)-1)<<3)+1;
+	}
 	tmpc2=OptClassFwd(tmpm->member_class);
 	if (tmpc2->raw_type==RT_F64 && !tmpm->dim.next &&
 	      last_class->raw_type!=RT_F64)
