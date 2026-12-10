@@ -2395,6 +2395,14 @@ static bool ParseUnary(Compiler *cc) {
         CHashClass *pc = cc->last_global_var->var_class;
         if (pc && pc->size > 0) pointee = ScalarTypeForSize(pointee, pc->size);
       }
+    } else if (!cc->last_var_symbol && cc->last_global_var && (cc->last_global_var->flags & GVF_ARRAY) &&
+               cc->last_global_var->ndims <= 1) {
+      // `*g_arr` on a global array of scalars: one element, as for the local array above. It fell
+      // to RT_I64, so `U8 buf[16]; if (*buf)` read 8 bytes and was true for an EMPTY string whose
+      // later bytes held an earlier, longer one (StkAsmDoc printed empty fields).
+      CHashGlblVar *gv = cc->last_global_var;
+      I64 esz = gv->element_size > 0 ? gv->element_size : PrimitiveTypeSize(gv->raw_type);
+      pointee = ScalarTypeForSize(gv->raw_type, esz); depth = 1;
     } else if (!cc->last_var_symbol && !cc->last_global_var && cc->last_member && cc->last_member->is_array) {
       // `*p->arr` / `*s.arr`: a member array decays to element*, exactly like the local-array case
       // above. The member branch below only knew pointer members, so deref_type fell to RT_I64:

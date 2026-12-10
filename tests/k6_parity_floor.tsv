@@ -28,6 +28,6 @@
 # declared with an empty list takes any arguments, as on the host; `$$` lowered; m68k's entry
 # copies more than 4 arguments in a loop, so 12-argument and varargs-12 functions fit the IC
 # body). The other 2 are KNOWN differences (tests/k6_parity_differs.tsv).
-x86-64	62
-arm64	62
-m68k	62
+x86-64	63
+arm64	63
+m68k	63
