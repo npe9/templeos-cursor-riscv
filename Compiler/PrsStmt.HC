@@ -206,6 +206,34 @@ U0 PrsFun(CCmpCtrl *cc,CHashClass *tmp_return,U8 *name,I64 fsp_flags)
   cc->htc.local_var_lst=cc->htc.fun=cc->fun_lex_file=NULL;
 }
 
+U0 PrsImpSlotNew(CCmpCtrl *cc,CHashFun *tmpf)
+{//The host's import slot for a JIT `extern` fun (host/parser.c MakeImportSlot):
+//a global `__imp_<Fn>` naming the word a call reads, which is tmpf->exe_addr
+//(PrsFunCall's IC_CALL_INDIRECT2), so source can plant it and every later call
+//goes where it points (tests/x86/exec/x_import_call.hc). An alias, as stock
+//`_extern SYM I64 v;`: no storage of its own. AOT has real imports instead.
+  U8 *st;
+  CHashGlblVar *tmpg;
+  if (cc->flags&CCF_AOT_COMPILE || !tmpf->str ||
+	!Bt(&tmpf->flags,Cf_EXTERN))
+    return;
+  st=MStrPrint("__imp_%s",tmpf->str);
+  if (HashSingleTableFind(st,cc->htc.glbl_hash_table,HTT_GLBL_VAR)) {
+    Free(st);
+    return;
+  }
+  tmpg=CAlloc(sizeof(CHashGlblVar),Fs->code_heap);
+  tmpg->str=st;
+  tmpg->type=HTT_GLBL_VAR;
+  tmpg->flags=GVF_ALIAS;
+  tmpg->data_addr=&tmpf->exe_addr;
+  tmpg->var_class=cmp.internal_types[RT_I64];
+  tmpg->size=sizeof(I64);
+  tmpg->dim.total_cnt=1;
+  HashSrcFileSet(cc,tmpg);
+  HashAdd(tmpg,cc->htc.glbl_hash_table);
+}
+
 U0 PrsGlblVarLst(CCmpCtrl *cc,I64 saved_mode,CHashClass *saved_tmpc,
   I64 saved_val,I64 fsp_flags)
 {
@@ -260,7 +288,7 @@ U0 PrsGlblVarLst(CCmpCtrl *cc,I64 saved_mode,CHashClass *saved_tmpc,
 	    tmpf->type|=HTF_RESOLVE;
 	  return;
 	case PRS0_EXTERN:
-	  PrsFunJoin(cc,tmpc,st,fsp_flags);
+	  PrsImpSlotNew(cc,PrsFunJoin(cc,tmpc,st,fsp_flags));
 	  return;
 	case PRS0__IMPORT:
 	  if (!(fsp_flags&FSF__))
@@ -1085,9 +1113,19 @@ Bool PrsStmt(CCmpCtrl *cc,I64 try_cnt=0,
 		  case KW__EXTERN:
 		    if (Bt(&cc->opts,OPTf_EXTERNS_TO_IMPORTS))
 		      goto sm_underscore_import;
-		    if (cc->token!=TK_IDENT || !(tmpex=cc->hash_entry) ||
-			  !(tmpex->type & HTT_EXPORT_SYS_SYM))
+		    if (cc->token!=TK_IDENT)
 		      LexExcept(cc,"Expecting system sym at ");
+		    if (!(tmpex=cc->hash_entry) ||
+			  !(tmpex->type & HTT_EXPORT_SYS_SYM)) {
+// `_extern SYM T F(..);` with no SYM defined YET, as the host takes it (host/parser.c
+// MakeImportSlot): an ordinary `extern T F(..);`, so F binds by its own name to a
+// later body or `F::` label. Kernel/KernelB.HH declares `_extern _CALL I64 Call(..)`
+// and Kernel/Arch/<isa>/ArchCall.HC defines `Call::`, not `_CALL::`
+// (tests/x86/exec/x_callptr.hc). A defined SYM still binds as stock does.
+		      if (Lex(cc)!=TK_IDENT)
+			LexExcept(cc,"Expecting type at ");
+		      goto sm_extern_type;
+		    }
 		    if (*cc->cur_str=='_')
 		      fsp_flags|=FSF__;
 		    i=tmpex->val;
@@ -1117,6 +1155,7 @@ sm_underscore_import:
 		  case KW_EXTERN:
 		    if (cc->token!=TK_IDENT)
 		      LexExcept(cc,"Expecting type at ");
+sm_extern_type:
 		    tmpex=cc->hash_entry;
 		    i=PrsKeyWord(cc);
 		    if (i==KW_CLASS||i==KW_UNION) {
