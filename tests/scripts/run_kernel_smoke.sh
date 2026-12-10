@@ -266,6 +266,14 @@ pin() {
 # host); each digit is 0 if its cast does nothing. Before IC_HOLYC_TYPECAST was a move in
 # BackStk, Kp answered 1000); then the
 # arm's ASM_LINES (asm{} blocks run by value, and three refused).
+# AsmList/AsmDoc (Compiler/StkAsmDoc.HC) over the arm's rendered catalog: the count AsmList
+# reports must be the number of records in Kernel/Arch/<isa>/ArchAsmDoc.HC, and AsmDoc of the
+# first record, typed in UPPER case, must print its summary; an unknown mnemonic is refused.
+ASM_DOC_HC="$ROOT/Kernel/Arch/${ISA_TSV//-/_}/ArchAsmDoc.HC"
+ASM_DOC_RAW="$(LC_ALL=C sed -n 's/^  arch_asm_doc_raw = "\(.*\)";$/\1/p' "$ASM_DOC_HC")"
+ASM_DOC_N="$(printf '%s' "$ASM_DOC_RAW" | tr -cd ';' | wc -c | tr -d ' ')"
+ASM_DOC_MN="$(printf '%s' "$ASM_DOC_RAW" | cut -d'|' -f1)"
+ASM_DOC_SUM="$(printf '%s' "$ASM_DOC_RAW" | cut -d';' -f1 | cut -d'|' -f6)"
 REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d\n",6*7);' \
   'StrLen("hello")+MemCmp("ab","ab",2);' '1+;' "I64 Pk(I64 *p){return *p;} Pk(${REPL_UNMAPPED:-0x4000000000});" \
   'Sq(7);' 'Nope(1);' 'Sq(1,2);' 'I64 Sw(I64 a){switch(a){case 1: return 10;} return 0;} Sw(1)+Sw(2);' \
@@ -282,7 +290,8 @@ REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d
   'I64 Kq(F64 f){if (1.0==f==1.0) return 1; if (!(1<f<5.0)) return 2; return 3;} Kq(1.0)*100+Kq(9.0)*10+Kq(3.0);' \
   'I64 Ks(){I64 x; return &x;} I64 Kl(){I64 i,n=0,a=Ks(); for (i=0;i<9;i++) {if (1.0<i<5.0) n++; if (!(0.0<i<3.0)) n+=10;} return (Ks()-a)*1000+n;} Kl;' \
   'I64 Kc(I64 x){return (x>0)+((x>0)+((x>0)+(0<x<3<5)));} I64 Kd(F64 f){return (f>0.0)+((f>0.0)+(0.0<f<1.0<2.0<3.0));} I64 Ke(I64 x){I64 i,n=0,a=Ks(); for (i=0;i<3;i++) n+=(x>0)+(0<x<3<5); return (Ks()-a)*1000+n;} Kc(1)*100000+Kc(4)*10000+Kd(0.5)*1000+Kd(4.0)*100+Ke(4)*10+Ke(1);' \
-  'I64 Kp(I64 x){U8 b[2]; *(U16 *)b=0x1234; return ((U8)x==0xFF)*10000+((I8)(x&0xFF)==-1)*1000+((U16)(x<<12)==0xF000)*100+(b[0]+b[1]==0x46)*10+((U64)-x>>60==15 && !((U64)-x<5));} Kp(0x1FF);' ${ASM_LINES[@]+"${ASM_LINES[@]}"} '0x4B36;')
+  'I64 Kp(I64 x){U8 b[2]; *(U16 *)b=0x1234; return ((U8)x==0xFF)*10000+((I8)(x&0xFF)==-1)*1000+((U16)(x<<12)==0xF000)*100+(b[0]+b[1]==0x46)*10+((U64)-x>>60==15 && !((U64)-x<5));} Kp(0x1FF);' ${ASM_LINES[@]+"${ASM_LINES[@]}"} \
+  'AsmList;' "AsmDoc(\"$(printf '%s' "$ASM_DOC_MN" | tr '[:lower:]' '[:upper:]')\");" 'AsmDoc("frob");' '0x4B36;')
 REPL_LAST='ans=19254'
 # repl_session <name> <unit>: the transcript lands in $OUT/<name>.log.
 repl_session() {
@@ -444,6 +453,11 @@ repl_verdict() {
   LC_ALL=C grep -aq "no $ARCH encoder for this form (frob with 1 operand(s))" <<<"$t" || { echo "no refusal of the unknown asm form"; return; }
   LC_ALL=C grep -aq "asm{} on $ARCH: the block must start \`Name::\`" <<<"$t" || { echo "no refusal of the unlabelled (RISC-V) asm block"; return; }
   LC_ALL=C grep -aq "Fe is $ASM_OTHER code, and this compiler emits $ARCH" <<<"$t" || { echo "no refusal of the other ISA's asm block"; return; }
+  [ "$ASM_DOC_N" -gt 0 ] && [ -n "$ASM_DOC_MN" ] || { echo "no records read from $ASM_DOC_HC"; return; }
+  LC_ALL=C grep -aqx "AsmList: $ASM_DOC_N $ARCH mnemonics -- AsmDoc(\"<mnemonic>\"); for one" <<<"$t" \
+    || { echo "no 'AsmList: $ASM_DOC_N $ARCH mnemonics' line"; return; }
+  LC_ALL=C grep -aqxF "     $ASM_DOC_MN - $ASM_DOC_SUM" <<<"$t" || { echo "AsmDoc did not print '$ASM_DOC_MN - $ASM_DOC_SUM'"; return; }
+  LC_ALL=C grep -aqF "AsmDoc: unknown 'frob' on $ARCH" <<<"$t" || { echo "AsmDoc did not refuse 'frob'"; return; }
 }
 repl_session repl "$TDIR/kernel_repl.hc"
 v="$(repl_verdict "$OUT/repl.log")"

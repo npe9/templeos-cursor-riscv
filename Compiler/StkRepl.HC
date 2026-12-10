@@ -110,6 +110,8 @@ U0 BSReplMain(I64 arg)
   CInit;
   n = BSPubsInit;
   AsmStkPubs;
+  StkAsmDocPubs;
+  //AsmList/AsmDoc over the arm's catalog (Compiler/StkAsmDoc.HC), also apart from the count
   //the native asm stepper (Compiler/StkAsmStep.HC), apart from the kernel count above
   Print("TempleOS/%s HolyC prompt: the guest compiler emits %s (%d kernel functions)\n", BS_ARCH, BS_ARCH, n);
   while (TRUE) {

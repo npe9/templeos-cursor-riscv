@@ -1933,6 +1933,14 @@ also run by cross-exec-oracle):
     the kernel's trap state), and m68k `move.w %ccr,<ea>` / `move.w <ea>,%ccr`. On m68k every
     MOVE of a register to memory sets the flags, so the flags must reach memory first:
     `move.w %ccr,-(%sp)`.
+* **AsmList / AsmDoc at the stack arms' prompt (2026-12-10).** `Compiler/StkAsmDoc.HC`
+  (neutral) reads the arm's rendered catalog (`Kernel/Arch/<isa>/ArchAsmDoc.HC`,
+  `arch_asm_doc_raw`/`arch_asm_ex_raw`, included through `Arch/Target/`) and prints the
+  RISC-V `AsmDoc`'s man-page shape in plain text (NAME, SYNOPSIS with class and immediate range,
+  DESCRIPTION, EXAMPLES from the enc rows). `AsmList;` prints one line per spelling and a
+  count. Case-insensitive. The kernel smoke's repl session checks the count against the
+  rendered table's record count, the first record's page (typed in upper case) and the refusal
+  of an unknown mnemonic. Planted after `AsmStkPubs`, outside `BS_PUBS_KERNEL`.
   * Gate: `run_kernel_smoke.sh` runs `tools/asm_tether.py <arm> --native <prompt image> --script`
     on each arm (the T3 checker, unchanged apart from its transport). Control:
     `AsmStkBoot(1)` drops x1/rcx/d1 on store, and the smoke requires red NAMING that register.
