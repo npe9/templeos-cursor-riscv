@@ -234,6 +234,15 @@ U0 BSInternNames()
   ExePutS("#define POPFD PopFdPrim()\n");
   BSInternDecl("public _intern %d U0 PausePrim();\n", IC_LPAUSE);
   ExePutS("#define PAUSE PausePrim()\n");
+  // The host's `lock` statement: a spin acquire of ONE word before the statement and a release
+  // after it, the word's address planted as STMT_LOCK_ADDR (host/backend/target.h). The front
+  // end calls these two when it finds them (PrsStmt.HC PrsLockStmt); the exchange is the
+  // atomic IC_LXCHG_I64 every stack arm already lowers. One word per prompt image.
+  BSInternDecl("public _intern %d I64 StmtLockXchg(I64 *dst,I64 d);\n", IC_LXCHG_I64);
+  ExePutS("I64 bs_stmt_lock;\n");
+  ExePutS("U0 StmtLockEnter(){while (StmtLockXchg(&bs_stmt_lock,1)) {}}\n");
+  ExePutS("U0 StmtLockLeave(){StmtLockXchg(&bs_stmt_lock,0);}\n");
+  ExePutS("#define STMT_LOCK_ADDR (&bs_stmt_lock)\n");
   // and KernelA.HH's own first constants, which every kernel source assumes (x_lbit stopped at
   // an undefined FALSE)
   BSInternName("NULL", NULL);

@@ -935,6 +935,40 @@ U0 PrsTryBlk(CCmpCtrl *cc,I64 try_cnt)
   ICAdd(cc,IC_LABEL,lb_done,0);
 }
 
+U0 PrsCall0(CCmpCtrl *cc,CHashFun *f)
+{//A call with no arguments and no result, as PrsTryBlk's SysUntry call.
+  CHashClass *tmpc=cmp.internal_types[RT_PTR];
+  ICAdd(cc,IC_CALL_START,0,0);
+  if (Bt(&f->flags,Cf_EXTERN)) {
+    cc->abs_cnts.externs++;
+    if (cc->flags&CCF_AOT_COMPILE)
+      ICAdd(cc,IC_CALL_IMPORT,f,tmpc);
+    else
+      ICAdd(cc,IC_CALL_INDIRECT2,&f->exe_addr,tmpc);
+  } else
+    ICAdd(cc,IC_CALL,f->exe_addr,tmpc);
+  ICAdd(cc,IC_CALL_END,0,tmpc);
+  ICAdd(cc,IC_END_EXP,0,0,ICF_RES_NOT_USED);
+}
+
+U0 PrsLockStmt(CCmpCtrl *cc,I64 try_cnt)
+{//`lock stmt;`. Stock TempleOS puts an x86 LOCK prefix on each access in it (ICF_LOCK). A
+//target that plants StmtLockEnter()/StmtLockLeave() -- the stack arms' prompt (StkPubs.HC),
+//which has no prefix to apply -- gets the HOST's statement lock instead: one spin acquire
+//before the statement and one release after it (host/backend/target.h stmt_lock_addr).
+  CHashFun *lk=HashFind("StmtLockEnter",cc->htc.hash_table_lst,HTT_FUN),
+	*ul=HashFind("StmtLockLeave",cc->htc.hash_table_lst,HTT_FUN);
+  if (lk && ul) {
+    PrsCall0(cc,lk);
+    PrsStmt(cc,try_cnt);
+    PrsCall0(cc,ul);
+  } else {
+    cc->lock_cnt++;
+    PrsStmt(cc,try_cnt);
+    cc->lock_cnt--;
+  }
+}
+
 Bool PrsStmt(CCmpCtrl *cc,I64 try_cnt=0,
   CCodeMisc *lb_break=NULL,I64 cmp_flags=CMPF_PRS_SEMICOLON)
 {
@@ -1020,9 +1054,7 @@ Bool PrsStmt(CCmpCtrl *cc,I64 try_cnt=0,
 		  start:
 		    Lex(cc);
 		    case KW_LOCK:
-		      cc->lock_cnt++;
-		      PrsStmt(cc,try_cnt);
-		      cc->lock_cnt--;
+		      PrsLockStmt(cc,try_cnt);
 		      break;
 		    case KW_TRY:
 		      PrsTryBlk(cc,try_cnt);
