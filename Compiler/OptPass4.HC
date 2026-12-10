@@ -670,6 +670,9 @@ p4_sib:
 	case IC_LPUSHFD:
 	case IC_LPOPFD:
 	case IC_LPAUSE:
+	case IC_LTRY_ENTER:
+	case IC_LTRY_LEAVE:
+	case IC_LTHROW:
 	case IC_QUE_INIT:
 	case IC_QUE_INS:
 	case IC_QUE_INS_REV:

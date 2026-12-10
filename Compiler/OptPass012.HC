@@ -1244,6 +1244,9 @@ args.
       case IC_LPUSHFD:
       case IC_LPOPFD:
       case IC_LPAUSE:
+      case IC_LTRY_ENTER:
+      case IC_LTRY_LEAVE:
+      case IC_LTHROW:
       case IC_IN_U32:
       case IC_IN_U16:
       case IC_IN_U8:

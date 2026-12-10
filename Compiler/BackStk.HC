@@ -235,6 +235,64 @@ U0 BSSysOp(CIntermediateCode *tmpi, I64 ic)
   BSStoreRes(tmpi, BS_A);
 }
 
+// The arm supplies three primitives for it alone: BSAGetSp (A = sp), BSASetSp and BSASetFp.
+// TRY / CATCH / THROW with the HOST's semantics (host/parser.c KW_TRY): a catch always ends the
+// exception, and throw unwinds to the innermost handler. The handler record is four machine-stack
+// slots pushed at TRY_ENTER, directly below the statement-level sp, and bs_try_top points at it:
+//   [sp] prev record   [sp+1 slot] fp   [+2] pad   [+3] the catch address
+// so sp at the record PLUS four slots is the sp the try started at. TRY_LEAVE pops it. THROW
+// points sp at the innermost record and POPS it (prev back into bs_try_top, fp, the pad, the catch
+// address), which leaves sp exactly at the try's own statement-level sp, then jumps: no field is
+// read by offset, so the slot size (arm64 16, else 8) and byte order never enter. A pad keeps the
+// record a multiple of 16 bytes on x86-64. Only sp and fp come back, as on the host: this back end
+// keeps no local in a register (and the front end sets CCF_NO_REG_OPT in a function with a try).
+// The except_ch stores are the planted throw()'s (StkPubs.HC), not the IC's. A record a `break`
+// or `goto` jumps out of stays on the chain (as stock TempleOS's SysTry record does); the prompt
+// clears bs_try_top before every line (StkRepl.HC).
+I64 bs_try_top = 0;
+I64 BSTryTop()
+{
+  return bs_try_top;
+}
+
+U0 BSTry(CIntermediateCode *tmpi)
+{
+  switch (tmpi->ic_code) {
+    case IC_LTRY_ENTER :
+    BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+    BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0); //the catch address
+    BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0); //the pad
+    BSALoad(tmpi, BS_A, MDF_REG + RT_I64, REG_RBP, 0);
+    BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0); //fp
+    BSAImm(tmpi, BS_P, &bs_try_top);
+    BSALoadThru(tmpi, BS_A, BS_P, RT_I64);
+    BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0); //prev
+    BSAGetSp(tmpi);
+    BSAImm(tmpi, BS_P, &bs_try_top);
+    BSAStoreThru(tmpi, BS_P, BS_A, RT_I64);
+    break;
+    case IC_LTRY_LEAVE :
+    BSALoad(tmpi, BS_A, MDF_STK + RT_I64, 0, 0); //prev
+    BSAImm(tmpi, BS_P, &bs_try_top);
+    BSAStoreThru(tmpi, BS_P, BS_A, RT_I64);
+    BSAAddSp(tmpi, 3 * 8); //fp, pad, catch address (the front end's 8 bytes a slot)
+    break;
+    case IC_LTHROW :
+    BSAImm(tmpi, BS_P, &bs_try_top);
+    BSALoadThru(tmpi, BS_A, BS_P, RT_I64);
+    BSASetSp(tmpi);
+    BSALoad(tmpi, BS_A, MDF_STK + RT_I64, 0, 0); //prev
+    BSAImm(tmpi, BS_P, &bs_try_top);
+    BSAStoreThru(tmpi, BS_P, BS_A, RT_I64);
+    BSALoad(tmpi, BS_A, MDF_STK + RT_I64, 0, 0); //fp
+    BSASetFp(tmpi);
+    BSALoad(tmpi, BS_A, MDF_STK + RT_I64, 0, 0); //the pad
+    BSALoad(tmpi, BS_A, MDF_STK + RT_I64, 0, 0); //the catch address
+    BSAJmpA(tmpi);
+    break;
+  }
+}
+
 U0 BSBinary(CIntermediateCode *tmpi, I64 op)
 {
   BSLoadArg(tmpi, BS_B, &tmpi->arg2);
@@ -751,6 +809,11 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     BSALeaPc(tmpi, BS_A, rip, BSLabelAddr(tmpi));
     BSStoreRes(tmpi, BS_A);
     break;
+    case IC_GET_LABEL :
+    //A label's address (a try's catch address): PC-relative, forwarded as a branch's is.
+    BSALeaPc(tmpi, BS_A, rip, BSMiscAddr(OptLabelFwd(tmpi->ic_data)));
+    BSStoreRes(tmpi, BS_A);
+    break;
     case IC_ADD :
     if (BSF(tmpi))
       BSFBinary(tmpi, BS_FADD);
@@ -1141,6 +1204,11 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     case IC_LPAUSE :
     case IC_RDTSC :
     BSSysOp(tmpi, tmpi->ic_code);
+    break;
+    case IC_LTRY_ENTER :
+    case IC_LTRY_LEAVE :
+    case IC_LTHROW :
+    BSTry(tmpi);
     break;
     case IC_SWITCH :
     BSSwitch(tmpi, rip, FALSE);

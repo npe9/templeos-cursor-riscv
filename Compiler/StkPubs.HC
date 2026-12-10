@@ -20,7 +20,7 @@
 // and the calling convention sees only an 8-byte slot. A NULL default is written 0: the
 // guest table has no kernel macros either (NULL there is an "Invalid lval", and the extern
 // is left with NO members).
-#define BS_PUBS_KERNEL 46
+#define BS_PUBS_KERNEL 48
 I64 bs_pubs_planted = 0, bs_pubs_bad = 0;
 U8 *BSPubRt(CHashClass *c)
 {
@@ -243,6 +243,19 @@ U0 BSInternNames()
   ExePutS("U0 StmtLockEnter(){while (StmtLockXchg(&bs_stmt_lock,1)) {}}\n");
   ExePutS("U0 StmtLockLeave(){StmtLockXchg(&bs_stmt_lock,0);}\n");
   ExePutS("#define STMT_LOCK_ADDR (&bs_stmt_lock)\n");
+  // The host's try/catch/throw (PrsStmt.HC PrsTryBlk takes the host path when ThrowPrim is
+  // planted; BackStk.HC BSTry). throw() stores the code twice, as the host's IC_THROW does: into
+  // the prompt's own task block and through Fs, the cell a catcher reads; a program may point Fs
+  // elsewhere (x_try does), so the prompt's Fs is its OWN global, never the image's, whose
+  // hash_table the compiler reads after the line runs. With no handler in the line, the throw
+  // goes to the image's own (BSThrowHost).
+  BSInternDecl("public _intern %d U0 ThrowPrim();\n", IC_LTHROW);
+  ExePutS("class CTask {I64 except_ch; I64 catch_except; I64 except_callers[8];};\n");
+  ExePutS("CTask bs_task;\n");
+  ExePutS("CTask *Fs;\n");
+  ExePutS("Fs=&bs_task;\n");
+  ExePutS("U0 throw(I64 ch=0){bs_task.except_ch=ch; if (Fs) Fs->except_ch=ch;"
+        " if (!BSTryTop) BSThrowHost(ch); ThrowPrim;}\n");
   // and KernelA.HH's own first constants, which every kernel source assumes (x_lbit stopped at
   // an undefined FALSE)
   BSInternName("NULL", NULL);
@@ -250,6 +263,11 @@ U0 BSInternNames()
   BSInternName("FALSE", FALSE);
   BSInternName("ON", ON);
   BSInternName("OFF", OFF);
+}
+
+U0 BSThrowHost(I64 ch)
+{
+  throw(ch);
 }
 
 I64 BSPubsInit()
@@ -282,6 +300,10 @@ I64 BSPubsInit()
   BSPub("U8 *MemSet(U8 *dst,I64 val,I64 cnt)", &MemSet);
   BSPub("I64 MemCmp(U8 *ptr1,U8 *ptr2,I64 cnt)", &MemCmp);
   BSPub("I64 ToUpper(I64 c)", &ToUpper);
+  //try/throw at the prompt (BSInternNames' throw()): the innermost handler record, and the
+  //image's own throw for a line with none
+  BSPub("I64 BSTryTop()", &BSTryTop);
+  BSPub("U0 BSThrowHost(I64 ch)", &BSThrowHost);
   //The bit strings (Kernel/KUtilsPortable.HC bodies; Btc has none). Byte-addressed: on a
   //big-endian arm the guest front end mirrors the index at the call (M12b).
   //Bool is spelled U8: the host's Bool is U8, the guest table's I8 (CInit), and a planted

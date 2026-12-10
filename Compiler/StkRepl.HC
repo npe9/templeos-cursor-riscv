@@ -94,6 +94,7 @@ U0 BSReplEval()
     Print("    cause=%X pc=%X addr=%X\n", RVTrapRecoverCause, RVTrapRecoverEpc, RVTrapRecoverTval);
     return;
   }
+  bs_try_top = 0; //a fault or a stray break in an earlier line's try left a dead record
   r = ExePutS(bs_repl_src);
   RVTrapRecoverDisarm;
   if (Fs->answer_type == RT_U0)

@@ -656,6 +656,25 @@ U0 BSAPause(CIntermediateCode *tmpi)
   M68W(tmpi, 0x4E71); //nop
 }
 
+// THE STACK POINTER, for try/throw only (BackStk.HC BSTry). A is the pair d0:d1; an address
+// has a zero high half.
+U0 BSAGetSp(CIntermediateCode *tmpi)
+{
+  M68MvRR(tmpi, M68_D1, M68_SP);
+  M68Moveq(tmpi, M68_D0, 0);
+}
+
+U0 BSASetSp(CIntermediateCode *tmpi)
+{
+  M68MvRR(tmpi, M68_SP, M68_D1);
+}
+
+U0 BSASetFp(CIntermediateCode *tmpi)
+{
+  //BSAStore refuses a store to a6 (no IC writes the frame register but a throw)
+  M68MvRR(tmpi, M68_A6, M68_D1);
+}
+
 U0 BSAIrq(CIntermediateCode *tmpi, Bool on)
 {
   if (on) {

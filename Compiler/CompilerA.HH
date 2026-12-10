@@ -249,7 +249,15 @@ class CIntermediateStruct
 #define IC_LPOPFD		0xBE
 // The host's `PAUSE;` statement (IC_PAUSE): a spin hint, planted as PausePrim().
 #define IC_LPAUSE		0xBF
-#define IC_ICS_NUM		0xC0
+// The host's try/catch/throw (IC_TRY_ENTER/IC_TRY_LEAVE/IC_THROW), with its "a catch always
+// ends the exception" semantics, at the stack arms' prompt (BackStk.HC BSTry). TRY_ENTER takes
+// the catch address (an IC_GET_LABEL) and pushes a handler record; TRY_LEAVE pops it; LTHROW
+// (planted as ThrowPrim) unwinds to the innermost record. PrsTryBlk emits them when ThrowPrim
+// is planted, else stock SysTry/SysUntry.
+#define IC_LTRY_ENTER		0xC0
+#define IC_LTRY_LEAVE		0xC1
+#define IC_LTHROW		0xC2
+#define IC_ICS_NUM		0xC3
 
 #define KW_INCLUDE	0
 #define KW_DEFINE	1

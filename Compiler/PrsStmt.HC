@@ -901,6 +901,12 @@ U0 PrsStreamBlk(CCmpCtrl *cc)
   Lex(cc); //Skip '}'
 }
 
+Bool PrsTryHost(CCmpCtrl *cc)
+{//The HOST's try/catch (a catch always ends the exception), for a target that plants
+//ThrowPrim: the stack arms' prompt (StkPubs.HC; BackStk.HC BSTry lowers the three ICs).
+  return ToBool(HashFind("ThrowPrim",cc->htc.hash_table_lst,HTT_FUN));
+}
+
 U0 PrsTryBlk(CCmpCtrl *cc,I64 try_cnt)
 {
   CCodeMisc	*lb_catch,*lb_done,*lb_untry;
@@ -908,6 +914,26 @@ U0 PrsTryBlk(CCmpCtrl *cc,I64 try_cnt)
   CHashFun	*tmp_try=HashFind("SysTry",cc->htc.hash_table_lst,HTT_FUN),
 	*tmp_untry=HashFind("SysUntry",cc->htc.hash_table_lst,HTT_FUN);
 
+  if (PrsTryHost(cc)) {
+//IC_LTRY_ENTER pushes a handler record holding the catch address; the body runs; TRY_LEAVE
+//pops the record. A throw pops it instead and lands on the catch with sp and fp restored, so
+//the catch is inline code of this frame (no IC_RET) and is parsed outside the try.
+    cc->flags|=CCF_NO_REG_OPT;
+    lb_catch=COCMiscNew(cc,CMT_LABEL);
+    lb_done =COCMiscNew(cc,CMT_LABEL);
+    ICAdd(cc,IC_GET_LABEL,lb_catch,tmpc);
+    ICAdd(cc,IC_LTRY_ENTER,0,tmpc);
+    PrsStmt(cc,try_cnt+1);
+    ICAdd(cc,IC_LTRY_LEAVE,0,tmpc);
+    ICAdd(cc,IC_JMP,lb_done,0);
+    if (PrsKeyWord(cc)!=KW_CATCH)
+      LexExcept(cc,"Missing 'catch' at");
+    Lex(cc);
+    ICAdd(cc,IC_LABEL,lb_catch,0);
+    PrsStmt(cc,try_cnt);
+    ICAdd(cc,IC_LABEL,lb_done,0);
+    return;
+  }
   if (!tmp_try || !tmp_untry)
     LexExcept(cc,"Missing header for SysTry() and SysUntry() at ");
 
@@ -1217,7 +1243,10 @@ sm_import:
 		case KW_RETURN:
 		  if (!cc->htc.fun)
 		    LexExcept(cc,"Not in fun.  Can't return a val ");
-		  if (try_cnt) {
+		  if (try_cnt && PrsTryHost(cc)) {
+		    for (i=0;i<try_cnt;i++)
+		      ICAdd(cc,IC_LTRY_LEAVE,0,cmp.internal_types[RT_PTR]);
+		  } else if (try_cnt) {
 		    tmp_untry=HashFind("SysUntry",
 			  cc->htc.hash_table_lst,HTT_FUN);
 		    for (i=0;i<try_cnt;i++) {

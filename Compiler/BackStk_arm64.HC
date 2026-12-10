@@ -364,6 +364,23 @@ U0 BSAPause(CIntermediateCode *tmpi)
   A64W(tmpi, 0xD503203F); //yield
 }
 
+// THE STACK POINTER, for try/throw only (BackStk.HC BSTry). The ADD-IMMEDIATE form: register 31
+// is sp there, while in a register-form mov it is xzr.
+U0 BSAGetSp(CIntermediateCode *tmpi)
+{
+  A64W(tmpi, 0x91000000 | (31 << 5) | A64_A); //add A, sp, #0
+}
+
+U0 BSASetSp(CIntermediateCode *tmpi)
+{
+  A64W(tmpi, 0x91000000 | (A64_A << 5) | 31); //add sp, A, #0
+}
+
+U0 BSASetFp(CIntermediateCode *tmpi)
+{
+  A64W(tmpi, 0xAA0003E0 | (A64_A << 16) | A64_FP); //mov fp, A
+}
+
 U0 BSAIrq(CIntermediateCode *tmpi, Bool on)
 {
   if (on)

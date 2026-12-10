@@ -387,6 +387,22 @@ U0 BSAPause(CIntermediateCode *tmpi)
   BSB(tmpi, 0x90);
 }
 
+// THE STACK POINTER, for try/throw only (BackStk.HC BSTry): A = rsp, rsp = A.
+U0 BSAGetSp(CIntermediateCode *tmpi)
+{
+  X86MovRR(tmpi, X86_A, X86_RSP);
+}
+
+U0 BSASetSp(CIntermediateCode *tmpi)
+{
+  X86MovRR(tmpi, X86_RSP, X86_A);
+}
+
+U0 BSASetFp(CIntermediateCode *tmpi)
+{
+  X86MovRR(tmpi, X86_RBP, X86_A);
+}
+
 U0 BSAIrq(CIntermediateCode *tmpi, Bool on)
 {
   //sti / cli

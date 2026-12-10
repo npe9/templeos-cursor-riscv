@@ -43,10 +43,10 @@ SELF-hosting rather than cross-compiling — the guest compiler, whose assembler
 |-----|-----------|----------------|----------|---------------|------------------|--------------|
 | **rv64** | 40 asm blocks left (see §2) | done | done | **done** (`repl-cmp`, A3 flip) | **NOT done** — see below | done |
 | **rv32** | 42/42 oracle | P0 hello (`rv32-uart-smoke`) | none | would share `Asm_RV.HC` | — | would share most |
-| **x86-64** | 42/42 oracle, **no encoder catalog** | P0 green but **unwired** (see below) | none | none | — | native spellings exist |
-| **arm64** | 42/42, 102 catalog rows | boots `-M virt`, **MMU on**, PL011 — from asm | none | none | — | none |
+| **x86-64** | 42/42 oracle, **no encoder catalog** | P0 green but **unwired** (see below) | K1-K4 (`x86-kernel-smoke`) | **done**: K5 prompt (BackStk), K6 62/64 | — | native spellings exist |
+| **arm64** | 42/42, 102 catalog rows | boots `-M virt`, **MMU on**, PL011 — from asm | K1-K4 (`arm64-kernel-smoke`) | **done**: K5 prompt (BackStk), K6 62/64 | — | none |
 | **arm32** | 42/42, 101 catalog rows | boots `-M virt`, prints `(r0,r1)` — from asm | none | none | — | none |
-| **m68k** | 42/42, 103 catalog rows | boots `-M virt`, prints `(d0,d1)` — from asm | none | none | — | none |
+| **m68k** | 42/42, 103 catalog rows | boots `-M virt`, prints `(d0,d1)` — from asm | K1-K4 (`m68k-kernel-smoke`) | **done**: K5 prompt (BackStk), K6 62/64 | — | none |
 
 **Axis B is further along than "exec harness" suggests.** `tests/<arm>/harness/exec_*.S` are not
 C harnesses: each boots on `qemu-system-<arch> -M virt`, calls the HolyC blob as `I64 (*)(void)`
@@ -900,6 +900,23 @@ restore it; PAUSE (IC_LPAUSE) is pause / yield / nop. x_sysops agrees on all thr
 one fixture fix: m68k's X flag is set only by arithmetic, so the guest's parked SR differed at
 the fourth snapshot (0x2704 vs entry 0x2714) for a reason CLI never touches. The fixture now
 ends each pass with an add of the same operands, so X is equal before every Snap().
+
+Then 62/64 on every arm (2026-12-09): x_try agrees, and only the two KNOWN rows differ. The
+prompt takes the HOST's try/catch semantics (a catch always ends the exception; stock TempleOS
+re-throws unless the catch sets `Fs->catch_except`), as it took the host's `lock` and `_extern`.
+When `ThrowPrim` is planted, PrsTryBlk emits three new guest ICs instead of SysTry/SysUntry:
+IC_LTRY_ENTER pushes a four-slot handler record (prev, fp, a pad, the catch address from an
+IC_GET_LABEL) below the statement-level sp and points `bs_try_top` at it; IC_LTRY_LEAVE pops it
+(also once per enclosing try at a `return`); IC_LTHROW points sp at the innermost record and
+POPS it, which leaves sp exactly at the try's own sp, restores fp and jumps to the catch, which is
+inline code of the frame. No field is read by offset, so the slot size (arm64 16) and byte order
+never enter. Each arm adds three primitives: BSAGetSp, BSASetSp, BSASetFp. The prompt plants its
+own `CTask` (except_ch first), task block and `Fs` -- never the image's Fs, which the compiler
+reads after the line, while x_try repoints Fs at a local -- and `throw()`, which stores the code
+into the task block and through Fs, then unwinds; with no handler in the line it calls the
+image's own throw (`Except:` at the prompt, which continues). The prompt clears `bs_try_top`
+before each line. Control: an IC_LTHROW that does not pop the record FAULTs x_try (it re-enters
+a stale handler).
 
 **arm64 status (2026-11-25): K1, K2, K3 and K4 done.**
 * `Kernel/KernelCore.PRJ` is the neutral core, moved verbatim out of `Kernel_RV.PRJ` (its lines
