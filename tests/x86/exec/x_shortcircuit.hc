@@ -7,7 +7,7 @@
 // lucky one; and the value rows use non-0/1 operands, so a result that is not normalised to
 // 0/1 is wrong too. The operands are globals or calls so nothing folds at compile time.
 //
-// Expected: 0xFFFFF
+// Expected: 0x1FFFFF
 I64 g_hits;
 I64 g_zero;
 I64 g_one = 1;
@@ -136,13 +136,18 @@ I64 main()
   if (x == 1)
     r |= 0x20000;
 
-  // ── F64 LEFT operands. Not an F64 RIGHT operand: the HOST answers 0 for `g_one && 2.0`
-  // (and 1 for `2.0 && g_one`), a host defect of its own, so no reference exists for it ─────
+  // ── F64 LEFT operands ─────────────────────────────────────────────────────────────────
   g_hits = 0;
   x = g_fz && Bump(1);
   h = g_fh && g_one;
   if (x == 0 && h == 1 && g_hits == 0)
     r |= 0x40000;
+
+  // ── F64 RIGHT operands: the result is still the I64 0/1. The host once kept the last
+  // operand's F64 type for it and converted the integer 1 as F64 bits, answering 0 ─────────
+  x = (g_one && 2.0) + (g_zero || g_fh) * 2 + (g_one && g_fz) * 4 + (g_zero || g_fz) * 8;
+  if (x == 3)
+    r |= 0x100000;
 
   // ── in a loop: no eval-stack leak per evaluation ──────────────────────────────────────
   x = 0;

@@ -3432,6 +3432,9 @@ static bool ParseLogicalAnd(Compiler *cc) {
     // End label
     ICAdd(cc, IC_LABEL, (I64)end_label, RT_I64);
     end_label->defined = true;
+    // The result is the 0/1 I64 pushed above, whatever the operands were: left at the last
+    // operand's F64, `g_one && 2.0` converted the integer 1 as F64 bits and answered 0.
+    cc->last_expr_type = RT_I64;
   }
 
   return true;
@@ -3489,6 +3492,7 @@ static bool ParseLogicalOr(Compiler *cc) {
     // End label
     ICAdd(cc, IC_LABEL, (I64)end_label, RT_I64);
     end_label->defined = true;
+    cc->last_expr_type = RT_I64;  // 0/1 I64, as for && above
   }
 
   return true;
