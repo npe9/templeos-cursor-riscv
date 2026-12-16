@@ -335,6 +335,7 @@ static bool EmitLocalFunctionPointerInitialization(Compiler *cc, Symbol *sym) {
   ic->res.type.mode = MDF_STK;
   ic->arg1_type_pointed_to = RT_I64;
 
+  ic->last = cc->ic_tail;  // the back-link IcUnlinkRange reads (ICNew leaves it NULL)
   if (cc->ic_tail) cc->ic_tail->next = ic;
   else cc->ic_head = ic;
   cc->ic_tail = ic;
@@ -467,6 +468,7 @@ static bool InitGlobalFunctionPointerSlot(Compiler *cc, CHashGlblVar *g, I64 byt
     aic->res.type.raw_type = RT_I64;
     aic->res.type.mode = MDF_STK;
     aic->arg1_type_pointed_to = RT_I64;
+    aic->last = cc->ic_tail;
     if (cc->ic_tail) cc->ic_tail->next = aic; else cc->ic_head = aic;
     cc->ic_tail = aic;
     ICAdd(cc, IC_END_EXP, 0, RT_I64);
@@ -1817,6 +1819,7 @@ static bool ParsePrimary(Compiler *cc) {
             aic->res.type.raw_type = RT_I64;
             aic->res.type.mode = MDF_STK;
             aic->arg1_type_pointed_to = RT_I64;
+            aic->last = cc->ic_tail;
             if (cc->ic_tail) cc->ic_tail->next = aic; else cc->ic_head = aic;
             cc->ic_tail = aic;
             ICAdd(cc, IC_EVAL_DROP, 8, RT_I64);
@@ -2070,6 +2073,7 @@ static bool ParsePrimary(Compiler *cc) {
         if (global->flags & GVF_ARRAY) cc->flags |= CCF_ARRAY;   // array = its (already pushed) address
         
         // Link into IC chain
+        ic->last = cc->ic_tail;  // the back-link IcUnlinkRange reads (ICNew leaves it NULL)
         if (cc->ic_tail) cc->ic_tail->next = ic;
         else cc->ic_head = ic;
         cc->ic_tail = ic;
@@ -2188,6 +2192,7 @@ static bool ParsePrimary(Compiler *cc) {
       aic->res.type.raw_type = RT_I64;
       aic->res.type.mode = MDF_STK;
       aic->arg1_type_pointed_to = RT_I64;
+      aic->last = cc->ic_tail;
       if (cc->ic_tail) cc->ic_tail->next = aic; else cc->ic_head = aic;
       cc->ic_tail = aic;
       ICAdd(cc, IC_EVAL_DROP, 8, RT_I64);
@@ -2373,7 +2378,13 @@ static bool ParseUnary(Compiler *cc) {
 
     U8 deref_type = RT_I64;
     U8 depth = 0, pointee = 0;
-    if (cc->last_var_symbol && cc->last_var_symbol->pointed_to_type != 0) {
+    if (cc->last_var_symbol && cc->last_var_symbol->pointed_to_type != 0 && cc->last_var_symbol->is_array) {
+      // `*arr` on an array of POINTERS (`U8 *l[4]`): the array decays to T**, so `*arr` is one
+      // whole pointer and `**arr` its pointee -- one level more than the element, as the member
+      // array branch below has always counted. Taken as the pointer itself (depth = ptr_depth),
+      // `*l` accessed ONE U8: `*l == s` was false, `**l` faulted and `*l = s` stored one byte.
+      pointee = cc->last_var_symbol->pointed_to_type; depth = (U8)(cc->last_var_symbol->ptr_depth + 1);
+    } else if (cc->last_var_symbol && cc->last_var_symbol->pointed_to_type != 0) {
       pointee = cc->last_var_symbol->pointed_to_type; depth = cc->last_var_symbol->ptr_depth;
       if (depth <= 1) {
         CHashClass *pc = (CHashClass *)cc->last_var_symbol->extra;
@@ -2389,6 +2400,10 @@ static bool ParseUnary(Compiler *cc) {
         I64 esz = cc->last_var_symbol->element_size > 0 ? cc->last_var_symbol->element_size : 8;
         pointee = ScalarTypeForSize(pointee, esz);
       }
+    } else if (!cc->last_var_symbol && cc->last_global_var && cc->last_global_var->pointed_to_type &&
+               (cc->last_global_var->flags & GVF_ARRAY)) {
+      // `*g_arr` on a global array of POINTERS: one whole pointer, as for the local array above.
+      pointee = cc->last_global_var->pointed_to_type; depth = (U8)(cc->last_global_var->ptr_depth + 1);
     } else if (!cc->last_var_symbol && cc->last_global_var && cc->last_global_var->pointed_to_type) {
       pointee = cc->last_global_var->pointed_to_type; depth = cc->last_global_var->ptr_depth;
       if (depth <= 1) {
@@ -2484,6 +2499,7 @@ static bool ParseFnPtrMemberCall(Compiler *cc) {
   aic->ic_flags |= ICF_FRAME_SLOT;
   aic->arg1_type_pointed_to = RT_I64;
   aic->res.type.raw_type = RT_I64;
+  aic->last = cc->ic_tail;
   if (cc->ic_tail) cc->ic_tail->next = aic; else cc->ic_head = aic;
   cc->ic_tail = aic;
   ICAdd(cc, IC_EVAL_DROP, 8, RT_I64);   // the assign is an expression: drop its value
@@ -2539,6 +2555,7 @@ static bool ParsePostfix(Compiler *cc) {
     ic->arg1_type_pointed_to = cc->last_var_symbol->data_type;
     
     // Link into IC chain
+    ic->last = cc->ic_tail;  // the back-link IcUnlinkRange reads (ICNew leaves it NULL)
     if (cc->ic_tail) cc->ic_tail->next = ic;
     else cc->ic_head = ic;
     cc->ic_tail = ic;
@@ -2552,6 +2569,7 @@ static bool ParsePostfix(Compiler *cc) {
     ic->res.type.mode = MDF_STK;
     ic->arg1_type_pointed_to = cc->last_global_var->raw_type;
     
+    ic->last = cc->ic_tail;  // the back-link IcUnlinkRange reads (ICNew leaves it NULL)
     if (cc->ic_tail) cc->ic_tail->next = ic;
     else cc->ic_head = ic;
     cc->ic_tail = ic;
@@ -3680,6 +3698,7 @@ static bool ParseAssignment(Compiler *cc) {
         EnsureLvalueAddressPushed(cc);         // src address on the eval stack (retract its auto-deref)
         CIntermediateCode *bc = ICNew(cc, IC_BLOCK_COPY);
         bc->ic_data = nbytes;
+        bc->last = cc->ic_tail;
         if (cc->ic_tail) cc->ic_tail->next = bc; else cc->ic_head = bc;
         cc->ic_tail = bc;
         return true;
@@ -3730,6 +3749,7 @@ static bool ParseAssignment(Compiler *cc) {
     ic->arg1_type_pointed_to = store_type;  // Type to store
     
     // Link into IC chain
+    ic->last = cc->ic_tail;  // the back-link IcUnlinkRange reads (ICNew leaves it NULL)
     if (cc->ic_tail) cc->ic_tail->next = ic;
     else cc->ic_head = ic;
     cc->ic_tail = ic;
@@ -4432,6 +4452,7 @@ static void LocalInitStore(Compiler *cc, U8 store_type) {
   ic->res.type.raw_type = RT_I64;
   ic->res.type.mode = MDF_STK;
   ic->arg1_type_pointed_to = store_type;
+  ic->last = cc->ic_tail;  // the back-link IcUnlinkRange reads (ICNew leaves it NULL)
   if (cc->ic_tail) cc->ic_tail->next = ic;
   else cc->ic_head = ic;
   cc->ic_tail = ic;
@@ -4731,6 +4752,7 @@ static bool ParseVariableDeclWithName(Compiler *cc, U8 type, const char *var_nam
       ic->arg1_type_pointed_to = sym->data_type;
       
       // Link into IC chain
+      ic->last = cc->ic_tail;  // the back-link IcUnlinkRange reads (ICNew leaves it NULL)
       if (cc->ic_tail) cc->ic_tail->next = ic;
       else cc->ic_head = ic;
       cc->ic_tail = ic;
@@ -6732,6 +6754,7 @@ bool ParseStatement(Compiler *cc) {
           aic->res.type.raw_type = RT_I64;
           aic->res.type.mode = MDF_STK;
           aic->arg1_type_pointed_to = RT_I64;
+          aic->last = cc->ic_tail;
           if (cc->ic_tail) cc->ic_tail->next = aic; else cc->ic_head = aic;
           cc->ic_tail = aic;
           ICAdd(cc, IC_EVAL_DROP, 8, RT_I64);

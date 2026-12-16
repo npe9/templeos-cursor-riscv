@@ -1812,6 +1812,13 @@ static void IcOptFrameAccess(Compiler *cc) {
 /* Unlink [first..last] inclusive from the IC list; does not free nodes. */
 static void IcUnlinkRange(Compiler *cc, CIntermediateCode *first, CIntermediateCode *last) {
   CIntermediateCode *prev = first->last, *nxt = last->next;
+  /* A NULL back-link on an IC that is not the head means some IC was linked without setting
+   * ->last (ICNew leaves it NULL): treating it as the head dropped EVERYTHING before the range,
+   * so `return 4; return g_x == 2;` compiled main to its bare epilogue (ret to 0). */
+  if (!prev && cc->ic_head != first) {
+    fprintf(stderr, "internal error: IC %d has no back-link (linked without ->last)\n", first->ic_code);
+    exit(3);
+  }
   if (prev) prev->next = nxt; else cc->ic_head = nxt;
   if (nxt) nxt->last = prev; else cc->ic_tail = prev;
 }
