@@ -3,6 +3,9 @@
 # that arm's DISAGREE into KNOWN; a listed case that AGREES is STALE and fails the gate, so a row
 # cannot outlive its reason. Columns: case, arm (or * for every stack arm), the guest's expected
 # answer (hex, as tools/k6_parity.py prints it), reason. Tab-separated. Any OTHER guest answer
-# is still a DISAGREE: a row waives one stated value, never the case.
+# is still a DISAGREE: a row waives one stated value, never the case. An answer of
+# `FRONTEND:<text>` waives a guest compile error whose line contains <text>; any other error, or
+# an answer, is not waived (an answer that agrees is STALE).
 x_narrow	*	1C0	FRONT END: the host narrows a return value to the function's declared type (I8 F(){return 0x1FF;} is -1); the guest front end, as stock TempleOS, returns the whole register; so does the rv64 guest (repl-cmp: I8 N(0x1FF) answers 511), so it is not BackStk's. Bits 0-5 (the six truncating rows) differ; the in-range rows agree
 x_far_data	*	3B	LAYOUT: bit 2 asserts a global lies >= 0x180000 bytes past another, which is the host AOT image's layout; the guest JIT allocates each global separately. Not a code property
+x_dead_code	*	FRONTEND:Invalid lval at "g_a"	FRONT END: a class-value assignment (`g_b = g_a;`, bit 2) is refused by the guest front end exactly as by stock TempleOS (V4.11 PrsExp.HC: an assign whose lvalue class has no ptr_stars_cnt and is not an internal type is "Invalid lval"); the host accepts it as a struct copy, whose hand-linked IC is what the case exists to cover on the host. Not a back-end property

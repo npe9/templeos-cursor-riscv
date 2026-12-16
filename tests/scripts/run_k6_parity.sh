@@ -59,10 +59,13 @@ for a in $ARMS; do
   python3 -I "$ROOT/tools/k6_parity.py" "$a" "$elf" "${files[@]}" --expect "$ANS/.answer.$a" \
     --extern-protos --log "$OUT/$a" >"$OUT/$a.txt" 2>&1
   # A DISAGREE whose guest answer is the one tests/k6_parity_differs.tsv states (with its reason) is
-  # KNOWN; any other value stays a DISAGREE, and a stated case that AGREES is STALE.
+  # KNOWN; any other value stays a DISAGREE, and a stated case that AGREES is STALE. A row whose
+  # answer is `FRONTEND:<text>` waives a FRONTEND line containing exactly that error text, nothing else.
   awk -F'\t' -v a="$a" 'FNR==NR { if ($0 !~ /^#/ && ($2==a || $2=="*")) d[$1]=$3; next }
        { split($0, f, " ") }
        f[2]=="DISAGREE" && (f[1] in d) && f[4]==d[f[1]] { sub(/DISAGREE/, "KNOWN   ") }
+       f[2]=="FRONTEND" && (f[1] in d) && d[f[1]] ~ /^FRONTEND:/ &&
+         index($0, substr(d[f[1]], 10)) { sub(/FRONTEND/, "KNOWN   ") }
        f[2]=="AGREE" && (f[1] in d) { sub(/AGREE/, "STALE") }
        { print }' "$DIFFERS" "$OUT/$a.txt" >"$OUT/$a.cls"
   mv "$OUT/$a.cls" "$OUT/$a.txt"

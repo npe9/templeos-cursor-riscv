@@ -27,7 +27,8 @@
 # x_rflags agrees; before that, 48: a call through a fun ptr
 # declared with an empty list takes any arguments, as on the host; `$$` lowered; m68k's entry
 # copies more than 4 arguments in a loop, so 12-argument and varargs-12 functions fit the IC
-# body). The other 2 are KNOWN differences (tests/k6_parity_differs.tsv).
+# body). The other 3 of 66 are KNOWN (tests/k6_parity_differs.tsv): x_narrow, x_far_data, and
+# x_dead_code, whose class-value assignment the guest refuses as stock TempleOS does (2026-12-16).
 x86-64	63
 arm64	63
 m68k	63

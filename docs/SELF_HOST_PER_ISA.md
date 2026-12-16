@@ -44,9 +44,9 @@ SELF-hosting rather than cross-compiling — the guest compiler, whose assembler
 | **rv64** | 40 asm blocks left (see §2) | done | done | **done** (`repl-cmp`, A3 flip) | **NOT done** — see below | done |
 | **rv32** | 42/42 oracle | P0 hello (`rv32-uart-smoke`) | none | would share `Asm_RV.HC` | — | would share most |
 | **x86-64** | 42/42 oracle, **no encoder catalog** | P0 green but **unwired** (see below) | K1-K4 (`x86-kernel-smoke`) | **done**: K5 prompt (BackStk), K6 62/64 | — | native spellings exist |
-| **arm64** | 42/42, 102 catalog rows | boots `-M virt`, **MMU on**, PL011 — from asm | K1-K4 (`arm64-kernel-smoke`) | **done**: K5 prompt (BackStk), K6 62/64 | — | none |
+| **arm64** | 42/42, 102 catalog rows | boots `-M virt`, **MMU on**, PL011 — from asm | K1-K4 (`arm64-kernel-smoke`) | **done**: K5 prompt (BackStk), K6 63/66 (3 KNOWN) | — | none |
 | **arm32** | 42/42, 101 catalog rows | boots `-M virt`, prints `(r0,r1)` — from asm | none | none | — | none |
-| **m68k** | 42/42, 103 catalog rows | boots `-M virt`, prints `(d0,d1)` — from asm | K1-K4 (`m68k-kernel-smoke`) | **done**: K5 prompt (BackStk), K6 62/64 | — | none |
+| **m68k** | 42/42, 103 catalog rows | boots `-M virt`, prints `(d0,d1)` — from asm | K1-K4 (`m68k-kernel-smoke`) | **done**: K5 prompt (BackStk), K6 63/66 (3 KNOWN) | — | none |
 
 **Axis B is further along than "exec harness" suggests.** `tests/<arm>/harness/exec_*.S` are not
 C harnesses: each boots on `qemu-system-<arch> -M virt`, calls the HolyC blob as `I64 (*)(void)`
@@ -917,6 +917,15 @@ into the task block and through Fs, then unwinds; with no handler in the line it
 image's own throw (`Except:` at the prompt, which continues). The prompt clears `bs_try_top`
 before each line. Control: an IC_LTHROW that does not pop the record FAULTs x_try (it re-enters
 a stale handler).
+
+Then 63/66 on every arm (2026-12-16), and the three that are not AGREE are all KNOWN. The new
+x_dead_code's bit 2 assigns one class value to another (`g_b = g_a;`). The guest front end
+refuses that with "Invalid lval", and so does stock TempleOS: V4.11 PrsExp.HC rejects an
+assignment whose lvalue class has no `ptr_stars_cnt` and is not an internal type. The host
+accepts it as a struct copy, and that hand-linked IC is what the case covers on the host. The
+guest keeps stock's rule. A differs.tsv row's answer may now be `FRONTEND:<text>`, which waives
+a compile error containing exactly that text and nothing else; if the case ever agrees, the row
+is STALE.
 
 **arm64 status (2026-11-25): K1, K2, K3 and K4 done.**
 * `Kernel/KernelCore.PRJ` is the neutral core, moved verbatim out of `Kernel_RV.PRJ` (its lines
