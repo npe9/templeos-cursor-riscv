@@ -43,7 +43,7 @@ SELF-hosting rather than cross-compiling — the guest compiler, whose assembler
 |-----|-----------|----------------|----------|---------------|------------------|--------------|
 | **rv64** | 40 asm blocks left (see §2) | done | done | **done** (`repl-cmp`, A3 flip) | **NOT done** — see below | done |
 | **rv32** | 42/42 oracle | P0 hello (`rv32-uart-smoke`) | none | would share `Asm_RV.HC` | — | would share most |
-| **x86-64** | 42/42 oracle, **no encoder catalog** | P0 green but **unwired** (see below) | K1-K4 (`x86-kernel-smoke`) | **done**: K5 prompt (BackStk), K6 62/64 | — | native spellings exist |
+| **x86-64** | 42/42 oracle, **no encoder catalog** | P0 green but **unwired** (see below) | K1-K4 (`x86-kernel-smoke`) | **done**: K5 prompt (BackStk), K6 63/66 (3 KNOWN) | — | native spellings exist |
 | **arm64** | 42/42, 102 catalog rows | boots `-M virt`, **MMU on**, PL011 — from asm | K1-K4 (`arm64-kernel-smoke`) | **done**: K5 prompt (BackStk), K6 63/66 (3 KNOWN) | — | none |
 | **arm32** | 42/42, 101 catalog rows | boots `-M virt`, prints `(r0,r1)` — from asm | none | none | — | none |
 | **m68k** | 42/42, 103 catalog rows | boots `-M virt`, prints `(d0,d1)` — from asm | K1-K4 (`m68k-kernel-smoke`) | **done**: K5 prompt (BackStk), K6 63/66 (3 KNOWN) | — | none |
@@ -1981,7 +1981,7 @@ also run by cross-exec-oracle):
 | **rv32** | share riscv.tsv, mark rv64-only rows (`*W`, `ld`/`sd`) | done (shared) | skip, T4 is near | **blocked on R1-R3**: needs R4 (`Asm_RV.HC` rv32 subset) and an rv32 `ArchAsmCtx` (4-byte context slots), AND an rv32 kernel at a prompt. Corrected 2026-11-24: what boots on rv32 today is `rv32-uart-smoke`, a P0 UART hello, not a kernel. This row said "boots today, the cheapest win" | reuses `ASM_CTX` scheme at XLEN 32 |
 | **arm64** | **done** (77 doc, 127 enc) | **done** (`ISA arm64;`); register 31 is XZR/SP by context (arm64-register-form-cannot-name-sp) | **first cut done**: the stub is `exec_arm64.S`'s blob, MMU on | **done**: guest assembler (every enc row, on the arm, in K5) and the T3 session natively (`AsmStkStep`) | the best non-RISC-V target to do first |
 | **arm32** | **done** (66 doc, 122 enc) | **done**, ARM mode only; Thumb is out of scope, and an error | **first cut done** (integer + APSR); F64 pane still needs `vldr`/`vmov` | after its guest set | condition codes become a pane field |
-| **x86-64** | **done** after X1 (55 doc, 146 enc) | **done**, GNU's encoding choices; `x86_enc.c` NOT used (differs from GNU on 45/99 rows) | **first cut done**; the context includes RFLAGS | **done**: guest assembler (every enc row, on the arm, in K5) and the T3 session natively (`AsmStkStep`) | the stock TempleOS `Asm.HC`/`UAsm.HC` (x86) are a **reference to read**, not code to reuse blindly |
+| **x86-64** | **done** after X1 (58 doc, 169 enc) | **done**, GNU's encoding choices; `x86_enc.c` NOT used (differs from GNU on 45/99 rows) | **first cut done**; the context includes RFLAGS | **done**: guest assembler (every enc row, on the arm, in K5) and the T3 session natively (`AsmStkStep`) | the stock TempleOS `Asm.HC`/`UAsm.HC` (x86) are a **reference to read**, not code to reuse blindly |
 | **m68k** | **done** (57 doc, 116 enc) | **done**; every branch names its size (M2) | **first cut done**; the stub prints numbers, so byte order never crosses | **done**: guest assembler (every enc row, on the arm, in K5) and the T3 session natively (`AsmStkStep`) | the sanity-check arm; T1-T3 matter more than T4 |
 
 **Overall order:**

@@ -235,3 +235,12 @@ enc	480fbaf03f	btr rax, 63
 enc	410fbaeb03	bts r11d, 3
 enc	f20f51c0	sqrtsd xmm0, xmm0
 doc	sqrtsd	-	sqrtsd xmm, xmm	sse2	-	F64 square root	dst.low = sqrt(src.low), rounded per MXCSR
+enc	0f95c1	setne cl
+enc	0f9cc0	setl al
+enc	0f9dc3	setge bl
+enc	0f9ec2	setle dl
+enc	0f9fc1	setg cl
+enc	0f93c3	setae bl
+enc	0f96c1	setbe cl
+enc	0f97c2	seta dl
+enc	0f92c0	setc al
