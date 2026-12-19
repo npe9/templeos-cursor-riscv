@@ -2643,8 +2643,9 @@ MEASURED 2026-12-19 on the unmodified rv64 guest: `extern I64 NoBody(I64 a);` an
 it compile with `Errs:0 Warns:0`; the BIN has no import for it and the call is `jal ra,0` (0x000000ef),
 a jump to itself. Cause: AOTGlblsResolve (Compiler/AsmResolve.HC) patches calls only for symbols with
 HTF_EXPORT or HTF_RESOLVE, which a body (or `_extern`) sets; the list of calls to any other function is
-never looked at. In the whole-kernel probe 299 calls to 46 functions ended this way, most of them
-because the body failed to compile. No gate yet.
+never looked at. In the whole-kernel probe 299 calls to 46 functions ended this way. At least 27 of
+the 46 (193 calls) have a body that failed to compile; the others (`Yield`, 73 calls, `Lex`,
+`CmpCtrlNew`, ...) were not traced. No gate yet.
 
 ## 54. A forward call more than 1 MB away is patched with a truncated offset in the guest `Cmp` — OPEN
 
