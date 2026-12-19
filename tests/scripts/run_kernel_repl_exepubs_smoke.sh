@@ -77,6 +77,9 @@ feed() {
      "BpClr(FnAddr(\"Dt\"));",
      "#include \"/Arch/Target/NoSuch\"",
      "20+3;",
+     "FileWrite(\"A:/Nl.HC\",\"I64\\n  nl_a=40;\\nI64\\n  NlF(I64 a)\\n{\\n  return a+2;\\n}\\n\",50);",
+     "#include \"A:/Nl.HC\"",
+     "nl_a+NlF(4000)*10;",
      "I64 Ck(F64 f){return (-1.0<f<0.0<f+2.0)*100+(f<2<9)*10+(1<f<5.0);}",
      "I64 Ci(I64 i){return (0.5<i<2.5)*10+(-3<i<0<7);}",
      "I64 Cn(F64 a,F64 b){return a<b;}",
@@ -225,6 +228,12 @@ need "Bp set at"                   # Bp() ran
 need "#include Arch/Target/: no file A:/Arch/riscv/NoSuch.HC.Z"
 if ! printf '%s\n' "$out" | grep -qx 'ans=23'; then
   echo "FAIL kernel-repl-exepubs smoke — the REPL did not answer 20+3 after the refused include" >&2
+  fail=1
+fi
+# "A newline ends a statement" is for the typed line only (RVLexNlEnds, Compiler/Lex.HC): a file it
+# includes may write one declaration over two lines. 40+(4000+2)*10.
+if ! printf '%s\n' "$out" | grep -qx 'ans=40060'; then
+  echo "FAIL kernel-repl-exepubs smoke — a two-line declaration in an included file was split" >&2
   fail=1
 fi
 # HolyC limit #40 on the rv64 guest: chained compares in value and branch form, F64, mixed

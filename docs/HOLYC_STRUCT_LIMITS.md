@@ -2644,8 +2644,8 @@ it compiled with `Errs:0 Warns:0`; the BIN had no import for it and the call was
 a jump to itself. Cause: AOTGlblsResolve (Compiler/AsmResolve.HC) patches calls only for symbols with
 HTF_EXPORT or HTF_RESOLVE, which a body (or `_extern`) sets; the list of calls to any other function was
 never looked at. In the whole-kernel probe 299 calls to 46 functions ended this way. At least 27 of
-the 46 (193 calls) have a body that failed to compile; the others (`Yield`, 73 calls, `Lex`,
-`CmpCtrlNew`, ...) were not traced. **Fix:** each such function is named (`Extern fun has no body: F
+the 46 (193 calls) have a body that failed to compile. Re-run after #55: 39 functions, 288 calls; the 7
+that went (`Lex`, `CmpCtrlNew`, ...) are imports now that `Option` works. `Yield` (73 calls) has only an x86 `asm{}` body. **Fix:** each such function is named (`Extern fun has no body: F
 (calls:N)`) and counted in `Errs:`, and no BIN is written. A function made an `import` only after it
 was called counts too. An `extern` nobody calls is still fine. The error is counted, not thrown, so
 all of them are listed. Gate: phase3 probe Undef1 (exactly 2 errors, no BIN).
@@ -2657,3 +2657,28 @@ JAL reaches +-1 MB. AOTGlblsResolve built the word with no range check, so the c
 no error. The code is 1.46 MB, so any kernel-sized module can meet this. **Fix:** a forward call is
 `auipc t6` + `jalr ra,t6` (+-2 GB) in every case, 4 bytes more per call. Gate: phase3 probe Far1 (two
 bodies over 1 MB after the call, by called value).
+
+## 55. `__DIR__` and `Option(...)` did not exist inside a guest `#exe{}` — FIXED 2026-12-19
+
+MEASURED on the unmodified rv64 guest: `Cmp` of Kernel_RV.PRJ ended at its line 6, `Cd(__DIR__);` in an
+`#exe{}`, with "Invalid lval". Cause: PrsStreamBlk (Compiler/PrsStmt.HC) compiles the block against the
+running task's symbols (`Fs->hash_table`), as upstream does, and never against the project's. Upstream's
+system has KernelA.HH loaded there; this guest had no `__DIR__`, `StreamDir`, `Option`, `OPTf_*`, `ON` or
+`OFF`. **Fix:** RVExePubExeIn (Compiler/RVExePubs.HC) plants them, and `Cd` for a loaded Compiler.BIN, in
+`Fs->hash_table` only, so a project does not see them. StreamDir itself was right: `__DIR__` is a macro,
+but its frame is already popped when StreamDir runs (measured), so the top frame is the source file.
+Gate: phase3 probes Exe1 (the value, and the cwd after `Cd(__DIR__)`), Exe2 (Option ON, by called
+value), Exe3 (Option OFF: 1 error, no BIN).
+Still missing in a guest `#exe{}`: `StreamPrint`, `__FILE__`, `__LINE__`, `__DATE__`, `__TIME__`, and all
+that Kernel/KCfg.HC needs (`CDoc`, `DocNew`, `GetStr`, ...), which is where `Cmp` of Kernel_RV.PRJ stops now.
+The host skips every `#exe{}`.
+
+## 56. The prompt's "newline ends a statement" rule also applied to files compiled from it — FIXED 2026-12-19
+
+MEASURED on repl-cmp: `#include` or `Cmp` at the prompt of a file with `I64` on one line and `nl_a=40;` on the
+next gave "Undefined identifier"; `_extern SYM` over two lines, the KernelB.HH style, gave "Expecting type".
+Cause: RVLexNewlineSemi is a global switch, and RVLexNlEnds (Compiler/Lex.HC) did not ask what was being read.
+The whole-kernel probe had missed it: an error inside `Cd(` left the rule's bracket count at 1, which turns the
+rule off, so it showed only once #55 was fixed. **Fix:** the rule applies only to the typed line itself, not
+to a file or macro under it. Still true: an error inside brackets leaves that count up, so the rule may be off
+at the prompt afterwards. Gate: `make repl-cmp` (ans=40060).

@@ -756,6 +756,65 @@ I64 RVExePubInternsIn(CHashTable *table)
   return n;
 }
 
+U0 RVExePubDefine(U8 *name, U8 *val)
+{
+  if (!HashFind(name, Fs->hash_table, HTT_DEFINE_STR))
+    DefineLoad(name, val);
+}
+
+U0 RVExePubDefineI64(U8 *name, I64 val)
+{
+  U8 buf[32];
+  StrPrint(buf, "%d", val);
+  RVExePubDefine(name, buf);
+}
+// What a #exe{} body needs from the RUNNING system. PrsStreamBlk compiles it against
+// Fs->hash_table and not the project's table, so a project's own KernelA.HH does not help it;
+// stock has all of this because Adam loaded the headers. Planted in Fs->hash_table only: a
+// project must not see these names.
+I64 RVExePubExeIn()
+{
+  CHashFun *tmpf;
+  CHashExport *tmpex;
+  CHashClass *i64t;
+  I64 n = 0;
+  if (!Fs || !Fs->hash_table || !cmp.internal_types)
+    return 0;
+  if (HashFind("StreamDir", Fs->hash_table, HTT_FUN))
+    return 0; // every JIT line of a split image comes through here
+  i64t = cmp.internal_types[RT_I64];
+  if (RVExePubFunNew("StreamDir", &StreamDir, cmp.internal_types[RT_U0], 0))
+    n++;
+  if (tmpf = RVExePubFunNew("Option", &Option, cmp.internal_types[RT_U8], 2)) {
+    RVExePubAddArg(tmpf, "num", i64t);
+    RVExePubAddArg(tmpf, "val", i64t);
+    n++;
+  }
+  // The loaded Compiler.BIN: no RVExePubsWireAddrs runs, so Cd is planted here, at the address
+  // the kernel exported for this module.
+  if (tmpex = HashFind("RVWinSoftCd", Fs->hash_table, HTT_EXPORT_SYS_SYM))
+    if (tmpf = RVExePubFunNew("Cd", tmpex->val, i64t, 1)) {
+      RVExePubAddArg(tmpf, "dirname", cmp.internal_types[RT_U8] + 1, MLF_DFT_AVAILABLE);
+      n++;
+    }
+  RVExePubDefine("__DIR__", "#exe{StreamDir;}");
+  RVExePubDefineI64("ON", ON);
+  RVExePubDefineI64("OFF", OFF);
+  RVExePubDefineI64("OPTf_ECHO", OPTf_ECHO);
+  RVExePubDefineI64("OPTf_TRACE", OPTf_TRACE);
+  RVExePubDefineI64("OPTf_WARN_UNUSED_VAR", OPTf_WARN_UNUSED_VAR);
+  RVExePubDefineI64("OPTf_WARN_PAREN", OPTf_WARN_PAREN);
+  RVExePubDefineI64("OPTf_WARN_DUP_TYPES", OPTf_WARN_DUP_TYPES);
+  RVExePubDefineI64("OPTf_WARN_HEADER_MISMATCH", OPTf_WARN_HEADER_MISMATCH);
+  RVExePubDefineI64("OPTf_EXTERNS_TO_IMPORTS", OPTf_EXTERNS_TO_IMPORTS);
+  RVExePubDefineI64("OPTf_KEEP_PRIVATE", OPTf_KEEP_PRIVATE);
+  RVExePubDefineI64("OPTf_NO_REG_VAR", OPTf_NO_REG_VAR);
+  RVExePubDefineI64("OPTf_GLBLS_ON_DATA_HEAP", OPTf_GLBLS_ON_DATA_HEAP);
+  RVExePubDefineI64("OPTf_NO_BUILTIN_CONST", OPTf_NO_BUILTIN_CONST);
+  RVExePubDefineI64("OPTf_USE_IMM64", OPTf_USE_IMM64);
+  return n;
+}
+
 I64 RVExePubInternFsGs()
 {
   if (!Fs || !Fs->hash_table)
@@ -782,6 +841,7 @@ I64 RVExePubsWireAddrs(I64 *addrs)
   RVExePubCDirEntryLiteIn(Fs->hash_table);
   RVExePubCDateStructLiteIn(Fs->hash_table);
   n += RVExePubInternsIn(Fs->hash_table);
+  n += RVExePubExeIn;
   // Compiler-unit debug entry points (local addresses): PassTrace dumps ICs per pass.
   if (!HashFind("PassTrace", Fs->hash_table, HTT_FUN)) {
     tmpf = RVExePubFunNew("PassTrace", &PassTrace, i64t, 1);
@@ -1503,6 +1563,7 @@ U0 RVCmpWireAsmHash()
   }
   if (!Fs || !Fs->hash_table || !cmp.asm_hash)
     return;
+  RVExePubExeIn;
   if (Fs->hash_table == cmp.asm_hash)
     return;
   ht = Fs->hash_table;

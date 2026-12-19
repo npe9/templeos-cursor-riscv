@@ -503,6 +503,10 @@ I64 RVLexNlEnds(CCmpCtrl *cc)
 {//TRUE if the newline just read ends the statement.
   if (!rv_lex_nl_semi || rv_lex_paren > 0)
     return FALSE;
+  //Only the typed line itself: a file (or macro) it leads to has a frame under it. Without this a
+  //`Cmp` or `#include` at the prompt split every declaration written over two lines.
+  if (cc->lex_include_stk->next)
+    return FALSE;
   if (!(cc->token == TK_IDENT || cc->token == TK_I64 || cc->token == TK_F64 ||
         cc->token == TK_STR || cc->token == ')' || cc->token == ']' ||
         cc->token == TK_PLUS_PLUS || cc->token == TK_MINUS_MINUS))

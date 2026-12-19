@@ -928,6 +928,44 @@ U0 RVPhase3FarUndef()
   if (ok == 2)
     RVPhase3Uart("RVPhase3: guest late bodies OK (call over 1 MB, 2 missing bodies refused).\n");
 }
+// #exe{} bodies run on the live system: Cd, __DIR__ and Option have to be THERE, since the project's
+// own defines are not visible in one. `Errs:0` says nothing about any of them, so:
+//   Exe1: __DIR__ in an included file is that file's dir, in an expression (through the project's own
+//     KernelA.HH-style define) and in #exe{Cd(__DIR__);;}, which must leave the cwd there.
+//   Exe2: an `extern` between Option ON and OFF is an import: StrFind is called, 2 chars in.
+//   Exe3: OFF works too: an `extern` after it has no body, 1 error and no BIN.
+U0 RVPhase3Exe()
+{
+  I64 ok = 0, err;
+  U8 *src, *old = DirCur, *cur;
+  DirMk("A:/Runtime/ExeSub");
+  src = "#define __DIR__  #exe{StreamDir;}\n#exe {Cd(__DIR__);;}\npublic I64 Exe1()\n{\n  return (StrCmp(__DIR__,\"A:/Runtime/ExeSub\")==0)*70+7;\n}\n";
+  FileWrite("A:/Runtime/ExeSub/ExeInc.HC", src, StrLen(src));
+  Cd("A:/");
+  ok += RVPhase3ProbeOne("Exe", 1, "#include \"A:/Runtime/ExeSub/ExeInc.HC\"\n", 77);
+  cur = DirCur;
+  if (!StrCmp(cur, "A:/Runtime/ExeSub"))
+    ok++;
+  else {
+    RVPhase3Uart("RVPhase3: guest probe Exe1 wrong: cwd=");
+    RVPhase3Uart(cur);
+    RVPhase3Uart("\n");
+  }
+  Free(cur);
+  Cd(old);
+  Free(old);
+  ok += RVPhase3ProbeOne("Exe", 2, "#exe {Option(OPTf_EXTERNS_TO_IMPORTS,ON);};\nextern U8 *StrFind(U8 *needle,U8 *haystack_str,I64 flags);\n#exe {Option(OPTf_EXTERNS_TO_IMPORTS,OFF);};\npublic I64 Exe2()\n{\n  U8 *s=\"abcdcd\";\n  return StrFind(\"cd\",s,0)-s+40;\n}\n", 42);
+  RVPhase3Uart("RVPhase3: guest probe Cmp Exe3\n");
+  src = "#exe {Option(OPTf_EXTERNS_TO_IMPORTS,ON);};\nextern U8 *StrFind(U8 *needle,U8 *haystack_str,I64 flags);\n#exe {Option(OPTf_EXTERNS_TO_IMPORTS,OFF);};\nextern I64 ExeNo(I64 a);\npublic I64 Exe3()\n{\n  return StrFind(\"b\",\"ab\",0)+ExeNo(1);\n}\n";
+  FileWrite("A:/Runtime/Exe3.PRJ", src, StrLen(src));
+  err = (*rv_phase3_loaded_cmp)("A:/Runtime/Exe3.PRJ", NULL, "A:/Runtime/Exe3.BIN", 0);
+  if (err == 1 && !FileFind("A:/Runtime/Exe3.BIN"))
+    ok++;
+  else
+    RVPhase3UartI64("RVPhase3: guest probe Exe3 wrong: err=", err);
+  if (ok == 4)
+    RVPhase3Uart("RVPhase3: guest #exe OK (__DIR__ value, Cd(__DIR__), Option ON and OFF).\n");
+}
 
 Bool RVPhase3GuestRuntime()
 {
@@ -992,6 +1030,7 @@ Bool RVPhase3GuestRuntime()
   RVPhase3NestImp;
   RVPhase3Front;
   RVPhase3FarUndef;
+  RVPhase3Exe;
   // Svc.BIN — second guest module StartOS Loads (Seed-shaped multi-fun + #include).
   RVPhase3Uart("RVPhase3: Runtime staging A:/Runtime/Svc...\n");
   src = "public I64 RuntimeSvcVal()\n" "{\n" "  return 42;\n" "}\n";

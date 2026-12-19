@@ -98,6 +98,10 @@ EXPECT_FRONT="RVPhase3: guest front end OK (3/3 skip, literal-first size, _inter
 # A call to a body over 1 MB later (called value), and calls to functions that never get one:
 # Cmp must return Errs:2 and write no BIN. Wrong: "guest probe Far1 wrong" / "Undef1 wrong: err=".
 EXPECT_LATE="RVPhase3: guest late bodies OK (call over 1 MB, 2 missing bodies refused)."
+# A #exe{} body runs on the live system: `__DIR__` is the included file's dir (value and cwd), and
+# Option(OPTf_EXTERNS_TO_IMPORTS) goes on (called value) and off (1 error, no BIN).
+# Wrong: "guest probe Exe1 wrong: cwd=" / "ExeN wrong: r=" / "Exe3 wrong: err=".
+EXPECT_EXE="RVPhase3: guest #exe OK (__DIR__ value, Cd(__DIR__), Option ON and OFF)."
 EXPECT_ADAMCORE="RVPhase3: StartOS Load AdamCore.BIN OK (guest Cmp FileWrite STR_CONST)."
 EXPECT_STARTOS_BIN="RVPhase3: StartOS Load StartOS.BIN OK"
 EXPECT_SEED="RVPhase3: StartOS Load Seed.BIN OK"
@@ -540,6 +544,7 @@ if printf '%s\n' "$out" | grep -qF "$EXPECT" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_NEST_IMP" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_FRONT" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_LATE" && \
+   printf '%s\n' "$out" | grep -qF "$EXPECT_EXE" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_ADAMCORE" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_STARTOS_BIN" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_SEED" && \
