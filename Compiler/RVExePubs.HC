@@ -601,6 +601,10 @@ I64 RVExePubHostNamesIn(CHashTable *table)
   RVExePubDefineIn(table, "PUSHFD", "PushFdPrim;");
   RVExePubDefineIn(table, "POPFD", "PopFdPrim;");
   RVExePubDefineIn(table, "PAUSE", "PausePrim;");
+  // `INT n`: PrsStmt reads the number after it, so there is no ';' here.
+  if (RVExePubInternNew(table, "IntPrim", IC_LINT, u0, 0))
+    n++;
+  RVExePubDefineIn(table, "INT", "IntPrim");
   // x86 statements with no meaning here, which the host skips (host/parser.c, the same eight).
   RVExePubDefineIn(table, "CLD", ";");
   RVExePubDefineIn(table, "STD", ";");

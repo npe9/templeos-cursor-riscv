@@ -1267,6 +1267,7 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
     case IC_LPUSHFD :
     case IC_LPOPFD :
     case IC_LPAUSE :
+    case IC_LINT :
     case IC_IN_U8 :
     case IC_IN_U16 :
     case IC_IN_U32 :

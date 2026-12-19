@@ -136,7 +136,7 @@ goes; 4-6 are the display itself.
 |---|---|---|---|---|
 | 1 | Stop the float block lying: tag each block with where its values came from | `RVRegPane.HC` | small | **done** — labelled "(as last stepped)" |
 | 2 | `fcsr` read + frm/fflags decode — the only float state with no reader at all | a stub per image, one decoder | small | **done** — `Csr("fcsr")`, `CsrDecodeFcsr` |
-| 3 | One copy of the decoders instead of two forks | new shared file, both images | medium | **done** — `bootstrap/seed/csr_decode.hc` |
+| 3 | One copy of the decoders instead of two forks | new shared file, both images | medium | **done** — `Kernel/RVCsrDecode.HC` |
 | 4 | Widen the freeze: 10 more CSRs at trap | both trap publishers | medium | **done** — slots 22..31, `Machine()` reads them |
 | 5 | Float registers in the freeze (32 `fsd`, mstatus.FS aware) | trap publishers | medium | **done for the C runtime** (`HOLY_TRAP_SNAP_F`); the seed image's publisher still saves none |
 | 6 | Paged/tabbed pane: registers, float, CSRs, decoded mstatus — 32+32+60 values do not fit a screen at any size | `RVRegPane.HC`, `RVAsmReplUi.HC` | medium | open (ranked blocks are the stopgap) |
@@ -153,7 +153,7 @@ about 70 rows and no terminal has that. Adding CSRs makes paging unavoidable rat
 
 ## 5. The thing that made this harder than it looked — now fixed
 
-*(Resolved: the pure value decoders live in `bootstrap/seed/csr_decode.hc`, concatenated into the
+*(Resolved: the pure value decoders live in `Kernel/RVCsrDecode.HC`, concatenated into the
 seed blob by `gen_boot_blob.py`, `#include`d by `bootstrap/hc_repl/repl.hc` for that image and by
 `Kernel/RVExplore.HC` for the kernel image. Three manifests, one file — and missing any one of
 them turns every decoder call into an unresolved import, which is a fault loop, not a link error.

@@ -3,7 +3,7 @@
 // PMP, the Sv39 page-table walkers and Uptime. Every one reads a RISC-V CSR or walks a RISC-V
 // structure. Another arm provides its own under the same names (Kernel/Arch/ArchExplore.HH),
 // or leaves them undefined: never a stub.
-// The CSR decoders live in bootstrap/seed/csr_decode.hc now — one copy, shared with the seed
+// The CSR decoders live in Kernel/RVCsrDecode.HC now — one copy, shared with the seed
 // image, included at the top of this file. The fork that used to sit here knew fewer mstatus
 // fields than the seed's copy and decoded no satp at all, which is what two copies do.
 U8 *McauseCauseName(I64 v)

@@ -1021,6 +1021,9 @@ U0 RVPhase3Glb()
 //     taken and as a loop's body: 10, 14, 22, then n=5, k=15.
 //   Host3: `I64 (*f)(I64 d)=x;` as a local, alone, with 0, and with another variable after it.
 //   Host4: the x86 statements the host skips are skipped, and only they.
+//   Host5: `INT n`, with and without a ';', is an ebreak: 2 of them in the code of a function not called.
+//   Host6: a DolDoc command in a string keeps its quotes (19 chars, 4 quotes); a dollar sign before a
+//     digit, a doubled one, and one with no second on its line leave the string to end at its quote.
 U0 RVPhase3Host()
 {
   I64 ok = 0;
@@ -1028,8 +1031,10 @@ U0 RVPhase3Host()
   ok += RVPhase3ProbeOne("Host", 2, "public I64 Host2()\n{\n  I64 i,j,k,s=0,n=0;\n  for (i=0,j=10;i<4;i++,j+=3) {\n    if (i==2)\n      continue;\n    s=s*100+i+j;\n  }\n  if (i!=4)\n    n=5,s=0;\n  k=1,n=n+k;\n  for (i=0;i<2;i++)\n    n+=2,k=k*2+n;\n  return s*100+n*10+k;\n}\n", 10142265);
   ok += RVPhase3ProbeOne("Host", 3, "I64 FpA(I64 d)\n{\n  return d*2;\n}\nI64 FpB(I64 d)\n{\n  return d+100;\n}\nI64 FpI(I64 (*p)(I64 d),I64 d)\n{\n  I64 (*f)(I64 d)=p,x=3;\n  return (*f)(d)+x;\n}\npublic I64 Host3()\n{\n  I64 (*f)(I64 d)=&FpA;\n  I64 (*g)(I64 d)=0;\n  I64 b=9,r=(*f)(21);\n  if (!g)\n    r+=1000;\n  g=&FpB;\n  return FpI(&FpA,5)*100000000+r*10000+(*g)(b);\n}\n", 1310420109);
   ok += RVPhase3ProbeOne("Host", 4, "public I64 Host4()\n{\n  I64 r=5;\n  CLD\n  r=r*10+1;\n  MOV_RAX_CR2\n  r=r*10+2;\n  WBINVD;\n  return r;\n}\n", 512);
-  if (ok == 4)
-    RVPhase3Uart("RVPhase3: guest host forms OK (&F in F, comma statements, fun ptr init, skipped x86 names).\n");
+  ok += RVPhase3ProbeOne("Host", 5, "U0 HoInt()\n{\n  PUSHFD\n  INT 0x30+2\n  POPFD\n  INT 3;\n}\nU0 HoEnd()\n{\n}\npublic I64 Host5()\n{\n  U8 *p=&HoInt;\n  I64 n=0;\n  while (p<&HoEnd) {\n    if (*p(U32 *)==0x00100073)\n      n++;\n    p+=4;\n  }\n  return n;\n}\n", 2);
+  ok += RVPhase3ProbeOne("Host", 6, "I64 HoLen(U8 *s)\n{\n  I64 i=0;\n  while (s[i])\n    i++;\n  return i;\n}\npublic I64 Host6()\n{\n  U8 *a=\"a $$TX,\"5M\",D=\"X\"$$ b\";\n  U8 *b=\"$$5\";\n  U8 *c=\"$$$$A\";\n  U8 *d=\"US $$A\";\n  return HoLen(a)*10000+StrOcc(a,'\"')*1000+HoLen(b)*100+HoLen(c)*10+HoLen(d);\n}\n", 194225);
+  if (ok == 6)
+    RVPhase3Uart("RVPhase3: guest host forms OK (&F in F, comma statements, fun ptr init, skipped x86 names, INT n, DolDoc in a string).\n");
 }
 // The host's intrinsic names and bare statements (Compiler/RVExePubs.HC RVExePubHostNamesIn), by value.
 //   Sys1: a locked bit op on an odd byte address, and with a negative bit (0, 1, 1, then the byte is 0

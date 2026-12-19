@@ -6,7 +6,7 @@
 // Kernel/RVDisasm.HC (formatter); AsmDocRaw here is the *documentation* table (mnemonic +
 // operand template + notes) - a different shape/consumer, not redundant. See
 // docs/STOCK_PARITY.md and the AsmList<->assembler drift test.
-#include "/bootstrap/seed/csr_decode.hc"
+#include "RVCsrDecode.HC"
 // the CSR value decoders, shared with the seed image rather than forked here
 #define ASM_DOC_MN 32
 #define ASM_DOC_TPL 64

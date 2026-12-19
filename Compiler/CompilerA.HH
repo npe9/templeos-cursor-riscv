@@ -257,7 +257,9 @@ class CIntermediateStruct
 #define IC_LTRY_ENTER		0xC0
 #define IC_LTRY_LEAVE		0xC1
 #define IC_LTHROW		0xC2
-#define IC_ICS_NUM		0xC3
+// The host's `INT n` statement (IC_INT): a software breakpoint. n is not in the code, as on the host.
+#define IC_LINT			0xC3
+#define IC_ICS_NUM		0xC4
 
 #define KW_INCLUDE	0
 #define KW_DEFINE	1

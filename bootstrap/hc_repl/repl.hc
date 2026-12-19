@@ -25,7 +25,7 @@
 #include "/bootstrap/hc_repl/jit.hc"
 #include "/bootstrap/hc_repl/man_sym.hc"
 #include "/bootstrap/seed/man.hc"
-#include "/bootstrap/seed/csr_decode.hc"
+#include "/Kernel/RVCsrDecode.HC"
 // the CSR value decoders, shared with the kernel image; must precede csr.hc, which calls them
 #include "/bootstrap/seed/csr.hc"
 #include "/bootstrap/seed/sys.hc"

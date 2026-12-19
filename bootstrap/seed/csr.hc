@@ -1218,8 +1218,8 @@ U0 RegGprLine(I64 i, I64 v)
   else
     "  x??/? = %p\n", v;
 }
-// ---- CSR bitfield decode: moved to csr_decode.hc, which the kernel image shares -----------
-// (BOOT_ORDER puts csr_decode.hc ahead of this file; Kernel/RVExplore.HC #includes it.)
+// ---- CSR bitfield decode: moved to RVCsrDecode.HC, which the kernel image shares -----------
+// (BOOT_ORDER puts Kernel/RVCsrDecode.HC ahead of this file; Kernel/RVExplore.HC #includes it.)
 // CsrExplainVal -- decode CSR bitfields for a known value (Print only — AOT-safe).
 U0 CsrExplainVal(U8 *name, I64 v, I64 mcause_hint)
 {

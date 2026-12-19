@@ -42,8 +42,9 @@
 #endif
 #define VIN_DEV_MAX       4
 #define VIN_VQ_STRIDE     0x10000
-#define VIN_VQ_DEV(d)     (CONFIG_VIRTIO_DRV_RAM_BASE+0x200000+(d)*VIN_VQ_STRIDE)
-#define VIN_EVT_DEV(d)    (CONFIG_VIRTIO_DRV_RAM_BASE+0x202000+(d)*VIN_VQ_STRIDE)
+// Device d's queue and event buffers are at base+d*VIN_VQ_STRIDE. HolyC's #define has no parameters.
+#define VIN_VQ_BASE       (CONFIG_VIRTIO_DRV_RAM_BASE+0x200000)
+#define VIN_EVT_BASE      (CONFIG_VIRTIO_DRV_RAM_BASE+0x202000)
 class CVinDesc
 {
   U64 addr;
@@ -189,8 +190,8 @@ I64 VirtioInputInitOne(I64 dev)
   if (dev < 0 || dev >= virtio_input_count)
     return -1;
   r = virtio_input_bases[dev];
-  vq = VIN_VQ_DEV(dev);
-  evt = VIN_EVT_DEV(dev);
+  vq = VIN_VQ_BASE + dev * VIN_VQ_STRIDE;
+  evt = VIN_EVT_BASE + dev * VIN_VQ_STRIDE;
   MemSet(vq, 0, 8192);
   MemSet(evt, 0, VIN_QSZ * 16);
   OutU32(r + VMR_STATUS, 0);
@@ -266,7 +267,7 @@ I64 VirtioInputPending(I64 dev)
   I64 vq;
   if (dev < 0 || dev >= virtio_input_count)
     return 0;
-  vq = VIN_VQ_DEV(dev);
+  vq = VIN_VQ_BASE + dev * VIN_VQ_STRIDE;
   used = vq + VIN_USED_OFF;
   // used->idx is U16; subtract modulo 65536 (same pattern as VirtioNetRxPending).
   return (U16)(used->idx - (U16)virtio_input_last[dev]);
@@ -284,8 +285,8 @@ I64 VirtioInputPollOneDev(I64 dev, CVinEvent *ev)
   if (!VirtioInputPending(dev))
     return 0;
   r = virtio_input_bases[dev];
-  vq = VIN_VQ_DEV(dev);
-  evt = VIN_EVT_DEV(dev);
+  vq = VIN_VQ_BASE + dev * VIN_VQ_STRIDE;
+  evt = VIN_EVT_BASE + dev * VIN_VQ_STRIDE;
   used = vq + VIN_USED_OFF;
   avail = vq + VIN_AVAIL_OFF;
   uidx = (U16)virtio_input_last[dev];

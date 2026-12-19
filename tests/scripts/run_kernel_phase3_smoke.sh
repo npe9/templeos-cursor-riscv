@@ -111,8 +111,8 @@ EXPECT_X86ASM="RVPhase3: guest asm OK (x86 blocks dropped, a dropped label refus
 # `_extern SYM T v;` with no SYM is a zeroed global, one storage for every declaration of v (called value).
 EXPECT_GLB="RVPhase3: guest _extern globals OK (zeroed storage, one per name, a real label still an alias)."
 # `&F` inside F, `a,b` statements (for headers, under an `if`), `I64 (*f)(I64 d)=x;` and the x86 statements the
-# host skips, each by called value. Wrong: "guest probe HostN wrong:".
-EXPECT_HOST="RVPhase3: guest host forms OK (&F in F, comma statements, fun ptr init, skipped x86 names)."
+# host skips, `INT n` as an ebreak, and a DolDoc command with quotes in a string, each by called value. Wrong: "guest probe HostN wrong:".
+EXPECT_HOST="RVPhase3: guest host forms OK (&F in F, comma statements, fun ptr init, skipped x86 names, INT n, DolDoc in a string)."
 # The host's intrinsic names (IC_LOCK_BTS, IC_XCHG_I64, flags, ports) and CLI/STI/PUSHFD/POPFD do what the
 # host's do (called value), and an IC with no RISC-V code is 1 error, no BIN. Wrong: "guest probe SysN wrong:".
 EXPECT_SYS="RVPhase3: guest system ICs OK (host names by value, an IC with no code refused)."

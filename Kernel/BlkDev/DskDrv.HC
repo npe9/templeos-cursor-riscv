@@ -368,7 +368,7 @@ U8 *DrvModelNum(U8 drv_let = 0)
   }
   return res;
 }
-U8 blkdev_text_attr[BDT_TYPES_NUM] = {BLACK, LTCYAN, WHITE, LTGREEN, LTRED, LTBLUE};
+U8 blkdev_text_attr[BDT_TYPES_NUM] = {BLACK, LTCYAN, WHITE, LTGREEN, LTRED, LTBLUE, BLACK};
 U8 drv_text_attr[3] = {BLACK, BLUE, RED};
 U8 DrvTextAttrGet(U8 drv_let = 0)
 {

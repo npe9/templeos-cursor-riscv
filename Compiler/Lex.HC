@@ -372,13 +372,35 @@ U0 LexAttachDoc(CCmpCtrl *cc,CLexFile *tmpf=NULL,
   tmpf->last_U16=0;
 }
 
+Bool LexDollarCloses(CCmpCtrl *cc)
+{//Plain text: is there a '$$' before the end of this line?
+  U8 *ptr=cc->cur_buf_ptr;
+  if (!ptr || cc->lex_include_stk->flags&LFSF_DOC)
+    return FALSE;
+  while (*ptr && *ptr!='\n') {
+    if (*ptr=='$$')
+      return TRUE;
+    ptr++;
+  }
+  return FALSE;
+}
+
 I64 LexInStr(CCmpCtrl *cc,U8 *buf,I64 size,Bool *done)
 {
+//dollar_cnt<0: inside a DolDoc cmd that stands in the file as text, such as KMain.HC's
+//TX cmd with "512Meg" in it. It is copied as it is and its quotes do not end the str, as
+//on the host (host/lexer.c). Stock gets there through DocLoad(), see LexDollar().
   I64 i=0,j,k,ch;
   *done=TRUE;
   while (i<size-1) {
     ch=LexGetChar(cc);
-    if (!ch || ch=='"') {
+    if (ch && cc->dollar_cnt<0) {
+      buf[i++]=ch;
+      if (ch=='$$' && LexGetChar(cc)!='$$') {
+	cc->dollar_cnt=0;
+	cc->flags|=CCF_USE_LAST_U16;
+      }
+    } else if (!ch || ch=='"') {
       buf[i++]=0;
       return i;
     } else if (ch=='\\') {
@@ -435,8 +457,11 @@ I64 LexInStr(CCmpCtrl *cc,U8 *buf,I64 size,Bool *done)
       buf[i++]='$$';
       if (cc->dollar_cnt)
 	cc->dollar_cnt--;
-      else if (LexGetChar(cc)!='$$') {
-	cc->dollar_cnt=1;
+      else if ((ch=LexGetChar(cc))!='$$') {
+	if ('A'<=ch<='Z' && LexDollarCloses(cc))
+	  cc->dollar_cnt=-1;
+	else
+	  cc->dollar_cnt=1;
 	cc->flags|=CCF_USE_LAST_U16;
       }
     } else
@@ -744,6 +769,7 @@ lex_float_start:
 	break;
       case '"':
 	cc->flags|=CCF_IN_QUOTES;
+	cc->dollar_cnt=0; //"$$5" leaves it at 1, which is not for the next str
 	buf2=NULL;
 	i=0;
 	do {

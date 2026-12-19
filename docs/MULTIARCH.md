@@ -4590,7 +4590,7 @@ assembly is the only outlier left**, and it is the one X2a deletes.
 
 * `bootstrap/seed/str.hc` is **not in this unit's dependency closure**. The compiler's own
   `--deps` output for `kernel_repl_exepubs_demo.hc` names exactly one `bootstrap/` file and it is
-  **`bootstrap/seed/csr_decode.hc`** — not `str.hc`, not `boot_runtime.hc`, and not
+  **`Kernel/RVCsrDecode.HC`** — not `str.hc`, not `boot_runtime.hc`, and not
   `seed_embed.hc` (whose embedded copy of `str.hc` would have put the HolyC in this image and
   made this bullet wrong). These are two images, not one name with two bodies, and §3v already
   notes the `bootstrap/` tree belongs to another session. Reusing it is a cross-tree ownership

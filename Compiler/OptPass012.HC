@@ -1247,6 +1247,7 @@ args.
       case IC_LTRY_ENTER:
       case IC_LTRY_LEAVE:
       case IC_LTHROW:
+      case IC_LINT:
       case IC_IN_U32:
       case IC_IN_U16:
       case IC_IN_U8:

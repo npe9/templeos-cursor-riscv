@@ -139,7 +139,7 @@ U0 RVBpFence()
   }
   ;
 }
-// mcause of the last trap, for the shared CSR decoder (bootstrap/seed/csr_decode.hc). It called a
+// mcause of the last trap, for the shared CSR decoder (Kernel/RVCsrDecode.HC). It called a
 // GetMcause() nothing defined, and the stub's 0 was displayed as the cause.
 asm {
 	_GET_MCAUSE::

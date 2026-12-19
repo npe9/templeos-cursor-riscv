@@ -230,6 +230,10 @@ U0 ICSysRV(CIntermediateCode *tmpi, I64 rip)
     case IC_LPAUSE :
     RVNop(tmpi);
     break;
+    case IC_LINT :
+    // ebreak
+    RVEmitI(tmpi, RV_OP_SYSTEM, RV_REG_ZERO, 0, RV_REG_ZERO, 1);
+    break;
     case IC_INVLPG :
     // sfence.vma t0,zero: the page of t0, every ASID
     RVEmitR(tmpi, RV_OP_SYSTEM, RV_REG_ZERO, 0, RV_REG_T0, RV_REG_ZERO, 0x09);

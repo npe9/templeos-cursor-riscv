@@ -400,7 +400,7 @@ for and say so:
 | `DocRemSoftNewLines` | `Adam/DolDoc/DocNew.HC` | not included |
 | `DocSplitTag` | `Adam/DolDoc/DocRecalc.HC` | not included |
 | `EdCurU8`, `EdCursorLeft`, `EdCursorRight` | `Adam/DolDoc/DocChar.HC` | not included |
-| `GetMcause` | `bootstrap/seed/csr.hc:423` | `bootstrap/seed/csr_decode.hc` — the one seed file the kernel shares — calls it at line 317, and `csr.hc` is not in the closure. See the note below: this one is a DEAD body, not a live call |
+| `GetMcause` | `bootstrap/seed/csr.hc:423` | `Kernel/RVCsrDecode.HC` — the one seed file the kernel shares — calls it at line 317, and `csr.hc` is not in the closure. See the note below: this one is a DEAD body, not a live call |
 
 Seven DolDoc editor entry points. `bootstrap/holy_rt.h` writes a `holy_unresolved_import` stub
 into each slot, so calling one prints `[unresolved import]` and **returns 0**.
@@ -420,7 +420,7 @@ them they call **all seven**:
 | `DocLink.HC:157` | `DocEntryRun` — running the entry under the cursor after `DocEd` |
 
 `GetMcause` is the exception that shows how to read this table. Its slot exists because
-`CsrDecodeMtval` at `bootstrap/seed/csr_decode.hc:308` is *compiled into* the kernel unit and calls
+`CsrDecodeMtval` at `Kernel/RVCsrDecode.HC:308` is *compiled into* the kernel unit and calls
 `GetMcause()` on its `mcause_hint < 0` branch — but nothing in the unit's 165-file closure calls
 `CsrDecodeMtval` at all. **A compiled-but-never-called body still emits an import slot.** So an
 unresolved import proves a compiled call site exists, not that it ever executes. The include closure

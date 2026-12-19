@@ -1403,6 +1403,19 @@ sm_not_keyword_afterall:
 		  } else
 		    LexExcept(cc,"Use Asm Blk at ");
 		  if (cc->token!=',') return fsp_flags&FSF_ASM;
+		} else if (tmpex->type&HTT_FUN && tmpex(CHashFun *)->exe_addr==IC_LINT &&
+		      Bt(&tmpex(CHashFun *)->flags,Ff_INTERNAL)) {
+// `INT n`, the host's statement (IntPrim, RVExePubs.HC). Its ';' is optional, as there:
+// Kernel/KDbg.HC has `INT I_DBG` on a line of its own.
+		  Lex(cc);
+		  LexExpressionI64(cc);
+		  ICAdd(cc,IC_CALL_START,tmpex,0);
+		  ICAdd(cc,IC_LINT,0,tmpex(CHashFun *)->return_class);
+		  ICAdd(cc,IC_CALL_END,tmpex,tmpex(CHashFun *)->return_class);
+		  ICAdd(cc,IC_END_EXP,0,0,ICF_RES_NOT_USED);
+		  if (cc->token==';')
+		    Lex(cc);
+		  if (cc->token!=',') return fsp_flags&FSF_ASM;
 		} else
 		  goto sm_prs_exp;
 	      }

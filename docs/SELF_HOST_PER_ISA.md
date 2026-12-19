@@ -236,7 +236,7 @@ from 94, and none of them is a RISC-V primitive:
 |-------|-------|
 | tool contract (per-arm bodies, or absent) | Csr Mcause Mstatus Pg PgAt Plic Pmp Pt PtDemo PtWalk Uptime, RVWinMcauseName RVWinSerialRegs RVWinSerialCsrs Reg RVWinSerialFault, RVBp RVBpClr RVBpSymPrint RVBpRestoreAll, RVClkMeasureCoreHz, CsrNum |
 | language contract | Abs CPUId Call Floor GetRBP GetRSP Round Sqr Sqrt Trunc |
-| still RV-shaped | RvSetMEIE (9 virtio drivers enable external interrupts: a neutral IRQ name), GetMcause (only `bootstrap/seed/csr_decode.hc:317`, which RVExplore includes: it belongs with ArchExplore) |
+| still RV-shaped | RvSetMEIE (9 virtio drivers enable external interrupts: a neutral IRQ name), GetMcause (only `Kernel/RVCsrDecode.HC:317`, which RVExplore includes: it belongs with ArchExplore) |
 | as on rv64 | the 31 rv64 leaves too (trap, timer, UART IRQ, task switch, the Doc* and FarCall32 names) |
 
 The RV prefixes on contract names are the names as moved. Renaming them is a separate step.

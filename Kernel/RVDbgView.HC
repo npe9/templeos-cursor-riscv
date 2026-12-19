@@ -438,7 +438,7 @@ public U0 Cls()
 //   Machine;
 // DESCRIPTION
 //   Csr("mip") reads the CSR now. This reads the FREEZE — what the machine held at the trap —
-//   and runs it through the same decoders (bootstrap/seed/csr_decode.hc, shared with the seed
+//   and runs it through the same decoders (Kernel/RVCsrDecode.HC, shared with the seed
 //   image). The difference matters most for exactly the registers you want after a fault: mip
 //   changes under you while you sit at the prompt, and mstatus.MPP is the only record of which
 //   privilege the trap came from.

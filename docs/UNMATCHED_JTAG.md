@@ -309,7 +309,7 @@ image's include closure:
   (`RVAsmReplUi.HC:286,288`); nothing in the tree defined it, so both sides read 0 and `bltu` was
   never taken, `bgeu` always. Replaced by `LtU64()` (sign-bit flip, no dependence on how a `U64`
   return is typed); `e_kernel_ltu64.hc` = `0x3f`.
-- **`GetMcause` — a wrong value, fixed.** The shared CSR decoder (`bootstrap/seed/csr_decode.hc:317`)
+- **`GetMcause` — a wrong value, fixed.** The shared CSR decoder (`Kernel/RVCsrDecode.HC:317`)
   displayed the stub's 0 as the cause. Now `csrr a0,mcause` in `Arch/riscv/ArchUtils.HC`;
   `e_kernel_getmcause.hc` = `0x3` (5 after a recovered load fault, equal to the runtime's record).
   Un-pinned from `tests/portability_seam.tsv`.

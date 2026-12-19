@@ -7,7 +7,9 @@ U0 RVKMain()
   // allocates, because the real ACAlloc/CAlloc used during heap setup allocate against adam_task.
   CTask *adam = 0x86900000;
   MemSet(adam, 0, sizeof(CTask));
-  Fs = adam;
+  // Through the slot: the guest compiler's Fs is an intrinsic, so `Fs=x` is no lvalue there (limit #58).
+  CTask **fs_slot = &Fs;
+  *fs_slot = adam;
   adam_task = adam;
   // Linear arena (KBootRV MAlloc). Full BlkPool/HeapCtrl/MemPag only on non-thin boots —
   // thin Jump path never pages through MemPagTaskAlloc.
@@ -35,7 +37,9 @@ U0 RVKMain()
   MemSet(gs, 0, sizeof(CCPU));
   gs->seth_task = adam;
   adam->gs = gs;
-  Gs = gs;
+  CCPU **gs_slot = &Gs;
+  *gs_slot = gs;
+  // the slot again, as for Fs above
   RVYieldInit(&Fs);
   // wire the kernel's Yield() to &Fs
   RVJiffiesInit(CONFIG_TIMEBASE_FREQ / 1000);

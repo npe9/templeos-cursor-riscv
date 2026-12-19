@@ -1,10 +1,11 @@
-// csr_decode.hc — what a CSR VALUE means, for both images.
+// RVCsrDecode.HC — what a CSR VALUE means, for both images.
 //
 // These were written twice: once here in the seed image and once, smaller, in
 // Kernel/RVExplore.HC. Two forks of the same bit tests drift — the kernel's mstatus never
 // learned UIE/UPIE/UXL/SXL/SD, and satp was decoded in neither. So they live in one file now,
 // concatenated into the seed blob (bootstrap/gen_boot_blob.py BOOT_ORDER) and #included by the
-// kernel image, which is the only arrangement that keeps them the same thing.
+// kernel image, which is the only arrangement that keeps them the same thing. The file is in Kernel/
+// because the guest builds the kernel from a disk that has Kernel/, Compiler/ and Adam/, not bootstrap/.
 //
 // Everything here is PURE: a value in, text out, no CSR read. That is what makes it shareable —
 // the two images read CSRs by different means (GetMStatus here, RVWinCsrrMstatus there) and a

@@ -2702,7 +2702,7 @@ MEASURED on repl-cmp: `(&Fs)==Fs;` answered 1, and a store through `&Fs` changed
 not `Fs`, with no error. `*(&Fs)==Fs` was true all the same, because that field is the task's own address. Cause:
 `Fs` is an `_intern` (IC_FS) there, and `&` of one was dropped. The host has a real variable. **Fix:** PrsUnaryTerm
 (Compiler/PrsExp.HC) gives the slot IC_FS reads; `&Fs->member` is as before. Gate: phase3 probe Asm3.
-Still true: `Fs=x;` is "Invalid lval" in the guest (Kernel/RVKMain.HC:10 has one); store through `&Fs`. And in a BIN
+Still true: `Fs=x;` is "Invalid lval" in the guest; store through `&Fs`, as Kernel/RVKMain.HC does. And in a BIN
 from `Cmp`, `Fs` is the slot of the system that COMPILED it (RVEmitFsGs embeds the address), so a kernel built on
 the guest does not have an `Fs` of its own yet.
 
@@ -2771,7 +2771,7 @@ stock and the host do. `(a,b)` as a value is still no expression, on the host as
 "Missing expression at I64": the initializer was parsed again from the saved point, which is the '(' for a function pointer.
 **Fix:** PrsVarLst (Compiler/PrsVar.HC) stores into the variable's frame slot. Gate: phase3 probe Host3.
 Also, the eight x86 statements the host skips (`CLD`, `STD`, `MOV_RAX_CR2`, ..., `INVD`) are now skipped by the guest (RVExePubs.HC),
-which had read `CLD` as a goto label. Gate: Host4. `INT n` (Kernel/KDbg.HC) is still unknown.
+which had read `CLD` as a goto label. Gate: Host4. For `INT n` see #68.
 
 ## 67. A call before the definition, with no prototype, loses its default arguments on the host — OPEN, and SILENT
 
@@ -2784,3 +2784,34 @@ stores through its missing fourth argument, `_has_action`, when that is not 0. T
 Measured on the whole kernel with #64-#66 and the prototypes: 51 caught errors -> 9 (KDbg `INT`, DskDrv:371, KMain:169, VirtioInput's macro
 (3), CsrDecodeMstatus (2), RVKMain `Fs=adam`). Missing bodies: 29 functions, 108 calls -> 33, 70. A prototype gives a name no body: 23 of the 33 are
 names whose call was refused before, 16 of them the C runtime's (Kernel/RVRtNames.HH); 3 are functions stopped by one of the 9 errors.
+
+## 68. `INT n` was unknown to the guest — FIXED 2026-12-19
+
+Kernel/KDbg.HC's Panic() has `INT I_DBG` on a line of its own; the guest read INT as a goto label. The host makes it an `ebreak` and
+drops n. **Fix:** so does the guest (IC_LINT; PrsStmt in Compiler/PrsStmt.HC, ICSysRV in Compiler/BackB_RV.HC), with the ';' optional, as
+there. Only the rv64 guest has the name; the stack arms' prompt does not. Gate: phase3 probe Host5, which counts the `ebreak` words in the code.
+
+## 69. A DolDoc command with quotes in it ended a string in the guest — FIXED 2026-12-19
+
+`"... $TX,"512Meg",D="DD_MEM_MIN_MEG"$ of RAM"` (Kernel/KMain.HC) ended at the quote before 512Meg: the guest reads sources as plain
+text, where stock's DocLoad() has already made the command one entry. **Fix:** LexInStr (Compiler/Lex.HC) copies `$`, a capital letter, and
+all up to the next single `$`, as the host does. Unlike the host it does so only when that `$` is on the same line, so `"US $A"` still
+ends at its quote. The probe also found that a string with one lone `$` (`"$5"`) made the next string's `$$` two characters, with no
+message: the count of expected `$` outlived the string. It is now cleared at each opening quote. Gate: phase3 probe Host6.
+Without that line the whole-kernel `Cmp` lost Kernel/RVDoc.HC from DocForm (3492) to line 4205, and 9 errors came of it; with it there are
+none. Which earlier string left the count behind there was not found: RVDoc.HC alone, or after KernelCore.PRJ, compiles either way.
+
+Measured on the whole kernel with #68-#71 and RVKMain's `Fs=` and `Gs=` through `&Fs` and `&Gs` (#58): 9 caught errors -> 0. `Errs:32` is
+32 functions with no body, 66 calls.
+
+## 70. The guest takes a missing `#include` as an empty file — OPEN, and SILENT
+
+Compiler/Lex.HC gives an unreadable file no text and no message; only `Arch/Target/` includes are refused. Kernel/RVExplore.HC included
+`/bootstrap/seed/csr_decode.hc`, which is on no guest disk, and what showed was "Undefined identifier" at two calls elsewhere. The file is
+now Kernel/RVCsrDecode.HC, which the seed image includes from there. The host refuses a missing include.
+
+## 71. An initializer list shorter than its array is refused by the guest — OPEN, loud
+
+`U8 a[7]={1,2,3,4,5,6};` is "Missing expression at }" (PrsVarInit2, Compiler/PrsVar.HC, as in stock); the host fills the rest with zeros.
+Kernel/BlkDev/DskDrv.HC now writes the 7th. The guest, like stock, also has no `#define` with parameters, which the host has:
+Kernel/Drv/VirtioInput.HC no longer uses one.
