@@ -2799,7 +2799,7 @@ all up to the next single `$`, as the host does. Unlike the host it does so only
 ends at its quote. The probe also found that a string with one lone `$` (`"$5"`) made the next string's `$$` two characters, with no
 message: the count of expected `$` outlived the string. It is now cleared at each opening quote. Gate: phase3 probe Host6.
 Without that line the whole-kernel `Cmp` lost Kernel/RVDoc.HC from DocForm (3492) to line 4205, and 9 errors came of it; with it there are
-none. Which earlier string left the count behind there was not found: RVDoc.HC alone, or after KernelCore.PRJ, compiles either way.
+none. The lone `$` is in the key map `"!@#$%^&*()"` (Kernel/Drv/VirtioInput.HC), 41 includes before DocForm's, the next string with a `$`.
 
 Measured on the whole kernel with #68-#71 and RVKMain's `Fs=` and `Gs=` through `&Fs` and `&Gs` (#58): 9 caught errors -> 0. `Errs:32` is
 32 functions with no body, 66 calls.
