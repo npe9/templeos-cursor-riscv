@@ -107,7 +107,7 @@ EXPECT_EXE="RVPhase3: guest #exe OK (__DIR__ value, Cd(__DIR__), Option ON and O
 # Wrong: "guest probe AsmN wrong: r=" / "Asm2 wrong: err="; a refused block KTRAPs after
 # "guest probe Cmp Asm1".
 # A `F::` label is the body of an F that has only a prototype, and an asm{} in a function is assembled.
-EXPECT_X86ASM="RVPhase3: guest asm OK (x86 blocks dropped, a dropped label refused; &Fs; labels as bodies, asm in a function)."
+EXPECT_X86ASM="RVPhase3: guest asm OK (x86 blocks dropped, a dropped label refused; &Fs; labels as bodies, asm in a function; fabsd)."
 # The host's intrinsic names (IC_LOCK_BTS, IC_XCHG_I64, flags, ports) and CLI/STI/PUSHFD/POPFD do what the
 # host's do (called value), and an IC with no RISC-V code is 1 error, no BIN. Wrong: "guest probe SysN wrong:".
 EXPECT_SYS="RVPhase3: guest system ICs OK (host names by value, an IC with no code refused)."

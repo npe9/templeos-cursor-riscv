@@ -978,6 +978,7 @@ U0 RVPhase3Exe()
 //     the block (7), one named like a mnemonic, `Call::`, with a local label `add:` (105, 7), an _intern
 //     (3), and an `_extern` of no known symbol, which calls another such label from asm (61). The block
 //     follows a 3-byte global. An asm{} inside a function, `sp` in it, is assembled, not read as HolyC (61).
+//   Asm5: fabsd, fnegd and fmvd, from one register to another: the top byte of |-2|, |2|, -(2), -(-2), -2.
 // That a RISC-V block with a mistake stays an error is not tested here: it throws, and that KTRAPs.
 U0 RVPhase3Asm()
 {
@@ -994,8 +995,9 @@ U0 RVPhase3Asm()
     RVPhase3UartI64("RVPhase3: guest probe Asm2 wrong: err=", err);
   ok += RVPhase3ProbeOne("Asm", 3, "_intern 0x15 I64 *AsFs();\npublic I64 Asm3()\n{\n  I64 **s=&AsFs;\n  I64 *o=*s;\n  I64 r;\n  *s=0x1234;\n  r=AsFs;\n  *s=o;\n  return r+(AsFs==o);\n}\n", 0x1235);
   ok += RVPhase3ProbeOne("Asm", 4, "extern I64 LbAdd(I64 a,I64 b);\n_extern _LB_NONE I64 LbCall(I64 a);\n_intern 0x77 I64 LbSub(I64 a,I64 b);\nextern I64 Call(I64 a);\nextern I64 LbFf();\nI64 LbPre()\n{\n  return LbAdd(3,4);\n}\nU8 lb_odd[3];\nasm {\nLbAdd::\n\tadd\ta0,a0,a1\n\tret\nCall::\n\tbeq\ta0,zero,add\n\taddi\ta0,a0,100\n\tret\nadd:\n\tli\ta0,7\n\tret\nLbSub::\n\tsub\ta0,a0,a1\n\tret\nLbCall::\n\taddi\tsp,sp,-16\n\tsd\tra,8(sp)\n\tli\ta1,50\n\tcall\tLbAdd\n\tld\tra,8(sp)\n\taddi\tsp,sp,16\n\tret\nLbFf::\n\tcsrr\ta0,0x001\n\tret\n\tunimp\n}\nI64 LbIn(I64 x)\n{\n  I64 y=x*2;\n  asm {\n\taddi\tsp,sp,-16\n\tli\tt0,21\n\tsd\tt0,0(sp)\n\tli\tt0,0\n\tld\tt0,0(sp)\n\tcsrw\t0x001,t0\n\taddi\tsp,sp,16\n  }\n  return y+LbFf;\n}\npublic I64 Asm4()\n{\n  I64 r=LbPre;\n  r=r*1000+Call(5);\n  r=r*10+Call(0);\n  r=r*10+LbSub(9,6);\n  r=r*100+LbCall(11);\n  return r*100+LbIn(20);\n}\n", 7105736161);
-  if (ok == 4)
-    RVPhase3Uart("RVPhase3: guest asm OK (x86 blocks dropped, a dropped label refused; &Fs; labels as bodies, asm in a function).\n");
+  ok += RVPhase3ProbeOne("Asm", 5, "extern I64 F5Abs(I64 a);\nextern I64 F5Neg(I64 a);\nextern I64 F5Mv(I64 a);\nasm {\nF5Abs::\n\tfmvdx\tfa3,a0\n\tfabsd\tfa1,fa3\n\tfmvxd\ta0,fa1\n\tret\nF5Neg::\n\tfmvdx\tfa3,a0\n\tfnegd\tfa1,fa3\n\tfmvxd\ta0,fa1\n\tret\nF5Mv::\n\tfmvdx\tfa3,a0\n\tfmvd\tfa1,fa3\n\tfmvxd\ta0,fa1\n\tret\n}\nI64 F5H(I64 a)\n{\n  return (a>>56)&0xFF;\n}\npublic I64 Asm5()\n{\n  I64 p=0x4000000000000000,n=0xC000000000000000,r;\n  r=F5H(F5Abs(n));\n  r=r*256+F5H(F5Abs(p));\n  r=r*256+F5H(F5Neg(p));\n  r=r*256+F5H(F5Neg(n));\n  return r*256+F5H(F5Mv(n));\n}\n", 0x4040C040C0);
+  if (ok == 5)
+    RVPhase3Uart("RVPhase3: guest asm OK (x86 blocks dropped, a dropped label refused; &Fs; labels as bodies, asm in a function; fabsd).\n");
 }
 // The host's intrinsic names and bare statements (Compiler/RVExePubs.HC RVExePubHostNamesIn), by value.
 //   Sys1: a locked bit op on an odd byte address, and with a negative bit (0, 1, 1, then the byte is 0

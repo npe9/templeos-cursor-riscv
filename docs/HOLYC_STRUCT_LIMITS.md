@@ -2733,3 +2733,10 @@ label ("Invalid class"), which the host allows, so Kernel/Arch/riscv/ArchCsr.HC 
 At the prompt `F::` with F declared is still refused. Gate: phase3 probe Asm4.
 Measured on the whole kernel with #59-#61 and KCfg gone: 100 caught errors -> 52; missing bodies 39 functions, 216
 calls -> 29, 108.
+
+## 62. `fabsd` was unknown to the guest's RISC-V assembler — FIXED 2026-12-19
+
+Kernel/Arch/riscv/ArchF64.HC writes `fabsd fa0,fa0` in `Abs::`; a guest `Cmp` read the word as a label ("Expecting ':'").
+There is no such opcode: it is `fsgnjx.d` with the one source in both fields, which the host knew. **Fix:** `fabsd`, `fnegd` and
+`fmvd` in Compiler/Asm_RV.HC. Still true: the dotted spellings (`fabs.d`) and the `.s` ones are host only.
+Gate: phase3 probe Asm5 (called value).
