@@ -79,7 +79,7 @@ U0 AOTGlblsResolve(CCmpCtrl *cc,CAOT *tmpaot)
   CAOTCtrl *aotc=cc->aotc;
   CHashFun *tmpf;
   CAsmUnresolvedRef *tmpu=aotc->glbl_unresolved,*tmpu1;
-  I64 i,j;
+  I64 jal,i,j;
   CAOTImportExport *tmpie,*tmpie1;
   CAsmUndefHash *tmpauh;
   CHashExport *tmpex;
@@ -162,10 +162,12 @@ U0 AOTGlblsResolve(CCmpCtrl *cc,CAOT *tmpaot)
 	    // Patch full J-type imm; x86 used REL32 bytes after E8 (rip+4).
 	    if (tmpeu->rip>=0 && tmpf->exe_addr!=INVALID_PTR) {
 	      j=tmpf->exe_addr-tmpeu->rip;
-	      i=0x6F+(1<<7)+ // JAL ra
+	      // Its own variable: in `i`, the word ended the hash walk above at the first such call,
+	      // and every later export and call patch was dropped with no error.
+	      jal=0x6F+(1<<7)+ // JAL ra
 		    (((j>>12)&0xFF)<<12)+(((j>>11)&1)<<20)+
 		    (((j>>1)&0x3FF)<<21)+(((j>>20)&1)<<31);
-	      AOTStoreCodeU8At(cc,tmpeu->rip,i.u8[0],i.u8[1],i.u8[2],i.u8[3]);
+	      AOTStoreCodeU8At(cc,tmpeu->rip,jal.u8[0],jal.u8[1],jal.u8[2],jal.u8[3]);
 	    }
 	    Free(tmpeu);
 	    tmpeu=tmpeu8;

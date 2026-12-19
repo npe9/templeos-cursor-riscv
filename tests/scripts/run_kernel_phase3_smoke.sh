@@ -89,8 +89,12 @@ EXPECT_RUNTIME="RVPhase3: Runtime OK"
 # refusal of a missing file is not tested: a guest compile error KTRAPs, see RVPhase3.HC.)
 EXPECT_ASP_INC="RVPhase3: ASP include OK (Arch/Target/ArchProbe -> Arch/riscv, r=0x5A17)."
 # Guest-AOT kernel calls (IC_CALL_IMPORT) nested in argument lists: the only place that emitter
-# runs. A wrong one prints "nested import NestImpN wrong: r=".
+# runs. A wrong one prints "guest probe NestImpN wrong: r=".
 EXPECT_NEST_IMP="RVPhase3: nested import OK (6/6 CALL_IMPORT inside an argument list)."
+# Directive words in skipped comments/strings, `[4-1]` sizes, an _intern given a body: each a
+# called value. A wrong one prints "guest probe FrontN wrong: r="; a refused one KTRAPs after
+# "guest probe Cmp FrontN".
+EXPECT_FRONT="RVPhase3: guest front end OK (3/3 skip, literal-first size, _intern body)."
 EXPECT_ADAMCORE="RVPhase3: StartOS Load AdamCore.BIN OK (guest Cmp FileWrite STR_CONST)."
 EXPECT_STARTOS_BIN="RVPhase3: StartOS Load StartOS.BIN OK"
 EXPECT_SEED="RVPhase3: StartOS Load Seed.BIN OK"
@@ -531,6 +535,7 @@ if printf '%s\n' "$out" | grep -qF "$EXPECT" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_RUNTIME" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_ASP_INC" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_NEST_IMP" && \
+   printf '%s\n' "$out" | grep -qF "$EXPECT_FRONT" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_ADAMCORE" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_STARTOS_BIN" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_SEED" && \

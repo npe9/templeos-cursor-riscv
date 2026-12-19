@@ -15,6 +15,8 @@ U8 *LexStmt2Bin(CCmpCtrl *cc,I64 *_type,I64 cmp_flags=CMPF_PRS_SEMICOLON)
       cc->coc.coc_head.last->ic_flags&=~ICF_RES_NOT_USED;
       ICAdd(cc,IC_RETURN_VAL2,0,0);
       ICAdd(cc,IC_RET,0,0);
+      if (cc->flags&CCF_AOT_COMPILE)
+	AOTCodeAlign(cc);
       if (res=COCCompile(cc,&size,NULL,_type)) {
 	if (cc->flags&CCF_AOT_COMPILE) {
 	  j=cc->aotc->rip;

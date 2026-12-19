@@ -838,51 +838,72 @@ Bool RVPhase3MakeOS()
 // ends of an import's own list, an argument below stacked temporaries, a vararg of MStrPrint,
 // and a loop. Only kernel functions RVCmpImports exports resolve (CeilI64 does not: a
 // guest compile error KTRAPs, limit noted in RVPhase3GuestRuntime). Every argument has its own decimal place, so a shifted one names itself.
-I64 RVPhase3NestCheck(U8 *name, I64 want)
+I64 RVPhase3ProbeCheck(U8 *name, I64 want)
 {
   I64 val = RVPhase3CallExport(name);
   if (val == want)
     return 1;
-  RVPhase3Uart("RVPhase3: nested import ");
+  RVPhase3Uart("RVPhase3: guest probe ");
   RVPhase3Uart(name);
   RVPhase3UartI64(" wrong: r=", val);
   return 0;
 }
 // One module per shape, a UART marker before each Cmp: a guest compile error KTRAPs (limit
 // noted in RVPhase3GuestRuntime) and the marker is then the only thing naming the shape.
-I64 RVPhase3NestOne(I64 n, U8 *src, I64 want)
+I64 RVPhase3ProbeOne(U8 *tag, I64 n, U8 *src, I64 want)
 {
   U8 prj[64], bin[64], name[32];
   CBinFile *bfh;
-  StrPrint(prj, "A:/Runtime/NestImp%d.PRJ", n);
-  StrPrint(bin, "A:/Runtime/NestImp%d.BIN", n);
-  StrPrint(name, "NestImp%d", n);
-  RVPhase3UartI64("RVPhase3: nested import Cmp NestImp", n);
+  StrPrint(prj, "A:/Runtime/%s%d.PRJ", tag, n);
+  StrPrint(bin, "A:/Runtime/%s%d.BIN", tag, n);
+  StrPrint(name, "%s%d", tag, n);
+  RVPhase3Uart("RVPhase3: guest probe Cmp ");
+  RVPhase3Uart(name);
+  RVPhase3Uart("\n");
   // `import` makes each kernel function HTF_IMPORT, so the guest Cmp emits IC_CALL_IMPORT. Without
   // a prototype the name is only an export SYMBOL and a call to it is "Invalid lval".
   src = MStrPrint("import U64 CeilU64(U64 num,U64 to);\n" "import I64 ClampI64(I64 num,I64 lo,I64 hi);\n" "import I64 StrOcc(U8 *src,U8 ch);\n" "import I64 StrCmp(U8 *st1,U8 *st2);\n" "import U8 *MStrPrint(U8 *fmt,...);\n" "import I64 Str2I64(U8 *st,I64 radix=10,U8 **_end_ptr=0);\n%s", src);
   FileWrite(prj, src, StrLen(src));
-  if (!RVPhase3CmpWrite(prj, bin, "RVPhase3: nested import Cmp FAILED.\n"))
+  if (!RVPhase3CmpWrite(prj, bin, "RVPhase3: guest probe Cmp FAILED.\n"))
     return 0;
   bfh = Load(bin, LDF_JUST_LOAD | LDF_SILENT);
   if (!bfh || bfh->bin_signature != BIN_SIGNATURE_VAL) {
-    RVPhase3Uart("RVPhase3: nested import Load FAILED.\n");
+    RVPhase3Uart("RVPhase3: guest probe Load FAILED.\n");
     return 0;
   }
-  return RVPhase3NestCheck(name, want);
+  return RVPhase3ProbeCheck(name, want);
 }
 
 U0 RVPhase3NestImp()
 {
   I64 ok = 0;
-  ok += RVPhase3NestOne(1, "I64 NestG1(I64 a,I64 b,I64 c)\n{\n  return a*10000+b*100+c;\n}\npublic I64 NestImp1()\n{\n  I64 x=3;\n  return NestG1(x,CeilU64(17,5),9);\n}\n", 32009);
-  ok += RVPhase3NestOne(2, "public I64 NestImp2()\n{\n  return ClampI64(Str2I64(\"77\"),15,CeilU64(51,10))*100+ClampI64(Str2I64(\"5\"),CeilU64(11,10),90);\n}\n", 6020);
-  ok += RVPhase3NestOne(3, "I64 NestG3(I64 a,I64 b,I64 c)\n{\n  return a*10000+b*100+c;\n}\npublic I64 NestImp3()\n{\n  U8 *s=\"abab a\";\n  return NestG3(StrOcc(s,'a'),StrCmp(s,s)+7,StrOcc(s,'b'));\n}\n", 30702);
-  ok += RVPhase3NestOne(4, "I64 NestG4(I64 a,I64 b,I64 c)\n{\n  return a*10000+b*100+c;\n}\npublic I64 NestImp4()\n{\n  I64 x=3;\n  return x*2+(x*3+NestG4(1,CeilU64(x,4),Str2I64(\"8\")));\n}\n", 10423);
-  ok += RVPhase3NestOne(5, "public I64 NestImp5()\n{\n  I64 x=3;\n  return (StrCmp(MStrPrint(\"%d-%d\",x,CeilU64(x,10)),\"3-10\")+5)*100+Str2I64(MStrPrint(\"%d\",x*7));\n}\n", 521);
-  ok += RVPhase3NestOne(6, "I64 NestG6(I64 a,I64 b,I64 c)\n{\n  return a*10000+b*100+c;\n}\npublic I64 NestImp6()\n{\n  I64 i,s=0;\n  for (i=0;i<4;i++)\n    s+=NestG6(i,CeilU64(i,2),1);\n  return s;\n}\n", 60804);
+  ok += RVPhase3ProbeOne("NestImp", 1, "I64 NestG1(I64 a,I64 b,I64 c)\n{\n  return a*10000+b*100+c;\n}\npublic I64 NestImp1()\n{\n  I64 x=3;\n  return NestG1(x,CeilU64(17,5),9);\n}\n", 32009);
+  ok += RVPhase3ProbeOne("NestImp", 2, "public I64 NestImp2()\n{\n  return ClampI64(Str2I64(\"77\"),15,CeilU64(51,10))*100+ClampI64(Str2I64(\"5\"),CeilU64(11,10),90);\n}\n", 6020);
+  ok += RVPhase3ProbeOne("NestImp", 3, "I64 NestG3(I64 a,I64 b,I64 c)\n{\n  return a*10000+b*100+c;\n}\npublic I64 NestImp3()\n{\n  U8 *s=\"abab a\";\n  return NestG3(StrOcc(s,'a'),StrCmp(s,s)+7,StrOcc(s,'b'));\n}\n", 30702);
+  ok += RVPhase3ProbeOne("NestImp", 4, "I64 NestG4(I64 a,I64 b,I64 c)\n{\n  return a*10000+b*100+c;\n}\npublic I64 NestImp4()\n{\n  I64 x=3;\n  return x*2+(x*3+NestG4(1,CeilU64(x,4),Str2I64(\"8\")));\n}\n", 10423);
+  ok += RVPhase3ProbeOne("NestImp", 5, "public I64 NestImp5()\n{\n  I64 x=3;\n  return (StrCmp(MStrPrint(\"%d-%d\",x,CeilU64(x,10)),\"3-10\")+5)*100+Str2I64(MStrPrint(\"%d\",x*7));\n}\n", 521);
+  ok += RVPhase3ProbeOne("NestImp", 6, "I64 NestG6(I64 a,I64 b,I64 c)\n{\n  return a*10000+b*100+c;\n}\npublic I64 NestImp6()\n{\n  I64 i,s=0;\n  for (i=0;i<4;i++)\n    s+=NestG6(i,CeilU64(i,2),1);\n  return s;\n}\n", 60804);
   if (ok == 6)
     RVPhase3Uart("RVPhase3: nested import OK (6/6 CALL_IMPORT inside an argument list).\n");
+}
+// Front-end rules the prompt cannot show or shows only in part. The witness is the CALLED value:
+// a project cut short by the first one compiled with no error.
+//   Front1: directive words in the comments and strings of a skipped region, in every skip loop
+//     (the hash is spelled only inside the strings here: the host reads one in a comment too).
+//   Front2: an array size or case value that STARTS with a literal is still a whole expression;
+//     the struct is 3+9+12+2 = 26 bytes. Its 3-byte global also puts the next function at an odd
+//     offset unless AOT code is aligned: that one KTRAPped when called.
+//   Front3: an _intern that later gets a body (Cmp only: the prompt makes a second function).
+//     Before the body a call is the IC, IC_BT 0x77 of (32,5) = 1; after it, and inside it, a real call:
+//     (32+2)*2*2*2 = 272.
+U0 RVPhase3Front()
+{
+  I64 ok = 0;
+  ok += RVPhase3ProbeOne("Front", 1, "#define FR_YES 1\n#ifdef FR_NOPE\n// x #ifndef'd y #endif\n/* #ifdef Z\n#endif */\nU8 *FrS=\"/* #ifdef\";\nI64 FrQ='\"';\nI64 FrA() {return 1;}\n#else\nI64 FrA() {return 20;}\n#endif\n#ifjit\n// #ifdef'd\n/* /* #else */ #else */\nI64 FrB() {return 1;}\n#else\nI64 FrB() {return 3;}\n#endif\n#ifndef FR_YES\n// it's #ifdef'd\nI64 FrC() {return 1;}\n#else\nI64 FrC() {return 400;}\n#endif\n#ifdef FR_YES\nI64 FrD() {return 5000;}\n#else\n// #ifdef'd\nI64 FrD() {return 1;}\n#endif\n#if 0\n// #ifdef'd\nI64 FrE() {return 1;}\n#else\nI64 FrE() {return 60000;}\n#endif\npublic I64 Front1()\n{\n  return FrA()+FrB()+FrC()+FrD()+FrE();\n}\n", 65423);
+  ok += RVPhase3ProbeOne("Front", 2, "#define FR_N 8 // trailing\nclass FrK {U8 a[4-1];U8 b[FR_N+1];U8 c[2][3*2];U8 d['C'-'A'];};\nU8 fr_g[4-1];\nI64 FrSw(I64 x)\n{\n  switch (x) {\n    case 2+1: return 5;\n    case 4...2*3: return 7;\n  }\n  return 1;\n}\npublic I64 Front2()\n{\n  return sizeof(FrK)*1000+FrSw(3)*100+FrSw(6)*10+FrSw(2);\n}\n", 26571);
+  ok += RVPhase3ProbeOne("Front", 3, "_intern 0x77 I64 FrZt(U8 *b,I64 n);\nI64 FrPre(U8 *b,I64 n)\n{\n  return FrZt(b,n);\n}\nI64 FrZt(U8 *b,I64 n)\n{\n  if (n>2)\n    return FrZt(b,n-1)*2;\n  return b[0]+n;\n}\npublic I64 Front3()\n{\n  I64 v=32;\n  return FrPre(&v,5)*1000+FrZt(&v,5);\n}\n", 1272);
+  if (ok == 3)
+    RVPhase3Uart("RVPhase3: guest front end OK (3/3 skip, literal-first size, _intern body).\n");
 }
 
 Bool RVPhase3GuestRuntime()
@@ -946,6 +967,7 @@ Bool RVPhase3GuestRuntime()
     }
   }
   RVPhase3NestImp;
+  RVPhase3Front;
   // Svc.BIN — second guest module StartOS Loads (Seed-shaped multi-fun + #include).
   RVPhase3Uart("RVPhase3: Runtime staging A:/Runtime/Svc...\n");
   src = "public I64 RuntimeSvcVal()\n" "{\n" "  return 42;\n" "}\n";

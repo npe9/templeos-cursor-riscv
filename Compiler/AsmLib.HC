@@ -27,6 +27,13 @@ U0 AOTStoreCodeU8(CCmpCtrl *cc,U8 b)
     aotc->num_bin_U8s=aotc->rip;
 }
 
+U0 AOTCodeAlign(CCmpCtrl *cc)
+{//Pad to 8 before compiling a piece of AOT code: an odd-sized glbl before it (U8 a[3];) left a
+//function at an odd address, which RISC-V cannot run. Before, as the code is sized for its rip.
+  while (cc->aotc->rip&7)
+    AOTStoreCodeU8(cc,0);
+}
+
 U0 AOTStoreCodeU32(CCmpCtrl *cc,U32 d)
 {
   CAOTCtrl *aotc=cc->aotc;

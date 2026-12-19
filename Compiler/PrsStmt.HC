@@ -149,6 +149,13 @@ U0 PrsFun(CCmpCtrl *cc,CHashClass *tmp_return,U8 *name,I64 fsp_flags)
 
   cc->flags&=~CCF_NO_REG_OPT;
   cc->htc.local_var_lst=cc->htc.fun=PrsFunJoin(cc,tmp_return,name,fsp_flags);
+  if (Bt(&cc->htc.fun->flags,Ff_INTERNAL)) {
+//AOT: an _intern now gets a body, so from here on a call (one in the body too) is a real call,
+//set up as PrsFunJoin does a new fun. exe_addr was the IC number, not an address.
+    Btr(&cc->htc.fun->flags,Ff_INTERNAL);
+    LBts(&cc->htc.fun->flags,Cf_EXTERN);
+    cc->htc.fun->exe_addr=cc->aotc->rip;
+  }
 
   COCPush(cc);
   Btr(&cc->flags,CCf_PASS_TRACE_PRESENT);
@@ -169,6 +176,7 @@ U0 PrsFun(CCmpCtrl *cc,CHashClass *tmp_return,U8 *name,I64 fsp_flags)
   ICAdd(cc,IC_LEAVE,0,cc->htc.fun->return_class);
   cc->htc.fun->size&=~7;
   if (cc->flags&CCF_AOT_COMPILE) {
+    AOTCodeAlign(cc);
     cc->htc.fun->exe_addr=cc->aotc->rip;
     cc->htc.fun->type|=HTF_EXPORT|HTF_RESOLVE;
     r=COCCompile(cc,&size,&cc->htc.fun->dbg_info,NULL);

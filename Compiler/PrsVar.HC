@@ -78,6 +78,7 @@ U0 PrsVarInit(CCmpCtrl *cc,U8 **_dst,CHashClass *tmpc,CArrayDim *tmpad,
 	  ICAdd(cc,IC_ASSIGN,0,tmpc);
 	  ICAdd(cc,IC_END_EXP,0,tmpc,ICF_RES_NOT_USED);
 	  ICAdd(cc,IC_RET,0,0);
+	  AOTCodeAlign(cc);
 	  if (machine_code=COCCompile(cc,&size,NULL,NULL)) {
 	    tmpie=CAlloc(sizeof(CAOTImportExport));
 	    tmpie->type=IET_MAIN;
@@ -235,6 +236,7 @@ U0 PrsStaticInit(CCmpCtrl *cc,CMemberLst *tmpm,I64 pass)
   if (cc->flags&CCF_AOT_COMPILE && pass==2) {
     if (cc->coc.coc_head.next!=&cc->coc.coc_head) {
       ICAdd(cc,IC_RET,0,0);
+      AOTCodeAlign(cc);
       if (machine_code=COCCompile(cc,&size,NULL,NULL)) {
 	if (pass==2) {
 	  tmpie=CAlloc(sizeof(CAOTImportExport));
@@ -265,13 +267,7 @@ U0 PrsArrayDims(CCmpCtrl *cc,I64 mode,CArrayDim *dim)
       if (Lex(cc)==']' && !dim->next)
 	j=0;
       else {
-	/* RV: literal sizes skip LexExpressionI64→Call during AOT Cmp. */
-	if (cc->token==TK_I64) {
-	  j=cc->cur_i64;
-	  Lex(cc);
-	} else if ((j=LexExpressionI64(cc))<0)
-	  LexExcept(cc,"Invalid array size at ");
-	if (j<0)
+	if ((j=LexExpressionI64(cc))<0)
 	  LexExcept(cc,"Invalid array size at ");
       }
       tmpad=MAlloc(sizeof(CArrayDim));

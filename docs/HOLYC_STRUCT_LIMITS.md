@@ -2589,3 +2589,50 @@ So the rv64 guest's compare lowering does not see the unsignedness OptFixupBinar
 OptPass_RV/BackC_RV test the compare's own `ic_class`, not ICF_USE_UNSIGNED -- unconfirmed which
 path drops it. Not caused by prefix casts: the plain U64 local shows it. Effect: an address with
 bit 63 set takes KUtilsPortable's PORT branch on a guest-compiled rv64 build.
+
+## 48. The guest lexer counted directive words inside skipped COMMENTS, and dropped the rest of the project — FIXED 2026-12-18
+
+MEASURED on the unmodified repl-cmp guest compiler: inside a false `#ifdef`, a comment such as
+`// x #ifndef'd y` raised the nesting count, the skip ran to the end of the last file, and `Cmp`
+reported `Errs:0`. With Kernel_RV.PRJ the whole project after KMisc was lost that way: 38 files
+read instead of 160. Cause: the six skip loops in Compiler/Lex.HC looked for `#` with LexGetChar.
+**Fix:** they read through LexSkipGetChar, which returns a comment, a string or a char constant as
+one space (a quote ends at its line's end at the latest). The HOST still has this bug (#25).
+Still true on the guest: a conditional that really lacks its `#endif` is skipped to the end
+silently. Gate: `make kernel-phase3-smoke`, probe Front1 (each skip loop, by called value).
+
+## 49. `[4-1]` and `case 2+1:` in the guest compiler read only the first literal — FIXED 2026-12-18
+
+MEASURED on repl-cmp: `U8 a[4-1];` was refused, `U8 a[(4-1)];` was right. Cause: LexExpressionI64
+(Compiler/PrsExp.HC) and PrsArrayDims (Compiler/PrsVar.HC) returned a leading I64 or char literal
+without looking at what followed it. Upstream has neither shortcut; they avoided `Call` from a
+loaded Compiler.BIN. **Fix:** both removed. Gate: phase3 probe Front2 (the loaded Compiler.BIN) and
+ans=9571 in `make repl-cmp`.
+
+## 50. An `_intern` that later gets a body stayed an intern in the guest's `Cmp` — FIXED 2026-12-18
+
+MEASURED on repl-cmp with `Cmp` planted: KernelB.HH's `_intern IC_BT Bool Bt(...)` followed by
+KUtilsPortable.HC's body gave "Compiler Optimization Error" at later calls. Cause: PrsFunJoin reuses the
+declaration under AOT, so Ff_INTERNAL stayed set while exe_addr changed from an IC number to the
+body's address, and the call emitted that address as an IC. **Fix:** PrsFun clears the flag and sets
+the function up as a new one, so a call in or after the body is a real call, as on the host (a body
+always wins). The prompt (JIT) makes a second function and never had this. Gate: phase3 probe
+Front3 (a call before the body, one after it, and one inside it).
+
+## 51. An odd-sized global put the next guest-AOT function at an odd address — FIXED 2026-12-18
+
+MEASURED in phase3: `U8 fr_g[4-1];` before a function compiled with `Errs:0`, the function was
+exported at offset 3 of the BIN (tools/read_tosb.py), and calling it KTRAPped. Cause: upstream
+aligns a global to its element size and never aligns code, which x86 allows. **Fix:** AOTCodeAlign
+(Compiler/AsmLib.HC) pads to 8 before a function, a top-level statement or a runtime initialiser is
+compiled. NOT covered: a top-level `asm{}` block after an odd-sized global; it must ALIGN itself.
+Gate: phase3 probe Front2.
+
+## 52. A call to a later function, or a recursive one, ended the guest `Cmp`'s export walk — FIXED 2026-12-18
+
+MEASURED in phase3 (probe Front3): a module whose second function calls itself compiled with
+`Errs:0`, but its BIN exported only that function. Cause: AsmResolve (Compiler/AsmResolve.HC) built the
+JAL word that patches such a call in `i`, the index of the loop over the symbol table, so the walk
+stopped there: later exports, and the patches of later calls, were dropped silently. That fits the
+344-byte patch table seen for the whole kernel (docs/handoff/d2-rv64-cmp-failures-2026-12-18.md),
+not re-measured. **Fix:** the word has its own variable. Gate: phase3 probe Front3.

@@ -166,6 +166,9 @@ feed() {
      "I64 Wn(I64 c){QueInit(&wq[c-4]);QueIns(&wq[c-3],&wq[c*0]);QueInsRev(&wq[c-2],&wq[0]);return c*10+(wq[0].next==&wq[1])+(wq[0].last==&wq[2])*2;}",
      "I64 Wo(I64 c){QueRem(&wq[c-3]);return c*10+(wq[0].next==&wq[2]);}",
      "Wn(4)*100+Wo(4)+7000000;",
+     "class DzK {U8 a[4-1];U8 b[2*3];};",
+     "I64 Dz(I64 x){switch(x){case 2+1:return 5;case 4...2*3:return 7;}return 1;}",
+     "sizeof(DzK)*1000+Dz(3)*100+Dz(6)*10+Dz(2);",
      "7300000".("+1" x 150).";",
      "q",
     );
@@ -268,6 +271,12 @@ fi
 # key past 159 without a sound, so the prefix was compiled and the rest (here the ;) was lost.
 if ! printf '%s\n' "$out" | grep -qx "ans=7300150"; then
   echo "FAIL kernel-repl-exepubs smoke — a 308-char input line: no ans=7300150" >&2
+  fail=1
+fi
+# An array size or case value that starts with a literal is a whole expression: `[4-1]` was read
+# as 4 and then refused. sizeof 3+6 = 9, Dz(3)=5, Dz(6)=7, Dz(2)=1.
+if ! printf '%s\n' "$out" | grep -qx "ans=9571"; then
+  echo "FAIL kernel-repl-exepubs smoke -- [4-1] / case 2+1 at the prompt: no ans=9571" >&2
   fail=1
 fi
 # HolyC limit #43 on the rv64 guest: `x op= y` on a REGISTER local or parameter. The back end

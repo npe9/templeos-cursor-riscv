@@ -1557,14 +1557,6 @@ I64 LexExpressionI64(CCmpCtrl *cc)
 {//Compile cc expression, forcing to I64 and eval.
   U8 *machine_code;
   I64 res,type;
-  /* RV: TK_I64/CHAR skip LexExpression2Bin→Call. Split-AOT Compiler
-   * __imp_Call is a GOT slot (same class as truncated &CmpCtrlNew→0x8098);
-   * MenuNew / array dims only need literals. Same shape as PrsVar dims. */
-  if (cc->token==TK_I64 || cc->token==TK_CHAR_CONST) {
-    res=cc->cur_i64;
-    Lex(cc);
-    return res;
-  }
   if (machine_code=LexExpression2Bin(cc,&type)) {
     res=Call(machine_code);
     Free(machine_code);

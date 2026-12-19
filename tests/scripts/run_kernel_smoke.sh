@@ -489,6 +489,8 @@ fi
 # leaves the LINE's values in them; only AsmStkUnpark (Kernel/Arch/<isa>/ArchAsmStk.HC), reading
 # what the wrapper parked, puts them back -- and it must run before any call, as the parked block
 # is dead stack after recovery (a Disarm call first lost r12/r13 on x86-64, x20/x21/x23 on arm64).
+# kn and kf are zeroed first: a prompt global is heap memory as it was, and m68k's probe stores
+# only the low half of each slot, so a reused block read as lost registers.
 # PASS: "KEEP kept=$KEEP_WANT" with no lost register, and two F lines (both Kf steps faulted).
 # CONTROL, same session: AsmStkBoot(2) unparks again from a zeroed parked block;
 # the line must go red, naming a register. REFUSE: a line the guest assembler refuses ("A
@@ -496,6 +498,7 @@ fi
 # runs its own text (KEEP_B, which changes the state; a rerun of KEEP_A would not).
 REPL_N=${#REPL_LINES[@]}
 REPL_LINES=('extern U0 Kk(U8 *f,I64 *o);' "$KEEP_ASM" 'I64 kn[10];' 'I64 kf[10];' 'I64 kc=0;' \
+  'I64 ki; for (ki=0;ki<10;ki++) {kn[ki]=0; kf[ki]=0;}' \
   "U0 Kn(){AsmStkBoot; AsmStkStep(\"$KEEP_A\");}" "U0 Kf(){AsmStkBoot(kc); AsmStkStep(\"$KEEP_FAULT\");}" \
   'U0 Kr(){I64 i,k=0; Print("KEEP"); for (i=0;i<10;i++) if (kn[i]==0x51+i) {k++; if (kf[i]!=0x51+i) Print(" lost%d",i);} Print(" kept=%d\n",k);}' \
   'Kk(&Kn,kn); Kk(&Kf,kf); Kr;' 'kc=2; Kk(&Kf,kf); Kr;' \

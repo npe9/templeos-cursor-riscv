@@ -511,6 +511,55 @@ I64 RVLexNlEnds(CCmpCtrl *cc)
   return !RVLexNlStarterContinues(cc->cur_buf_ptr, cc->token);
 }
 
+I64 LexSkipGetChar(CCmpCtrl *cc)
+{//LexGetChar() for text a false conditional skips. A comment, string or char const reads as
+//one space, so a directive word inside it is not counted: one in a comment used to unbalance the
+//nesting, and the rest of the project was skipped with no error. A quote ends at the end of
+//its line at the latest: skipped text may be prose with an apostrophe in it.
+  I64 quote,depth,ch=LexGetChar(cc);
+  if (ch=='\"' || ch=='\'') {
+    quote=ch;
+    do {
+      ch=LexGetChar(cc);
+      if (ch=='\\' && LexGetChar(cc))
+	ch=CH_SPACE;
+    } while (ch && ch!=quote && ch!='\n');
+    if (ch)
+      ch=CH_SPACE;
+    return ch;
+  }
+  if (ch!='/')
+    return ch;
+  ch=LexGetChar(cc);
+  if (ch=='/') {
+    do ch=LexGetChar(cc);
+    while (ch && ch!='\n');
+    return ch;
+  }
+  if (ch!='*') {
+    cc->flags|=CCF_USE_LAST_U16;
+    return '/';
+  }
+  depth=1; //They nest, as in Lex().
+  ch=LexGetChar(cc);
+  while (ch) {
+    if (ch=='*') {
+      if ((ch=LexGetChar(cc))=='/') {
+	if (!--depth)
+	  return CH_SPACE;
+	ch=LexGetChar(cc);
+      }
+    } else if (ch=='/') {
+      if ((ch=LexGetChar(cc))=='*') {
+	depth++;
+	ch=LexGetChar(cc);
+      }
+    } else
+      ch=LexGetChar(cc);
+  }
+  return 0;
+}
+
 I64 Lex(CCmpCtrl *cc)
 {//Fetch next token.
   I64 i,j,k,l,ch,ch1;
@@ -939,7 +988,7 @@ lex_float_start:
 lex_else:
 	    j=1;
 	    do {
-	      if (ch=LexGetChar(cc)) {
+	      if (ch=LexSkipGetChar(cc)) {
 		if (ch=='#') {
 		  if (!Lex(cc))
 		    goto lex_end;
@@ -990,7 +1039,7 @@ lex_if:
 		else
 		  j=1;
 		do {
-		  if (ch=LexGetChar(cc)) {
+		  if (ch=LexSkipGetChar(cc)) {
 		    if (ch=='#') {
 		      if (!Lex(cc))
 			goto lex_end;
@@ -1029,7 +1078,7 @@ lex_ifdef:
 	      goto lex_cont;
 	    j=1;
 	    do {
-	      if (ch=LexGetChar(cc)) {
+	      if (ch=LexSkipGetChar(cc)) {
 		if (ch=='#') {
 		  if (!Lex(cc))
 		    goto lex_end;
@@ -1066,7 +1115,7 @@ lex_ifndef:
 	      goto lex_cont;
 	    j=1;
 	    do {
-	      if (ch=LexGetChar(cc)) {
+	      if (ch=LexSkipGetChar(cc)) {
 		if (ch=='#') {
 		  if (!Lex(cc))
 		    goto lex_end;
@@ -1095,7 +1144,7 @@ lex_ifaot:
 	      goto lex_cont;
 	    j=1;
 	    do {
-	      if (ch=LexGetChar(cc)) {
+	      if (ch=LexSkipGetChar(cc)) {
 		if (ch=='#') {
 		  if (!Lex(cc))
 		    goto lex_end;
@@ -1124,7 +1173,7 @@ lex_ifjit:
 	      goto lex_cont;
 	    j=1;
 	    do {
-	      if (ch=LexGetChar(cc)) {
+	      if (ch=LexSkipGetChar(cc)) {
 		if (ch=='#') {
 		  if (!Lex(cc))
 		    goto lex_end;
