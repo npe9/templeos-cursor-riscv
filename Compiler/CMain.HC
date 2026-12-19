@@ -115,7 +115,8 @@ CAOT *CmpJoin(CCmpCtrl *cc,I64 cmp_flags,U8 *map_name=NULL,U8 mapfile_drv_let=0)
     }
     else
       PrsStmt(cc,,,cmp_flags);
-    AOTGlblsResolve(cc,res);
+    if (AOTGlblsResolve(cc,res))
+      okay=FALSE;
   } catch {
     if (Fs->except_ch=='Compiler' && !(cmp_flags&CMPF_ASM_BLK)) {
       LexPutPos(cc);

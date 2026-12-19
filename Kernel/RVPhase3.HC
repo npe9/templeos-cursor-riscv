@@ -905,6 +905,29 @@ U0 RVPhase3Front()
   if (ok == 3)
     RVPhase3Uart("RVPhase3: guest front end OK (3/3 skip, literal-first size, _intern body).\n");
 }
+// Calls to a function whose body comes later, or never.
+//   Far1: the bodies are over 1 MB after the call, past a JAL's reach, and 0x800+ bytes apart, so
+//     the low 12 bits of one distance are negative. 100000 says that the distance was real.
+//     FarNo is declared and never called: no error.
+//   Undef1: two called functions have no body, one of them an `import` only AFTER the call. Cmp
+//     must count exactly those two (not the uncalled one) and write no BIN. It does not throw, so
+//     this refusal can be tested here (a throwing one KTRAPs, limit noted below).
+U0 RVPhase3FarUndef()
+{
+  I64 ok = 0, err;
+  U8 *src;
+  ok += RVPhase3ProbeOne("Far", 1, "extern I64 FarT(I64 a,I64 b);\nextern I64 FarU(I64 a,I64 b);\nextern I64 FarNo(I64 a);\nI64 FarC(I64 x)\n{\n  return FarT(x,7)*1000+FarU(x,4);\n}\nU8 far_g1[0x100100];\nI64 FarT(I64 a,I64 b)\n{\n  return a*10+b;\n}\nU8 far_g2[0x800];\nI64 FarU(I64 a,I64 b)\n{\n  return a*100+b;\n}\npublic I64 Far1()\n{\n  I64 d=&FarT;\n  d-=&FarC;\n  return FarC(3)+(d>0x100000)*100000;\n}\n", 137304);
+  RVPhase3Uart("RVPhase3: guest probe Cmp Undef1\n");
+  src = "extern I64 UnA(I64 a);\nextern I64 UnB(I64 a);\nextern I64 UnUnused(I64 a);\nextern I64 UnBody(I64 a);\npublic I64 Undef1()\n{\n  return UnA(1)+UnB(2)+UnA(3)+UnBody(4);\n}\nI64 UnBody(I64 a)\n{\n  return a;\n}\nimport I64 UnB(I64 a);\n";
+  FileWrite("A:/Runtime/Undef1.PRJ", src, StrLen(src));
+  err = (*rv_phase3_loaded_cmp)("A:/Runtime/Undef1.PRJ", NULL, "A:/Runtime/Undef1.BIN", 0);
+  if (err == 2 && !FileFind("A:/Runtime/Undef1.BIN"))
+    ok++;
+  else
+    RVPhase3UartI64("RVPhase3: guest probe Undef1 wrong: err=", err);
+  if (ok == 2)
+    RVPhase3Uart("RVPhase3: guest late bodies OK (call over 1 MB, 2 missing bodies refused).\n");
+}
 
 Bool RVPhase3GuestRuntime()
 {
@@ -968,6 +991,7 @@ Bool RVPhase3GuestRuntime()
   }
   RVPhase3NestImp;
   RVPhase3Front;
+  RVPhase3FarUndef;
   // Svc.BIN — second guest module StartOS Loads (Seed-shaped multi-fun + #include).
   RVPhase3Uart("RVPhase3: Runtime staging A:/Runtime/Svc...\n");
   src = "public I64 RuntimeSvcVal()\n" "{\n" "  return 42;\n" "}\n";

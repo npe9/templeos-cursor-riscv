@@ -74,12 +74,13 @@ U0 AOTLocalsResolve(CCmpCtrl *cc)
   aotc->local_unresolved=NULL;
 }
 
-U0 AOTGlblsResolve(CCmpCtrl *cc,CAOT *tmpaot)
-{
+I64 AOTGlblsResolve(CCmpCtrl *cc,CAOT *tmpaot)
+{//Returns the number of funs that are called but have no body. Those are counted, not thrown, so
+//all of them are named; the caller must drop the module.
   CAOTCtrl *aotc=cc->aotc;
   CHashFun *tmpf;
   CAsmUnresolvedRef *tmpu=aotc->glbl_unresolved,*tmpu1;
-  I64 jal,i,j;
+  I64 i,j,hi,w1,w2,undef_funs=0;
   CAOTImportExport *tmpie,*tmpie1;
   CAsmUndefHash *tmpauh;
   CHashExport *tmpex;
@@ -134,6 +135,21 @@ U0 AOTGlblsResolve(CCmpCtrl *cc,CAOT *tmpaot)
   for (i=0;i<=cc->htc.glbl_hash_table->mask;i++) {
     tmpex=cc->htc.glbl_hash_table->body[i];
     while (tmpex) {
+      //Before the import test: an `extern` called and only then made an `import` has calls here too.
+      if (tmpex->type & HTT_FUN && !(tmpex->type & HTF_RESOLVE) &&
+	    (tmpeu=tmpex(CHashFun *)->ext_lst)) {
+	j=0;
+	while (tmpeu) {
+	  tmpeu8=tmpeu->next;
+	  Free(tmpeu);
+	  tmpeu=tmpeu8;
+	  j++;
+	}
+	tmpex(CHashFun *)->ext_lst=NULL;
+	PrintErr("Extern fun has no body: %s (calls:%d)\n",tmpex->str,j);
+	cc->error_cnt++;
+	undef_funs++;
+      }
       if (tmpex->type & (HTF_IMPORT|HTF_GOTO_LABEL)) {
 	if (tmpex->use_cnt && (tmpie=tmpex->ie_lst)) {
 	  if (tmpex->type&HTF_GOTO_LABEL)
@@ -158,16 +174,17 @@ U0 AOTGlblsResolve(CCmpCtrl *cc,CAOT *tmpaot)
 	  tmpeu=tmpf->ext_lst;
 	  while (tmpeu) {
 	    tmpeu8=tmpeu->next;
-	    // RV: tmpeu->rip = module offset of JAL word (OptPass_RV IC_CALL_EXTERN).
-	    // Patch full J-type imm; x86 used REL32 bytes after E8 (rip+4).
+	    // RV: tmpeu->rip = module offset of the AUIPC of `auipc t6; jalr ra,t6` (OptPass_RV
+	    // IC_CALL_EXTERN): +-2 GB. A JAL reached 1 MB and a farther call was cut short silently.
 	    if (tmpeu->rip>=0 && tmpf->exe_addr!=INVALID_PTR) {
 	      j=tmpf->exe_addr-tmpeu->rip;
-	      // Its own variable: in `i`, the word ended the hash walk above at the first such call,
+	      // Not in `i`: it indexes the hash walk above, which then ended at the first such call,
 	      // and every later export and call patch was dropped with no error.
-	      jal=0x6F+(1<<7)+ // JAL ra
-		    (((j>>12)&0xFF)<<12)+(((j>>11)&1)<<20)+
-		    (((j>>1)&0x3FF)<<21)+(((j>>20)&1)<<31);
-	      AOTStoreCodeU8At(cc,tmpeu->rip,jal.u8[0],jal.u8[1],jal.u8[2],jal.u8[3]);
+	      hi=(j+0x800)>>12; // JALR's imm is signed
+	      w1=0x17+(31<<7)+((hi&0xFFFFF)<<12);
+	      w2=0x67+(1<<7)+(31<<15)+((j&0xFFF)<<20);
+	      AOTStoreCodeU8At(cc,tmpeu->rip,w1.u8[0],w1.u8[1],w1.u8[2],w1.u8[3],
+		    w2.u8[0],w2.u8[1],w2.u8[2],w2.u8[3]);
 	    }
 	    Free(tmpeu);
 	    tmpeu=tmpeu8;
@@ -200,6 +217,7 @@ U0 AOTGlblsResolve(CCmpCtrl *cc,CAOT *tmpaot)
       tmpex=tmpex->next;
     }
   }
+  return undef_funs;
 }
 
 U0 AsmUnresolvedAdd(CCmpCtrl *cc,U8 *machine_code,I64 type,I64 rip,I64 rel_rip,

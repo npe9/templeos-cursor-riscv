@@ -95,6 +95,9 @@ EXPECT_NEST_IMP="RVPhase3: nested import OK (6/6 CALL_IMPORT inside an argument 
 # called value. A wrong one prints "guest probe FrontN wrong: r="; a refused one KTRAPs after
 # "guest probe Cmp FrontN".
 EXPECT_FRONT="RVPhase3: guest front end OK (3/3 skip, literal-first size, _intern body)."
+# A call to a body over 1 MB later (called value), and calls to functions that never get one:
+# Cmp must return Errs:2 and write no BIN. Wrong: "guest probe Far1 wrong" / "Undef1 wrong: err=".
+EXPECT_LATE="RVPhase3: guest late bodies OK (call over 1 MB, 2 missing bodies refused)."
 EXPECT_ADAMCORE="RVPhase3: StartOS Load AdamCore.BIN OK (guest Cmp FileWrite STR_CONST)."
 EXPECT_STARTOS_BIN="RVPhase3: StartOS Load StartOS.BIN OK"
 EXPECT_SEED="RVPhase3: StartOS Load Seed.BIN OK"
@@ -536,6 +539,7 @@ if printf '%s\n' "$out" | grep -qF "$EXPECT" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_ASP_INC" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_NEST_IMP" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_FRONT" && \
+   printf '%s\n' "$out" | grep -qF "$EXPECT_LATE" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_ADAMCORE" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_STARTOS_BIN" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_SEED" && \

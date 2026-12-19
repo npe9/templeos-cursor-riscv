@@ -2637,19 +2637,23 @@ stopped there: later exports, and the patches of later calls, were dropped silen
 344-byte patch table seen for the whole kernel (docs/handoff/d2-rv64-cmp-failures-2026-12-18.md).
 Re-measured 2026-12-19 with the fix in: 42,976 bytes, 2,319 exports, same error list. **Fix:** the word has its own variable. Gate: phase3 probe Front3.
 
-## 53. The guest `Cmp` accepts a call to an `extern` function that never gets a body — OPEN
+## 53. The guest `Cmp` accepted a call to an `extern` function that never gets a body — FIXED 2026-12-19
 
 MEASURED 2026-12-19 on the unmodified rv64 guest: `extern I64 NoBody(I64 a);` and a function calling
-it compile with `Errs:0 Warns:0`; the BIN has no import for it and the call is `jal ra,0` (0x000000ef),
+it compiled with `Errs:0 Warns:0`; the BIN had no import for it and the call was `jal ra,0` (0x000000ef),
 a jump to itself. Cause: AOTGlblsResolve (Compiler/AsmResolve.HC) patches calls only for symbols with
-HTF_EXPORT or HTF_RESOLVE, which a body (or `_extern`) sets; the list of calls to any other function is
+HTF_EXPORT or HTF_RESOLVE, which a body (or `_extern`) sets; the list of calls to any other function was
 never looked at. In the whole-kernel probe 299 calls to 46 functions ended this way. At least 27 of
 the 46 (193 calls) have a body that failed to compile; the others (`Yield`, 73 calls, `Lex`,
-`CmpCtrlNew`, ...) were not traced. No gate yet.
+`CmpCtrlNew`, ...) were not traced. **Fix:** each such function is named (`Extern fun has no body: F
+(calls:N)`) and counted in `Errs:`, and no BIN is written. A function made an `import` only after it
+was called counts too. An `extern` nobody calls is still fine. The error is counted, not thrown, so
+all of them are listed. Gate: phase3 probe Undef1 (exactly 2 errors, no BIN).
 
-## 54. A forward call more than 1 MB away is patched with a truncated offset in the guest `Cmp` — OPEN
+## 54. A forward call more than 1 MB away was patched with a truncated offset in the guest `Cmp` — FIXED 2026-12-19
 
 Whole-kernel probe, 2026-12-19: one call (to `U`, at 0x215E4) is 1,256,548 bytes from its target, and
-JAL reaches +-1 MB. AOTGlblsResolve builds the word with no range check, so the call goes elsewhere with
-no error. The distance is measured; the bad jump was not run. The code is 1.46 MB, so any kernel-sized
-module can meet this. No gate yet.
+JAL reaches +-1 MB. AOTGlblsResolve built the word with no range check, so the call went elsewhere with
+no error. The code is 1.46 MB, so any kernel-sized module can meet this. **Fix:** a forward call is
+`auipc t6` + `jalr ra,t6` (+-2 GB) in every case, 4 bytes more per call. Gate: phase3 probe Far1 (two
+bodies over 1 MB after the call, by called value).

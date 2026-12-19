@@ -800,7 +800,7 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
     RVAddi(tmpi, RV_REG_SP, RV_REG_SP, 16);
     break;
     case IC_CALL_EXTERN :
-    // Same-module forward ref: JAL placeholder; AOTGlblsResolve patches J-type imm.
+    // Same-module forward ref: AUIPC+JALR placeholder (+-2 GB); AOTGlblsResolve patches both.
     // Remat PUSH_RES into a0.. like IC_CALL — without it Soft MenuFpOk(good)
     // left a0 from the prior IMM call (often 0/1) → accept path r=4.
     
@@ -840,7 +840,8 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
     RVAddi(tmpi, RV_REG_SP, RV_REG_SP, -16);
     RVSd(tmpi, RV_REG_RA, RV_REG_SP, 8);
     jal_off = tmpi->ic_cnt;
-    RVJal(tmpi, RV_REG_RA, 0);
+    RVAuipc(tmpi, RV_REG_T6, 0);
+    RVJalr(tmpi, RV_REG_RA, RV_REG_T6, 0);
     if (buf && cc->flags & CCF_AOT_COMPILE && tmpf) {
       tmpeu = CAlloc(sizeof(CExternUsage));
       tmpeu->next = tmpf->ext_lst;
