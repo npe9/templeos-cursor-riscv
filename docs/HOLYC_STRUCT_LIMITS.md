@@ -2634,5 +2634,21 @@ MEASURED in phase3 (probe Front3): a module whose second function calls itself c
 `Errs:0`, but its BIN exported only that function. Cause: AsmResolve (Compiler/AsmResolve.HC) built the
 JAL word that patches such a call in `i`, the index of the loop over the symbol table, so the walk
 stopped there: later exports, and the patches of later calls, were dropped silently. That fits the
-344-byte patch table seen for the whole kernel (docs/handoff/d2-rv64-cmp-failures-2026-12-18.md),
-not re-measured. **Fix:** the word has its own variable. Gate: phase3 probe Front3.
+344-byte patch table seen for the whole kernel (docs/handoff/d2-rv64-cmp-failures-2026-12-18.md).
+Re-measured 2026-12-19 with the fix in: 42,976 bytes, 2,319 exports, same error list. **Fix:** the word has its own variable. Gate: phase3 probe Front3.
+
+## 53. The guest `Cmp` accepts a call to an `extern` function that never gets a body — OPEN
+
+MEASURED 2026-12-19 on the unmodified rv64 guest: `extern I64 NoBody(I64 a);` and a function calling
+it compile with `Errs:0 Warns:0`; the BIN has no import for it and the call is `jal ra,0` (0x000000ef),
+a jump to itself. Cause: AOTGlblsResolve (Compiler/AsmResolve.HC) patches calls only for symbols with
+HTF_EXPORT or HTF_RESOLVE, which a body (or `_extern`) sets; the list of calls to any other function is
+never looked at. In the whole-kernel probe 299 calls to 46 functions ended this way, most of them
+because the body failed to compile. No gate yet.
+
+## 54. A forward call more than 1 MB away is patched with a truncated offset in the guest `Cmp` — OPEN
+
+Whole-kernel probe, 2026-12-19: one call (to `U`, at 0x215E4) is 1,256,548 bytes from its target, and
+JAL reaches +-1 MB. AOTGlblsResolve builds the word with no range check, so the call goes elsewhere with
+no error. The distance is measured; the bad jump was not run. The code is 1.46 MB, so any kernel-sized
+module can meet this. No gate yet.
