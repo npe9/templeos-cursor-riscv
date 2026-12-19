@@ -102,6 +102,11 @@ EXPECT_LATE="RVPhase3: guest late bodies OK (call over 1 MB, 2 missing bodies re
 # Option(OPTf_EXTERNS_TO_IMPORTS) goes on (called value) and off (1 error, no BIN).
 # Wrong: "guest probe Exe1 wrong: cwd=" / "ExeN wrong: r=" / "Exe3 wrong: err=".
 EXPECT_EXE="RVPhase3: guest #exe OK (__DIR__ value, Cd(__DIR__), Option ON and OFF)."
+# An x86 asm{} is dropped at top level and inside a function; a RISC-V one between them is not (called
+# value), and calling a dropped label is 1 error, no BIN. `&Fs` is the slot of Fs, not Fs.
+# Wrong: "guest probe AsmN wrong: r=" / "Asm2 wrong: err="; a refused block KTRAPs after
+# "guest probe Cmp Asm1".
+EXPECT_X86ASM="RVPhase3: guest x86 asm OK (2 blocks dropped, the RISC-V one kept, a dropped label refused; &Fs)."
 EXPECT_ADAMCORE="RVPhase3: StartOS Load AdamCore.BIN OK (guest Cmp FileWrite STR_CONST)."
 EXPECT_STARTOS_BIN="RVPhase3: StartOS Load StartOS.BIN OK"
 EXPECT_SEED="RVPhase3: StartOS Load Seed.BIN OK"
@@ -545,6 +550,7 @@ if printf '%s\n' "$out" | grep -qF "$EXPECT" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_FRONT" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_LATE" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_EXE" && \
+   printf '%s\n' "$out" | grep -qF "$EXPECT_X86ASM" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_ADAMCORE" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_STARTOS_BIN" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_SEED" && \

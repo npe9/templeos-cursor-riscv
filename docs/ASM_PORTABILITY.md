@@ -91,8 +91,9 @@ of its own. The report records **every** `::` label in a dropped block, not just
 Recording only the first hid `_YIELD`, `_TASK_END_NOW`, `_SAVE_EXCEPT_REGS` and `_FAR_CALL32`,
 which are later labels in their blocks. Intersected with the import trailer, that gives the names
 the image *calls* and does not contain. `make dropped-labels-check` (in `make ci`) ratchets that
-set: today, on every image in the tree, it is exactly `FarCall32 SaveExceptRegs TaskEndNow Yield`,
-the four x86 routines the C runtime provides on purpose.
+set: today, on every image in the tree, it is exactly `FarCall32 SaveExceptRegs TaskEndNow`,
+the x86 routines the C runtime provides on purpose. (`Yield` left it on 2026-12-19: rv64 has a body,
+`Kernel/Arch/riscv/ArchYield.HC`.)
 
 Renaming the RISC-V `Free` body in `Kernel/KBootRV.HC` (in a copy of the tree) still compiles with
 exit 0: `Free` silently becomes an import, bound to the dropped `_FREE`. This gate is the one

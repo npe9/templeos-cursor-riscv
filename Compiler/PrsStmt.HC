@@ -1085,13 +1085,16 @@ Bool PrsStmt(CCmpCtrl *cc,I64 try_cnt=0,
 		      // CMPF_LEX_FIRST for the same reason as the top-level arm below: PrsKeyWord
 		      // classifies but does not consume, so cc->token is still `asm` here and
 		      // PrsAsmBlk answered "Expecting '{' at asm".
-		      if (tmpaot=CmpJoin(cc,CMPF_ASM_BLK|CMPF_LEX_FIRST))
+		      // Lexed here, not by CmpJoin: PrsAsmBlkDrop looks at what follows the '{'.
+		      Lex(cc);
+		      if (!PrsAsmBlkDrop(cc) && (tmpaot=CmpJoin(cc,CMPF_ASM_BLK)))
 			ICAdd(cc,IC_ASM,tmpaot,0);
 		      Lex(cc); //Skip '}' of asm{}
 		    } else {
 		      if (cc->flags&CCF_AOT_COMPILE || cc->aot_depth) {
 			Lex(cc);
-			PrsAsmBlk(cc,0);
+			if (!PrsAsmBlkDrop(cc))
+			  PrsAsmBlk(cc,0);
 			if (cc->flags&CCF_AOT_COMPILE && cc->aot_depth==1)
 			  Lex(cc); //Skip '}' of asm{}
 		      } else {

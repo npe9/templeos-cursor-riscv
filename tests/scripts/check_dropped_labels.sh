@@ -9,7 +9,7 @@
 # actually CALLS: the compiler reports each `dropped-label import: Name -> _X` (Name never got a
 # body of its own), and tools/blob_imports.py says which names are in the HOFYIMP1 trailer.
 #
-# EXPECTED is today's set, measured 2026-11-16. Each one is an x86 routine whose name the C
+# EXPECTED is today's set, measured 2026-12-19 (Yield left it: Kernel/Arch/riscv/ArchYield.HC). Each one is an x86 routine whose name the C
 # runtime provides on purpose (bootstrap/holy_rt_names.h). A NEW name here is an asm routine the
 # image silently does not contain; a name LEAVING the set means a body arrived, so shrink the list.
 # (TakeExcept, TaskContextRestore, StrNICmp are also bound to dropped labels but nothing in this
@@ -21,7 +21,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 HOLYC="$ROOT/holyc-riscv"
-EXPECTED=(FarCall32 SaveExceptRegs TaskEndNow Yield)
+EXPECTED=(FarCall32 SaveExceptRegs TaskEndNow)
 # DATA aliases (`_extern L T var;`) of labels in dropped blocks. These never become imports: each
 # is an ordinary zeroed global, so code reads 0 where the asm's storage was. Ratcheted as DECLARED
 # (globals carry no reference count). Today: the x86 PCI-BIOS block's register mailbox only.

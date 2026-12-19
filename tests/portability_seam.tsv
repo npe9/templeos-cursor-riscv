@@ -16,7 +16,6 @@
 #              by NOTHING. Calling it prints "[unresolved import]" and returns 0.
 #
 # name	category	provider today
-Yield	platform	bootstrap/holy_rt.h
 TaskEndNow	platform	bootstrap/holy_rt.h
 RVTaskSwitch	platform	bootstrap/holy_rt.h
 RVYieldInit	platform	bootstrap/holy_rt.h

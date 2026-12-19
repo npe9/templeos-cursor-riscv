@@ -904,6 +904,118 @@ U0 PrsBinFile(CCmpCtrl *cc)
 #ifdef CMP_STK_ASM
 extern U0 StkAsmBlk(CCmpCtrl *cc, I64 cmp_flags);
 #endif
+Bool AsmWordIsRV(U8 *w)
+{//Is w exactly a RISC-V register, in any case? The names host/parser.c RvRegNum/RvFRegNum take, but
+//not `sp`: x86 has an SP. RvAsmRegNum() will not do here: "ADD" starts with an 'a', so it is a0.
+  I64 i=1,n=0,max,ch=ToUpper(*w),ch2=0;
+  if (RvAsmStrEqI(w,"zero") || RvAsmStrEqI(w,"ra") || RvAsmStrEqI(w,"gp") ||
+	RvAsmStrEqI(w,"tp") || RvAsmStrEqI(w,"fp"))
+    return TRUE;
+  if (ch=='F') {
+    ch2=ToUpper(w[1]);
+    if (ch2=='A' || ch2=='T' || ch2=='S')
+      i=2;
+  }
+  if (ch2=='A' || ch=='A')
+    max=7;
+  else if (ch2=='T' || ch2=='S' || ch=='S')
+    max=11;
+  else if (ch=='T')
+    max=6;
+  else if (ch=='F' || ch=='X')
+    max=31;
+  else
+    return FALSE;
+  if (!w[i])
+    return FALSE;
+  while (w[i]) {
+    if (w[i]<'0' || w[i]>'9' || n>99)
+      return FALSE;
+    n=n*10+w[i]-'0';
+    i++;
+  }
+  return n<=max;
+}
+
+Bool AsmWordInLst(U8 *w,U8 *lst)
+{//Is w one of the words of a "A\0B\0" list? Case counts.
+  while (*lst) {
+    if (!StrCmp(w,lst))
+      return TRUE;
+    lst+=StrLen(lst)+1;
+  }
+  return FALSE;
+}
+
+Bool PrsAsmBlkDrop(CCmpCtrl *cc)
+{//Drop an x86 asm{} that a Cmp for another ISA meets, as the host does. cc->token is its '{'; on
+//TRUE it is the '}', where PrsAsmBlk() leaves it. Decided from the text BEFORE any of it is parsed:
+//PrsAsmBlk() exports labels and stores code as it goes, with no way back.
+//
+//x86 is an x86 register or a TempleOS asm keyword (DU8, ALIGN; this arm's assembler has none).
+//A RISC-V register anywhere, or a `BYTES`/`ISA` block, is meant for this arm, so whatever is wrong in
+//it stays an error. So does a block with neither, where a mnemonic is just unknown. The prompt
+//drops nothing: there it would look as if the line had run.
+#ifdef CMP_STK_ASM
+  no_warn cc;
+  return FALSE; //StkAsmBlk() refuses a block for another ISA.
+#else
+  I64 ch,depth=1,n=0,colons=0,line;
+  Bool x86=FALSE,keep=FALSE;
+  U8 word[64],label[64];
+  CLexFile *file=cc->lex_include_stk;
+  if (!(cc->flags&CCF_AOT_COMPILE) || cc->token!='{')
+    return FALSE;
+  line=file->line_num;
+  if (cc->flags&CCF_USE_LAST_U16 && cc->last_U16=='\n')
+    line--; //Lexing the '{' read the newline after it too.
+  *word=0;
+  *label=0;
+  LexPush(cc);
+  while (depth) {
+    ch=LexSkipGetChar(cc); //A comment, string or char const is one space.
+    if (!ch || cc->lex_include_stk!=file)
+      LexExcept(cc,"Missing '}' of asm{} at ");
+    if ('A'<=ch<='Z' || 'a'<=ch<='z' || '0'<=ch<='9' || ch=='_' || ch=='@') {
+      if (n<63)
+	word[n++]=ch;
+      colons=0;
+    } else {
+      if (n) {
+	word[n]=0;
+	n=0;
+	if (AsmWordIsRV(word) || AsmWordInLst(word,"BYTES\0ISA\0"))
+	  keep=TRUE;
+	else if (AsmWordInLst(word,
+	      "RAX\0RBX\0RCX\0RDX\0RSI\0RDI\0RBP\0RSP\0R8\0R9\0R10\0R11\0R12\0R13\0R14\0R15\0"
+	      "EAX\0EBX\0ECX\0EDX\0ESI\0EDI\0EBP\0ESP\0AX\0BX\0CX\0DX\0SI\0DI\0BP\0"
+	      "AL\0AH\0BL\0BH\0CL\0CH\0DL\0DH\0CS\0DS\0ES\0FS\0GS\0SS\0ST0\0"
+	      "ALIGN\0ORG\0DU8\0DU16\0DU32\0DU64\0USE16\0USE32\0USE64\0IMPORT\0BINFILE\0"))
+	  x86=TRUE;
+      }
+      if (ch==':') {
+	if (++colons==2 && !*label)
+	  StrCpy(label,word);
+      } else
+	colons=0;
+      if (ch=='{')
+	depth++;
+      else if (ch=='}')
+	depth--;
+    }
+  }
+  if (keep || !x86) {
+    LexPopRestore(cc);
+    return FALSE;
+  }
+  LexPopNoRestore(cc);
+  cc->token='}';
+  PrintWarn("Dropped x86 asm{} at %s,%d %s\n",file->full_name,line,label);
+  cc->warning_cnt++;
+  return TRUE;
+#endif
+}
+
 U0 PrsAsmBlk(CCmpCtrl *cc,I64 cmp_flags)
 {
   CAOTCtrl *aotc=cc->aotc;

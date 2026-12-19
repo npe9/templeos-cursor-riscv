@@ -58,6 +58,7 @@ kernel_cfg = KCfgNew;
 #endif
 #include "KBootRV"   // RISC-V portable boot init (tables + UART console)
 #ifndef RV_THIN_LOADER
+#include "Arch/Target/ArchYield" // ASP: Yield (Sched.HC's is x86 asm{}); needs GetTSC
 #include "Drv/RVFwCfg.HC" // QEMU fw_cfg DMA / file dir (before RVFb ramfb)
 #include "RVFb"      // Native 32-bpp linear FB + ramfb/simplefb present (not VGA)
 #include "Drv/RVFbPlat.HC"     // apply Kconfig FB present kind → RVFbSetPresent

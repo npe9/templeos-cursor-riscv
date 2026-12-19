@@ -966,6 +966,32 @@ U0 RVPhase3Exe()
   if (ok == 4)
     RVPhase3Uart("RVPhase3: guest #exe OK (__DIR__ value, Cd(__DIR__), Option ON and OFF).\n");
 }
+// An x86 asm{} in a project for this arm is dropped, as the host drops it (Compiler/Asm.HC).
+//   Asm1: one top-level block and one inside a function go, each with words that must not count: a
+//     brace in a string, a char const and a comment, and ADD/TEST/XOR, which a prefix test reads as
+//     a0/t0/x0. What follows each block still compiles, and the RISC-V block between them is
+//     assembled: (10+5)*1000 + (4*3+1).
+//   Asm2: a label of a dropped block has no body. Calling it is 1 error, and no BIN.
+//   Asm3: `&Fs` is Fs's slot, not Fs: what is stored through it is what Fs then reads. (The project
+//     has no KernelB.HH, so it declares the intrinsic, 0x15 = IC_FS, under its own name.)
+// That a RISC-V block with a mistake stays an error is not tested here: it throws, and that KTRAPs.
+U0 RVPhase3Asm()
+{
+  I64 ok = 0, err;
+  U8 *src;
+  ok += RVPhase3ProbeOne("Asm", 1, "asm {\n\tALIGN\t16,OC_NOP\nAS_TAB::\n\tDU8\t0,\"}}\",'}';\t// a brace } here\n/* and } here */\n_AS_X86::\n\tADD\tRSP,16\n\tTEST\tAL,1\n@@05:\tXOR\tRAX,RAX\n\tJNZ\t@@05\n\tRET\n}\nasm {\n_AS_RV::\n\taddi a0,a0,5\n\tret\n}\n_extern _AS_RV I64 AsRv(I64 a);\nI64 AsIn(I64 x)\n{\n  I64 y=x*3;\n  asm {\n\tMOV\tRAX,U64 &y[RBP]\n\tADD\tRSP,8\n  };\n  return y+1;\n}\npublic I64 Asm1()\n{\n  return AsRv(10)*1000+AsIn(4);\n}\n", 15013);
+  RVPhase3Uart("RVPhase3: guest probe Cmp Asm2\n");
+  src = "asm {\n_AS_GONE::\n\tMOV\tRAX,1\n\tRET\n}\n_extern _AS_GONE I64 AsGone();\npublic I64 Asm2()\n{\n  return AsGone();\n}\n";
+  FileWrite("A:/Runtime/Asm2.PRJ", src, StrLen(src));
+  err = (*rv_phase3_loaded_cmp)("A:/Runtime/Asm2.PRJ", NULL, "A:/Runtime/Asm2.BIN", 0);
+  if (err == 1 && !FileFind("A:/Runtime/Asm2.BIN"))
+    ok++;
+  else
+    RVPhase3UartI64("RVPhase3: guest probe Asm2 wrong: err=", err);
+  ok += RVPhase3ProbeOne("Asm", 3, "_intern 0x15 I64 *AsFs();\npublic I64 Asm3()\n{\n  I64 **s=&AsFs;\n  I64 *o=*s;\n  I64 r;\n  *s=0x1234;\n  r=AsFs;\n  *s=o;\n  return r+(AsFs==o);\n}\n", 0x1235);
+  if (ok == 3)
+    RVPhase3Uart("RVPhase3: guest x86 asm OK (2 blocks dropped, the RISC-V one kept, a dropped label refused; &Fs).\n");
+}
 
 Bool RVPhase3GuestRuntime()
 {
@@ -1031,6 +1057,7 @@ Bool RVPhase3GuestRuntime()
   RVPhase3Front;
   RVPhase3FarUndef;
   RVPhase3Exe;
+  RVPhase3Asm;
   // Svc.BIN — second guest module StartOS Loads (Seed-shaped multi-fun + #include).
   RVPhase3Uart("RVPhase3: Runtime staging A:/Runtime/Svc...\n");
   src = "public I64 RuntimeSvcVal()\n" "{\n" "  return 42;\n" "}\n";

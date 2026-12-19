@@ -949,6 +949,32 @@ I64 PrsFunCall(CCmpCtrl *cc,CPrsStk *ps,Bool indirect,CHashFun *tmpf)
   return PE_UNARY_MODIFIERS;
 }
 
+Bool PrsIdentIsWhole(CCmpCtrl *cc)
+{//cc->token is an ident: is it the whole operand, with no `->`, `.`, `[` or `(` next? Reads the text only,
+//so the lexer does not move. A macro's frame may end here; what follows is then in the next one.
+  CLexFile *tmpf=cc->lex_include_stk;
+  U8 *ptr=cc->cur_buf_ptr;
+  I64 ch=0;
+  if (cc->flags&CCF_USE_LAST_U16)
+    ch=cc->last_U16;
+  while (TRUE) {
+    while (!ch || ch==CH_SPACE || ch=='\t' || ch=='\n' || ch=='\r') {
+      if (!ptr || !*ptr)
+	break;
+      ch=*ptr++;
+    }
+    if (ch && ch!=CH_SPACE && ch!='\t' && ch!='\n' && ch!='\r')
+      break;
+    if (!(tmpf=tmpf->next))
+      return TRUE;
+    ptr=tmpf->buf_ptr;
+    ch=tmpf->last_U16;
+  }
+  if (ch=='-' && ptr && *ptr=='>')
+    return FALSE;
+  return ch!='.' && ch!='[' && ch!='(';
+}
+
 I64 PrsUnaryTerm(CCmpCtrl *cc,CPrsStk *ps,CMemberLst **_local_var,
 	CArrayDim **_tmpad,I64 *max_prec,I64 *unary_pre_prec,I64 *paren_prec)
 {
@@ -1021,6 +1047,17 @@ I64 PrsUnaryTerm(CCmpCtrl *cc,CPrsStk *ps,CMemberLst **_local_var,
 		  ICAdd(cc,IC_IMM_I64,
 			tmpf->exe_addr,cmp.internal_types[RT_PTR]);
 	      }
+	      cc->abs_cnts.c_addres++;
+	      Lex(cc);
+	      return PE_MAYBE_MODIFIERS;
+	    } else if ((tmpf->exe_addr==IC_FS || tmpf->exe_addr==IC_GS) &&
+		  PrsIdentIsWhole(cc)) {
+//`&Fs` is the slot IC_FS loads from (RVEmitFsGs()). It used to come out as Fs itself, with no error.
+	      if (tmpf->exe_addr==IC_FS)
+		i=&Fs;
+	      else
+		i=&Gs;
+	      ICAdd(cc,IC_IMM_I64,i,cmp.internal_types[RT_PTR]);
 	      cc->abs_cnts.c_addres++;
 	      Lex(cc);
 	      return PE_MAYBE_MODIFIERS;

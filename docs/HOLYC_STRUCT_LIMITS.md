@@ -2645,7 +2645,8 @@ a jump to itself. Cause: AOTGlblsResolve (Compiler/AsmResolve.HC) patches calls 
 HTF_EXPORT or HTF_RESOLVE, which a body (or `_extern`) sets; the list of calls to any other function was
 never looked at. In the whole-kernel probe 299 calls to 46 functions ended this way. At least 27 of
 the 46 (193 calls) have a body that failed to compile. Re-run after #55: 39 functions, 288 calls; the 7
-that went (`Lex`, `CmpCtrlNew`, ...) are imports now that `Option` works. `Yield` (73 calls) has only an x86 `asm{}` body. **Fix:** each such function is named (`Extern fun has no body: F
+that went (`Lex`, `CmpCtrlNew`, ...) are imports now that `Option` works. `Yield` (73 calls) had only an x86 `asm{}` body. After #57, and with Kernel/Arch/riscv/ArchYield.HC:
+39 functions, 216 calls; `Yield` is gone, `TestExcept` (a label of a dropped block) is new. **Fix:** each such function is named (`Extern fun has no body: F
 (calls:N)`) and counted in `Errs:`, and no BIN is written. A function made an `import` only after it
 was called counts too. An `extern` nobody calls is still fine. The error is counted, not thrown, so
 all of them are listed. Gate: phase3 probe Undef1 (exactly 2 errors, no BIN).
@@ -2682,3 +2683,25 @@ The whole-kernel probe had missed it: an error inside `Cd(` left the rule's brac
 rule off, so it showed only once #55 was fixed. **Fix:** the rule applies only to the typed line itself, not
 to a file or macro under it. Still true: an error inside brackets leaves that count up, so the rule may be off
 at the prompt afterwards. Gate: `make repl-cmp` (ans=40060).
+
+## 57. The guest `Cmp` refused every x86 `asm{}` block, which the host drops — FIXED 2026-12-19
+
+`Cmp` of Kernel_RV.PRJ gave an error for each of them (Sched, StrA, PageTables, MAllocFree, KExcept, Keyboard, KTask,
+PCIBIOS, KMain). **Fix:** PrsAsmBlkDrop (Compiler/Asm.HC) reads the block's text before any of it is parsed and drops
+it, with a warning that names file, line and first label. x86 means an x86 register or a TempleOS asm keyword (`DU8`,
+`ALIGN`). A RISC-V register in the block keeps it, so a mistake in one is still an error; so is a block with
+neither, e.g. a misspelt `wfi` (the host drops that one). Only `Cmp` drops; the prompt still refuses.
+**A dropped block is code that is not there:** a function that was only a label in it counts as "Extern fun has no
+body" if called (#53). Bare x86 opcodes in HolyC code (`CLD`, `PUSHFD`) are a different rule and still refused.
+Measured on the whole kernel: the guest drops 10 blocks, the 10 the host drops; 110 caught errors -> 100,
+the 10 gone are all x86 blocks and none is new. Gate: phase3 probes Asm1 (called value) and Asm2 (1 error, no BIN).
+
+## 58. `&Fs` in the guest compiler was `Fs`, not the address of its slot — FIXED 2026-12-19
+
+MEASURED on repl-cmp: `(&Fs)==Fs;` answered 1, and a store through `&Fs` changed the current task's first field,
+not `Fs`, with no error. `*(&Fs)==Fs` was true all the same, because that field is the task's own address. Cause:
+`Fs` is an `_intern` (IC_FS) there, and `&` of one was dropped. The host has a real variable. **Fix:** PrsUnaryTerm
+(Compiler/PrsExp.HC) gives the slot IC_FS reads; `&Fs->member` is as before. Gate: phase3 probe Asm3.
+Still true: `Fs=x;` is "Invalid lval" in the guest (Kernel/RVKMain.HC:10 has one); store through `&Fs`. And in a BIN
+from `Cmp`, `Fs` is the slot of the system that COMPILED it (RVEmitFsGs embeds the address), so a kernel built on
+the guest does not have an `Fs` of its own yet.
