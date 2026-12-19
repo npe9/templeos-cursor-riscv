@@ -4,6 +4,8 @@
 #define CTRLS_RV_HC
 #define RV_CTRL_BTTN_BORDER 2
 #define BTF_DONT_FREE 1
+extern U0 WinScrollsInit(CTask *task);
+extern CCtrl *ViewAnglesNew(CTask *task = NULL);
 class CCtrlBttnState
 {
   I64 state;

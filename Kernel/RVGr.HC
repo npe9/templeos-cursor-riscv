@@ -28,6 +28,10 @@ U32 rv_palette_std_tpl[COLORS_NUM] = {0x00000000, 0x000000FF, 0x0000FF00, 0x0000
 U32 rv_palette_std[COLORS_NUM];
 // 32-bpp transparent key for GrBlot (TempleOS 8-bit TRANSPARENT=0xFF analogue).
 #define RV_TRANSPARENT 0xFFFFFFFF
+// Below; RVSysGrInit calls them.
+extern U0 RVGrRefresh();
+extern U0 RVTermClear();
+extern U0 RVTermPutS(U8 *st);
 U32 RV_RGB(I64 r, I64 g, I64 b)
 {
   return (r & 255) << 16 | (g & 255) << 8 | (b & 255);
@@ -830,7 +834,7 @@ Bool GrCircle3(CRVDC *dc = NULL, I64 cx, I64 cy, I64 cz, I64 radius, I64 step = 
   GrCircle(dc, cx, cy, radius, step);
   return TRUE;
 }
-
+extern I64 GrHLine(CRVDC *dc = NULL, I64 x1, I64 x2, I64 y, I64 z1 = 0, I64 z2 = 0);
 U0 GrFillCircle(CRVDC *dc = NULL, I64 cx, I64 cy, I64 rad)
 {
   //Filled disk as one GrHLine per row, like stock GrFillCircle (Adam/Gr/GrPrimatives.HC). The

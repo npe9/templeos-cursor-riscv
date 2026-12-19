@@ -22,6 +22,9 @@
 #define RV_PCI_OFF_CLASS    0x08   /* [31:24] class, [23:16] subclass, [15:8] prog-if, [7:0] rev */
 #define RV_PCI_OFF_HDRTYPE  0x0E   /* bit 7 = multifunction */
 #define RV_PCI_OFF_SECBUS   0x19   /* type-1 header: the bus behind this bridge */
+// Defined below, called before.
+extern U16 RVPcieRd16(I64 bus, I64 dev, I64 fn, I64 off);
+extern I64 RVPcieVendor(I64 bus, I64 dev, I64 fn);
 I64 RVPcieBase()
 {
   return CONFIG_PCIE_ECAM_BASE;

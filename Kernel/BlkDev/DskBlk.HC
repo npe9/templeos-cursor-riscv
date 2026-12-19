@@ -1,3 +1,6 @@
+// DskVirtioRV.HC, later in the project.
+extern I64 VirtioBlkRead(I64 sector,U8 *buf);
+extern I64 VirtioBlkWrite(I64 sector,U8 *buf);
 #define ZERO_BUF_SIZE	2048
 U0 BlkWriteZero(CDrv *dv,I64 blk,I64 cnt)
 {//Fill blk cnt with zeros in Drv.

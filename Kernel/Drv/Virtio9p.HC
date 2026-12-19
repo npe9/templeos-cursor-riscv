@@ -194,6 +194,7 @@ I64 NineExportAs(U8 *local_path, U8 *host_name)
 // Mount9pEth — mount over raw Ethernet instead of virtio. This is the board's path: pin the
 // transport, do the ordinary mount, unpin. Everything between is the same code the virtio gates
 // exercise, which is the point of a transport seam.
+extern I64 Mount9p(U8 *prefix, U8 *tag);
 I64 Mount9pEth(U8 *prefix, U8 *tag)
 {
   I64 rc;

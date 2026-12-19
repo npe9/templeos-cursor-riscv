@@ -66,4 +66,6 @@
 #endif
 #define RVSIFIVE_GEM_MTU      1536
 #define RVSIFIVE_GEM_QSZ      2
+// RVSifiveGemYes.HC has the body. RVSifiveGemNo.HC has none: ask RVSifiveGemPresent before a call.
+extern U32 RVSifiveGemRd(I64 off);
 #endif

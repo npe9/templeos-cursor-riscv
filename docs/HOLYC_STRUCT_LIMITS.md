@@ -2772,3 +2772,15 @@ stock and the host do. `(a,b)` as a value is still no expression, on the host as
 **Fix:** PrsVarLst (Compiler/PrsVar.HC) stores into the variable's frame slot. Gate: phase3 probe Host3.
 Also, the eight x86 statements the host skips (`CLD`, `STD`, `MOV_RAX_CR2`, ..., `INVD`) are now skipped by the guest (RVExePubs.HC),
 which had read `CLD` as a goto label. Gate: Host4. `INT n` (Kernel/KDbg.HC) is still unknown.
+
+## 67. A call before the definition, with no prototype, loses its default arguments on the host — OPEN, and SILENT
+
+The host takes a call to a name it has not seen. It cannot know the defaults, so it passes only the arguments that are written
+and the callee reads whatever the other registers hold (#10 is the variadic form of this). The guest refuses the call.
+Found by adding the prototypes the guest needs to Kernel_RV.PRJ and comparing the host's images: six functions grew, by the
+336 bytes the image grew, and no other changed size. Five are in Adam/DolDoc/DocChar.HC. EdCharIns called `DocEntryRun(doc,doc_ce,FALSE)`, which
+stores through its missing fourth argument, `_has_action`, when that is not 0. The sixth, GrFillCircle, missed two arguments that GrHLine ignores.
+**Fixed here:** those calls, by prototypes. **Not fixed:** the host still says nothing, and no gate looks for such a call.
+Measured on the whole kernel with #64-#66 and the prototypes: 51 caught errors -> 9 (KDbg `INT`, DskDrv:371, KMain:169, VirtioInput's macro
+(3), CsrDecodeMstatus (2), RVKMain `Fs=adam`). Missing bodies: 29 functions, 108 calls -> 33, 70. A prototype gives a name no body: 23 of the 33 are
+names whose call was refused before, 16 of them the C runtime's (Kernel/RVRtNames.HH); 3 are functions stopped by one of the 9 errors.

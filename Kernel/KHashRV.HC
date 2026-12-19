@@ -2,6 +2,7 @@
 // KHashA's asm{} is skipped on RV; without these, HashAdd is an import into host
 // holy_rt and mis-handles guest CHashTable pointers.
 // Use index stores (not CHash**) — RV AOT miscompiles some ** stores.
+extern U0 HashDel(CHashSrcSym *tmph); // KHashB.HC, later in the project
 I64 HashStr(U8 *st)
 {
   // TempleOS SYS_HASH_STR (see KHashA.HC).

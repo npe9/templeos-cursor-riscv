@@ -407,7 +407,7 @@ public I64 FsReplay()
 {
   return FsReplayEx(-1);
 }
-
+extern U0 DumpChangesEx(I64 since_epoch = -1);
 public U0 DumpChanges()
 {
   DumpChangesEx(-1);

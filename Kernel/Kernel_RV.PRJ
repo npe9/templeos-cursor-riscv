@@ -16,6 +16,7 @@ Option(OPTf_WARN_DUP_TYPES, ON);
 // Regenerate: make -C templeos-riscv defconfig | menuconfig. Default is QEMU virt (CI).
 #include "RVAutoConf.HH"
 #include "KernelCore.PRJ" // the neutral core, shared with every per-arm kernel PRJ
+#include "RVRtNames.HH" // prototypes of what the C runtime fills on rv64 (no HolyC body here)
 #include "KCmpStubsRV" // HashAddAfter/CallExt*/Doc* stubs + SoftCall ENTER wrappers
 #include "Drv/RVSifivePlat.HC" // SiFive UART/CLINT/PLIC facade (Yes on sifive_u/e)
 #ifndef RV_THIN_LOADER
@@ -116,6 +117,15 @@ Option(OPTf_WARN_DUP_TYPES, ON);
 // tools/check_prj_collisions.py says neither unit collides with anything here; the three other
 // units that define the remaining MISSING names (DocRecalc, DocNew, DocRecalcLib) all do.
 // tests/portability_seam.tsv records the four names this closes.
+// DocChar calls DocEntryRun before DocRun defines it, and the other six have no body in this project
+// (DocForm.HC, DocPopUp.HC and DocFile.HC are not in it).
+extern U0 DocDataFmt(CDoc *doc, CDocEntry *doc_e, I64 d = DOCM_CANCEL);
+extern U0 DocDataScan(CDoc *doc, CDocEntry *doc_e);
+extern I64 DocEntryRun(CDoc *doc, CDocEntry *doc_e, Bool exited, I64 *_has_action = NULL);
+extern U0 DocFormBwd(CDoc *doc, Bool giveup = FALSE);
+extern U0 DocFormFwd(CDoc *doc, Bool giveup = FALSE);
+extern U0 DocInsDoc(CDoc *doc = NULL, CDoc *doc2);
+extern I64 PopUpPickLst(U8 *lst);
 #include "/Adam/DolDoc/DocChar.HC"  // EdCurU8, EdCursorLeft, EdCursorRight
 #include "/Adam/DolDoc/DocRun.HC"   // DocEntryRun
 #include "/Adam/DolDoc/DocFind.HC"
