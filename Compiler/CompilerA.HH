@@ -415,6 +415,7 @@ class CIntermediateStruct
 #define PRS1_NOT_REALLY__EXTERN	0x000500
 
 #define PRSF_UNION		0x010000
+#define PRSF_NO_LABEL		0x020000 //PRS0_EXTERN from `_extern SYM` with no SYM defined
 
 class COptReg
 {

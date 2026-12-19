@@ -248,7 +248,7 @@ U0 PrsGlblVarLst(CCmpCtrl *cc,I64 saved_mode,CHashClass *saved_tmpc,
   I64 i,j,mode,k,val;
   U8 *st;
   CHashExport *tmpex;
-  CHashGlblVar *tmpg;
+  CHashGlblVar *tmpg,*tmpg_old;
   CAOTCtrl *aotc=cc->aotc;
   CAOTHeapGlbl *tmphg;
   CHashClass *tmpc;
@@ -332,6 +332,35 @@ U0 PrsGlblVarLst(CCmpCtrl *cc,I64 saved_mode,CHashClass *saved_tmpc,
       j*=i;
       has_alias=FALSE;
       tmphg=NULL;
+      tmpg_old=NULL;
+      if (cc->flags&CCF_AOT_COMPILE && (mode&255==PRS0_EXTERN &&
+	    mode&PRSF_NO_LABEL || mode&255==PRS0_NULL)) {
+// `_extern SYM T v;` with no SYM is the only declaration v has when SYM's asm{} is for another
+// arch (sys_semas, sys_run_level..), so it makes a zeroed glbl, as on the host. Every later one
+// of v gets the same storage: code that uses it is already out. This project's table only:
+// PrsType's tmpex can be the running system's own v.
+	tmpg_old=HashSingleTableFind(st,cc->htc.glbl_hash_table,HTT_GLBL_VAR);
+	if (tmpg_old && !(tmpg_old->flags&GVF_NO_LABEL) &&
+	      (mode&255==PRS0_NULL || tmpg_old->flags&(GVF_IMPORT|GVF_EXTERN)))
+	  tmpg_old=NULL;
+	if (tmpg_old && (tmpg_old->size!=j ||
+	      OptClassFwd(tmpg_old->var_class)!=OptClassFwd(tmpc)))
+	  LexExcept(cc,"Redefined with a different type at ");
+	if (mode&255==PRS0_EXTERN) {
+	  if (tmpg_old) {
+	    Free(st);
+	    if (cc->token==',') {
+	      Lex(cc);
+	      goto next_var;
+	    }
+	    if (cc->token!=';')
+	      LexExcept(cc,"Missing ';' at");
+	    Lex(cc);
+	    return;
+	  }
+	  mode=mode&~255|PRS0_NULL;
+	}
+      }
       switch (mode&255) {
 	case PRS0__EXTERN:
 	  if (cc->flags&CCF_AOT_COMPILE) {
@@ -369,7 +398,16 @@ U0 PrsGlblVarLst(CCmpCtrl *cc,I64 saved_mode,CHashClass *saved_tmpc,
 	  break;
 	default:
 	  if (cc->flags&CCF_AOT_COMPILE) {
-	    if (Bt(&cc->opts,OPTf_GLBLS_ON_DATA_HEAP)) {
+	    if (tmpg_old) {
+	      tmpg=CAlloc(sizeof(CHashGlblVar));
+	      if (cc->token=='=')
+		tmpg->data_addr=CAlloc(j);
+	      tmpg->data_addr_rip=tmpg_old->data_addr_rip;
+	      tmpg->type=HTT_GLBL_VAR | HTF_EXPORT;
+	      tmpg->flags=GVF_NO_LABEL;
+	      tmpg_old->type&=~HTF_EXPORT; //one export
+	    } else if (Bt(&cc->opts,OPTf_GLBLS_ON_DATA_HEAP) &&
+		  !(mode&PRSF_NO_LABEL)) {
 	      if (cc->token=='=')
 		LexExcept(cc,"Can't init glbl var on data heap in AOT module ");
 	      tmpg=CAlloc(sizeof(CHashGlblVar));
@@ -397,7 +435,9 @@ U0 PrsGlblVarLst(CCmpCtrl *cc,I64 saved_mode,CHashClass *saved_tmpc,
 		  AOTStoreCodeU8(cc,0);
 	      tmpg->data_addr_rip=aotc->rip;
 	      tmpg->type=HTT_GLBL_VAR | HTF_EXPORT;
-	      if (tmpex && tmpex->type & HTT_GLBL_VAR)
+	      if (mode&PRSF_NO_LABEL)
+		tmpg->flags=GVF_NO_LABEL;
+	      else if (tmpex && tmpex->type & HTT_GLBL_VAR)
 		has_alias=TRUE;
 	      for (k=0;k<j;k++)
 		AOTStoreCodeU8(cc,0); //Init AOT glbl to zero.
@@ -489,6 +529,7 @@ U0 PrsGlblVarLst(CCmpCtrl *cc,I64 saved_mode,CHashClass *saved_tmpc,
 	return;
       }
     }
+next_var:
   }
 }
 
@@ -1034,7 +1075,7 @@ U0 PrsLockStmt(CCmpCtrl *cc,I64 try_cnt)
 Bool PrsStmt(CCmpCtrl *cc,I64 try_cnt=0,
   CCodeMisc *lb_break=NULL,I64 cmp_flags=CMPF_PRS_SEMICOLON)
 {
-  I64 i,fsp_flags=0;
+  I64 i,no_label=0,fsp_flags=0;
   CHashExport *tmpex;
   CCodeMisc *g_lb;
   U8 *import_name;
@@ -1161,6 +1202,7 @@ Bool PrsStmt(CCmpCtrl *cc,I64 try_cnt=0,
 // (tests/x86/exec/x_callptr.hc). A defined SYM still binds as stock does.
 		      if (Lex(cc)!=TK_IDENT)
 			LexExcept(cc,"Expecting type at ");
+		      no_label=PRSF_NO_LABEL; //a glbl var gets storage, see PrsGlblVarLst()
 		      goto sm_extern_type;
 		    }
 		    if (*cc->cur_str=='_')
@@ -1190,6 +1232,7 @@ sm_underscore_import:
 		    Free(import_name);
 		    break;
 		  case KW_EXTERN:
+		    no_label=0;
 		    if (cc->token!=TK_IDENT)
 		      LexExcept(cc,"Expecting type at ");
 sm_extern_type:
@@ -1207,7 +1250,7 @@ sm_extern_type:
 		    if (Bt(&cc->opts,OPTf_EXTERNS_TO_IMPORTS))
 		      goto sm_import;
 		    Lex(cc);
-		    PrsGlblVarLst(cc,PRS0_EXTERN|PRS1_NULL,tmpex,0,fsp_flags);
+		    PrsGlblVarLst(cc,PRS0_EXTERN|PRS1_NULL|no_label,tmpex,0,fsp_flags);
 		    break;
 		  case KW_IMPORT:
 		    if (cc->token!=TK_IDENT || !(tmpex=cc->hash_entry) ||

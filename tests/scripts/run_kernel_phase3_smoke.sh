@@ -108,6 +108,8 @@ EXPECT_EXE="RVPhase3: guest #exe OK (__DIR__ value, Cd(__DIR__), Option ON and O
 # "guest probe Cmp Asm1".
 # A `F::` label is the body of an F that has only a prototype, and an asm{} in a function is assembled.
 EXPECT_X86ASM="RVPhase3: guest asm OK (x86 blocks dropped, a dropped label refused; &Fs; labels as bodies, asm in a function; fabsd)."
+# `_extern SYM T v;` with no SYM is a zeroed global, one storage for every declaration of v (called value).
+EXPECT_GLB="RVPhase3: guest _extern globals OK (zeroed storage, one per name, a real label still an alias)."
 # The host's intrinsic names (IC_LOCK_BTS, IC_XCHG_I64, flags, ports) and CLI/STI/PUSHFD/POPFD do what the
 # host's do (called value), and an IC with no RISC-V code is 1 error, no BIN. Wrong: "guest probe SysN wrong:".
 EXPECT_SYS="RVPhase3: guest system ICs OK (host names by value, an IC with no code refused)."
@@ -556,6 +558,7 @@ if printf '%s\n' "$out" | grep -qF "$EXPECT" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_EXE" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_X86ASM" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_SYS" && \
+   printf '%s\n' "$out" | grep -qF "$EXPECT_GLB" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_ADAMCORE" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_STARTOS_BIN" && \
    printf '%s\n' "$out" | grep -qF "$EXPECT_SEED" && \

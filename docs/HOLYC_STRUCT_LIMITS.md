@@ -2740,3 +2740,15 @@ Kernel/Arch/riscv/ArchF64.HC writes `fabsd fa0,fa0` in `Abs::`; a guest `Cmp` re
 There is no such opcode: it is `fsgnjx.d` with the one source in both fields, which the host knew. **Fix:** `fabsd`, `fnegd` and
 `fmvd` in Compiler/Asm_RV.HC. Still true: the dotted spellings (`fabs.d`) and the `.s` ones are host only.
 Gate: phase3 probe Asm5 (called value).
+
+## 63. `_extern SYM T v;` with no SYM had no storage in a guest `Cmp` — FIXED 2026-12-19
+
+Kernel/KernelB.HH declares `sys_semas`, `sys_run_level`, `sys_focus_task` and others as names for labels in x86 asm{}. On
+rv64 there is no such label and no other declaration, so a use was "Feature not implemented" (PrsExp.HC). The host makes
+each an ordinary zeroed global. **Fix:** so does PrsGlblVarLst (Compiler/PrsStmt.HC), and every later declaration of the name
+(Kernel/PCIBIOS.HC repeats KernelC.HH's `c32_eax`) gets the same storage; one of another type is an error. A SYM that is
+defined is still what the variable names. Read in the source, not run: a SYM defined AFTER the `_extern` is not connected to the variable,
+with no message, as on the host; and a plain `extern T v;` used before its definition is still "Feature not implemented".
+Gate: phase3 probes Glb1, Glb2.
+Measured on the whole kernel with #62 and #63: 52 caught errors -> 51 (the `fabsd` one). The probe had turned 250 uses of 32
+such names into imports that were then dropped; now none is. Missing bodies are as before: 29 functions, 108 calls.

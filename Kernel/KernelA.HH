@@ -874,6 +874,7 @@ public class CHashFun:CHashClass
 #define GVF_DATA_HEAP	8
 #define GVF_ALIAS	16
 #define GVF_ARRAY	32
+#define GVF_NO_LABEL	64 //AOT: `_extern SYM T v;` with no SYM. This decl made the storage.
 
 public class CHashGlblVar:CHashSrcSym
 {

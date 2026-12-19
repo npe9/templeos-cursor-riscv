@@ -999,6 +999,21 @@ U0 RVPhase3Asm()
   if (ok == 5)
     RVPhase3Uart("RVPhase3: guest asm OK (x86 blocks dropped, a dropped label refused; &Fs; labels as bodies, asm in a function; fabsd).\n");
 }
+// `_extern SYM T v;` with no SYM makes v a zeroed global of the module, as on the host (Compiler/PrsStmt.HC).
+//   Glb1: each shape KernelB.HH has (U8, U32, I64, a pointer, a class array, a pointer to fun pointers)
+//     is 0 at first, then keeps its own value after all were filled with ones. Two are declared again after
+//     code has used them, one by a second `_extern` and one by a plain definition: the same storage.
+//   Glb2: a SYM that does exist is still what v names (the word of `addi a0,a0,5`), and a later
+//     definition with a value sets the storage the earlier code writes (8, then 9).
+// A second declaration of another type throws, and that KTRAPs, so it is not tested here.
+U0 RVPhase3Glb()
+{
+  I64 ok = 0;
+  ok += RVPhase3ProbeOne("Glb", 1, "class GlC\n{\n  I64 x;\n  U8 y[8];\n};\n_extern GL_N1 U8 gl_a;\n_extern GL_N2 U32 gl_b;\n_extern GL_N3 I64 gl_c;\n_extern GL_N4 U8 *gl_p;\n_extern GL_N5 GlC gl_s[3];\n_extern GL_N6 I64 (**gl_f)(I64 a);\nI64 GlZero()\n{\n  return gl_a+gl_b+gl_c+(gl_p!=0)+(gl_f!=0)+gl_s[0].x+gl_s[2].x+gl_s[2].y[7];\n}\nU0 GlFill()\n{\n  gl_a=0xFF;\n  gl_b=0xFFFFFFFF;\n  gl_c=-1;\n  gl_p=-1;\n  gl_f=-1;\n  gl_s[0].x=-1;\n  gl_s[2].y[7]=0xFF;\n}\nU0 GlSet()\n{\n  gl_s[2].y[7]=7;\n  gl_s[0].x=6;\n  gl_f=5;\n  gl_p=4;\n  gl_c=3;\n  gl_b=2;\n  gl_a=1;\n}\n_extern GL_N2 U32 gl_b;\nI64 gl_c;\npublic I64 Glb1()\n{\n  I64 r=GlZero,*f=&gl_f,*p=&gl_p;\n  GlFill;\n  GlSet;\n  r=r*10+gl_a;\n  r=r*10+gl_b;\n  r=r*10+gl_c;\n  r=r*10+*p;\n  r=r*10+*f;\n  r=r*10+gl_s[0].x;\n  return r*10+gl_s[2].y[7];\n}\n", 1234567);
+  ok += RVPhase3ProbeOne("Glb", 2, "asm {\n_GL_CODE::\n\taddi\ta0,a0,5\n\tret\n}\n_extern _GL_CODE U32 gl_code;\n_extern GL_M1 I64 gl_m;\nU0 GlM()\n{\n  gl_m=9;\n}\nI64 gl_m=8;\npublic I64 Glb2()\n{\n  I64 r=gl_m;\n  GlM;\n  return (r*10+gl_m)*0x1000000+gl_code;\n}\n", 0x59550513);
+  if (ok == 2)
+    RVPhase3Uart("RVPhase3: guest _extern globals OK (zeroed storage, one per name, a real label still an alias).\n");
+}
 // The host's intrinsic names and bare statements (Compiler/RVExePubs.HC RVExePubHostNamesIn), by value.
 //   Sys1: a locked bit op on an odd byte address, and with a negative bit (0, 1, 1, then the byte is 0
 //     again); the exchange (77, then 5); CLI inside PUSHFD, left with no POPFD (MIE 0) and with one
@@ -1087,6 +1102,7 @@ Bool RVPhase3GuestRuntime()
   RVPhase3Exe;
   RVPhase3Asm;
   RVPhase3Sys;
+  RVPhase3Glb;
   // Svc.BIN — second guest module StartOS Loads (Seed-shaped multi-fun + #include).
   RVPhase3Uart("RVPhase3: Runtime staging A:/Runtime/Svc...\n");
   src = "public I64 RuntimeSvcVal()\n" "{\n" "  return 42;\n" "}\n";
