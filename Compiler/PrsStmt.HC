@@ -141,6 +141,7 @@ U0 PrsFun(CCmpCtrl *cc,CHashClass *tmp_return,U8 *name,I64 fsp_flags)
 {
   CMemberLst *tmpm;
   CCodeMisc *saved_leave_label;
+  CIntermediateCode *tmpi;
   I64 i,j,size,*r;
   Bool old_trace;
 
@@ -178,6 +179,14 @@ U0 PrsFun(CCmpCtrl *cc,CHashClass *tmp_return,U8 *name,I64 fsp_flags)
   if (cc->flags&CCF_AOT_COMPILE) {
     AOTCodeAlign(cc);
     cc->htc.fun->exe_addr=cc->aotc->rip;
+    tmpi=cc->coc.coc_head.next;
+    while (tmpi!=&cc->coc.coc_head) {
+      if (tmpi->ic_code==IC_ABS_ADDR && tmpi->ic_flags&ICF_FUN_SELF) {
+	tmpi->ic_data+=cc->htc.fun->exe_addr;
+	tmpi->ic_flags&=~ICF_FUN_SELF;
+      }
+      tmpi=tmpi->next;
+    }
     cc->htc.fun->type|=HTF_EXPORT|HTF_RESOLVE;
     r=COCCompile(cc,&size,&cc->htc.fun->dbg_info,NULL);
     if (r) {
@@ -1433,8 +1442,10 @@ sm_semicolon:
 	    else if (cc->token!=',')
 	      LexExcept(cc,"Missing ';' at");
 	  }
+	  // `a=1,b=2;` is one statement, as in stock and on the host: in a for header, or under an `if`.
 	  // Return directly — goto sm_done may skip local setup under host AOT.
-	  return fsp_flags&FSF_ASM;
+	  if (cc->token!=',') return fsp_flags&FSF_ASM;
+	  fsp_flags&=FSF_ASM;
 	} else
 	  return fsp_flags&FSF_ASM; //TK_EOF
       }

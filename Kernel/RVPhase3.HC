@@ -1014,6 +1014,23 @@ U0 RVPhase3Glb()
   if (ok == 2)
     RVPhase3Uart("RVPhase3: guest _extern globals OK (zeroed storage, one per name, a real label still an alias).\n");
 }
+// Forms the host takes and stock does not (or lost here), by value.
+//   Host1: `&F` inside F: returned, called through, with a constant added, and as an argument. F follows a
+//     3-byte global and a prototype, and has a string, so F's own place is known only after its body.
+//   Host2: `a,b` in both ends of a for header, with a `continue`; and one statement under an `if` not
+//     taken and as a loop's body: 10, 14, 22, then n=5, k=15.
+//   Host3: `I64 (*f)(I64 d)=x;` as a local, alone, with 0, and with another variable after it.
+//   Host4: the x86 statements the host skips are skipped, and only they.
+U0 RVPhase3Host()
+{
+  I64 ok = 0;
+  ok += RVPhase3ProbeOne("Host", 1, "U8 sf_odd[3];\nextern I64 SfAddr(I64 a);\nI64 SfPre()\n{\n  return SfAddr(0);\n}\nI64 SfAddr(I64 a)\n{\n  I64 (*f)(I64 d);\n  U8 *s=\"abc\";\n  if (a==1)\n    return 76+s[1]-'a';\n  if (a==2) {\n    f=&SfAddr;\n    return (*f)(1);\n  }\n  if (a==3)\n    return &SfAddr+8;\n  return &SfAddr;\n}\nI64 SfSub(I64 p,I64 d)\n{\n  return p-d;\n}\nI64 SfArg()\n{\n  return SfSub(&SfArg,5);\n}\npublic I64 Host1()\n{\n  I64 r=0;\n  if (SfAddr(0)==&SfAddr)\n    r+=1;\n  if (SfPre()==&SfAddr)\n    r+=10;\n  if (SfAddr(2)==77)\n    r+=100;\n  if (SfAddr(3)==&SfAddr+8)\n    r+=1000;\n  if (SfArg()+5==&SfArg)\n    r+=10000;\n  return r;\n}\n", 11111);
+  ok += RVPhase3ProbeOne("Host", 2, "public I64 Host2()\n{\n  I64 i,j,k,s=0,n=0;\n  for (i=0,j=10;i<4;i++,j+=3) {\n    if (i==2)\n      continue;\n    s=s*100+i+j;\n  }\n  if (i!=4)\n    n=5,s=0;\n  k=1,n=n+k;\n  for (i=0;i<2;i++)\n    n+=2,k=k*2+n;\n  return s*100+n*10+k;\n}\n", 10142265);
+  ok += RVPhase3ProbeOne("Host", 3, "I64 FpA(I64 d)\n{\n  return d*2;\n}\nI64 FpB(I64 d)\n{\n  return d+100;\n}\nI64 FpI(I64 (*p)(I64 d),I64 d)\n{\n  I64 (*f)(I64 d)=p,x=3;\n  return (*f)(d)+x;\n}\npublic I64 Host3()\n{\n  I64 (*f)(I64 d)=&FpA;\n  I64 (*g)(I64 d)=0;\n  I64 b=9,r=(*f)(21);\n  if (!g)\n    r+=1000;\n  g=&FpB;\n  return FpI(&FpA,5)*100000000+r*10000+(*g)(b);\n}\n", 1310420109);
+  ok += RVPhase3ProbeOne("Host", 4, "public I64 Host4()\n{\n  I64 r=5;\n  CLD\n  r=r*10+1;\n  MOV_RAX_CR2\n  r=r*10+2;\n  WBINVD;\n  return r;\n}\n", 512);
+  if (ok == 4)
+    RVPhase3Uart("RVPhase3: guest host forms OK (&F in F, comma statements, fun ptr init, skipped x86 names).\n");
+}
 // The host's intrinsic names and bare statements (Compiler/RVExePubs.HC RVExePubHostNamesIn), by value.
 //   Sys1: a locked bit op on an odd byte address, and with a negative bit (0, 1, 1, then the byte is 0
 //     again); the exchange (77, then 5); CLI inside PUSHFD, left with no POPFD (MIE 0) and with one
@@ -1103,6 +1120,7 @@ Bool RVPhase3GuestRuntime()
   RVPhase3Asm;
   RVPhase3Sys;
   RVPhase3Glb;
+  RVPhase3Host;
   // Svc.BIN — second guest module StartOS Loads (Seed-shaped multi-fun + #include).
   RVPhase3Uart("RVPhase3: Runtime staging A:/Runtime/Svc...\n");
   src = "public I64 RuntimeSvcVal()\n" "{\n" "  return 42;\n" "}\n";

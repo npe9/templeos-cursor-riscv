@@ -639,10 +639,22 @@ pvl_restart3:
 	  if (cc->token=='=') {
 	    cc->flags=cc->flags&~CCF_DONT_MAKE_RES|
 		  old_flags&CCF_DONT_MAKE_RES;
-	    LexPopRestore(cc);
-	    Lex(cc);
-	    if (!PrsExpression(cc,NULL,TRUE))
-	      throw('Compiler');
+	    if (tmpm->fun_ptr) {
+//`I64 (*f)(I64 d)=x;`: the saved point is at the '(', which is no lval to parse again.
+	      LexPopNoRestore(cc);
+	      PrsTernaryRef(cc,tmpm->offset);
+	      cc->coc.coc_head.last->ic_code=IC_NOP1;
+	      Lex(cc); //skip =
+	      if (!PrsExpression(cc,NULL,FALSE))
+		throw('Compiler');
+	      ICAdd(cc,IC_ASSIGN,0,cmp.internal_types[RT_I64]);
+	      ICAdd(cc,IC_END_EXP,0,0,ICF_RES_NOT_USED);
+	    } else {
+	      LexPopRestore(cc);
+	      Lex(cc);
+	      if (!PrsExpression(cc,NULL,TRUE))
+		throw('Compiler');
+	    }
 	    tmpm->use_cnt=0;
 	    cc->flags|=CCF_DONT_MAKE_RES;
 	  } else

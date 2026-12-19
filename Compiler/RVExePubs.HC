@@ -601,6 +601,15 @@ I64 RVExePubHostNamesIn(CHashTable *table)
   RVExePubDefineIn(table, "PUSHFD", "PushFdPrim;");
   RVExePubDefineIn(table, "POPFD", "PopFdPrim;");
   RVExePubDefineIn(table, "PAUSE", "PausePrim;");
+  // x86 statements with no meaning here, which the host skips (host/parser.c, the same eight).
+  RVExePubDefineIn(table, "CLD", ";");
+  RVExePubDefineIn(table, "STD", ";");
+  RVExePubDefineIn(table, "MOV_RAX_CR2", ";");
+  RVExePubDefineIn(table, "MOV_CR2_RAX", ";");
+  RVExePubDefineIn(table, "MOV_RAX_CR3", ";");
+  RVExePubDefineIn(table, "MOV_CR3_RAX", ";");
+  RVExePubDefineIn(table, "WBINVD", ";");
+  RVExePubDefineIn(table, "INVD", ";");
   return n;
 }
 

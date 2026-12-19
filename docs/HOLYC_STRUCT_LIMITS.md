@@ -2752,3 +2752,23 @@ with no message, as on the host; and a plain `extern T v;` used before its defin
 Gate: phase3 probes Glb1, Glb2.
 Measured on the whole kernel with #62 and #63: 52 caught errors -> 51 (the `fabsd` one). The probe had turned 250 uses of 32
 such names into imports that were then dropped; now none is. Missing bodies are as before: 29 functions, 108 calls.
+
+## 64. `&F` inside F was refused in a guest `Cmp` — FIXED 2026-12-19
+
+Kernel/RVWinSerial.HC takes `&RVWinSerialBt` in its own body ("Can't take addr of extern fun"). F's place is not known
+there: PrsFun sets it after the body is parsed, and a string or a static moves it. **Fix:** the IC_ABS_ADDR holds an offset
+from F (ICF_FUN_SELF, kept when a constant is folded in), and PrsFun adds F's address before COCCompile. Still refused: `&H` for an H
+that has only a prototype so far, and `&F` in the initializer of a static. Gate: phase3 probe Host1 (called value).
+
+## 65. `a=1,b=2;` ended at the comma in the guest — FIXED 2026-12-19
+
+PrsStmt returned after the first expression. In a `for` header that is an error (DskDrv, RVGr, RVSprite, StrUtils). Elsewhere it was
+silent: the next PrsStmt skipped the comma, so `if (c) a=1,b=2;` ran `b=2` always. **Fix:** PrsStmt goes on at a comma, as
+stock and the host do. `(a,b)` as a value is still no expression, on the host as well. Gate: phase3 probe Host2.
+
+## 66. `I64 (*f)(I64 d)=x;` as a local was refused by the guest — FIXED 2026-12-19
+
+"Missing expression at I64": the initializer was parsed again from the saved point, which is the '(' for a function pointer.
+**Fix:** PrsVarLst (Compiler/PrsVar.HC) stores into the variable's frame slot. Gate: phase3 probe Host3.
+Also, the eight x86 statements the host skips (`CLD`, `STD`, `MOV_RAX_CR2`, ..., `INVD`) are now skipped by the guest (RVExePubs.HC),
+which had read `CLD` as a goto label. Gate: Host4. `INT n` (Kernel/KDbg.HC) is still unknown.

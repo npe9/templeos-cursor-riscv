@@ -1634,6 +1634,8 @@ public class CAutoCompleteDictGlbls
 // RV port: marks the argc IMM that PrsFunCall pushes ahead of the vararg VALUES, so the
 // RISC-V backend knows the next ABI slot is argv and must be a POINTER to that stack slot.
 #define ICF_RV_VA_ARGC			0x200000000
+// `&F` inside F in a Cmp: IC_ABS_ADDR's ic_data is an offset from F until PrsFun adds F's address.
+#define ICF_FUN_SELF			0x400000000
 #define ICG_NO_CVT_MASK			0x1FFFFFF00
 
 #define IC_BODY_SIZE			0x83
