@@ -974,6 +974,10 @@ U0 RVPhase3Exe()
 //   Asm2: a label of a dropped block has no body. Calling it is 1 error, and no BIN.
 //   Asm3: `&Fs` is Fs's slot, not Fs: what is stored through it is what Fs then reads. (The project
 //     has no KernelB.HH, so it declares the intrinsic, 0x15 = IC_FS, under its own name.)
+//   Asm4: a label is the body of a function that has only a prototype: a plain extern called before
+//     the block (7), one named like a mnemonic, `Call::`, with a local label `add:` (105, 7), an _intern
+//     (3), and an `_extern` of no known symbol, which calls another such label from asm (61). The block
+//     follows a 3-byte global. An asm{} inside a function, `sp` in it, is assembled, not read as HolyC (61).
 // That a RISC-V block with a mistake stays an error is not tested here: it throws, and that KTRAPs.
 U0 RVPhase3Asm()
 {
@@ -989,8 +993,30 @@ U0 RVPhase3Asm()
   else
     RVPhase3UartI64("RVPhase3: guest probe Asm2 wrong: err=", err);
   ok += RVPhase3ProbeOne("Asm", 3, "_intern 0x15 I64 *AsFs();\npublic I64 Asm3()\n{\n  I64 **s=&AsFs;\n  I64 *o=*s;\n  I64 r;\n  *s=0x1234;\n  r=AsFs;\n  *s=o;\n  return r+(AsFs==o);\n}\n", 0x1235);
-  if (ok == 3)
-    RVPhase3Uart("RVPhase3: guest x86 asm OK (2 blocks dropped, the RISC-V one kept, a dropped label refused; &Fs).\n");
+  ok += RVPhase3ProbeOne("Asm", 4, "extern I64 LbAdd(I64 a,I64 b);\n_extern _LB_NONE I64 LbCall(I64 a);\n_intern 0x77 I64 LbSub(I64 a,I64 b);\nextern I64 Call(I64 a);\nextern I64 LbFf();\nI64 LbPre()\n{\n  return LbAdd(3,4);\n}\nU8 lb_odd[3];\nasm {\nLbAdd::\n\tadd\ta0,a0,a1\n\tret\nCall::\n\tbeq\ta0,zero,add\n\taddi\ta0,a0,100\n\tret\nadd:\n\tli\ta0,7\n\tret\nLbSub::\n\tsub\ta0,a0,a1\n\tret\nLbCall::\n\taddi\tsp,sp,-16\n\tsd\tra,8(sp)\n\tli\ta1,50\n\tcall\tLbAdd\n\tld\tra,8(sp)\n\taddi\tsp,sp,16\n\tret\nLbFf::\n\tcsrr\ta0,0x001\n\tret\n\tunimp\n}\nI64 LbIn(I64 x)\n{\n  I64 y=x*2;\n  asm {\n\taddi\tsp,sp,-16\n\tli\tt0,21\n\tsd\tt0,0(sp)\n\tli\tt0,0\n\tld\tt0,0(sp)\n\tcsrw\t0x001,t0\n\taddi\tsp,sp,16\n  }\n  return y+LbFf;\n}\npublic I64 Asm4()\n{\n  I64 r=LbPre;\n  r=r*1000+Call(5);\n  r=r*10+Call(0);\n  r=r*10+LbSub(9,6);\n  r=r*100+LbCall(11);\n  return r*100+LbIn(20);\n}\n", 7105736161);
+  if (ok == 4)
+    RVPhase3Uart("RVPhase3: guest asm OK (x86 blocks dropped, a dropped label refused; &Fs; labels as bodies, asm in a function).\n");
+}
+// The host's intrinsic names and bare statements (Compiler/RVExePubs.HC RVExePubHostNamesIn), by value.
+//   Sys1: a locked bit op on an odd byte address, and with a negative bit (0, 1, 1, then the byte is 0
+//     again); the exchange (77, then 5); CLI inside PUSHFD, left with no POPFD (MIE 0) and with one
+//     (MIE back: 8+1); a port read (0).
+//   Sys2: an IC this back end has no code for (0x6D, IC_CARRY) is 1 error and no BIN, not a NOP.
+U0 RVPhase3Sys()
+{
+  I64 ok = 0, err;
+  U8 *src;
+  ok += RVPhase3ProbeOne("Sys", 1, "_intern IC_XCHG_I64 I64 SyX(I64 *dst,I64 d);\n_intern IC_LOCK_BTS Bool SyS(U8 *b,I64 n);\n_intern IC_LOCK_BTR Bool SyR(U8 *b,I64 n);\n_intern IC_GET_FLAGS I64 SyG();\n_intern IC_SET_FLAGS U0 SyF(I64 f);\n_intern IC_PORT_IN_U8 U8 SyI(I64 port);\nI64 SyP(I64 x)\n{\n  PUSHFD\n  CLI\n  if (x)\n    return SyG&8;\n  POPFD\n  return (SyG&8)+1;\n}\npublic I64 Sys1()\n{\n  I64 a[2],g=77,r,f=SyG;\n  U8 *b=a;\n  a[0]=0;\n  STI\n  r=SyS(b+1,3);\n  r=r*10+SyS(b+1,3);\n  r=r*10+SyR(b+3,-13);\n  r=r*10+(a[0]==0);\n  r=r*100+SyX(&g,5);\n  r=r*10+g;\n  r=r*10+SyP(1);\n  STI\n  r=r*10+SyP(0);\n  r=r*10+SyI(0x61);\n  SyF(f);\n  return r;\n}\n", 111775090);
+  RVPhase3Uart("RVPhase3: guest probe Cmp Sys2\n");
+  src = "_intern 0x6D I64 SyC();\npublic I64 Sys2()\n{\n  return SyC;\n}\n";
+  FileWrite("A:/Runtime/Sys2.PRJ", src, StrLen(src));
+  err = (*rv_phase3_loaded_cmp)("A:/Runtime/Sys2.PRJ", NULL, "A:/Runtime/Sys2.BIN", 0);
+  if (err == 1 && !FileFind("A:/Runtime/Sys2.BIN"))
+    ok++;
+  else
+    RVPhase3UartI64("RVPhase3: guest probe Sys2 wrong: err=", err);
+  if (ok == 2)
+    RVPhase3Uart("RVPhase3: guest system ICs OK (host names by value, an IC with no code refused).\n");
 }
 
 Bool RVPhase3GuestRuntime()
@@ -1058,6 +1084,7 @@ Bool RVPhase3GuestRuntime()
   RVPhase3FarUndef;
   RVPhase3Exe;
   RVPhase3Asm;
+  RVPhase3Sys;
   // Svc.BIN — second guest module StartOS Loads (Seed-shaped multi-fun + #include).
   RVPhase3Uart("RVPhase3: Runtime staging A:/Runtime/Svc...\n");
   src = "public I64 RuntimeSvcVal()\n" "{\n" "  return 42;\n" "}\n";

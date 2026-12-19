@@ -517,8 +517,8 @@ I64 RVExePubInternFsGsIn(CHashTable *table)
 }
 /* Stock KernelB.HH `_intern` functions: PrsExp emits tmpf->exe_addr as the IC
  * (Ff_INTERNAL), so the REPL/Soft hash needs them as CHashFun entries. Only
- * the ICs OptPass_RV implements are planted; x86-only ones (In/Out, Carry,
- * RFlags, InvlPg) stay out. Kernel HTT_EXPORT_SYS_SYM entries of the same
+ * the ICs OptPass_RV implements are planted; stock's own names for the x86-only ones (In/Out,
+ * Carry, RFlags, InvlPg) stay out. Kernel HTT_EXPORT_SYS_SYM entries of the same
  * name (Bt/Bts/StrLen…) are address constants, not callable — these win. */
 CHashFun *RVExePubInternNew(CHashTable *table, U8 *name, I64 ic, CHashClass *ret, I64 arg_cnt)
 {
@@ -538,6 +538,72 @@ CHashFun *RVExePubInternNew(CHashTable *table, U8 *name, I64 ic, CHashClass *ret
   return tmpf;
 }
 
+U0 RVExePubDefineIn(CHashTable *table, U8 *name, U8 *val)
+{
+  // DefineLoad() for a table other than Fs->hash_table.
+  CHashDefineStr *tmph;
+  if (HashFind(name, table, HTT_DEFINE_STR))
+    return;
+  tmph = CAlloc(sizeof(CHashDefineStr));
+  tmph->type = HTT_DEFINE_STR;
+  tmph->str = StrNew(name);
+  tmph->data = StrNew(val);
+  tmph->cnt = -1;
+  HashAdd(tmph, table);
+}
+
+U0 RVExePubDefineI64In(CHashTable *table, U8 *name, I64 val)
+{
+  U8 buf[32];
+  StrPrint(buf, "%d", val);
+  RVExePubDefineIn(table, name, buf);
+}
+
+I64 RVExePubHostNamesIn(CHashTable *table)
+{
+  // Names the HOST compiler knows and stock does not: its intrinsics' numbers, as KernelB.HH and
+  // KUtilsPortable.HC write them after `_intern`, and its bare statements `CLI` ... `PAUSE`. The
+  // stack arms' twin is BSInternNames (StkPubs.HC), which says why these are no #defines in a header
+  // the host reads too. IC_GET_TSC is absent: the host's reads `time`, IC_RDTSC here `cycle`.
+  // The ';' is in the define because kernel sources write the statement without one (`PUSHFD`
+  // on its own line); a second one is an empty statement.
+  CHashClass *u0 = cmp.internal_types[RT_U0];
+  I64 n = 0;
+  RVExePubDefineI64In(table, "IC_PORT_IN_U8", IC_IN_U8);
+  RVExePubDefineI64In(table, "IC_PORT_IN_U16", IC_IN_U16);
+  RVExePubDefineI64In(table, "IC_PORT_IN_U32", IC_IN_U32);
+  RVExePubDefineI64In(table, "IC_PORT_OUT_U8", IC_OUT_U8);
+  RVExePubDefineI64In(table, "IC_PORT_OUT_U16", IC_OUT_U16);
+  RVExePubDefineI64In(table, "IC_PORT_OUT_U32", IC_OUT_U32);
+  // Not IC_SWAP_I64, which swaps two pointees and is not atomic.
+  RVExePubDefineI64In(table, "IC_XCHG_I64", IC_LXCHG_I64);
+  RVExePubDefineI64In(table, "IC_LOCK_BTS", IC_LBTS);
+  RVExePubDefineI64In(table, "IC_LOCK_BTR", IC_LBTR);
+  RVExePubDefineI64In(table, "IC_LOCK_BTC", IC_LBTC);
+  RVExePubDefineI64In(table, "IC_GET_FLAGS", IC_GET_RFLAGS);
+  RVExePubDefineI64In(table, "IC_SET_FLAGS", IC_SET_RFLAGS);
+  RVExePubDefineI64In(table, "IC_INVLPG", IC_INVLPG);
+  if (RVExePubInternNew(table, "HltPrim", IC_LHLT, u0, 0))
+    n++;
+  if (RVExePubInternNew(table, "CliPrim", IC_LCLI, u0, 0))
+    n++;
+  if (RVExePubInternNew(table, "StiPrim", IC_LSTI, u0, 0))
+    n++;
+  if (RVExePubInternNew(table, "PushFdPrim", IC_LPUSHFD, u0, 0))
+    n++;
+  if (RVExePubInternNew(table, "PopFdPrim", IC_LPOPFD, u0, 0))
+    n++;
+  if (RVExePubInternNew(table, "PausePrim", IC_LPAUSE, u0, 0))
+    n++;
+  RVExePubDefineIn(table, "HLT", "HltPrim;");
+  RVExePubDefineIn(table, "CLI", "CliPrim;");
+  RVExePubDefineIn(table, "STI", "StiPrim;");
+  RVExePubDefineIn(table, "PUSHFD", "PushFdPrim;");
+  RVExePubDefineIn(table, "POPFD", "PopFdPrim;");
+  RVExePubDefineIn(table, "PAUSE", "PausePrim;");
+  return n;
+}
+
 I64 RVExePubInternsIn(CHashTable *table)
 {
   CHashFun *tmpf;
@@ -545,6 +611,7 @@ I64 RVExePubInternsIn(CHashTable *table)
   I64 n = 0, i;
   if (!table || !cmp.internal_types)
     return 0;
+  n = RVExePubHostNamesIn(table);
   u0 = cmp.internal_types[RT_U0];
   i64t = cmp.internal_types[RT_I64];
   u64t = cmp.internal_types[RT_U64];
@@ -841,6 +908,10 @@ I64 RVExePubsWireAddrs(I64 *addrs)
   RVExePubCDirEntryLiteIn(Fs->hash_table);
   RVExePubCDateStructLiteIn(Fs->hash_table);
   n += RVExePubInternsIn(Fs->hash_table);
+  // A Cmp sees cmp.asm_hash and not Fs->hash_table. These are the only plants a project cannot
+  // bring itself; the loaded Compiler.BIN gets all of them there (RVCmpWireAsmHash).
+  if (cmp.asm_hash)
+    RVExePubHostNamesIn(cmp.asm_hash);
   n += RVExePubExeIn;
   // Compiler-unit debug entry points (local addresses): PassTrace dumps ICs per pass.
   if (!HashFind("PassTrace", Fs->hash_table, HTT_FUN)) {

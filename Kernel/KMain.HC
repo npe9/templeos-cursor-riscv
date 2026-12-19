@@ -13,6 +13,7 @@ U0 SysGlblsInit()
   blkdev.dft_iso_c_filename	=AStrNew(DFT_ISO_C_FILENAME);
   blkdev.tmp_filename		=AStrNew("~/Tmp.DD.Z");
   blkdev.dvd_boot_is_good=TRUE;
+#ifndef KERNEL_NO_CFG
   #exe {
     if (!kernel_cfg->mount_ide_auto_hd_let)
       kernel_cfg->mount_ide_auto_hd_let='C';
@@ -23,6 +24,7 @@ U0 SysGlblsInit()
     StreamPrint("blkdev.first_dvd_drv_let=%d;",
 	  kernel_cfg->mount_ide_auto_cd_let);
   }
+#endif
 
   DbgMode(ON);
   rev_bits_table=CAlloc(256);
@@ -37,12 +39,14 @@ U0 SysGlblsInit()
   fp_getstr2=&SysGetStr2;
   KeyDevInit;
 
+#ifndef KERNEL_NO_CFG
   #exe {
     StreamPrint("blkdev.boot_drv_let='%C';",kernel_cfg->boot_drv_let);
     StreamPrint("#exe{Option(OPTf_WARN_PAREN,OFF);}");
     StreamPrint("DskCacheInit(%s);",kernel_cfg->dsk_cache_size_exp);
     StreamPrint("#exe{Option(OPTf_WARN_PAREN,ON);}");
   };
+#endif
 
   pow10_I64=CAlloc(sizeof(F64)*(308+308+1));
   for (i=-308;i<309;i++)
@@ -175,12 +179,14 @@ U0 KMain()
   BlkDevsInitAll;
   "DskChg(':');\n";
   DskChg(':');
+#ifndef KERNEL_NO_CFG
   #exe {
     StreamPrint("HomeSet(\"%s\");\n"
 	  "blkdev.ins_base0=%d;blkdev.ins_base1=%d;blkdev.ins_unit =%d;\n",
 	  kernel_cfg->home_dir,
 	  blkdev.ins_base0,blkdev.ins_base1,blkdev.ins_unit);
   }
+#endif
   Gs->idle_task->cur_dv=blkdev.let_to_drv[*blkdev.home_dir-'A'];
   DrvRep;
   if (blkdev.dvd_boot_is_good) {
@@ -193,12 +199,14 @@ U0 KMain()
   }
   LBts(&sys_run_level,RLf_BLKDEV);
 
+#ifndef KERNEL_NO_CFG
   #exe {
     if (!kernel_cfg->opts[CFG_NO_MP])
       StreamPrint("\"MultiCore Start\\n\\n\";"
 	    "Core0StartMP;"
 	    "LBts(&sys_run_level,RLf_MP);");
   };
+#endif
 
   KbdMsInit;
   MsInit;

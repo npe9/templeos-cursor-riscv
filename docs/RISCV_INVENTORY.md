@@ -283,10 +283,10 @@ transitions.
 Handled as warnings/no-ops or remaps, not planted in the REPL hash (`STOCK_PARITY.md`,
 "Deliberately different"):
 
-- `IC_IN_U8/U16/U32`, `IC_OUT_U8/U16/U32` → `PrintWarn("Port I/O not supported on
-  RISC-V (use MMIO)")` (`OptPass_RV.HC:1150-1159`).
-- `IC_CLFLUSH` → `FENCE iorw,iorw` (`OptPass_RV.HC:1140-1143`).
-- `IC_INVLPG` → `SFENCE.VMA` (`OptPass_RV.HC:1145-1148`).
+- `IC_IN_U8/U16/U32`, `IC_OUT_U8/U16/U32` → the arguments are dropped and a read answers 0, as the
+  host does (`ICSysRV`, `Compiler/BackB_RV.HC`; limit #60).
+- `IC_CLFLUSH` → `FENCE iorw,iorw` (`ICSysRV`).
+- `IC_INVLPG` → `SFENCE.VMA` (`ICSysRV`).
 - `IC_RDTSC` → `rdcycle`.
 - `IC_FS/GS`, `IC_MOV_FS/GS` → load Compiler Fs/Gs slots (not x86 segment regs).
 - **Fallthrough default:** any IC with no case →

@@ -85,7 +85,10 @@ CAOT *CmpJoin(CCmpCtrl *cc,I64 cmp_flags,U8 *map_name=NULL,U8 mapfile_drv_let=0)
       Lex(cc);
     if (!(cmp_flags&CMPF_ONE_ASM_INS))
       cmp_flags|=CMPF_PRS_SEMICOLON;
-    if (cc->flags&CCF_AOT_COMPILE) {
+    if (cc->flags&CCF_AOT_COMPILE && cmp_flags&CMPF_ASM_BLK && cc->token=='{') {
+      // asm{} inside a function: cc->token is its '{', which LexStmt2Bin would read as a HolyC block.
+      PrsAsmBlk(cc,cmp_flags);
+    } else if (cc->flags&CCF_AOT_COMPILE) {
       while (cc->token!=TK_EOF) {
 	buf=LexStmt2Bin(cc,NULL,cmp_flags);
 	if (buf!=INVALID_PTR) {
@@ -117,6 +120,8 @@ CAOT *CmpJoin(CCmpCtrl *cc,I64 cmp_flags,U8 *map_name=NULL,U8 mapfile_drv_let=0)
       PrsStmt(cc,,,cmp_flags);
     if (AOTGlblsResolve(cc,res))
       okay=FALSE;
+    if (cc->flags&CCF_AOT_COMPILE && cc->error_cnt)
+      okay=FALSE; //An error that was counted, not thrown (an IC with no code): no BIN.
   } catch {
     if (Fs->except_ch=='Compiler' && !(cmp_flags&CMPF_ASM_BLK)) {
       LexPutPos(cc);

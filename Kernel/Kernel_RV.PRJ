@@ -7,10 +7,11 @@ Cd(__DIR__);
 ;
 Option(OPTf_WARN_PAREN, ON);
 Option(OPTf_WARN_DUP_TYPES, ON);
-#include "KCfg"
-CKCfg *kernel_cfg;
-kernel_cfg = KCfgNew;
 };
+// No KCfg here. It asks at the keyboard, while the kernel compiles, for x86 settings: the IDE
+// drives and their I/O ports, the BIOS memory fills, the core count. This kernel's settings are the
+// Kconfig ones below. KERNEL_NO_CFG takes out the #exe{} blocks that read its answers.
+#define KERNEL_NO_CFG 1
 // Platform Kconfig → templeos-riscv/.config → RVAutoConf.HH (UART/CLINT/PLIC/virtio/FB/entry).
 // Regenerate: make -C templeos-riscv defconfig | menuconfig. Default is QEMU virt (CI).
 #include "RVAutoConf.HH"
@@ -156,4 +157,3 @@ kernel_cfg = KCfgNew;
 #include "RVThinLoader.HH" // G9 thin-loader handoff decls (body in thin-loader demo)
 #endif
 #include "RVKMain"   // RVKMain last — may call RVSysGrInit / RVSysWinInit
-#exe {KCfgDel(kernel_cfg);};

@@ -1251,27 +1251,29 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
       ICMov(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, MDF_REG + RT_I64, RV_REG_A0, 0, rip2);
     }
     break;
+    case IC_RIP :
+    // `$$` in HolyC code: the address of this IC.
+    RVEmitU(tmpi, RV_OP_AUIPC, RV_REG_T0, 0);
+    ICMov(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, MDF_REG + RT_I64, RV_REG_T0, 0, rip2);
+    break;
     case IC_CLFLUSH :
-    // Cache flush - use FENCE instruction
-    // FENCE iorw, iorw (full memory fence)
-    RVEmitI(tmpi, RV_OP_SYSTEM, RV_REG_ZERO, 0, RV_REG_ZERO, 0x0FF);
-    break;
     case IC_INVLPG :
-    // Invalidate TLB - supervisor mode instruction
-    // SFENCE.VMA (requires privilege)
-    RVEmitR(tmpi, RV_OP_SYSTEM, RV_REG_ZERO, 0, RV_REG_ZERO, RV_REG_ZERO, 0x09);
-    break;
-    /* Port I/O - Not available on RISC-V */
+    case IC_LXCHG_I64 :
+    case IC_GET_RFLAGS :
+    case IC_SET_RFLAGS :
+    case IC_LHLT :
+    case IC_LCLI :
+    case IC_LSTI :
+    case IC_LPUSHFD :
+    case IC_LPOPFD :
+    case IC_LPAUSE :
     case IC_IN_U8 :
     case IC_IN_U16 :
     case IC_IN_U32 :
     case IC_OUT_U8 :
     case IC_OUT_U16 :
     case IC_OUT_U32 :
-    // RISC-V uses memory-mapped I/O
-    // These should be replaced with MMIO loads/stores
-    // For now, generate warning
-    PrintWarn("Port I/O not supported on RISC-V (use MMIO)\n");
+    ICSysRV(tmpi, rip2);
     break;
     /* Fs()/Gs() _intern — load Compiler Fs/Gs slot (not x86 segment regs). */
     case IC_FS :
@@ -1604,9 +1606,14 @@ U0 ICToRISCV(CCmpCtrl *cc, CIntermediateCode *tmpi, U8 *buf, I64 rip, I64 *_rip2
     ICFPow(tmpi, rip2);
     break;
     default:
-    PrintWarn("IC opcode %d (%s) not implemented for RISC-V\n", code, intermediate_code_table[code].name);
+    // A NOP stands in, so a Cmp must not write the module: the missing op is an error there,
+    // counted once, in the pass that emits.
+    if (buf) {
+      PrintWarn("IC opcode %d (%s) not implemented for RISC-V\n", code, intermediate_code_table[code].name);
+      if (cc->flags & CCF_AOT_COMPILE)
+        cc->error_cnt++;
+    }
     RVNop(tmpi);
-    // Emit NOP as placeholder
     break;
   }
   RVCvtArgsOut(tmpi, cvt_args, rip2);

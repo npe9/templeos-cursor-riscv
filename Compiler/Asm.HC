@@ -1016,6 +1016,48 @@ Bool PrsAsmBlkDrop(CCmpCtrl *cc)
 #endif
 }
 
+#ifdef CMP_RV_ASM
+Bool AsmIdentIsLabel(CCmpCtrl *cc)
+{//cc->token is an ident: is a ':' next? Reads the text only, so the lexer does not move.
+  U8 *ptr=cc->cur_buf_ptr;
+  I64 ch=CH_SPACE;
+  if (cc->flags&CCF_USE_LAST_U16)
+    ch=cc->last_U16;
+  while (ch==CH_SPACE || ch=='\t') {
+    if (!ptr)
+      return FALSE;
+    ch=*ptr++;
+  }
+  return ch==':';
+}
+
+Bool AsmFunLabel(CCmpCtrl *cc,Bool is_label)
+{//`F::` in a Cmp, F a fun of this project with a prototype and no body yet: the label IS its body, as
+//on the host. KernelB.HH declares Floor() and Kernel/Arch/<isa>/ArchUtils.HC has `Floor::`.
+  CAOTCtrl *aotc=cc->aotc;
+  CHashFun *tmpf=cc->hash_entry;
+  if (!is_label || !(cc->flags&CCF_AOT_COMPILE) || cc->htc.local_var_lst ||
+	!(tmpf->type&HTT_FUN))
+    return FALSE;
+  if (tmpf->type&HTF_IMPORT)
+    LexExcept(cc,"attempt to define import at ");
+  if (!Bt(&tmpf->flags,Cf_EXTERN) && !Bt(&tmpf->flags,Ff_INTERNAL))
+    LexExcept(cc,"Redefinition at ");
+  if (Lex(cc)!=TK_DBL_COLON)
+    LexExcept(cc,"Expecting '::' at ");
+  AOTLocalsResolve(cc);
+  Btr(&tmpf->flags,Ff_INTERNAL); //An _intern with a body is a real call from here on, see PrsFun().
+  LBtr(&tmpf->flags,Cf_EXTERN);
+  tmpf->exe_addr=aotc->rip;
+  tmpf->type|=HTF_EXPORT|HTF_RESOLVE;
+  HashSrcFileSet(cc,tmpf);
+  aotc->last_label=tmpf->str;
+  g_rv_asm_exports++;
+  Lex(cc);
+  return TRUE;
+}
+#endif
+
 U0 PrsAsmBlk(CCmpCtrl *cc,I64 cmp_flags)
 {
   CAOTCtrl *aotc=cc->aotc;
@@ -1025,6 +1067,7 @@ U0 PrsAsmBlk(CCmpCtrl *cc,I64 cmp_flags)
   CHashExport *tmpex;
   U8 *next_last_label;
   CCodeMisc *g_lb;
+  Bool is_label=FALSE;
 
 #ifdef CMP_STK_ASM
   // A BackStk arm (x86-64, arm64) assembles its own GNU text (Compiler/AsmText.HC); below is
@@ -1041,6 +1084,8 @@ U0 PrsAsmBlk(CCmpCtrl *cc,I64 cmp_flags)
 #ifdef CMP_RV_ASM
   g_rv_asm_exports=0;
   rv_asm_fixup_cnt=0;
+  if (cc->flags&CCF_AOT_COMPILE && aotc->rip&1)
+    AOTCodeAlign(cc); //An odd-sized glbl came before it.
 #endif
   if (!(cmp_flags&CMPF_ONE_ASM_INS)) {
     if (cc->token!='{')
@@ -1049,6 +1094,10 @@ U0 PrsAsmBlk(CCmpCtrl *cc,I64 cmp_flags)
   }
   while (cc->token && cc->token!='}') {
     AsmLineLst(cc);
+#ifdef CMP_RV_ASM
+    // A name with a ':' after it is a label, whatever else it is: `Call::` was read as `call`.
+    is_label=cc->token==TK_IDENT && AsmIdentIsLabel(cc);
+#endif
     if (cc->token==TK_IDENT && cc->hash_entry) {
       if (cc->hash_entry->type&HTT_ASM_KEYWORD) {
 	i=cc->hash_entry->user_data0;
@@ -1190,14 +1239,15 @@ U0 PrsAsmBlk(CCmpCtrl *cc,I64 cmp_flags)
 	} else
 	  LexExcept(cc,"Redefinition at ");
 #ifdef CMP_RV_ASM
-      } else if (PrsAsmRVIns(cc)) {
+      } else if (AsmFunLabel(cc,is_label)) {
+      } else if (!is_label && PrsAsmRVIns(cc)) {
 	// RISC-V mnemonic (hash_entry was something else / unused)
 #endif
       } else
 	LexExcept(cc,"Syntax error at ");
     } else if (cc->token==TK_IDENT) {
 #ifdef CMP_RV_ASM
-      if (PrsAsmRVIns(cc)) {
+      if (!is_label && PrsAsmRVIns(cc)) {
 	// RISC-V insn with no prior hash_entry (e.g. addi)
       } else {
 #endif

@@ -4,6 +4,54 @@
 // file every arm's image includes (docs/SELF_HOST_PER_ISA.md section 2, the gap metric). Another
 // arm supplies its own Kernel/Arch/<isa>/ArchCsr.HC, or leaves the names undefined -- never a stub
 // that reads 0.
+// Prototypes: each label below is the body of one of these. The guest compiler has no call to a
+// name that is only a label.
+extern I64 RVWinCsrrMstatus();
+extern I64 RVWinCsrrFcsr();
+extern I64 RVWinCsrrPmpcfg0();
+extern I64 RVWinCsrrPmpcfg2();
+extern I64 RVWinCsrrPmpaddr0();
+extern I64 RVWinCsrrPmpaddr1();
+extern I64 RVWinCsrrPmpaddr2();
+extern I64 RVWinCsrrPmpaddr3();
+extern I64 RVWinCsrrPmpaddr4();
+extern I64 RVWinCsrrPmpaddr5();
+extern I64 RVWinCsrrPmpaddr6();
+extern I64 RVWinCsrrPmpaddr7();
+extern I64 RVWinCsrrPmpaddr8();
+extern I64 RVWinCsrrPmpaddr9();
+extern I64 RVWinCsrrPmpaddr10();
+extern I64 RVWinCsrrPmpaddr11();
+extern I64 RVWinCsrrPmpaddr12();
+extern I64 RVWinCsrrPmpaddr13();
+extern I64 RVWinCsrrPmpaddr14();
+extern I64 RVWinCsrrPmpaddr15();
+extern I64 RVWinCsrrMcycle();
+extern I64 RVWinCsrrMinstret();
+extern I64 RVWinCsrrMie();
+extern I64 RVWinCsrrMip();
+extern I64 RVWinCsrrMepc();
+extern I64 RVWinCsrrMcause();
+extern I64 RVWinCsrrMtval();
+extern I64 RVWinCsrrMtvec();
+extern I64 RVWinCsrrMscratch();
+extern I64 RVWinCsrrMisa();
+extern I64 RVWinCsrrMhartid();
+extern I64 RVWinCsrrMedeleg();
+extern I64 RVWinCsrrMideleg();
+extern I64 RVWinCsrrMcounteren();
+extern I64 RVWinCsrrSstatus();
+extern I64 RVWinCsrrSie();
+extern I64 RVWinCsrrSip();
+extern I64 RVWinCsrrStvec();
+extern I64 RVWinCsrrSepc();
+extern I64 RVWinCsrrScause();
+extern I64 RVWinCsrrStval();
+extern I64 RVWinCsrrSatp();
+extern I64 RVWinCsrrCycle();
+extern I64 RVWinCsrrTime();
+extern I64 RVWinCsrrInstret();
+extern U0 RVWinSerialFaultAsm();
 asm {
 	RVWinCsrrMstatus::
 	csrr	a0, 0x300
@@ -152,6 +200,7 @@ asm {
 	ret
 }
 // mcycle for Clk()'s core-clock measurement (Kernel/RVClkUi.HC). Moved verbatim from there.
+extern I64 RVClkRdMCycle();
 asm {
 	RVClkRdMCycle::
 	csrr	a0, 0xB00

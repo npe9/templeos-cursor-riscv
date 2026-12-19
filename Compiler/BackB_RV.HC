@@ -121,6 +121,30 @@ U0 ICBitOpsCore(CIntermediateCode *tmpi, CICArg *ai, CICArg *as, Bool by_val, I6
     }
     return;
   }
+  if (lock) {
+    // bit_field is any byte address (KMain: LBts(rev_bits_table+i,j)) and a misaligned AMO traps,
+    // so take the byte of the bit, then the ALIGNED WORD that byte is in, as the host does.
+    RVSrai(tmpi, RV_REG_T2, RV_REG_T1, 3);
+    RVAdd(tmpi, RV_REG_T0, RV_REG_T0, RV_REG_T2);
+    RVAndi(tmpi, RV_REG_T2, RV_REG_T0, 3);
+    RVSub(tmpi, RV_REG_T0, RV_REG_T0, RV_REG_T2);
+    RVSlli(tmpi, RV_REG_T2, RV_REG_T2, 3);
+    RVAndi(tmpi, RV_REG_T1, RV_REG_T1, 7);
+    RVAdd(tmpi, RV_REG_T1, RV_REG_T1, RV_REG_T2);
+    RVAddi(tmpi, RV_REG_T3, RV_REG_ZERO, 1);
+    RVSll(tmpi, RV_REG_T3, RV_REG_T3, RV_REG_T1);
+    // amo{or,and,xor}.w.aqrl t2, t3, (t0): t2 = old word. funct7 = funct5<<2 | aq | rl.
+    if (op == 1)
+      RVEmitR(tmpi, 0x2F, RV_REG_T2, 2, RV_REG_T0, RV_REG_T3, 0x23);
+    else if (op == 2) {
+      RVNot(tmpi, RV_REG_T3, RV_REG_T3);
+      RVEmitR(tmpi, 0x2F, RV_REG_T2, 2, RV_REG_T0, RV_REG_T3, 0x33);
+    } else
+      RVEmitR(tmpi, 0x2F, RV_REG_T2, 2, RV_REG_T0, RV_REG_T3, 0x13);
+    RVSrl(tmpi, RV_REG_T3, RV_REG_T2, RV_REG_T1);
+    RVAndi(tmpi, RV_REG_A0, RV_REG_T3, 1);
+    return;
+  }
   // Bit-string addressing like x86 `bt [mem],reg`: signed index, 64-bit words.
   RVSrai(tmpi, RV_REG_T2, RV_REG_T1, 6);
   RVSlli(tmpi, RV_REG_T2, RV_REG_T2, 3);
@@ -132,28 +156,13 @@ U0 ICBitOpsCore(CIntermediateCode *tmpi, CICArg *ai, CICArg *as, Bool by_val, I6
     RVAndi(tmpi, RV_REG_A0, RV_REG_T3, 1);
     return;
   }
-  if (!lock) {
-    // Old bit through t3 before t3 becomes the mask. Never t4: it is REGG_STK_TMP, and
-    // `c+Bts(&b,1)` keeps c there across this IC (it answered b>>1).
-    RVLd(tmpi, RV_REG_T2, RV_REG_T0, 0);
-    RVSrl(tmpi, RV_REG_T3, RV_REG_T2, RV_REG_T1);
-    RVAndi(tmpi, RV_REG_A0, RV_REG_T3, 1);
-  }
+  // Old bit through t3 before t3 becomes the mask. Never t4: it is REGG_STK_TMP, and
+  // `c+Bts(&b,1)` keeps c there across this IC (it answered b>>1).
+  RVLd(tmpi, RV_REG_T2, RV_REG_T0, 0);
+  RVSrl(tmpi, RV_REG_T3, RV_REG_T2, RV_REG_T1);
+  RVAndi(tmpi, RV_REG_A0, RV_REG_T3, 1);
   RVAddi(tmpi, RV_REG_T3, RV_REG_ZERO, 1);
   RVSll(tmpi, RV_REG_T3, RV_REG_T3, RV_REG_T1);
-  if (lock) {
-    // amo{or,and,xor}.d t2, t3, (t0): t2 = old word. funct7 = funct5<<2 (aq=rl=0).
-    if (op == 1)
-      RVEmitR(tmpi, 0x2F, RV_REG_T2, 3, RV_REG_T0, RV_REG_T3, 0x20);
-    else if (op == 2) {
-      RVNot(tmpi, RV_REG_T3, RV_REG_T3);
-      RVEmitR(tmpi, 0x2F, RV_REG_T2, 3, RV_REG_T0, RV_REG_T3, 0x30);
-    } else
-      RVEmitR(tmpi, 0x2F, RV_REG_T2, 3, RV_REG_T0, RV_REG_T3, 0x10);
-    RVSrl(tmpi, RV_REG_T3, RV_REG_T2, RV_REG_T1);
-    RVAndi(tmpi, RV_REG_A0, RV_REG_T3, 1);
-    return;
-  }
   if (op == 1)
     RVOr(tmpi, RV_REG_T2, RV_REG_T2, RV_REG_T3);
   else if (op == 2) {
@@ -168,6 +177,71 @@ U0 ICBitOpsRV(CIntermediateCode *tmpi, I64 op, Bool lock, I64 rip)
 {
   // IC_BT/BTS/BTR/BTC, IC_LBTS/LBTR/LBTC: res = old bit.
   ICBitOpsCore(tmpi, &tmpi->arg1, &tmpi->arg2, ToBool(tmpi->ic_flags & ICF_BY_VAL), op, lock, rip);
+  if (tmpi->res.type.mode)
+    ICMov(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, MDF_REG + RT_I64, RV_REG_A0, 0, rip);
+}
+
+U0 ICSysRV(CIntermediateCode *tmpi, I64 rip)
+{
+  // System ICs, each the host's lowering (host/compiler.c). They are interns with no res operand
+  // (res_cnt 0 in CInit), so a result goes to a0 for CALL_END. Every argument is READ, used or
+  // not: it may be on the stack, and only the read pops it.
+  if (tmpi->ic_code == IC_LXCHG_I64 || IC_OUT_U8 <= tmpi->ic_code <= IC_OUT_U32) {
+    ICMov(tmpi, MDF_REG + RT_I64, RV_REG_T1, 0, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, rip);
+    ICMov(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, tmpi->arg2.type, tmpi->arg2.reg, tmpi->arg2.disp, rip);
+  } else if (intermediate_code_table[tmpi->ic_code].arg_cnt == IS_1_ARG)
+    ICMov(tmpi, MDF_REG + RT_I64, RV_REG_T0, 0, tmpi->arg1.type, tmpi->arg1.reg, tmpi->arg1.disp, rip);
+  switch (tmpi->ic_code) {
+    case IC_LXCHG_I64 :
+    // amoswap.d.aqrl a0,t1,(t0): arg2 is dst, arg1 the new value.
+    RVEmitR(tmpi, 0x2F, RV_REG_A0, 3, RV_REG_T0, RV_REG_T1, 0x07);
+    break;
+    case IC_GET_RFLAGS :
+    // csrr a0,mstatus
+    RVEmitI(tmpi, RV_OP_SYSTEM, RV_REG_A0, 2, RV_REG_ZERO, 0x300);
+    break;
+    case IC_SET_RFLAGS :
+    // csrw mstatus,t0
+    RVEmitI(tmpi, RV_OP_SYSTEM, RV_REG_ZERO, 1, RV_REG_T0, 0x300);
+    break;
+    case IC_LCLI :
+    // csrci mstatus,8 (MIE)
+    RVEmitI(tmpi, RV_OP_SYSTEM, RV_REG_ZERO, 7, 8, 0x300);
+    break;
+    case IC_LSTI :
+    // csrsi mstatus,8
+    RVEmitI(tmpi, RV_OP_SYSTEM, RV_REG_ZERO, 6, 8, 0x300);
+    break;
+    case IC_LPUSHFD :
+    // mstatus parked on sp; IC_LEAVE takes sp from fp, so an exit with no POPFD is safe.
+    RVEmitI(tmpi, RV_OP_SYSTEM, RV_REG_T0, 2, RV_REG_ZERO, 0x300);
+    RVAddi(tmpi, RV_REG_SP, RV_REG_SP, -8);
+    RVSd(tmpi, RV_REG_T0, RV_REG_SP, 0);
+    break;
+    case IC_LPOPFD :
+    RVLd(tmpi, RV_REG_T0, RV_REG_SP, 0);
+    RVAddi(tmpi, RV_REG_SP, RV_REG_SP, 8);
+    RVEmitI(tmpi, RV_OP_SYSTEM, RV_REG_ZERO, 1, RV_REG_T0, 0x300);
+    break;
+    case IC_LHLT :
+    // wfi
+    RVEmitI(tmpi, RV_OP_SYSTEM, RV_REG_ZERO, 0, RV_REG_ZERO, 0x105);
+    break;
+    case IC_LPAUSE :
+    RVNop(tmpi);
+    break;
+    case IC_INVLPG :
+    // sfence.vma t0,zero: the page of t0, every ASID
+    RVEmitR(tmpi, RV_OP_SYSTEM, RV_REG_ZERO, 0, RV_REG_T0, RV_REG_ZERO, 0x09);
+    break;
+    case IC_CLFLUSH :
+    // fence iorw,iorw. Its opcode is MISC-MEM; under SYSTEM the word is an illegal instruction.
+    RVEmitI(tmpi, 0x0F, RV_REG_ZERO, 0, RV_REG_ZERO, 0x0FF);
+    break;
+    default:
+    // Port I/O: this ISA has no ports. A write goes nowhere and a read answers 0.
+    RVLi(tmpi, RV_REG_A0, 0);
+  }
   if (tmpi->res.type.mode)
     ICMov(tmpi, tmpi->res.type, tmpi->res.reg, tmpi->res.disp, MDF_REG + RT_I64, RV_REG_A0, 0, rip);
 }

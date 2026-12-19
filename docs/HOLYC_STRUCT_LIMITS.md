@@ -2671,7 +2671,7 @@ but its frame is already popped when StreamDir runs (measured), so the top frame
 Gate: phase3 probes Exe1 (the value, and the cwd after `Cd(__DIR__)`), Exe2 (Option ON, by called
 value), Exe3 (Option OFF: 1 error, no BIN).
 Still missing in a guest `#exe{}`: `StreamPrint`, `__FILE__`, `__LINE__`, `__DATE__`, `__TIME__`, and all
-that Kernel/KCfg.HC needs (`CDoc`, `DocNew`, `GetStr`, ...), which is where `Cmp` of Kernel_RV.PRJ stops now.
+that Kernel/KCfg.HC needs (`CDoc`, `DocNew`, `GetStr`, ...). Kernel_RV.PRJ no longer includes it: it asks for x86 IDE drives.
 The host skips every `#exe{}`.
 
 ## 56. The prompt's "newline ends a statement" rule also applied to files compiled from it — FIXED 2026-12-19
@@ -2705,3 +2705,31 @@ not `Fs`, with no error. `*(&Fs)==Fs` was true all the same, because that field 
 Still true: `Fs=x;` is "Invalid lval" in the guest (Kernel/RVKMain.HC:10 has one); store through `&Fs`. And in a BIN
 from `Cmp`, `Fs` is the slot of the system that COMPILED it (RVEmitFsGs embeds the address), so a kernel built on
 the guest does not have an `Fs` of its own yet.
+
+## 59. A locked bit op on a byte address that is not 8-aligned trapped in the guest — FIXED 2026-12-19
+
+MEASURED on the unmodified rv64 repl-cmp: `LBts(zb+8,3)` answered, `LBts(zb+1,3)` took an exception. The guest's
+IC_LBTS/LBTR/LBTC used `amo*.d` on the address as given, and a misaligned AMO traps. Kernel/KMain.HC has
+`LBts(rev_bits_table+i,j)`. They also had no ordering bits. **Fix:** `amo*.w.aqrl` on the aligned word that holds the
+byte of the bit (ICBitOpsCore, Compiler/BackB_RV.HC). Gate: phase3 probe Sys1 (an odd address, and a negative bit).
+
+## 60. An IC the rv64 guest has no code for became a NOP in a `Cmp`, with `Errs:0` — FIXED 2026-12-19
+
+`GetRFlags()` and `SetRFlags()` (22 uses in the kernel) were NOPs with only a warning. The host's names `IC_PORT_*`, `IC_XCHG_I64`,
+`IC_LOCK_*`, `IC_GET_FLAGS`, `IC_SET_FLAGS`, and its bare statements `CLI STI HLT PUSHFD POPFD PAUSE`, did not exist.
+**Fix:** RVExePubHostNamesIn (Compiler/RVExePubs.HC) plants the names (in `cmp.asm_hash`, for the
+compiler inside the image as well as the loaded Compiler.BIN: phase3 tests only the second), and ICSysRV (Compiler/BackB_RV.HC) has the
+host's code for each. Port I/O does nothing and a read answers 0, as in the host. Any other IC with no code is now 1 error,
+and no BIN. `CLFlush()` was an illegal instruction (`fence` under the wrong opcode). `IC_GET_TSC` is not planted: the
+host reads `time`, the guest's IC_RDTSC reads `cycle`. Gate: phase3 probes Sys1 (called value), Sys2 (1 error, no BIN).
+
+## 61. `F::` in asm{} was refused when F had a prototype; an asm{} inside a function was read as HolyC — FIXED 2026-12-19
+
+In a guest `Cmp`, `Floor::` gave "Syntax error" because Kernel/KernelB.HH declares Floor(), and `Call::` was read as the
+`call` instruction. CmpJoin gave the '{' of an in-function asm{} to the HolyC parser ("Missing expression at sp").
+`unimp` was unknown. **Fix:** a name followed by ':' is a label first; `F::` is the body of a declared F (AsmFunLabel, Compiler/Asm.HC),
+and a second body is an error; CmpJoin calls PrsAsmBlk. Still true: the guest has no call to a name that is ONLY a
+label ("Invalid class"), which the host allows, so Kernel/Arch/riscv/ArchCsr.HC and ArchIrq.HC now declare theirs.
+At the prompt `F::` with F declared is still refused. Gate: phase3 probe Asm4.
+Measured on the whole kernel with #59-#61 and KCfg gone: 100 caught errors -> 52; missing bodies 39 functions, 216
+calls -> 29, 108.

@@ -4,6 +4,7 @@
 #ifndef ARCH_RISCV_IRQ_HC
 #define ARCH_RISCV_IRQ_HC
 // mie.MEIE (bit 11). Global mstatus.MIE comes from RVTrapInit. Shared by mmio + PCI IrqInit.
+extern U0 RvSetMEIE();
 asm {
 	RvSetMEIE::
 	li	t0,1

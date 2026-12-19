@@ -198,12 +198,16 @@ Bool GetBaseUnit(CBlkDev *bd)
 {
   I64 ch;
   Bool probe;
+#ifdef KERNEL_NO_CFG
+  probe=TRUE;
+#else
   #exe {
     if (kernel_cfg->opts[CFG_DONT_PROBE])
       StreamPrint("probe=FALSE;");
     else
       StreamPrint("probe=TRUE;");
   };
+#endif
   if (!probe || !BootDVDProbeAll(bd)) {
     "\nDon't worry.  This is not a product\n"
 	  "registration.	TempleOS just needs the\n"
@@ -241,6 +245,7 @@ U0 BlkDevsInitAll()
   blkdev.drvs=CAlloc(sizeof(CDrv)*DRVS_NUM);
   for (i=0;i<DRVS_NUM;i++)
     blkdev.let_to_drv[i]=&blkdev.drvs[i];
+#ifndef KERNEL_NO_CFG
   #exe {
     if (kernel_cfg->opts[CFG_MOUNT_IDE_AUTO])
       StreamPrint("MountIDEAuto;");
@@ -248,4 +253,5 @@ U0 BlkDevsInitAll()
     StreamDoc(kernel_cfg->add_dev);
     StreamPrint("#exe {Option(OPTf_WARN_PAREN,ON);}");
   };
+#endif
 }

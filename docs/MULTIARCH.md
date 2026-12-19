@@ -5714,7 +5714,8 @@ so the next reader does not "fix" it back.
 no code at all — just `PrintWarn("Port I/O not supported on RISC-V (use MMIO)")` in
 `Compiler/OptPass_RV.HC` — which would mean guest-compiled code cannot do port I/O *or* MMIO
 through these names. That is **read from one `case`, never run**, and it is its own commit either
-way. Separately, `RepInU8`, `RepOutU8` and `RepOutU16` are declared in `KernelB.HH` with **no
+way. (Settled 2026-12-19: it did emit nothing. Now the arguments are dropped and a read answers 0, as the
+host does: limit #60 in `docs/HOLYC_STRUCT_LIMITS.md`.) Separately, `RepInU8`, `RepOutU8` and `RepOutU16` are declared in `KernelB.HH` with **no
 definition anywhere** — no asm label, no body, absent from `bootstrap/holy_rt_names.h` — and
 zero callers today; the first caller would `jalr` through an import slot left at 0. Recorded, not
 fixed. And whether any x86 board target exists to execute a real `in`/`out` on is unmeasured:
