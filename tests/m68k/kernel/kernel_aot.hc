@@ -3,7 +3,11 @@
 //   Two.PRJ  two functions and a global, callee first; compiled twice (the host compares the files)
 //   Fwd.PRJ  a forward and a recursive call, an import of each kind, strings, a switch, a function
 //            pointer, a literal address, a top-level statement, and code across a 64 KiB block
-//   Div.PRJ, Tsc.PRJ, Asm.PRJ  what the back end cannot place in a module: errors, and no BIN
+//   Rt.PRJ   what needs a run-time helper of the image: division, F64 conversions, a`b, GetTSC,
+//            try/catch/throw. Compiler and loader are ONE image here, so a compiling image's address
+//            left in the module would run right: the host finds each import in the file, and its
+//            field empty (the control kernel_aot_rt_control.hc goes red only there)
+//   Asm.PRJ  what the back end cannot place in a module: an error, and no BIN
 // A module that read and wrote its global through the same WRONG address would agree with itself,
 // so the module's stores are read here through the export's address, and the reverse.
 // The host judges the files: tests/kernel/redsea_img.py check-aot.
@@ -176,6 +180,84 @@ U0 AotFwd()
   AotIs("FwdPad(5)", AotCall1("FwdPad", 5), s);
 }
 
+I64 AotTop()
+{
+  return BSTryTop;
+}
+
+I64 AotCall0(U8 *name)
+{
+  I64 (*f0)();
+  f0 = AotVal(name);
+  if (!f0)
+    return 0;
+  return (*f0)();
+}
+
+U0 AotRt()
+{
+  U8 *src = "class CTask {I64 except_ch; I64 catch_except; I64 except_callers[8];};\n"
+        "import CTask *Fs;\n"
+        "import U0 throw(I64 ch=0);\n"
+        "import I64 AotTop();\n"
+        "public _intern IC_GET_TSC I64 TscPrim();\n"
+        "I64 RtDiv(I64 a,I64 b)\n{\n  return a/b;\n}\n"
+        "I64 RtMod(I64 a,I64 b)\n{\n  return a%b;\n}\n"
+        "U64 RtUDiv(U64 a,U64 b)\n{\n  return a/b;\n}\n"
+        "U64 RtUMod(U64 a,U64 b)\n{\n  return a%b;\n}\n"
+        "I64 RtDivEqu(I64 a,I64 b)\n{\n  a/=b;\n  return a;\n}\n"
+        "I64 RtF(I64 a,I64 b)\n{\n  F64 d=a;\n  d=d/b;\n  return d*1000.0;\n}\n"
+        "I64 RtFMod(I64 a,I64 b)\n{\n  F64 d=a,e=b;\n  d=d/4.0;\n  return (d%e)*100.0;\n}\n"
+        "I64 RtAddEqu(I64 a)\n{\n  a+=1.5;\n  return a;\n}\n"
+        "I64 RtPow(I64 a,I64 b)\n{\n  F64 d=a,e=b;\n  return d`e;\n}\n"
+        "I64 RtTsc()\n{\n  return TscPrim;\n}\n"
+        "I64 RtThrow(I64 a)\n{\n  if (a>2)\n    throw(a*0x100000001);\n  return a;\n}\n"
+        "I64 RtTry(I64 a,I64 b)\n{\n  I64 r=b;\n  try {\n    r+=RtThrow(a);\n    r+=100;\n  } catch {\n    r+=Fs->except_ch;\n    r+=1000;\n  }\n  return r;\n}\n"
+        "I64 RtNest(I64 a,I64 b)\n{\n  I64 r=0;\n  try {\n    try {\n      RtThrow(a);\n      r+=10;\n    } catch {\n      r+=1;\n      throw(Fs->except_ch+b);\n    }\n    r+=50;\n  } catch {\n    r+=Fs->except_ch;\n  }\n  return r;\n}\n"
+        "I64 RtRet(I64 a,I64 b)\n{\n  try {\n    if (a)\n      return b/a;\n  } catch {\n    return 8;\n  }\n  return 7;\n}\n"
+        "I64 RtTop()\n{\n  I64 in=0;\n  try {\n    in=AotTop;\n  } catch {\n    in=0;\n  }\n  if (in && in!=AotTop)\n    return 3;\n  return 0;\n}\n";
+  I64 a = -1000000007, b = 13, i, t;
+  U64 ua = a, ub = 10;
+  F64 d = 77, e = 5;
+  AotSym("AotTop", &AotTop);
+  AotIs("Rt.PRJ errors", AotCmp("A:/Rt.PRJ", src, "A:/Rt.BIN"), 0);
+  if (!AotLoad("A:/Rt.BIN"))
+    return;
+  AotIs("RtDiv", AotCall("RtDiv", a, b), -76923077);
+  AotIs("RtMod", AotCall("RtMod", a, b), -6);
+  AotIs("RtUDiv", AotCall("RtUDiv", a, 10), ua / ub);
+  AotIs("RtUMod", AotCall("RtUMod", a, 10), ua % ub);
+  AotIs("RtDivEqu", AotCall("RtDivEqu", 1 << 40, -3), -366503875925);
+  AotIs("RtF(22,7)", AotCall("RtF", 22, 7), 3142);
+  AotIs("RtF(-22,7)", AotCall("RtF", -22, 7), -3142);
+  AotIs("RtFMod(77,5)", AotCall("RtFMod", 77, 5), 425);
+  AotIs("RtAddEqu(40)", AotCall1("RtAddEqu", 40), 41);
+  i = Pow(d, e);
+  AotIs("RtPow(77,5)", AotCall("RtPow", 77, 5), i);
+  t = AotCall0("RtTsc");
+  AotIs("the image's counter", bs_m68k_tsc, t);
+  AotIs("RtTsc again", AotCall0("RtTsc"), t + 1);
+  AotIs("RtTry(2,5)", AotCall("RtTry", 2, 5), 107);
+  AotIs("RtTry(3,5)", AotCall("RtTry", 3, 5), 5 + 0x300000003 + 1000);
+  AotIs("RtNest(1,9)", AotCall("RtNest", 1, 9), 60);
+  AotIs("RtNest(4,9)", AotCall("RtNest", 4, 9), 1 + 0x400000004 + 9);
+  AotIs("RtRet(6,45)", AotCall("RtRet", 6, 45), 7);
+  AotIs("RtRet(0,45)", AotCall("RtRet", 0, 45), 7);
+  AotIs("RtRet(5,45)", AotCall("RtRet", 5, 45), 9);
+  AotIs("RtTop (the handler chain, read by the image)", AotCall0("RtTop"), 3);
+  AotIs("handlers left", bs_try_top, 0);
+  //With no handler in the module, its throw is the image's.
+  i = 0;
+  try {
+    AotCall1("RtThrow", 6);
+    i = 1;
+  } catch {
+    i = Fs->except_ch;
+    Fs->catch_except = TRUE;
+  }
+  AotIs("a throw out of the module", i, 0x600000006);
+}
+
 U0 AotRefused(U8 *prj, U8 *src, U8 *bin)
 {
   if (!AotCmp(prj, src, bin)) {
@@ -195,8 +277,7 @@ U0 AotRun(I64 arg)
   BSPubsInit;
   AotTwo;
   AotFwd;
-  AotRefused("A:/Div.PRJ", "I64 Div(I64 a,I64 b)\n{\n  return a/b;\n}\n", "A:/Div.BIN");
-  AotRefused("A:/Tsc.PRJ", "public _intern IC_GET_TSC I64 TscPrim();\nI64 Tsc()\n{\n  return TscPrim;\n}\n", "A:/Tsc.BIN");
+  AotRt;
   AotRefused("A:/Asm.PRJ", "asm { AsmF:: ISA m68k; rts }\nI64 AsmG()\n{\n  return 1;\n}\n", "A:/Asm.BIN");
   Print("AOT: fails=%X\n", aot_fails);
 }

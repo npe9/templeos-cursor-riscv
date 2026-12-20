@@ -165,14 +165,21 @@ def check_bin(path: str) -> None:
 
 AOT_FWD_EXPORTS = "FwdFact FwdHost FwdLater FwdPad FwdPoke FwdPtr FwdStr FwdSwitch FwdTop fwd_main fwd_pad fwd_s".split()
 AOT_FWD_IMPORTS = ["AotHost", "aot_host_g"]
+AOT_RT_EXPORTS = "RtAddEqu RtDiv RtDivEqu RtF RtFMod RtMod RtNest RtPow RtRet RtThrow RtTop RtTry RtTsc RtUDiv RtUMod".split()
+# Counted from Rt.PRJ's source, one per use: a division or modulo one M68BsDivMod; an I64 made F64 one
+# I2F and the reverse one F2I (an F64 % has one of each); a try's entry two bs_try_top, its leaving one
+# (and one more for a `return` inside it).
+AOT_RT_IMPORTS = {"M68BsDivMod": 6, "M68BsI2F": 8, "M68BsF2I": 5, "Pow": 1, "bs_m68k_tsc": 1, "bs_try_top": 16}
+AOT_RT_IMPORTS |= {"AotTop": 2, "Fs": 3, "throw": 2}
 
 
 def aot_table(name: str, b: bytes) -> tuple:
-    """A BIN that Cmp wrote: its patch records as sorted (kind, name), {name: offset}, code size."""
+    """A BIN that Cmp wrote: its patch records as sorted (kind, name), {name: offset}, code size,
+    {import: uses}. A record with no name is one more use of the import before it."""
     jmp, _, pad, sig, org, table, size = struct.unpack_from("<HBB4s3q", b)
     need((jmp, pad, sig, org) == (0x1EEB, 0, b"TOSB", 0x7FFFFFFFFFFFFFFF), f"{name}: header {b[:16].hex()}")
     need(size == len(b) and 32 < table < size, f"{name}: size {size} of {len(b)}, table at {table}")
-    out, words, at = [], {}, table
+    out, words, uses, at = [], {}, {}, table
     while b[at]:
         kind, word = struct.unpack_from("<BI", b, at)
         end = b.index(b"\0", at + 5)
@@ -183,8 +190,12 @@ def aot_table(name: str, b: bytes) -> tuple:
             at += 4 * word
         else:
             need(word < table - 32, f"{name}: record {out[-1]} at {word:#x}, outside the module")
+        if kind == 9:  # IET_IMM_U32: Load fills the field, so the file must hold nothing there
+            of = out[-1][1] or of
+            uses[of] = uses.get(of, 0) + 1
+            need(b[32 + word : 36 + word] == bytes(4), f"{name}: {of}'s field at {word:#x} is not empty")
     need(not any(b[at:]), f"{name}: bytes after the patch table")
-    return sorted(out), words, table - 32
+    return sorted(out), words, table - 32, uses
 
 
 def check_aot(path: str) -> None:
@@ -193,16 +204,21 @@ def check_aot(path: str) -> None:
         files, _, used, marked = read(f.read(), root_moved=True)
     need(used == marked, f"bitmap: {sorted(used ^ marked)[:8]}")
     bins = {n for n in files if n.endswith(".BIN")}
-    need(bins == {"Two.BIN", "Two2.BIN", "Fwd.BIN"}, f"BINs: {sorted(bins)}")
+    need(bins == {"Two.BIN", "Two2.BIN", "Fwd.BIN", "Rt.BIN"}, f"BINs: {sorted(bins)}")
     need(files["Two.BIN"][0] == files["Two2.BIN"][0], "the same source compiled twice gave two modules")
     exports = [(16, "TwoMul"), (16, "TwoSum"), (16, "two_g")]
-    got, _, _ = aot_table("Two.BIN", files["Two.BIN"][0])
+    got, _, _, _ = aot_table("Two.BIN", files["Two.BIN"][0])
     need(got == sorted(exports), f"Two.BIN: records {got}")
-    got, at, size = aot_table("Fwd.BIN", files["Fwd.BIN"][0])
+    got, at, size, _ = aot_table("Fwd.BIN", files["Fwd.BIN"][0])
     want = [(16, n) for n in AOT_FWD_EXPORTS] + [(9, n) for n in AOT_FWD_IMPORTS] + [(25, "")]
     want += [(9, ""), (20, "")]  # aot_host_g's second use; fwd_s's pointer to its string
     need(got == sorted(want), f"Fwd.BIN: records {got}")
     need(at["FwdPad"] < 0x10000 - 64 and size > 0x10000 + 64, f"Fwd.BIN: FwdPad at {at['FwdPad']:#x} of {size:#x}")
+    got, _, _, uses = aot_table("Rt.BIN", files["Rt.BIN"][0])
+    need([n for k, n in got if k == 16] == AOT_RT_EXPORTS, f"Rt.BIN: records {got}")
+    bad = {n: uses.get(n, 0) for n in uses.keys() | AOT_RT_IMPORTS if uses.get(n, 0) != AOT_RT_IMPORTS.get(n, 0)}
+    need(not bad, f"Rt.BIN: imports used {sorted(bad.items())}")
+    need({k for k, _ in got} == {9, 16}, f"Rt.BIN: records {got}")
 
 
 def main() -> int:

@@ -88,6 +88,8 @@
 #define M68_DM_SGN	2
 extern U0 BSRefuse(CIntermediateCode *tmpi, U8 *why);
 extern U0 BSB(CIntermediateCode *tmpi, I64 b);
+extern U0 BSRtFix(CIntermediateCode *tmpi, U8 *name, I64 at);
+extern U0 BSRtName(U8 *name, U8 *addr);
 #include "/Compiler/AsmText.HC"
 _extern M68BsDivMod U0 M68BsDivMod();
 _extern M68BsI2F U0 M68BsI2F();
@@ -205,6 +207,20 @@ U0 M68ImmA(CIntermediateCode *tmpi, I64 an, I64 v)
 {
   //movea.l #v,An
   M68Mv(tmpi, M68_SZL, M68_MA, an, 0, M68_MEXT, M68_XIMM, v & 0xFFFFFFFF);
+}
+
+U0 M68RtA(CIntermediateCode *tmpi, I64 an, U8 *name, U8 *addr)
+{
+  //An = the image's run-time <name>: its address under JIT, an import Load fills in a module.
+  //BS_CTRL_AOT_RT is the AOT smoke's control: the compiling image's address in the module.
+#ifndef BS_CTRL_AOT_RT
+  if (bs_aot_rip >= 0) {
+    BSRtFix(tmpi, name, tmpi->ic_cnt + 2);
+    addr = 0;
+  }
+#endif
+  no_warn name;
+  M68ImmA(tmpi, an, addr);
 }
 
 U0 M68LeaPcA(CIntermediateCode *tmpi, I64 an, I64 d)
@@ -662,8 +678,7 @@ U0 BSAGetTsc(CIntermediateCode *tmpi)
 {
   //movea.l #&bs_m68k_tsc,a1; move.l (a1),d0; move.l 4(a1),d1; moveq #1,d3; moveq #0,d2;
   //add.l d3,d1; addx.l d2,d0; move.l d0,(a1); move.l d1,4(a1)  (B is free here)
-  BSHostOnly(tmpi, "the software time-stamp counter");
-  M68ImmA(tmpi, M68_A1, &bs_m68k_tsc);
+  M68RtA(tmpi, M68_A1, "bs_m68k_tsc", &bs_m68k_tsc);
   M68W(tmpi, 0x2011);
   M68W(tmpi, 0x2229);
   M68W(tmpi, 0x0004);
@@ -736,11 +751,19 @@ U0 BSAHoldPush(CIntermediateCode *tmpi)
   M68W(tmpi, 0x2F0A);
 }
 
-U0 M68Helper(CIntermediateCode *tmpi, U8 *fn)
+U0 BSARtNames()
+{
+  //This arm's run-time names, for the image that Loads a module (StkPubs.HC BSRtNames).
+  BSRtName("M68BsDivMod", &M68BsDivMod);
+  BSRtName("M68BsI2F", &M68BsI2F);
+  BSRtName("M68BsF2I", &M68BsF2I);
+  BSRtName("bs_m68k_tsc", &bs_m68k_tsc);
+}
+
+U0 M68Helper(CIntermediateCode *tmpi, U8 *name, U8 *fn)
 {
   //movea.l #fn,a1; jsr (a1)
-  BSHostOnly(tmpi, "a 68040 helper (division, F64 conversion)");
-  M68ImmA(tmpi, M68_A1, fn);
+  M68RtA(tmpi, M68_A1, name, fn);
   M68W(tmpi, 0x4E91);
 }
 
@@ -776,7 +799,7 @@ U0 M68DivMod(CIntermediateCode *tmpi, I64 mode)
   //pea mode.w; the helper; lea 4(sp),sp. The helper keeps every register but A.
   M68W(tmpi, 0x4878);
   M68W(tmpi, mode);
-  M68Helper(tmpi, &M68BsDivMod);
+  M68Helper(tmpi, "M68BsDivMod", &M68BsDivMod);
   M68Lea(tmpi, M68_SP, M68_SP, 4);
 }
 
@@ -1002,8 +1025,8 @@ U0 BSAFOp(CIntermediateCode *tmpi, I64 op)
     M68FpRR(tmpi, 0x00, 0, 2);
     M68FpRR(tmpi, 0x20, 1, 2);
     M68FromFp(tmpi, 2);
-    M68Helper(tmpi, &M68BsF2I);
-    M68Helper(tmpi, &M68BsI2F);
+    M68Helper(tmpi, "M68BsF2I", &M68BsF2I);
+    M68Helper(tmpi, "M68BsI2F", &M68BsI2F);
     M68ToFp(tmpi, BS_A, 2);
     M68FpLdSp(tmpi, 1, 8);
     M68FpRR(tmpi, 0x23, 1, 2);
@@ -1063,9 +1086,9 @@ U0 BSACvt(CIntermediateCode *tmpi, I64 which, Bool to_f64)
   else if (which != BS_A)
     BSRefuse(tmpi, "a conversion of P");
   if (to_f64)
-    M68Helper(tmpi, &M68BsI2F);
+    M68Helper(tmpi, "M68BsI2F", &M68BsI2F);
   else
-    M68Helper(tmpi, &M68BsF2I);
+    M68Helper(tmpi, "M68BsF2I", &M68BsF2I);
   if (which == BS_B)
     BSASwapAB(tmpi);
 }
@@ -1133,9 +1156,14 @@ U0 M68CopyPair(CIntermediateCode *tmpi, I64 off)
 
 U0 BSAImportAddr(CIntermediateCode *tmpi, I64 which)
 {
-  //movea.l #0,a1 (Load fills the immediate), then into the pair.
-  I64 hi = M68Hi(tmpi, which);
+  //movea.l #0,An (Load fills the immediate), then into the pair unless it is P.
+  I64 hi;
   bs_fix_at = tmpi->ic_cnt + 2;
+  if (which == BS_P) {
+    M68ImmA(tmpi, M68_A0, 0);
+    return;
+  }
+  hi = M68Hi(tmpi, which);
   M68ImmA(tmpi, M68_A1, 0);
   M68MvRR(tmpi, hi + 1, M68_A1);
   M68Moveq(tmpi, hi, 0);

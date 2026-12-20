@@ -1407,10 +1407,17 @@ of the remaining x86-64/arm64 K5 items).
   opts in with `BS_AOT` in its BackStk_<isa>.HC; arm64 and x86-64 have not, and refuse by name. The
   front end gives module addresses as module offsets: they become PC-relative (`lea (bd.l,pc)`) and
   need no patch record. A call to a function with no body yet is patched by `AOTGlblsResolve` through
-  the arm's `BSACallPatch`; an import is a `movea.l #imm32` that Load fills. Refused by name in a
-  module: division, F64 conversion, `GetTSC`, `try`/`throw` and a`b (they call or address the COMPILING image),
-  `asm{}`, and globals on the data heap. The smoke's `aot` check compiles, Loads and calls two modules
-  and has three more refused; `redsea_img.py check-aot` judges the files. Not done: `Load` does not
+  the arm's `BSACallPatch`; an import is a `movea.l #imm32` that Load fills. Division, F64
+  conversion, `GetTSC`, a`b and `try` need a helper or a cell of the image: a module imports it BY
+  NAME (`BSRtAddr`, `BSRtFix`; the arm lists its own in `BSARtNames`), and `BSPubsInit` gives the
+  names to the image that Loads. `try`/`catch` has the prompt's semantics, not stock's (`ThrowPrim` is
+  planted for Cmp too), on the prompt's chain of handlers; a module imports `throw` and `Fs`, or
+  defines its own. Two chains exist: a throw by a HOST-compiled function goes to the host's
+  innermost handler, over any guest `try` in between, and leaves `bs_try_top` on a dead record (the
+  prompt clears it before each line; nothing does for a module). Refused by name in a module:
+  `asm{}`, and globals on the data heap. The smoke's `aot` check compiles, Loads and calls three
+  modules and has one refused; `redsea_img.py check-aot` judges the files. Compiler and loader are
+  one image there, so only the host can see a compiling image's address left in a module. Not done: `Load` does not
   synchronise the 68040's caches (QEMU models none), so this is unproved on a real board.
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary

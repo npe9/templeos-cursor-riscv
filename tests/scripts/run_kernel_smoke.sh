@@ -645,6 +645,10 @@ if [ "$ARCH" = m68k ]; then
   bin aotcontrol "$TDIR/kernel_aot_control.hc" "no ORACLE 4b41 (main did not return AOT_PASS)" "" AOT 4b41 check-aot || rc=1
   disk_has aotcontrol 'AOT: two_g after TwoMul is 5, want C' \
     || { echo "$NAME: CONTROL FAIL aot -- the control's store did not miss the module's global" >&2; rc=1; }
+  # CONTROL: the compiling image's helper addresses in the module, no import. That image Loads it, so
+  # every answer is right; the host must miss exactly the helpers' imports in the file.
+  bin aotrtcontrol "$TDIR/kernel_aot_rt_control.hc" "" \
+    "Rt.BIN: imports used [('M68BsDivMod', 0), ('M68BsF2I', 0), ('M68BsI2F', 0), ('bs_m68k_tsc', 0)]" AOT 4b41 check-aot || rc=1
   disk_args diskcontrol || rc=1
   check diskcontrol "$TDIR/kernel_disk_control.hc" DISK 4b44 "no ORACLE 4b44 (main did not return DISK_PASS)" || rc=1
   disk_has diskcontrol 'DISK: sector 1 status 1' \
@@ -698,7 +702,9 @@ if [ "$rc" = 0 ]; then
     && echo "  bin: a module with ten patch records written to the disk, Loaded, patched and called; the host finds" \
     && echo "  every byte of the file as the format says; its control (header in the CPU's order) was refused by both" \
     && echo "  aot: Cmp on the guest wrote a two-function module (twice, the same bytes) and one with forward calls, imports," \
-    && echo "  strings and code across a 64 KiB block; Load ran them; its control (a global's module offset as an address) went red"
+    && echo "  strings and code across a 64 KiB block; Load ran them; its control (a global's module offset as an address) went red;" \
+    && echo "  a third divides, converts F64, reads the counter and uses try/catch/throw through imports by name; its control" \
+    && echo "  (the compiling image's own helper addresses) answered right on the guest and the host missed the imports"
   if [ "$ARCH" != arm64 ]; then echo "  K1: the K2, K3, K4, K5 and prompt images' import lists equal their pins"
   else echo "  K1: the K3, K4, K5 and prompt images' import lists equal their pins"; fi
 fi

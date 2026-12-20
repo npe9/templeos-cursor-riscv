@@ -31,8 +31,9 @@ I64 bs_sized_size = 0;
 // (IC_ABS_ADDR, IC_CALL, MDF_RIP_DISP32) is made PC-relative and needs no patch-table entry; a
 // call to a function with no body yet is patched by AOTGlblsResolve through BSAotCallPatch, and
 // an import by Load. An address of the COMPILING image (a run-time helper, the try chain) means
-// nothing in a module: BSHostOnly refuses it by name. Labels, strings and jump tables are
-// PC-relative within the function either way.
+// nothing in a module: there it is an import BY NAME (BSRtAddr, BSRtFix), which BSPubsInit gives
+// the image that Loads (BSRtNames). A new &name in a back end must go the same way.
+// Labels, strings and jump tables are PC-relative within the function either way.
 U0 BSRefuse(CIntermediateCode *tmpi, U8 *why)
 {
   bs_aot_rip = -1;
@@ -40,12 +41,28 @@ U0 BSRefuse(CIntermediateCode *tmpi, U8 *why)
   throw('Compiler');
 }
 
-U0 BSHostOnly(CIntermediateCode *tmpi, U8 *what)
+U0 BSRtFix(CIntermediateCode *tmpi, U8 *name, I64 at)
 {
+  //AOT: Load stores the address of the image's run-time <name> into the field at body offset at.
+  if (bs_rt_cnt >= BS_RT_FIXES)
+    BSRefuse(tmpi, "more than BS_RT_FIXES run-time names");
+  bs_rt_name[bs_rt_cnt] = name;
+  bs_rt_at[bs_rt_cnt] = at;
+  bs_rt_cnt++;
+}
+
+U0 BSRtAddr(CIntermediateCode *tmpi, I64 which, U8 *name, U8 *addr)
+{
+  //which = the address of the image's run-time <name>: addr under JIT, an import in a module.
+#ifdef BS_AOT
   if (bs_aot_rip >= 0) {
-    Print("BackStk %s: %s is the compiling image's own\n", BS_ARCH, what);
-    BSRefuse(tmpi, "an AOT module cannot hold that address");
+    BSAImportAddr(tmpi, which);
+    BSRtFix(tmpi, name, bs_fix_at);
+    return;
   }
+#endif
+  no_warn name;
+  BSAImm(tmpi, which, addr);
 }
 
 U0 BSB(CIntermediateCode *tmpi, I64 b)
@@ -273,7 +290,6 @@ I64 BSTryTop()
 
 U0 BSTry(CIntermediateCode *tmpi)
 {
-  BSHostOnly(tmpi, "bs_try_top");
   switch (tmpi->ic_code) {
     case IC_LTRY_ENTER :
     BSLoadArg(tmpi, BS_A, &tmpi->arg1);
@@ -281,25 +297,25 @@ U0 BSTry(CIntermediateCode *tmpi)
     BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0); //the pad
     BSALoad(tmpi, BS_A, MDF_REG + RT_I64, REG_RBP, 0);
     BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0); //fp
-    BSAImm(tmpi, BS_P, &bs_try_top);
+    BSRtAddr(tmpi, BS_P, "bs_try_top", &bs_try_top);
     BSALoadThru(tmpi, BS_A, BS_P, RT_I64);
     BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0); //prev
     BSAGetSp(tmpi);
-    BSAImm(tmpi, BS_P, &bs_try_top);
+    BSRtAddr(tmpi, BS_P, "bs_try_top", &bs_try_top);
     BSAStoreThru(tmpi, BS_P, BS_A, RT_I64);
     break;
     case IC_LTRY_LEAVE :
     BSALoad(tmpi, BS_A, MDF_STK + RT_I64, 0, 0); //prev
-    BSAImm(tmpi, BS_P, &bs_try_top);
+    BSRtAddr(tmpi, BS_P, "bs_try_top", &bs_try_top);
     BSAStoreThru(tmpi, BS_P, BS_A, RT_I64);
     BSAAddSp(tmpi, 3 * 8); //fp, pad, catch address (the front end's 8 bytes a slot)
     break;
     case IC_LTHROW :
-    BSAImm(tmpi, BS_P, &bs_try_top);
+    BSRtAddr(tmpi, BS_P, "bs_try_top", &bs_try_top);
     BSALoadThru(tmpi, BS_A, BS_P, RT_I64);
     BSASetSp(tmpi);
     BSALoad(tmpi, BS_A, MDF_STK + RT_I64, 0, 0); //prev
-    BSAImm(tmpi, BS_P, &bs_try_top);
+    BSRtAddr(tmpi, BS_P, "bs_try_top", &bs_try_top);
     BSAStoreThru(tmpi, BS_P, BS_A, RT_I64);
     BSALoad(tmpi, BS_A, MDF_STK + RT_I64, 0, 0); //fp
     BSASetFp(tmpi);
@@ -533,6 +549,20 @@ U0 BSIncDec(CIntermediateCode *tmpi, I64 sign, Bool post)
   BSStoreRes(tmpi, BS_A);
 }
 
+U0 BSRtCall(CIntermediateCode *tmpi, U8 *name, U8 *addr, I64 n)
+{
+  //Call the image's run-time function <name> with the n arguments pushed.
+#ifdef BS_AOT
+  if (bs_aot_rip >= 0) {
+    BSACall(tmpi, 0, n, -1, BS_CALL_IMPORT);
+    BSRtFix(tmpi, name, bs_fix_at);
+    return;
+  }
+#endif
+  no_warn name;
+  BSACall(tmpi, addr, n, -1, BS_CALL_IMM);
+}
+
 U0 BSPower(CIntermediateCode *tmpi)
 {
   //a`b is a call to the kernel's Pow (Kernel/KMathPortable.HC), the function the host
@@ -541,7 +571,6 @@ U0 BSPower(CIntermediateCode *tmpi)
   //loaded first. No CALL_START saved the live temporaries for this call, so it saves the
   //front end's three (r0, r8, r9: StkRegs.HH) itself; A, B and the call's own registers are
   //no logical register's home on any arm.
-  BSHostOnly(tmpi, "Pow");
   BSLoadArg(tmpi, BS_B, &tmpi->arg2);
   BSLoadArg(tmpi, BS_A, &tmpi->arg1);
   BSAPushLogical(tmpi, REG_RAX);
@@ -550,7 +579,7 @@ U0 BSPower(CIntermediateCode *tmpi)
   //Slot 0 is the first argument: push the exponent, then the base.
   BSAStore(tmpi, BS_B, MDF_STK + RT_I64, 0, 0);
   BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0);
-  BSACall(tmpi, &Pow, 2, -1, BS_CALL_IMM);
+  BSRtCall(tmpi, "Pow", &Pow, 2);
   BSAAddSp(tmpi, 16);
   BSAFromRet(tmpi);
   BSAPopLogical(tmpi, 9);
@@ -742,19 +771,47 @@ U0 BSCall(CIntermediateCode *tmpi, I64 how)
 }
 
 #ifdef BS_AOT
-U0 BSImportRec(CHashExport *h, Bool emit)
+U0 BSImportRecAt(CHashExport *h, I64 at)
 {
-  //Load stores h's address into the field the arm left at bs_fix_at. A global's entry and a
+  //Load stores h's address into the field at offset at of this IC. A global's entry and a
   //function's keep the list in the same member (CHashSrcSym). aot stays NULL: rip is already a
   //module offset, and Cmp's import writer adds aot->rip2 when it is set.
   CAOTImportExport *ie;
-  if (!emit)
-    return;
   ie = CAlloc(sizeof(CAOTImportExport));
   ie->type = BS_IMPORT_IET;
-  ie->rip = bs_aot_rip + bs_ic_rip + bs_fix_at;
+  ie->rip = bs_aot_rip + bs_ic_rip + at;
   ie->next = h->ie_lst;
   h->ie_lst = ie;
+}
+
+U0 BSImportRec(CHashExport *h, Bool emit)
+{
+  if (emit)
+    BSImportRecAt(h, bs_fix_at);
+}
+
+U0 BSRtRecs(CCmpCtrl *cc)
+{
+  //The emitted IC's run-time names, as imports. The entry's own name has a space, so no source
+  //can mean it: a module that defines or imports the same name itself keeps its own entry.
+  CHashExport *h;
+  U8 *st;
+  I64 i;
+  for (i = 0; i < bs_rt_cnt; i++) {
+    st = MStrPrint("run time %s", bs_rt_name[i]);
+    h = HashSingleTableFind(st, cc->htc.glbl_hash_table, HTT_EXPORT_SYS_SYM);
+    if (h)
+      Free(st);
+    else {
+      h = CAlloc(sizeof(CHashExport));
+      h->str = st;
+      h->type = HTT_EXPORT_SYS_SYM | HTF_IMPORT;
+      h->import_name = StrNew(bs_rt_name[i]);
+      HashAdd(h, cc->htc.glbl_hash_table);
+    }
+    h->use_cnt++; //AOTGlblsResolve drops the list of an entry nobody used
+    BSImportRecAt(h, bs_rt_at[i]);
+  }
 }
 
 U0 BSExternRec(CHashFun *f, Bool emit)
@@ -815,6 +872,7 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip, Bool emit)
   tmpi->ic_cnt = 0;
   bs_cvt_done = 0;
   bs_ic_rip = rip;
+  bs_rt_cnt = 0;
   switch (code) {
     case IC_NOP1 :
     case IC_NOP2 :
@@ -1302,6 +1360,10 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip, Bool emit)
     default:
     BSRefuse(tmpi, "not lowered yet");
   }
+#ifdef BS_AOT
+  if (emit)
+    BSRtRecs(cc);
+#endif
   // Every conversion the IC carries must have been applied (to an operand or result the IC
   // has: upstream converts only those too).
   i = tmpi->ic_flags & BS_CVT_FLAGS;

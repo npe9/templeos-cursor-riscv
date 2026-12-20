@@ -81,4 +81,10 @@ CHashFun *bs_enter_fun = NULL;
 I64 bs_aot_rip = -1;
 I64 bs_ic_rip = 0;
 I64 bs_fix_at = 0;
+// The run-time names this IC's code imports (BSRtFix): one entry per field, with its offset in the
+// IC's body. One IC can call several helpers (a`b with conversions, an F64 %= on an integer).
+#define BS_RT_FIXES	16
+I64 bs_rt_cnt = 0;
+U8 *bs_rt_name[BS_RT_FIXES];
+I64 bs_rt_at[BS_RT_FIXES];
 #endif

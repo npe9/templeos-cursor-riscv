@@ -305,6 +305,9 @@ U0 BSCmpNames()
   BSCmpWord("PUSHFD", "PushFdPrim;");
   BSCmpWord("POPFD", "PopFdPrim;");
   BSCmpWord("PAUSE", "PausePrim;");
+  //try/catch with the prompt's semantics (PrsStmt.HC PrsTryHost), on the same chain of handlers:
+  //a module's throw() is its own, or an import of the prompt's.
+  BSInternDecl("public _intern %d U0 ThrowPrim();\n", IC_LTHROW);
   Fs->hash_table = task_table;
 }
 // What a #exe{} body needs. PrsStreamBlk compiles it against Fs->hash_table and not the project's
@@ -329,6 +332,28 @@ U0 BSExeNames()
   BSInternName("OPTf_GLBLS_ON_DATA_HEAP", OPTf_GLBLS_ON_DATA_HEAP);
   BSInternName("OPTf_NO_BUILTIN_CONST", OPTf_NO_BUILTIN_CONST);
   BSInternName("OPTf_USE_IMM64", OPTf_USE_IMM64);
+}
+
+// The run-time names a module imports (BackStk.HC BSRtAddr), where Load looks them up. Pow is one
+// too; its BSPub line plants it.
+U0 BSRtName(U8 *name, U8 *addr)
+{
+  CHashExport *e;
+  if (HashFind(name, Fs->hash_table, HTT_EXPORT_SYS_SYM))
+    return;
+  e = CAlloc(sizeof(CHashExport));
+  e->str = StrNew(name);
+  e->type = HTT_EXPORT_SYS_SYM | HTF_IMM;
+  e->val = addr;
+  HashAdd(e, Fs->hash_table);
+}
+
+U0 BSRtNames()
+{
+#ifdef BS_AOT
+  BSRtName("bs_try_top", &bs_try_top);
+  BSARtNames;
+#endif
 }
 
 U0 BSThrowHost(I64 ch)
@@ -406,5 +431,6 @@ I64 BSPubsInit()
   BSInternNames;
   BSExeNames;
   BSCmpNames;
+  BSRtNames;
   return bs_pubs_planted - n0;
 }
