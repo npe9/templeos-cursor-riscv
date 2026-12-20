@@ -704,7 +704,8 @@ if [ "$rc" = 0 ]; then
     && echo "  aot: Cmp on the guest wrote a two-function module (twice, the same bytes) and one with forward calls, imports," \
     && echo "  strings and code across a 64 KiB block; Load ran them; its control (a global's module offset as an address) went red;" \
     && echo "  a third divides, converts F64, reads the counter and uses try/catch/throw through imports by name; its control" \
-    && echo "  (the compiling image's own helper addresses) answered right on the guest and the host missed the imports"
+    && echo "  (the compiling image's own helper addresses) answered right on the guest and the host missed the imports;" \
+    && echo "  a fourth has asm{} blocks, called from HolyC and from the image, their bytes the ones GNU as makes; six bad blocks refused"
   if [ "$ARCH" != arm64 ]; then echo "  K1: the K2, K3, K4, K5 and prompt images' import lists equal their pins"
   else echo "  K1: the K3, K4, K5 and prompt images' import lists equal their pins"; fi
 fi

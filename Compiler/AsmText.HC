@@ -15,7 +15,8 @@
 // the body may read arguments where that arm's host-compiled code receives them; otherwise
 // `Name` is `I64 Name()`. An unlabelled block, a block inside a function, and a block without
 // `ISA <this arm>;` are refused by name: before this file the stk arms parsed every asm{} as
-// RISC-V and RAN it (a fault on arm64, measured 2026-11-30).
+// RISC-V and RAN it (a fault on arm64, measured 2026-11-30). In a Cmp the function is the module's
+// (StkAsmPlace), and a TempleOS x86 block is dropped before it gets here (Asm.HC PrsAsmBlkDrop).
 //
 // Include it from the arm's BackStk_<isa>.HC (before that arm's BSAAsmStmt); the block driver
 // at the bottom is reached from Compiler/Asm.HC's PrsAsmBlk through CMP_STK_ASM (StkRegs.HH).
@@ -438,12 +439,63 @@ U8 *AsmTextBlock(U8 *text, I64 line0, I64 *_n, U8 *err)
   return NULL;
 }
 
+CHashFun *StkAsmFunNew(U8 *name)
+{
+  //`I64 Name()`, for a block with no prototype. The caller adds it to its table.
+  CHashFun *f = PrsFunNew;
+  f->used_reg_mask = REGG_CLOBBERED + REGG_SAVED + REGG_STK_TMP;
+  f->clobbered_reg_mask = REGG_CLOBBERED + REGG_STK_TMP;
+  f->str = StrNew(name);
+  f->return_class = cmp.internal_types[RT_I64];
+  return f;
+}
+
 U0 StkAsmExcept(CCmpCtrl *cc, U8 *what)
 {
   //Every refusal names the arm and the form that IS accepted.
   U8 msg[320];
   StrPrint(msg, "asm{} on %s: %s -- write `asm { Name:: ISA %s; <%s text> }` at top level, at ", BS_ARCH, what, BS_ARCH, BS_ARCH);
   LexExcept(cc, msg);
+}
+
+Bool StkAsmAot()
+{
+  //Can this arm write an AOT module (BackStk.HC)?
+#ifdef BS_AOT
+  return TRUE;
+#else
+  return FALSE;
+#endif
+}
+
+U0 StkAsmPlace(CCmpCtrl *cc, U8 *name, U8 *code, I64 n)
+{
+  //A Cmp: the block goes into the module, as a function's code does (PrsFun), and Name is a function
+  //of this project: called PC-relative, exported for Load. A block has no address in it (a target is
+  //a label of its own), so it needs no patch record.
+  CAOTCtrl *aotc = cc->aotc;
+  CHashFun *f = HashSingleTableFind(name, cc->htc.glbl_hash_table, HTT_FUN);
+  I64 i;
+  if (f) {
+    if (f->type & HTF_IMPORT)
+      LexExcept(cc, "attempt to define import at ");
+    if (!Bt(&f->flags, Cf_EXTERN) && !Bt(&f->flags, Ff_INTERNAL))
+      LexExcept(cc, "Redefinition at ");
+    Btr(&f->flags, Ff_INTERNAL); //An _intern with a body is a real call from here on, see PrsFun().
+  } else {
+    f = StkAsmFunNew(name);
+    //The module's own table: a top-level block in a Cmp has no CmpJoin, so no table, of its own.
+    HashAdd(f, cc->htc.glbl_hash_table);
+  }
+  AOTCodeAlign(cc);
+  f->exe_addr = aotc->rip;
+  for (i = 0; i < n; i++)
+    AOTStoreCodeU8(cc, code[i]);
+  AOTCodeAlign(cc);
+  LBtr(&f->flags, Cf_EXTERN);
+  f->type |= HTF_PUBLIC | HTF_EXPORT | HTF_RESOLVE;
+  f->use_cnt = 0;
+  HashSrcFileSet(cc, f);
 }
 
 U0 StkAsmBlk(CCmpCtrl *cc, I64 cmp_flags)
@@ -462,9 +514,8 @@ U0 StkAsmBlk(CCmpCtrl *cc, I64 cmp_flags)
     StkAsmExcept(cc, "an asm instruction outside asm{}");
   if (cc->htc.fun || cc->htc.local_var_lst)
     StkAsmExcept(cc, "a block inside a function has no guest assembler");
-  //The block is planted at its address in THIS image, which a module must not call.
-  if (cc->flags & CCF_AOT_COMPILE)
-    StkAsmExcept(cc, "a block in an AOT compile is not placed in the module yet");
+  if (cc->flags & CCF_AOT_COMPILE && !StkAsmAot)
+    StkAsmExcept(cc, "this arm writes no AOT module");
   if (cc->token != '{')
     LexExcept(cc, "Expecting '{' at ");
   Lex(cc);
@@ -523,6 +574,11 @@ U0 StkAsmBlk(CCmpCtrl *cc, I64 cmp_flags)
     Print("asm{} ISA %s: %s: %s\n", BS_ARCH, name, err);
     StkAsmExcept(cc, "the block did not assemble");
   }
+  if (cc->flags & CCF_AOT_COMPILE) {
+    StkAsmPlace(cc, name, code, n);
+    Free(code);
+    return;
+  }
   mem = MAlloc(n, Fs->code_heap);
   MemCpy(mem, code, n);
   Free(code);
@@ -530,11 +586,7 @@ U0 StkAsmBlk(CCmpCtrl *cc, I64 cmp_flags)
   //A prototype already in the table (an extern) is taken over: its parameters stay.
   f = HashFind(name, cc->htc.glbl_hash_table, HTT_FUN);
   if (!f || !Bt(&f->flags, Cf_EXTERN)) {
-    f = PrsFunNew;
-    f->used_reg_mask = REGG_CLOBBERED + REGG_SAVED + REGG_STK_TMP;
-    f->clobbered_reg_mask = REGG_CLOBBERED + REGG_STK_TMP;
-    f->str = StrNew(name);
-    f->return_class = cmp.internal_types[RT_I64];
+    f = StkAsmFunNew(name);
     //Not cc->htc.glbl_hash_table: CmpJoin gave this block a table of its own, freed with it
     //(measured: `Fa;` was an undefined identifier on the next line). Its next is the table
     //the block was entered from.

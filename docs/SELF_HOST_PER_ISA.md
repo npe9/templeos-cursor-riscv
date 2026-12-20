@@ -1415,9 +1415,12 @@ of the remaining x86-64/arm64 K5 items).
   (the smoke's does). One that defines its own over `ThrowPrim` should work, but no test runs an
   IC_LTHROW in a module. Two chains exist (read from the code, not tested): a throw by a HOST-compiled function goes to the host's
   innermost handler, over any guest `try` in between, and leaves `bs_try_top` on a dead record (the
-  prompt clears it before each line; nothing does for a module). Refused by name in a module:
-  `asm{}`, and globals on the data heap. The smoke's `aot` check compiles, Loads and calls three
-  modules and has one refused; `redsea_img.py check-aot` judges the files. Compiler and loader are
+  prompt clears it before each line; nothing does for a module). A top-level `asm { Name:: ISA m68k; }`
+  block goes into the module as a function of it (`StkAsmPlace`, Compiler/AsmText.HC): exported, callable
+  before its block through an `extern` prototype, with no patch record of its own. A TempleOS x86 block is
+  dropped with a warning, as the host and rv64 do (`PrsAsmBlkDrop`). Refused by name in a module: a block for
+  another ISA, one inside a function, and globals on the data heap. The smoke's `aot` check compiles, Loads
+  and calls four modules and has six asm blocks refused; `redsea_img.py check-aot` judges the files. Compiler and loader are
   one image there, so only the host can see a compiling image's address left in a module. Not done: `Load` does not
   synchronise the 68040's caches (QEMU models none), so this is unproved on a real board.
 

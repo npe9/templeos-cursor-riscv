@@ -7,7 +7,9 @@
 //            try/catch/throw. Compiler and loader are ONE image here, so a compiling image's address
 //            left in the module would run right: the host finds each import in the file, and its
 //            field empty (the control kernel_aot_rt_control.hc goes red only there)
-//   Asm.PRJ  what the back end cannot place in a module: an error, and no BIN
+//   Asm.PRJ  asm{} blocks: called before and after they are assembled, through a pointer and from the
+//            image; x86 blocks in it are dropped, as the host drops them. The host compares the bytes
+//   Bad*.PRJ blocks with no place in a module: an error each, and no BIN
 // A module that read and wrote its global through the same WRONG address would agree with itself,
 // so the module's stores are read here through the export's address, and the reverse.
 // The host judges the files: tests/kernel/redsea_img.py check-aot.
@@ -258,6 +260,33 @@ U0 AotRt()
   AotIs("a throw out of the module", i, 0x600000006);
 }
 
+U0 AotAsm()
+{
+  U8 *src = "extern I64 AsmAd(I64 a,I64 b);\n"
+        "I64 AsmFwd(I64 a)\n{\n  return AsmAd(a,1)*10+AsmAd(a,2);\n}\n"
+        "U8 asm_pad[3];\n"
+        "asm {\n  AsmAd:: ISA m68k;\n  move.l 12(%sp),%d0 // a, the high half; not a label: x\n  move.l 16(%sp),%d1\n"
+        "  move.l 4(%sp),%d2; move.l 8(%sp),%d3\n  add.l %d3,%d1\n  addx.l %d2,%d0\n  rts\n}\n"
+        "asm { AsmOld::\n  PUSH RBP\n  MOV RBP,RSP // x86\n  POP RBP\n  RET\n}\n"
+        "asm { AsmSum:: ISA m68k; moveq #0,%d0; moveq #0,%d1; moveq #10,%d2; L: add.l %d2,%d1; subq.l #1,%d2; bne.s L; rts }\n"
+        "I64 AsmAft(I64 a,I64 b)\n{\n  return AsmAd(a,b)*1000+AsmSum;\n}\n"
+        "I64 AsmPtr(I64 a)\n{\n  I64 (*f)(I64 a,I64 b)=&AsmAd;\n  return (*f)(a,7);\n}\n"
+        "I64 AsmIn(I64 a)\n{\n  asm { MOV RAX,U64 [RBP] }\n  return a+1;\n}\n";
+  AotIs("Asm.PRJ errors", AotCmp("A:/Asm.PRJ", src, "A:/Asm.BIN"), 0);
+  if (!AotLoad("A:/Asm.BIN"))
+    return;
+  AotIs("AsmAd, from the image", AotCall("AsmAd", 0x1FFFFFFFF, 0x300000002), 0x500000001);
+  AotIs("AsmSum, from the image", AotCall0("AsmSum"), 55);
+  AotIs("AsmFwd(4)", AotCall1("AsmFwd", 4), 56);
+  AotIs("AsmAft(30,12)", AotCall("AsmAft", 30, 12), 42055);
+  AotIs("AsmPtr(6)", AotCall1("AsmPtr", 6), 13);
+  AotIs("AsmIn(8)", AotCall1("AsmIn", 8), 9);
+  if (HashFind("AsmOld", Fs->hash_table, HTT_EXPORT_SYS_SYM)) {
+    Print("AOT: the x86 block was not dropped\n");
+    aot_fails++;
+  }
+}
+
 U0 AotRefused(U8 *prj, U8 *src, U8 *bin)
 {
   if (!AotCmp(prj, src, bin)) {
@@ -278,7 +307,13 @@ U0 AotRun(I64 arg)
   AotTwo;
   AotFwd;
   AotRt;
-  AotRefused("A:/Asm.PRJ", "asm { AsmF:: ISA m68k; rts }\nI64 AsmG()\n{\n  return 1;\n}\n", "A:/Asm.BIN");
+  AotAsm;
+  AotRefused("A:/BadOp.PRJ", "I64 BadG()\n{\n  return 1;\n}\nasm { BadOp:: ISA m68k; frob %d0 }\n", "A:/BadOp.BIN");
+  AotRefused("A:/BadIsa.PRJ", "asm { BadIsa:: ISA arm64; ret }\n", "A:/BadIsa.BIN");
+  AotRefused("A:/BadRv.PRJ", "asm { BadRv:: addi a0,a0,1 }\n", "A:/BadRv.BIN");
+  AotRefused("A:/BadIn.PRJ", "I64 BadIn()\n{\n  asm { BadX:: ISA m68k; rts }\n  return 1;\n}\n", "A:/BadIn.BIN");
+  AotRefused("A:/BadTwo.PRJ", "I64 BadTwo()\n{\n  return 1;\n}\nasm { BadTwo:: ISA m68k; rts }\n", "A:/BadTwo.BIN");
+  AotRefused("A:/BadImp.PRJ", "import I64 BadImp();\nasm { BadImp:: ISA m68k; rts }\n", "A:/BadImp.BIN");
   Print("AOT: fails=%X\n", aot_fails);
 }
 

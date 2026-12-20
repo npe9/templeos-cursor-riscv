@@ -903,6 +903,7 @@ U0 PrsBinFile(CCmpCtrl *cc)
 
 #ifdef CMP_STK_ASM
 extern U0 StkAsmBlk(CCmpCtrl *cc, I64 cmp_flags);
+extern Bool StkAsmAot();
 #endif
 Bool AsmWordIsRV(U8 *w)
 {//Is w exactly a RISC-V register, in any case? The names host/parser.c RvRegNum/RvFRegNum take, but
@@ -956,16 +957,16 @@ Bool PrsAsmBlkDrop(CCmpCtrl *cc)
 //A RISC-V register anywhere, or a `BYTES`/`ISA` block, is meant for this arm, so whatever is wrong in
 //it stays an error. So does a block with neither, where a mnemonic is just unknown. The prompt
 //drops nothing: there it would look as if the line had run.
-#ifdef CMP_STK_ASM
-  no_warn cc;
-  return FALSE; //StkAsmBlk() refuses a block for another ISA.
-#else
   I64 ch,depth=1,n=0,colons=0,line;
   Bool x86=FALSE,keep=FALSE;
   U8 word[64],label[64];
   CLexFile *file=cc->lex_include_stk;
   if (!(cc->flags&CCF_AOT_COMPILE) || cc->token!='{')
     return FALSE;
+#ifdef CMP_STK_ASM
+  if (!StkAsmAot)
+    return FALSE; //StkAsmBlk() refuses every block.
+#endif
   line=file->line_num;
   if (cc->flags&CCF_USE_LAST_U16 && cc->last_U16=='\n')
     line--; //Lexing the '{' read the newline after it too.
@@ -1013,7 +1014,6 @@ Bool PrsAsmBlkDrop(CCmpCtrl *cc)
   PrintWarn("Dropped x86 asm{} at %s,%d %s\n",file->full_name,line,label);
   cc->warning_cnt++;
   return TRUE;
-#endif
 }
 
 #ifdef CMP_RV_ASM

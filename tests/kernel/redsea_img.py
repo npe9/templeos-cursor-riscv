@@ -172,6 +172,13 @@ AOT_RT_EXPORTS = "RtAddEqu RtDiv RtDivEqu RtF RtFMod RtMod RtNest RtPow RtRet Rt
 AOT_RT_IMPORTS = {"M68BsDivMod": 6, "M68BsI2F": 8, "M68BsF2I": 5, "Pow": 1, "bs_m68k_tsc": 1, "bs_try_top": 16}
 AOT_RT_IMPORTS |= {"AotTop": 2, "Fs": 3, "throw": 2}
 
+AOT_ASM_EXPORTS = "AsmAd AsmAft AsmFwd AsmIn AsmPtr AsmSum asm_pad".split()
+# Asm.PRJ's two blocks as m68k-elf-as encodes them.
+AOT_ASM_CODE = {
+    "AsmAd": "202f000c 222f0010 242f0004 262f0008 d283 d182 4e75",
+    "AsmSum": "7000 7200 740a d282 5382 66fa 4e75",
+}
+
 
 def aot_table(name: str, b: bytes) -> tuple:
     """A BIN that Cmp wrote: its patch records as sorted (kind, name), {name: offset}, code size,
@@ -204,7 +211,7 @@ def check_aot(path: str) -> None:
         files, _, used, marked = read(f.read(), root_moved=True)
     need(used == marked, f"bitmap: {sorted(used ^ marked)[:8]}")
     bins = {n for n in files if n.endswith(".BIN")}
-    need(bins == {"Two.BIN", "Two2.BIN", "Fwd.BIN", "Rt.BIN"}, f"BINs: {sorted(bins)}")
+    need(bins == {"Two.BIN", "Two2.BIN", "Fwd.BIN", "Rt.BIN", "Asm.BIN"}, f"BINs: {sorted(bins)}")
     need(files["Two.BIN"][0] == files["Two2.BIN"][0], "the same source compiled twice gave two modules")
     exports = [(16, "TwoMul"), (16, "TwoSum"), (16, "two_g")]
     got, _, _, _ = aot_table("Two.BIN", files["Two.BIN"][0])
@@ -219,6 +226,13 @@ def check_aot(path: str) -> None:
     bad = {n: uses.get(n, 0) for n in uses.keys() | AOT_RT_IMPORTS if uses.get(n, 0) != AOT_RT_IMPORTS.get(n, 0)}
     need(not bad, f"Rt.BIN: imports used {sorted(bad.items())}")
     need({k for k, _ in got} == {9, 16}, f"Rt.BIN: records {got}")
+    asm = files["Asm.BIN"][0]
+    got, at, _, _ = aot_table("Asm.BIN", asm)
+    need(got == [(16, n) for n in AOT_ASM_EXPORTS], f"Asm.BIN: records {got}")
+    for n, code in AOT_ASM_CODE.items():
+        want = bytes.fromhex(code)
+        have = asm[32 + at[n] : 32 + at[n] + len(want)]
+        need(have == want and at[n] % 8 == 0, f"Asm.BIN: {n} at {at[n]:#x} is {have.hex()}")
 
 
 def main() -> int:
