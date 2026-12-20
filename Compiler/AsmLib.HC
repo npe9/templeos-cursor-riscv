@@ -84,10 +84,11 @@ U0 AOTStoreCodeU64(CCmpCtrl *cc,U64 q)
   CAOTCtrl *aotc=cc->aotc;
   I64	i=aotc->rip>>AOT_BIN_BLK_BITS,
 	j=(aotc->rip+sizeof(I64))>>AOT_BIN_BLK_BITS, *_q;
+  U8 *src=&q; //the bytes as they lie in memory: q.u8[i] is value order on a big-endian arm
   CAOTBinBlk *tmpbin;
   if (i!=j)
     for (i=0;i<sizeof(I64);i++)
-      AOTStoreCodeU8(cc,q.u8[i]);
+      AOTStoreCodeU8(cc,src[i]);
   else {
     tmpbin=aotc->bin;
     while (i--)

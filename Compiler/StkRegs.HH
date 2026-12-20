@@ -63,6 +63,11 @@
 #define BS_CALL_IMM	0
 #define BS_CALL_MEM	1
 #define BS_CALL_SLOT	2
+// AOT only (BackStk.HC, AOT): a function of the module at a module offset, one with no body yet
+// (patched by BSACallPatch when it has one), and an import (patched by Load).
+#define BS_CALL_MOD	3
+#define BS_CALL_EXT	4
+#define BS_CALL_IMPORT	5
 // The machine registers, as the primitives name them.
 #define BS_A		0
 #define BS_B		1
@@ -70,4 +75,10 @@
 // The function whose IC_ENTER/IC_LEAVE is being lowered (BSEnterLeave), for an arm that needs a
 // parameter's TYPE in its prologue: m68k, big-endian, copies a narrow one to its slot's head.
 CHashFun *bs_enter_fun = NULL;
+// Set by OptPass789A on every entry (JIT compiles nest inside a Cmp): the module offset this code
+// will be stored at, or -1 under JIT; the offset in this code of the IC being lowered; and the
+// offset in that IC's body of the field or instruction a later patch fills.
+I64 bs_aot_rip = -1;
+I64 bs_ic_rip = 0;
+I64 bs_fix_at = 0;
 #endif

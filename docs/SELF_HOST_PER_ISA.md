@@ -1159,7 +1159,7 @@ hooks, in `make arm64-kernel-smoke` / `x86-kernel-smoke`:
 `ExePutS`, and a fault in a line that returns to the prompt. Neither is done. Lowered ICs refuse
 loudly by name otherwise. (Since lowered: the prompt, globals, `switch`, F64 and calls through
 a pointer or to an extern not yet defined; see below.) `IC_CALL_IMPORT`/`IC_CALL_EXTERN` are
-AOT-only and cannot reach this JIT-only back end (AOT is refused up front).
+AOT-only: m68k lowers them, arm64 and x86-64 refuse an AOT compile up front.
 Still refused: `IC_HEAP_GLBL`, `IC_RIP` (`$$`), and `asm{}`. Chained comparisons (`1<x<5`,
 `IC_PUSH_CMP`) are lowered since 2026-12-02 as upstream does them: the first compare pushes its
 right operand above its result, the next pops it (the prompt smoke holds integer, 3-long, F64,
@@ -1396,14 +1396,22 @@ of the remaining x86-64/arm64 K5 items).
   writes them by the byte. A patch INTO the module's code or data is the target's, a native store.
   The smoke's `bin` check packs a module on m68k, writes it to the disk, Loads it, checks every
   patched cell and calls it; `redsea_img.py check-bin` compares the file with one built on the host
-  from the format. The module is packed by hand: BackStk refuses an AOT compile, so `Cmp` cannot
-  write one on any stack arm yet. `%c` printed nothing on m68k until the same day (`StrPrintChars`).
+  from the format. That module is packed by hand, for the record kinds `Cmp` does not write. `%c` printed nothing on m68k until the same day (`StrPrintChars`).
 * **Names for a Cmp (2026-12-20).** A Cmp looks names up in `cmp.asm_hash`, never in the prompt's
   table, so `BSPubsInit` (StkPubs.HC, all three stack arms) now plants the host's intrinsic names and
   statement words (`CLI`, `PUSHFD`, `INT`...) there too (`BSCmpNames`), and what a `#exe{}` body needs
   in the prompt's (`BSExeNames`: Option, StreamPrint, StreamDir, Cd, `__DIR__`, `OPTf_*`). K5 checks
   the first, two typed prompt lines the second. A whole-kernel Cmp on m68k lists 30 source errors
-  instead of 149; AOT lowering in BackStk is decided (m68k first) and not started.
+  instead of 149.
+* **AOT in BackStk (m68k, 2026-12-20).** `Cmp` on the m68k guest writes a .BIN that `Load` runs. An arm
+  opts in with `BS_AOT` in its BackStk_<isa>.HC; arm64 and x86-64 have not, and refuse by name. The
+  front end gives module addresses as module offsets: they become PC-relative (`lea (bd.l,pc)`) and
+  need no patch record. A call to a function with no body yet is patched by `AOTGlblsResolve` through
+  the arm's `BSACallPatch`; an import is a `movea.l #imm32` that Load fills. Refused by name in a
+  module: division, F64 conversion, `try`/`throw` and a`b (they call or address the COMPILING image),
+  `asm{}`, and globals on the data heap. The smoke's `aot` check compiles, Loads and calls two modules
+  and has two more refused; `redsea_img.py check-aot` judges the files. Not done: `Load` does not
+  synchronise the 68040's caches (QEMU models none), so this is unproved on a real board.
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more

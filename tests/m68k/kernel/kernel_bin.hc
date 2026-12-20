@@ -4,7 +4,7 @@
 // file byte for byte: tests/kernel/redsea_img.py check-bin builds the same module from the format,
 // because a writer and a reader that agree on the wrong order load it just as well.
 // The header is written by the compiler's CmpBinHdr and the table by its CmpStore* (CMain.HC).
-// Not from Cmp: the stack-machine back end (Compiler/BackStk.HC) refuses an AOT compile.
+// Not from Cmp (kernel_aot.hc does that): this module has record kinds Cmp does not write here.
 #include "kernel_up.hc"
 #define CMP_ARCH_DIR "m68k"
 #include "/Compiler/StkRegs.HH"

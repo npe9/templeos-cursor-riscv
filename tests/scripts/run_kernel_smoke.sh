@@ -623,14 +623,14 @@ if [ "$ARCH" = m68k ]; then
   else rc=1; fi
   files seed "$TDIR/kernel_files.hc" seeded || rc=1
   files blank - blank || rc=1
-  # bin <name> <unit> <wanted guest verdict> <wanted host verdict>
+  # bin <name> <unit> <wanted guest verdict> <wanted host verdict> [<rung> <oracle> <host check>]
   bin() {
     local v
     python3 -I "$ROOT/tests/kernel/redsea_img.py" blank "$OUT/$1.img" || return 1
     img_args "$1"
-    check "$1" "$2" BIN 4b42 "$3" || return 1
-    v="$(python3 -I "$ROOT/tests/kernel/redsea_img.py" check-bin "$OUT/$1.img" 2>&1 | tail -1)"
-    [ "$v" = "$4" ] || { echo "$NAME: FAIL $1 -- the host on Mod.BIN: '${v:-as the format says}', want '${4:-as the format says}'" >&2; return 1; }
+    check "$1" "$2" "${5:-BIN}" "${6:-4b42}" "$3" || return 1
+    v="$(python3 -I "$ROOT/tests/kernel/redsea_img.py" "${7:-check-bin}" "$OUT/$1.img" 2>&1 | tail -1)"
+    [ "$v" = "$4" ] || { echo "$NAME: FAIL $1 -- the host on its BINs: '${v:-as the format says}', want '${4:-as the format says}'" >&2; return 1; }
     qemu_quiet "$1"
   }
   bin bin "$TDIR/kernel_bin.hc" "" "" || rc=1
@@ -638,6 +638,13 @@ if [ "$ARCH" = m68k ]; then
     "Mod.BIN: 10 bytes differ, first at 4" || rc=1
   disk_has bincontrol 'BIN: Load threw BinModul' \
     || { echo "$NAME: CONTROL FAIL bin -- Load did not refuse a header in the CPU's byte order" >&2; rc=1; }
+  # Modules the GUEST compiles with Cmp (BackStk.HC, AOT), Loads and calls. CONTROL: a store to a
+  # module's global through its bare module offset still compiles, and only the read from outside
+  # the module sees it.
+  bin aot "$TDIR/kernel_aot.hc" "" "" AOT 4b41 check-aot || rc=1
+  bin aotcontrol "$TDIR/kernel_aot_control.hc" "no ORACLE 4b41 (main did not return AOT_PASS)" "" AOT 4b41 check-aot || rc=1
+  disk_has aotcontrol 'AOT: two_g after TwoMul is 5, want C' \
+    || { echo "$NAME: CONTROL FAIL aot -- the control's store did not miss the module's global" >&2; rc=1; }
   disk_args diskcontrol || rc=1
   check diskcontrol "$TDIR/kernel_disk_control.hc" DISK 4b44 "no ORACLE 4b44 (main did not return DISK_PASS)" || rc=1
   disk_has diskcontrol 'DISK: sector 1 status 1' \
@@ -689,7 +696,9 @@ if [ "$rc" = 0 ]; then
     && echo "  its control (sector number in the CPU's byte order) got the device's I/O error at sector 1 and wrote nothing" \
     && echo "  files: RedSea on a host-seeded and on a blank disk; the host's own reader found the exact tree, contents, dates and bitmap" \
     && echo "  bin: a module with ten patch records written to the disk, Loaded, patched and called; the host finds" \
-    && echo "  every byte of the file as the format says; its control (header in the CPU's order) was refused by both"
+    && echo "  every byte of the file as the format says; its control (header in the CPU's order) was refused by both" \
+    && echo "  aot: Cmp on the guest wrote a two-function module (twice, the same bytes) and one with forward calls, imports," \
+    && echo "  strings and code across a 64 KiB block; Load ran them; its control (a global's module offset as an address) went red"
   if [ "$ARCH" != arm64 ]; then echo "  K1: the K2, K3, K4, K5 and prompt images' import lists equal their pins"
   else echo "  K1: the K3, K4, K5 and prompt images' import lists equal their pins"; fi
 fi

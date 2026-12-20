@@ -74,6 +74,9 @@ U0 AOTLocalsResolve(CCmpCtrl *cc)
   aotc->local_unresolved=NULL;
 }
 
+#ifdef CMP_STK_ASM
+extern U0 BSAotCallPatch(CCmpCtrl *cc,I64 rip,I64 target);
+#endif
 I64 AOTGlblsResolve(CCmpCtrl *cc,CAOT *tmpaot)
 {//Returns the number of funs that are called but have no body. Those are counted, not thrown, so
 //all of them are named; the caller must drop the module.
@@ -174,6 +177,11 @@ I64 AOTGlblsResolve(CCmpCtrl *cc,CAOT *tmpaot)
 	  tmpeu=tmpf->ext_lst;
 	  while (tmpeu) {
 	    tmpeu8=tmpeu->next;
+#ifdef CMP_STK_ASM
+	    // A BackStk arm: what tmpeu->rip points at is that arm's own (BackStk_<isa>.HC).
+	    if (tmpeu->rip>=0 && tmpf->exe_addr!=INVALID_PTR)
+	      BSAotCallPatch(cc,tmpeu->rip,tmpf->exe_addr);
+#else
 	    // RV: tmpeu->rip = module offset of the AUIPC of `auipc t6; jalr ra,t6` (OptPass_RV
 	    // IC_CALL_EXTERN): +-2 GB. A JAL reached 1 MB and a farther call was cut short silently.
 	    if (tmpeu->rip>=0 && tmpf->exe_addr!=INVALID_PTR) {
@@ -186,6 +194,7 @@ I64 AOTGlblsResolve(CCmpCtrl *cc,CAOT *tmpaot)
 	      AOTStoreCodeU8At(cc,tmpeu->rip,w1.u8[0],w1.u8[1],w1.u8[2],w1.u8[3],
 		    w2.u8[0],w2.u8[1],w2.u8[2],w2.u8[3]);
 	    }
+#endif
 	    Free(tmpeu);
 	    tmpeu=tmpeu8;
 	  }

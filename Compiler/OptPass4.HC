@@ -414,6 +414,10 @@ p4_sib:
 	    }
 	  } else if (!(tmpi1->ic_flags&ICF_NO_RIP) &&
 		(tmpi1->ic_code==IC_ABS_ADDR ||
+#ifdef CMP_STK_ASM
+		// In AOT a RIP operand is a module offset there, and a literal address is not one.
+		!(cc->flags&CCF_AOT_COMPILE) &&
+#endif
 		tmpi1->ic_code==IC_MOV && tmpi1->arg1.type==MDF_IMM+RT_I64)) {
 	    if (tmpi1->ic_code==IC_ABS_ADDR)
 	      i=tmpi1->ic_data;

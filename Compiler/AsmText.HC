@@ -462,6 +462,9 @@ U0 StkAsmBlk(CCmpCtrl *cc, I64 cmp_flags)
     StkAsmExcept(cc, "an asm instruction outside asm{}");
   if (cc->htc.fun || cc->htc.local_var_lst)
     StkAsmExcept(cc, "a block inside a function has no guest assembler");
+  //The block is planted at its address in THIS image, which a module must not call.
+  if (cc->flags & CCF_AOT_COMPILE)
+    StkAsmExcept(cc, "a block in an AOT compile is not placed in the module yet");
   if (cc->token != '{')
     LexExcept(cc, "Expecting '{' at ");
   Lex(cc);

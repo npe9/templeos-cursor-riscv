@@ -26,10 +26,26 @@
 // The BS_ constants are in StkRegs.HH, which the arm file needs first.
 CCmpCtrl *bs_sized_cc = NULL;
 I64 bs_sized_size = 0;
+// AOT (an arm whose BackStk_<isa>.HC defines BS_AOT; the others refuse the compile). The code goes
+// into a module that Load places anywhere, so an address the front end gives as a MODULE OFFSET
+// (IC_ABS_ADDR, IC_CALL, MDF_RIP_DISP32) is made PC-relative and needs no patch-table entry; a
+// call to a function with no body yet is patched by AOTGlblsResolve through BSAotCallPatch, and
+// an import by Load. An address of the COMPILING image (a run-time helper, the try chain) means
+// nothing in a module: BSHostOnly refuses it by name. Labels, strings and jump tables are
+// PC-relative within the function either way.
 U0 BSRefuse(CIntermediateCode *tmpi, U8 *why)
 {
+  bs_aot_rip = -1;
   Print("BackStk %s: no lowering for IC %s (%s)\n", BS_ARCH, intermediate_code_table[tmpi->ic_code].name, why);
   throw('Compiler');
+}
+
+U0 BSHostOnly(CIntermediateCode *tmpi, U8 *what)
+{
+  if (bs_aot_rip >= 0) {
+    Print("BackStk %s: %s is the compiling image's own\n", BS_ARCH, what);
+    BSRefuse(tmpi, "an AOT module cannot hold that address");
+  }
 }
 
 U0 BSB(CIntermediateCode *tmpi, I64 b)
@@ -257,6 +273,7 @@ I64 BSTryTop()
 
 U0 BSTry(CIntermediateCode *tmpi)
 {
+  BSHostOnly(tmpi, "bs_try_top");
   switch (tmpi->ic_code) {
     case IC_LTRY_ENTER :
     BSLoadArg(tmpi, BS_A, &tmpi->arg1);
@@ -524,6 +541,7 @@ U0 BSPower(CIntermediateCode *tmpi)
   //loaded first. No CALL_START saved the live temporaries for this call, so it saves the
   //front end's three (r0, r8, r9: StkRegs.HH) itself; A, B and the call's own registers are
   //no logical register's home on any arm.
+  BSHostOnly(tmpi, "Pow");
   BSLoadArg(tmpi, BS_B, &tmpi->arg2);
   BSLoadArg(tmpi, BS_A, &tmpi->arg1);
   BSAPushLogical(tmpi, REG_RAX);
@@ -723,6 +741,46 @@ U0 BSCall(CIntermediateCode *tmpi, I64 how)
   BSACall(tmpi, tmpi->ic_data, n, va_slot, how);
 }
 
+#ifdef BS_AOT
+U0 BSImportRec(CHashExport *h, Bool emit)
+{
+  //Load stores h's address into the field the arm left at bs_fix_at. A global's entry and a
+  //function's keep the list in the same member (CHashSrcSym). aot stays NULL: rip is already a
+  //module offset, and Cmp's import writer adds aot->rip2 when it is set.
+  CAOTImportExport *ie;
+  if (!emit)
+    return;
+  ie = CAlloc(sizeof(CAOTImportExport));
+  ie->type = BS_IMPORT_IET;
+  ie->rip = bs_aot_rip + bs_ic_rip + bs_fix_at;
+  ie->next = h->ie_lst;
+  h->ie_lst = ie;
+}
+
+U0 BSExternRec(CHashFun *f, Bool emit)
+{
+  CExternUsage *eu;
+  if (!emit)
+    return;
+  eu = CAlloc(sizeof(CExternUsage));
+  eu->rip = bs_aot_rip + bs_ic_rip + bs_fix_at;
+  eu->next = f->ext_lst;
+  f->ext_lst = eu;
+}
+#endif
+// AOTGlblsResolve (AsmResolve.HC): the function called at module offset rip (what BSExternRec
+// recorded) has its body at module offset target.
+U0 BSAotCallPatch(CCmpCtrl *cc, I64 rip, I64 target)
+{
+#ifdef BS_AOT
+  BSACallPatch(cc, rip, target);
+#else
+  no_warn cc, rip, target;
+  Print("BackStk %s: no forward-call patch on this arm\n", BS_ARCH);
+  throw('Compiler');
+#endif
+}
+
 U0 BSEnterLeave(CCmpCtrl *cc, CIntermediateCode *tmpi, Bool enter)
 {
   CHashFun *fun = cc->htc.fun;
@@ -750,12 +808,13 @@ U0 BSEnterLeave(CCmpCtrl *cc, CIntermediateCode *tmpi, Bool enter)
     BSALeave(tmpi, nargs, frame);
 }
 
-U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
+U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip, Bool emit)
 {
   CCodeMisc *lb;
   I64 code = tmpi->ic_code, i;
   tmpi->ic_cnt = 0;
   bs_cvt_done = 0;
+  bs_ic_rip = rip;
   switch (code) {
     case IC_NOP1 :
     case IC_NOP2 :
@@ -795,11 +854,33 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
     case IC_IMM_I64 :
     //An F64 constant is its bit pattern (OptPass3 already folded any conversion into it).
     case IC_IMM_F64 :
-    //IC_ABS_ADDR: a global's address (&g). Under JIT, ic_data is the absolute address.
-    case IC_ABS_ADDR :
     BSAImm(tmpi, BS_A, tmpi->ic_data);
     BSStoreRes(tmpi, BS_A);
     break;
+    case IC_ABS_ADDR :
+    //A global's address (&g): absolute under JIT, a module offset in an AOT compile.
+    if (bs_aot_rip >= 0)
+      BSALeaPc(tmpi, BS_A, rip, tmpi->ic_data - bs_aot_rip);
+    else
+      BSAImm(tmpi, BS_A, tmpi->ic_data);
+    BSStoreRes(tmpi, BS_A);
+    break;
+#ifdef BS_AOT
+    case IC_ADDR_IMPORT :
+    //The address of an imported global (ic_data its CHashGlblVar).
+    BSAImportAddr(tmpi, BS_A);
+    BSImportRec(tmpi->ic_data, emit);
+    BSStoreRes(tmpi, BS_A);
+    break;
+    case IC_CALL_EXTERN :
+    BSCall(tmpi, BS_CALL_EXT);
+    BSExternRec(tmpi->ic_data, emit);
+    break;
+    case IC_CALL_IMPORT :
+    BSCall(tmpi, BS_CALL_IMPORT);
+    BSImportRec(tmpi->ic_data, emit);
+    break;
+#endif
     case IC_RIP :
     //`$$`: this IC's own address, PC-relative so it holds wherever the code is placed.
     BSALeaPc(tmpi, BS_A, rip, rip);
@@ -1114,11 +1195,13 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip)
         BSAPushLogical(tmpi, i);
     break;
     case IC_CALL :
-    BSCall(tmpi, BS_CALL_IMM);
+    if (bs_aot_rip >= 0)
+      BSCall(tmpi, BS_CALL_MOD);
+    else
+      BSCall(tmpi, BS_CALL_IMM);
     break;
     case IC_CALL_INDIRECT2 :
-    // An extern called before it is defined: through its exe_addr, read at the call. (Its
-    // AOT siblings IC_CALL_IMPORT/EXTERN cannot reach here: AOT is refused in OptPass789A.)
+    // JIT: an extern called before it is defined, through its exe_addr, read at the call.
     BSCall(tmpi, BS_CALL_MEM);
     break;
     case IC_CALL_INDIRECT :
@@ -1242,10 +1325,14 @@ I64 OptPass789A(CCmpCtrl *cc, COptReg *reg_offsets, U8 *buf, CDbgInfo **_dbg)
   if (_dbg)
     *_dbg = NULL;
   tmpi = cc->coc.coc_head.next;
-  //JIT only: a global's address is emitted as an absolute immediate (IC_ABS_ADDR,
-  //MDF_RIP_DISP32), which an AOT BIN would have to relocate.
-  if (cc->flags & CCF_AOT_COMPILE)
+  bs_aot_rip = -1;
+  if (cc->flags & CCF_AOT_COMPILE) {
+#ifdef BS_AOT
+    bs_aot_rip = cc->aotc->rip;
+#else
     BSRefuse(tmpi, "AOT compile: this back end emits JIT code only");
+#endif
+  }
   while (tmpi->ic_code) {
     if (++guard > 100000) {
       Print("BackStk %s: more than 100000 ICs\n", BS_ARCH);
@@ -1256,7 +1343,7 @@ I64 OptPass789A(CCmpCtrl *cc, COptReg *reg_offsets, U8 *buf, CDbgInfo **_dbg)
       BSRefuse(tmpi, "asm{} has no guest assembler on this arm yet");
     if (tmpi->ic_flags & ICF_PASS_TRACE && (Bt(&cc->saved_pass_trace, cc->pass) || Bt(&cc->saved_pass_trace, 9)))
       ICPut(cc, tmpi);
-    ICToStk(cc, tmpi, rip);
+    ICToStk(cc, tmpi, rip, buf != NULL);
     if (buf)
       for (i = 0; i < tmpi->ic_cnt; i++)
         buf[rip + i] = tmpi->ic_body[i];
@@ -1288,6 +1375,13 @@ I64 OptPass789A(CCmpCtrl *cc, COptReg *reg_offsets, U8 *buf, CDbgInfo **_dbg)
     }
     cm = cm->next;
   }
+  //The front end stores AOT code as whole 8-byte words: the last one's tail must not be heap bytes.
+  if (bs_aot_rip >= 0)
+    while (rip & 7) {
+      if (buf)
+        buf[rip] = 0;
+      rip++;
+    }
   if (!buf) {
     bs_sized_cc = cc;
     bs_sized_size = rip;
@@ -1301,7 +1395,9 @@ I64 OptPass789A(CCmpCtrl *cc, COptReg *reg_offsets, U8 *buf, CDbgInfo **_dbg)
     // answer can only come from executing the emitted bytes.
     BSATrapFill(buf, rip);
 #endif
-    BSACodeDone(buf, rip);
+    if (bs_aot_rip < 0)
+      BSACodeDone(buf, rip);
   }
+  bs_aot_rip = -1;
   return rip;
 }

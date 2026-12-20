@@ -50,6 +50,9 @@
 // length never depends on a label. A displacement past 16 bits refuses.
 #define BS_ARCH		"m68k"
 #define BS_SLOT		8
+// This arm writes AOT modules (BackStk.HC, AOT). An import is the 32-bit immediate of a movea.l.
+#define BS_AOT		1
+#define BS_IMPORT_IET	IET_IMM_U32
 #define M68_D0		0
 #define M68_D1		1
 #define M68_D2		2
@@ -202,6 +205,28 @@ U0 M68ImmA(CIntermediateCode *tmpi, I64 an, I64 v)
 {
   //movea.l #v,An
   M68Mv(tmpi, M68_SZL, M68_MA, an, 0, M68_MEXT, M68_XIMM, v & 0xFFFFFFFF);
+}
+
+U0 M68LeaPcA(CIntermediateCode *tmpi, I64 an, I64 d)
+{
+  //lea (bd.l,pc),An, the full-format extension, always 8 bytes. d counts from that extension word.
+  M68W(tmpi, 0x41FB | ((an & 7) << 9));
+  M68W(tmpi, 0x0170);
+  M68L(tmpi, d);
+}
+
+U0 M68GlblA(CIntermediateCode *tmpi, I64 an, I64 addr)
+{
+  //An = a global's address: absolute under JIT, a module offset in an AOT compile.
+  //BS_CTRL_AOT_ABS is the AOT smoke's control: the module offset used as if it were an address.
+#ifdef BS_CTRL_AOT_ABS
+  M68ImmA(tmpi, an, addr);
+#else
+  if (bs_aot_rip >= 0)
+    M68LeaPcA(tmpi, an, addr - (bs_aot_rip + bs_ic_rip + tmpi->ic_cnt + 2));
+  else
+    M68ImmA(tmpi, an, addr);
+#endif
 }
 
 U0 M68ExtbL(CIntermediateCode *tmpi, I64 dn)
@@ -363,7 +388,7 @@ U0 BSALoad(CIntermediateCode *tmpi, I64 which, I64 type, I64 lreg, I64 disp)
       case MDF_RIP_DISP32 :
       if (M68Width(raw) != 8)
         BSRefuse(tmpi, "a narrow pointer operand");
-      M68ImmA(tmpi, M68_A1, disp);
+      M68GlblA(tmpi, M68_A1, disp);
       M68Mv(tmpi, M68_SZL, M68_MA, M68_A0, 0, M68_MDISP, M68_A1, 4);
       break;
       default:
@@ -397,8 +422,7 @@ U0 BSALoad(CIntermediateCode *tmpi, I64 which, I64 type, I64 lreg, I64 disp)
     M68PopR(tmpi, lo);
     break;
     case MDF_RIP_DISP32 :
-    //A global: disp is its ABSOLUTE address (JIT).
-    M68ImmA(tmpi, M68_A1, disp);
+    M68GlblA(tmpi, M68_A1, disp);
     M68LoadRaw(tmpi, hi, lo, raw, M68_A1, 0);
     break;
     default:
@@ -426,7 +450,7 @@ U0 BSAStore(CIntermediateCode *tmpi, I64 which, I64 type, I64 lreg, I64 disp)
     M68PushR(tmpi, hi);
     break;
     case MDF_RIP_DISP32 :
-    M68ImmA(tmpi, M68_A1, disp);
+    M68GlblA(tmpi, M68_A1, disp);
     M68StoreRaw(tmpi, hi, lo, raw, M68_A1, 0);
     break;
     default:
@@ -714,6 +738,7 @@ U0 BSAHoldPush(CIntermediateCode *tmpi)
 U0 M68Helper(CIntermediateCode *tmpi, U8 *fn)
 {
   //movea.l #fn,a1; jsr (a1)
+  BSHostOnly(tmpi, "a 68040 helper (division, F64 conversion)");
   M68ImmA(tmpi, M68_A1, fn);
   M68W(tmpi, 0x4E91);
 }
@@ -1081,13 +1106,10 @@ U0 BSAJmpA(CIntermediateCode *tmpi)
 U0 BSALeaPc(CIntermediateCode *tmpi, I64 which, I64 rip, I64 target)
 {
   //lea (bd.l,pc),An (the full-format extension, always 32 bits), then into the pair.
-  I64 an = M68_A1, d, hi;
+  I64 an = M68_A1, hi;
   if (which == BS_P)
     an = M68_A0;
-  d = M68Rel(tmpi, rip, target);
-  M68W(tmpi, 0x41FB | ((an & 7) << 9));
-  M68W(tmpi, 0x0170);
-  M68L(tmpi, d);
+  M68LeaPcA(tmpi, an, M68Rel(tmpi, rip, target));
   if (which != BS_P) {
     hi = M68Hi(tmpi, which);
     M68MvRR(tmpi, hi + 1, M68_A1);
@@ -1108,6 +1130,24 @@ U0 M68CopyPair(CIntermediateCode *tmpi, I64 off)
   M68Mv(tmpi, M68_SZL, M68_MPRE, 7, 0, M68_MDISP, 7, off + 4);
 }
 
+U0 BSAImportAddr(CIntermediateCode *tmpi, I64 which)
+{
+  //movea.l #0,a1 (Load fills the immediate), then into the pair.
+  I64 hi = M68Hi(tmpi, which);
+  bs_fix_at = tmpi->ic_cnt + 2;
+  M68ImmA(tmpi, M68_A1, 0);
+  M68MvRR(tmpi, hi + 1, M68_A1);
+  M68Moveq(tmpi, hi, 0);
+}
+
+U0 BSACallPatch(CCmpCtrl *cc, I64 rip, I64 target)
+{
+  //rip: the module offset of the `lea (bd.l,pc),a1` of a BS_CALL_EXT. bd counts from its extension
+  //word; big-endian, by shifts (.u8[] of an I64 is in value order).
+  I64 d = target - (rip + 2);
+  AOTStoreCodeU8At(cc, rip + 4, (d >> 24) & 0xFF, (d >> 16) & 0xFF, (d >> 8) & 0xFF, d & 0xFF);
+}
+
 U0 BSACall(CIntermediateCode *tmpi, I64 target, I64 n, I64 va_slot, I64 how)
 {
   //Slot i ([sp+8i]) is argument i. The target goes to a1 first (BS_CALL_SLOT reads slot n
@@ -1117,7 +1157,15 @@ U0 BSACall(CIntermediateCode *tmpi, I64 target, I64 n, I64 va_slot, I64 how)
   I64 i, regs = n, pushed = 0;
   if (how == BS_CALL_SLOT)
     M68Mv(tmpi, M68_SZL, M68_MA, M68_A1, 0, M68_MDISP, 7, n * 8 + 4);
-  else {
+  else if (how == BS_CALL_MOD)
+    M68LeaPcA(tmpi, M68_A1, target - (bs_aot_rip + bs_ic_rip + tmpi->ic_cnt + 2));
+  else if (how == BS_CALL_EXT) {
+    bs_fix_at = tmpi->ic_cnt;
+    M68LeaPcA(tmpi, M68_A1, 0);
+  } else if (how == BS_CALL_IMPORT) {
+    bs_fix_at = tmpi->ic_cnt + 2;
+    M68ImmA(tmpi, M68_A1, 0);
+  } else {
     M68ImmA(tmpi, M68_A1, target);
     if (how == BS_CALL_MEM)
       M68Mv(tmpi, M68_SZL, M68_MA, M68_A1, 0, M68_MDISP, M68_A1, 4);

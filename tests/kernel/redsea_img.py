@@ -5,6 +5,7 @@
   redsea_img.py blank FILE         write an all-zero image
   redsea_img.py check-seed FILE    judge a seeded image after the guest ran
   redsea_img.py check-blank FILE   judge a blank one, which the guest formatted
+  redsea_img.py check-aot FILE     the same for tests/m68k/kernel/kernel_aot.hc's compiled modules
   redsea_img.py check-bin FILE     judge a blank one on which tests/m68k/kernel/kernel_bin.hc wrote
                                    Mod.BIN: every byte of it, built here from the format
 
@@ -50,8 +51,9 @@ def need(ok: bool, why: str) -> None:
         raise Bad(why)
 
 
-def read(img: bytes):
-    """-> (files {path: (bytes, date)}, dirs, clusters in use, clusters marked)"""
+def read(img: bytes, root_moved: bool = False):
+    """-> (files {path: (bytes, date)}, dirs, clusters in use, clusters marked). root_moved: the root
+    outgrew its sector; RedSeaDirNew then moves it and rewrites only its own entry, not its '..'"""
     need(len(img) == SECTS * BLK, f"image is {len(img)} bytes")
     need(img[3] == 0x88 and img[510:512] == b"\x55\xaa", "boot block signatures")
     _, sects, root, bm, _ = struct.unpack_from("<5q", img, 8)
@@ -79,7 +81,8 @@ def read(img: bytes):
             if k == 0:
                 need(attr & 0x10 and c == clus and sz == size, f"{path or '/'}: its own entry says {c}, {sz}")
             elif k == 64:
-                need(name == ".." and attr & 0x10 and c == parent, f"{path or '/'}: '..' is {name!r} -> {c}")
+                stale = root_moved and not path
+                need(name == ".." and attr & 0x10 and (stale or c == parent), f"{path or '/'}: '..' is {name!r} -> {c}")
             elif not attr & 0x100:
                 need(attr & 0x800, f"{path}/{name}: attr {attr:#x}")
                 sub = f"{path}/{name}" if path else name
@@ -160,6 +163,48 @@ def check_bin(path: str) -> None:
     need(not bad, f"Mod.BIN: {len(bad)} bytes differ, first at {bad[0] if bad else 0}")
 
 
+AOT_FWD_EXPORTS = "FwdFact FwdHost FwdLater FwdPad FwdPoke FwdPtr FwdStr FwdSwitch FwdTop fwd_main fwd_pad fwd_s".split()
+AOT_FWD_IMPORTS = ["AotHost", "aot_host_g"]
+
+
+def aot_table(name: str, b: bytes) -> tuple:
+    """A BIN that Cmp wrote: its patch records as sorted (kind, name), {name: offset}, code size."""
+    jmp, _, pad, sig, org, table, size = struct.unpack_from("<HBB4s3q", b)
+    need((jmp, pad, sig, org) == (0x1EEB, 0, b"TOSB", 0x7FFFFFFFFFFFFFFF), f"{name}: header {b[:16].hex()}")
+    need(size == len(b) and 32 < table < size, f"{name}: size {size} of {len(b)}, table at {table}")
+    out, words, at = [], {}, table
+    while b[at]:
+        kind, word = struct.unpack_from("<BI", b, at)
+        end = b.index(b"\0", at + 5)
+        out.append((kind, b[at + 5 : end].decode()))
+        words[out[-1][1]] = word
+        at = end + 1
+        if kind == 20:  # IET_ABS_ADDR: word is a count of offsets
+            at += 4 * word
+        else:
+            need(word < table - 32, f"{name}: record {out[-1]} at {word:#x}, outside the module")
+    need(not any(b[at:]), f"{name}: bytes after the patch table")
+    return sorted(out), words, table - 32
+
+
+def check_aot(path: str) -> None:
+    """What tests/m68k/kernel/kernel_aot.hc compiled with Cmp on the guest."""
+    with open(path, "rb") as f:
+        files, _, used, marked = read(f.read(), root_moved=True)
+    need(used == marked, f"bitmap: {sorted(used ^ marked)[:8]}")
+    bins = {n for n in files if n.endswith(".BIN")}
+    need(bins == {"Two.BIN", "Two2.BIN", "Fwd.BIN"}, f"BINs: {sorted(bins)}")
+    need(files["Two.BIN"][0] == files["Two2.BIN"][0], "the same source compiled twice gave two modules")
+    exports = [(16, "TwoMul"), (16, "TwoSum"), (16, "two_g")]
+    got, _, _ = aot_table("Two.BIN", files["Two.BIN"][0])
+    need(got == sorted(exports), f"Two.BIN: records {got}")
+    got, at, size = aot_table("Fwd.BIN", files["Fwd.BIN"][0])
+    want = [(16, n) for n in AOT_FWD_EXPORTS] + [(9, n) for n in AOT_FWD_IMPORTS] + [(25, "")]
+    want += [(9, ""), (20, "")]  # aot_host_g's second use; fwd_s's pointer to its string
+    need(got == sorted(want), f"Fwd.BIN: records {got}")
+    need(at["FwdPad"] < 0x10000 - 64 and size > 0x10000 + 64, f"Fwd.BIN: FwdPad at {at['FwdPad']:#x} of {size:#x}")
+
+
 def main() -> int:
     mode, path = sys.argv[1:]
     try:
@@ -172,6 +217,8 @@ def main() -> int:
             check(path, mode == "check-seed")
         elif mode == "check-bin":
             check_bin(path)
+        elif mode == "check-aot":
+            check_aot(path)
         else:
             raise Bad(f"unknown mode {mode}")
     except (Bad, struct.error) as e:
