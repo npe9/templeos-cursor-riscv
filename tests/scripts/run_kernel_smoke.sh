@@ -272,6 +272,8 @@ pin() {
 # AsmList/AsmDoc (Compiler/StkAsmDoc.HC) over the arm's rendered catalog: the count AsmList
 # reports must be the number of records in Kernel/Arch/<isa>/ArchAsmDoc.HC, and AsmDoc of the
 # first record, typed in UPPER case, must print its summary; an unknown mnemonic is refused.
+# A #exe{} block that declares zx (StkPubs.HC BSExeNames), then __DIR__ with no drive mounted: IsDir
+# used to leave the console silent there, so the last line never answered.
 ASM_DOC_HC="$ROOT/Kernel/Arch/${ISA_TSV//-/_}/ArchAsmDoc.HC"
 ASM_DOC_RAW="$(LC_ALL=C sed -n 's/^  arch_asm_doc_raw = "\(.*\)";$/\1/p' "$ASM_DOC_HC")"
 ASM_DOC_N="$(printf '%s' "$ASM_DOC_RAW" | tr -cd ';' | wc -c | tr -d ' ')"
@@ -294,7 +296,8 @@ REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d
   'I64 Ks(){I64 x; return &x;} I64 Kl(){I64 i,n=0,a=Ks(); for (i=0;i<9;i++) {if (1.0<i<5.0) n++; if (!(0.0<i<3.0)) n+=10;} return (Ks()-a)*1000+n;} Kl;' \
   'I64 Kc(I64 x){return (x>0)+((x>0)+((x>0)+(0<x<3<5)));} I64 Kd(F64 f){return (f>0.0)+((f>0.0)+(0.0<f<1.0<2.0<3.0));} I64 Ke(I64 x){I64 i,n=0,a=Ks(); for (i=0;i<3;i++) n+=(x>0)+(0<x<3<5); return (Ks()-a)*1000+n;} Kc(1)*100000+Kc(4)*10000+Kd(0.5)*1000+Kd(4.0)*100+Ke(4)*10+Ke(1);' \
   'I64 Kp(I64 x){U8 b[2]; *(U16 *)b=0x1234; return ((U8)x==0xFF)*10000+((I8)(x&0xFF)==-1)*1000+((U16)(x<<12)==0xF000)*100+(b[0]+b[1]==0x46)*10+((U64)-x>>60==15 && !((U64)-x<5));} Kp(0x1FF);' ${ASM_LINES[@]+"${ASM_LINES[@]}"} \
-  'AsmList;' "AsmDoc(\"$(printf '%s' "$ASM_DOC_MN" | tr '[:lower:]' '[:upper:]')\");" 'AsmDoc("frob");' '0x4B36;')
+  'AsmList;' "AsmDoc(\"$(printf '%s' "$ASM_DOC_MN" | tr '[:lower:]' '[:upper:]')\");" 'AsmDoc("frob");' \
+  '#exe{StreamPrint("I64 zx=%d;",40+ON);} zx+1;' '__DIR__;' '0x4B36;')
 REPL_LAST='ans=19254'
 # repl_session <name> <unit>: the transcript lands in $OUT/<name>.log.
 repl_session() {
@@ -434,7 +437,7 @@ v="$(k5protos)"
 # answering after it, and all three compile errors reported (one is a call with an argument too many).
 # A line whose compile failed answers 0 (ExePutS's catch); the faulting line answers nothing.
 # The asm lines: five definitions answer 0, Ga = 5*55+1+42, each refused block answers 0.
-REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=902 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=10011011 ans=111 ans=78 ans=3758 ans=123 ans=73 ans=433236 ans=11111 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=19254'
+REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=902 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=10011011 ans=111 ans=78 ans=3758 ans=123 ans=73 ans=433236 ans=11111 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=42 ans=19254'
 repl_verdict() {
   local t
   t="$(LC_ALL=C tr -d '\r' <"$1")"

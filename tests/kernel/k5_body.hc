@@ -486,6 +486,11 @@ U0 K5Plant()
     Print("K5 pubs: %d of %d planted\n", n, BS_PUBS_KERNEL);
     k5_fails |= 4;
   }
+  //A Cmp reads the compiler's own table and not the task's (StkPubs.HC BSCmpNames).
+  if (!HashSingleTableFind("PUSHFD", cmp.asm_hash, HTT_DEFINE_STR) || !HashSingleTableFind("IC_LOCK_BTS", cmp.asm_hash, HTT_DEFINE_STR) || !HashSingleTableFind("CliPrim", cmp.asm_hash, HTT_FUN) || HashSingleTableFind("throw", cmp.asm_hash, HTT_FUN)) {
+    Print("K5 pubs: the host's names are not in the table a Cmp reads\n");
+    k5_fails |= 2;
+  }
   BSPub("I64 hE8(I64 a,I64 b,I64 c,I64 d,I64 e,I64 f,I64 g,I64 h)", &hE8);
   BSPub("I8 hN8(I64 x)", &hN8);
   BSPub("I64 hCallFp(U8 *f,I64 a,I64 b)", &hCallFp);

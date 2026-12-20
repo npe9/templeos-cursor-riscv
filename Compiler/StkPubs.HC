@@ -20,7 +20,7 @@
 // and the calling convention sees only an 8-byte slot. A NULL default is written 0: the
 // guest table has no kernel macros either (NULL there is an "Invalid lval", and the extern
 // is left with NO members).
-#define BS_PUBS_KERNEL 48
+#define BS_PUBS_KERNEL 52
 I64 bs_pubs_planted = 0, bs_pubs_bad = 0;
 U8 *BSPubRt(CHashClass *c)
 {
@@ -197,8 +197,9 @@ U0 BSInternDecl(U8 *fmt, I64 guest_ic)
   Free(src);
 }
 
-U0 BSInternNames()
+U0 BSHostIcNames()
 {
+  // Into Fs->hash_table, whichever table that is: the prompt's, or a Cmp's (BSCmpNames).
   BSInternName("IC_PORT_IN_U8", IC_IN_U8);
   BSInternName("IC_PORT_IN_U16", IC_IN_U16);
   BSInternName("IC_PORT_IN_U32", IC_IN_U32);
@@ -216,23 +217,28 @@ U0 BSInternNames()
   BSInternName("IC_SET_FLAGS", IC_SET_RFLAGS);
   BSInternName("IC_INVLPG", IC_INVLPG);
   BSInternName("IC_GET_TSC", IC_RDTSC);
+  BSInternDecl("public _intern %d U0 HltPrim();\n", IC_LHLT);
+  BSInternDecl("public _intern %d U0 CliPrim();\n", IC_LCLI);
+  BSInternDecl("public _intern %d U0 StiPrim();\n", IC_LSTI);
+  BSInternDecl("public _intern %d U0 PushFdPrim();\n", IC_LPUSHFD);
+  BSInternDecl("public _intern %d U0 PopFdPrim();\n", IC_LPOPFD);
+  BSInternDecl("public _intern %d U0 PausePrim();\n", IC_LPAUSE);
+}
+
+U0 BSInternNames()
+{
+  BSHostIcNames;
   // KernelB.HH's conversions, which kernel sources call without declaring (KUtilsPortable's
   // Exp/Ln), and the host's `HLT;` statement (SysHlt) as a call to a planted intern. The
   // define is the prompt's only: a halt in an asm{} block is spelled `hlt` (case matters to a
   // macro, not to the assembler's mnemonic match).
   BSInternDecl("public _intern %d I64 ToI64(F64 d);\n", IC_TO_I64);
   BSInternDecl("public _intern %d F64 ToF64(I64 i);\n", IC_TO_F64);
-  BSInternDecl("public _intern %d U0 HltPrim();\n", IC_LHLT);
   ExePutS("#define HLT HltPrim()\n");
-  BSInternDecl("public _intern %d U0 CliPrim();\n", IC_LCLI);
-  BSInternDecl("public _intern %d U0 StiPrim();\n", IC_LSTI);
   ExePutS("#define CLI CliPrim()\n");
   ExePutS("#define STI StiPrim()\n");
-  BSInternDecl("public _intern %d U0 PushFdPrim();\n", IC_LPUSHFD);
-  BSInternDecl("public _intern %d U0 PopFdPrim();\n", IC_LPOPFD);
   ExePutS("#define PUSHFD PushFdPrim()\n");
   ExePutS("#define POPFD PopFdPrim()\n");
-  BSInternDecl("public _intern %d U0 PausePrim();\n", IC_LPAUSE);
   ExePutS("#define PAUSE PausePrim()\n");
   // The host's `lock` statement: a spin acquire of ONE word before the statement and a release
   // after it, the word's address planted as STMT_LOCK_ADDR (host/backend/target.h). The front
@@ -254,8 +260,7 @@ U0 BSInternNames()
   ExePutS("CTask bs_task;\n");
   ExePutS("CTask *Fs;\n");
   ExePutS("Fs=&bs_task;\n");
-  ExePutS("U0 throw(I64 ch=0){bs_task.except_ch=ch; if (Fs) Fs->except_ch=ch;"
-        " if (!BSTryTop) BSThrowHost(ch); ThrowPrim;}\n");
+  ExePutS("U0 throw(I64 ch=0){bs_task.except_ch=ch; if (Fs) Fs->except_ch=ch;" " if (!BSTryTop) BSThrowHost(ch); ThrowPrim;}\n");
   // and KernelA.HH's own first constants, which every kernel source assumes (x_lbit stopped at
   // an undefined FALSE)
   BSInternName("NULL", NULL);
@@ -263,6 +268,67 @@ U0 BSInternNames()
   BSInternName("FALSE", FALSE);
   BSInternName("ON", ON);
   BSInternName("OFF", OFF);
+}
+// A Cmp looks names up in cmp.asm_hash and never in the prompt's table, so the host's names go
+// there too (rv64's twin: RVExePubHostNamesIn, RVExePubs.HC). Only what a project cannot bring
+// itself: its own headers define CTask, Fs, throw and TRUE. The statement words carry their ';'
+// here, because kernel sources write `PUSHFD` alone on its line with none. The prototypes' types
+// come from the same table (CInit put them there). ExePutS does not throw a compile error, so
+// Fs->hash_table is always put back; a name that did not plant is counted in bs_pubs_bad.
+U0 BSCmpWord(U8 *word, U8 *body)
+{
+  U8 *src = MStrPrint("#define %s %s\n", word, body);
+  ExePutS(src);
+  Free(src);
+  if (!HashSingleTableFind(word, cmp.asm_hash, HTT_DEFINE_STR)) {
+    Print("Cmp name %s: did not plant\n", word);
+    bs_pubs_bad++;
+  }
+}
+
+U0 BSCmpNames()
+{
+  CHashTable *task_table = Fs->hash_table;
+  if (!cmp.asm_hash || task_table == cmp.asm_hash) {
+    Print("Cmp names: no table of the compiler's own\n");
+    bs_pubs_bad++;
+    return;
+  }
+  Fs->hash_table = cmp.asm_hash;
+  BSHostIcNames;
+  BSInternDecl("public _intern %d U0 IntPrim();\n", IC_LINT);
+  BSCmpWord("INT", "IntPrim");
+  //`INT n`: PrsStmt reads the number after it, so there is no ';' here.
+  BSCmpWord("HLT", "HltPrim;");
+  BSCmpWord("CLI", "CliPrim;");
+  BSCmpWord("STI", "StiPrim;");
+  BSCmpWord("PUSHFD", "PushFdPrim;");
+  BSCmpWord("POPFD", "PopFdPrim;");
+  BSCmpWord("PAUSE", "PausePrim;");
+  Fs->hash_table = task_table;
+}
+// What a #exe{} body needs. PrsStreamBlk compiles it against Fs->hash_table and not the project's
+// table, so a project's own KernelA.HH does not help it (rv64's twin: RVExePubExeIn). ON and OFF
+// are BSInternNames'.
+U0 BSExeNames()
+{
+  BSPub("U8 Option(I64 num,U8 val)", &Option);
+  BSPub("U0 StreamPrint(U8 *fmt,...)", &StreamPrint);
+  BSPub("U0 StreamDir()", &StreamDir);
+  BSPub("U8 Cd(U8 *dirname=0,U8 make_dirs=0)", &Cd);
+  DefineLoad("__DIR__", "#exe{StreamDir;}");
+  BSInternName("OPTf_ECHO", OPTf_ECHO);
+  BSInternName("OPTf_TRACE", OPTf_TRACE);
+  BSInternName("OPTf_WARN_UNUSED_VAR", OPTf_WARN_UNUSED_VAR);
+  BSInternName("OPTf_WARN_PAREN", OPTf_WARN_PAREN);
+  BSInternName("OPTf_WARN_DUP_TYPES", OPTf_WARN_DUP_TYPES);
+  BSInternName("OPTf_WARN_HEADER_MISMATCH", OPTf_WARN_HEADER_MISMATCH);
+  BSInternName("OPTf_EXTERNS_TO_IMPORTS", OPTf_EXTERNS_TO_IMPORTS);
+  BSInternName("OPTf_KEEP_PRIVATE", OPTf_KEEP_PRIVATE);
+  BSInternName("OPTf_NO_REG_VAR", OPTf_NO_REG_VAR);
+  BSInternName("OPTf_GLBLS_ON_DATA_HEAP", OPTf_GLBLS_ON_DATA_HEAP);
+  BSInternName("OPTf_NO_BUILTIN_CONST", OPTf_NO_BUILTIN_CONST);
+  BSInternName("OPTf_USE_IMM64", OPTf_USE_IMM64);
 }
 
 U0 BSThrowHost(I64 ch)
@@ -338,5 +404,7 @@ I64 BSPubsInit()
   BSPub("F64 ATan(F64 d)", &ATan);
   BSPub("F64 Pow(F64 base,F64 power)", &Pow);
   BSInternNames;
+  BSExeNames;
+  BSCmpNames;
   return bs_pubs_planted - n0;
 }

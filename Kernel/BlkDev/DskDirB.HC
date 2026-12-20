@@ -120,8 +120,13 @@ Bool IsDir(U8 *dir_name)
   //Is a str a valid, existing Dir?
   U8 *mask = MStrPrint("%s/*", dir_name);
   Bool res, old_silent = Silent;
-  CDirContext *dirc;
-  if (dirc = DirContextNew(mask)) {
+  CDirContext *dirc = NULL;
+  //A drive that is not there throws: that is a FALSE, and it must not leave the console silent.
+  try
+    dirc = DirContextNew(mask);
+  catch
+    Fs->catch_except = TRUE;
+  if (dirc) {
     DirContextDel(dirc);
     res = TRUE;
   } else

@@ -1398,6 +1398,12 @@ of the remaining x86-64/arm64 K5 items).
   patched cell and calls it; `redsea_img.py check-bin` compares the file with one built on the host
   from the format. The module is packed by hand: BackStk refuses an AOT compile, so `Cmp` cannot
   write one on any stack arm yet. `%c` printed nothing on m68k until the same day (`StrPrintChars`).
+* **Names for a Cmp (2026-12-20).** A Cmp looks names up in `cmp.asm_hash`, never in the prompt's
+  table, so `BSPubsInit` (StkPubs.HC, all three stack arms) now plants the host's intrinsic names and
+  statement words (`CLI`, `PUSHFD`, `INT`...) there too (`BSCmpNames`), and what a `#exe{}` body needs
+  in the prompt's (`BSExeNames`: Option, StreamPrint, StreamDir, Cd, `__DIR__`, `OPTf_*`). K5 checks
+  the first, two typed prompt lines the second. A whole-kernel Cmp on m68k lists 30 source errors
+  instead of 149; AOT lowering in BackStk is decided (m68k first) and not started.
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more
