@@ -118,12 +118,21 @@ U0 RVCrashBt()
   if (!hits)
     RVCrashPutS("     (none)\n");
 }
+I64 rv_crash_on_demand = 0;
+I64 RVCrashGetC()
+{
+  //After a fault, the bare device. The `crash` command comes from a working prompt, and what was typed
+  //ahead of the monitor is already in the rings.
+  if (rv_crash_on_demand)
+    return RVUartTryGet;
+  return RVUartRawGet;
+}
 
 U0 RVCrashGets(U8 *buf, I64 max)
 {
   I64 n = 0, ch;
   while (n < max - 1) {
-    while ((ch = RVUartRawGet) < 0)
+    while ((ch = RVCrashGetC) < 0)
       ;
     if (ch == '\r' || ch == '\n') {
       RVUartRawPut('\n');
@@ -259,6 +268,8 @@ U0 RVCrashMon()
 {
   //On demand. The cause shown is the last trap's.
   rv_crash_mon_on = 1;
+  rv_crash_on_demand = 1;
   RVCrashMonEnter(RVWinCsrrMcause, RVWinCsrrMepc, RVWinCsrrMtval);
+  rv_crash_on_demand = 0;
 }
 #endif

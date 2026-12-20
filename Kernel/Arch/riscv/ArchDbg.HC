@@ -325,10 +325,8 @@ public I64 Reg(U8 *name)
 
 U0 RVWinSerialFault()
 {
-  // Soft RX must not drain HW FIFO during fault Print — host CrashMon reads
-  // LSR/RBR directly (go/q would land in the soft ring and be invisible).
-  RVUartSoftOn(0);
+  // Leave the soft RX ring on: the fault abandons this function, so nothing here could turn it back
+  // on, and with it off the prompt lost every key typed while a command ran.
   Print("RVWinSerial: deliberate fault → UART crash>\n");
   RVWinSerialFaultAsm();
-  RVUartSoftOn(1);
 }

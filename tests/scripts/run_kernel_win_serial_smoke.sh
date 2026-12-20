@@ -15,6 +15,10 @@ EXPECT_ANS_LOOP="ans=42"
 EXPECT_ANS_FOR="ans=10"
 EXPECT_CRASH_DUMP="*** UART crash dump"
 EXPECT_QUIT="RVWinSerial: quit WinMgr"
+# Typed ahead of, and after, a recovered fault.
+EXPECT_AHEAD1="ans=44"
+EXPECT_AHEAD2="ans=45"
+EXPECT_AHEAD3="ans=46"
 EXPECT_DONE="RVWinMgr interactive DONE"
 EXPECT_REGS="Regs (kernel soft)"
 EXPECT_GPR_A0="x10/a0 ="
@@ -69,15 +73,15 @@ out="$( {
   sleep 0.5
   printf 'bt\n'
   sleep 0.5
-  printf 'fault\n'
+  # One write: the second line arrives while the fault is being reported, and must not be lost.
+  printf 'fault\n40+4;\n'
+  sleep 0.6
+  printf '40+5;\n40+6;\n'
   sleep 0.6
   # Faults now return to the prompt (recovery); enter the monitor explicitly for its bt.
-  printf 'crash\n'
+  # One write again: the monitor must read what was typed ahead of it.
+  printf 'crash\nbt\ngo\n'
   sleep 0.6
-  printf 'bt\n'
-  sleep 0.4
-  printf 'go\n'
-  sleep 0.4
   printf 'q\n'
   sleep 0.5
 } | $TIMEOUT 90 "$QEMU" \
@@ -91,7 +95,7 @@ for needle in "$EXPECT_READY" "$EXPECT_EXEPUBS" "$EXPECT_ANS_LOOP" "$EXPECT_ANS_
     "$EXPECT_REGS" "$EXPECT_GPR_A0" "$EXPECT_REG_A0" "$EXPECT_MCAUSE_NONE" \
     "$EXPECT_PRINT_HI" "$EXPECT_DIR_SOFT" "$EXPECT_DIR_ENTRY" \
     "$EXPECT_BT_LIVE" "$EXPECT_BT_CODE" "$EXPECT_BT_SYM" \
-    "$EXPECT_CRASH_DUMP" "$EXPECT_QUIT" "$EXPECT_MENU_FILE_INIT" "$EXPECT_MENU_ADAM_PATH" \
+    "$EXPECT_CRASH_DUMP" "$EXPECT_QUIT" "$EXPECT_AHEAD1" "$EXPECT_AHEAD2" "$EXPECT_AHEAD3" "$EXPECT_MENU_FILE_INIT" "$EXPECT_MENU_ADAM_PATH" \
     "$EXPECT_FILEMGR_PICK" "$EXPECT_POPUP_PICK" "$EXPECT_POPUP_SERVANT"; do
   if ! printf '%s\n' "$out" | grep -qF "$needle"; then
     echo "FAIL kernel-win-serial — missing: $needle" >&2
