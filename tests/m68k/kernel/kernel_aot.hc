@@ -9,6 +9,8 @@
 //            field empty (the control kernel_aot_rt_control.hc goes red only there)
 //   Asm.PRJ  asm{} blocks: called before and after they are assembled, through a pointer and from the
 //            image; x86 blocks in it are dropped, as the host drops them. The host compares the bytes
+//   Task.PRJ Fs and Gs (IC_FS, IC_MOV_FS, IC_GS, IC_MOV_GS) under its own names: members of every width
+//            at their offsets, after the image points Fs at another task and Gs at another CPU block
 //   Bad*.PRJ blocks with no place in a module: an error each, and no BIN
 // A module that read and wrote its global through the same WRONG address would agree with itself,
 // so the module's stores are read here through the export's address, and the reverse.
@@ -291,6 +293,131 @@ U0 AotAsm()
   }
 }
 
+class CAotTask {
+  I64 self;
+  U32 sig;
+  I32 inh;
+  I64 wake;
+  U8 b0;
+  I8 b1;
+  U16 h0;
+  I16 h1;
+  U16 h2;
+  I64 *ptr;
+  F64 f;
+};
+class CAotCpu {
+  I64 self, num;
+  CAotTask *seth;
+};
+U0 AotTask()
+{
+  U8 *src = "class CTk {I64 self; U32 sig; I32 inh; I64 wake; U8 b0; I8 b1; U16 h0; I16 h1; U16 h2; I64 *ptr; F64 f;};\n"
+        "class CTc {I64 self,num; CTk *seth;};\n"
+        "public _intern 0x15 CTk *TkFs();\n"
+        "public _intern 0x17 CTc *TkGs();\n"
+        "I64 TkSelf()\n{\n  return TkFs;\n}\n"
+        "I64 TkSig()\n{\n  return TkFs->sig;\n}\n"
+        "I64 TkInh()\n{\n  return TkFs->inh;\n}\n"
+        "I64 TkBytes(I64 a,I64 b)\n{\n  return TkFs->b0*a+TkFs->b1*b;\n}\n"
+        "I64 TkHalf(I64 a,I64 b)\n{\n  return TkFs->h1*a+TkFs->h2*b;\n}\n"
+        "I64 TkF64(I64 a)\n{\n  F64 d=TkFs->wake;\n  return (d+TkFs->f)*a;\n}\n"
+        "I64 TkDeep(I64 i)\n{\n  return TkFs->ptr[i];\n}\n"
+        "I64 TkSub(I64 a,I64 b)\n{\n  return a-b;\n}\n"
+        "I64 TkArg(I64 a)\n{\n  return a*10+TkSub(TkFs->wake,TkSub(TkFs->b0,a));\n}\n"
+        "I64 TkIf(I64 a)\n{\n  if (TkFs && TkFs->wake>a)\n    return 1;\n  return 2;\n}\n"
+        "I64 TkSet(I64 a)\n{\n  TkFs->h1=a;\n  TkFs->wake+=a;\n  return 0;\n}\n"
+        "I64 TkCpu()\n{\n  return TkGs;\n}\n"
+        "I64 TkNum()\n{\n  return TkGs->num;\n}\n"
+        "I64 TkSeth()\n{\n  return TkGs->seth->wake;\n}\n";
+  I64 (*f0)();
+  I64 (*f1)(I64 a);
+  I64 (*f2)(I64 a, I64 b);
+  I64 r[14], more[3], i;
+  CAotTask *t = CAlloc(sizeof(CTask));
+  CAotCpu *c = CAlloc(sizeof(CCPU));
+  CTask *old_fs = Fs;
+  CCPU *old_gs = Gs;
+  AotIs("Task.PRJ errors", AotCmp("A:/Task.PRJ", src, "A:/Task.BIN"), 0);
+  if (!AotLoad("A:/Task.BIN"))
+    return;
+  AotIs("TkSelf, the image's task", AotCall0("TkSelf"), Fs);
+  AotIs("TkInh, the image's task", AotCall0("TkInh"), WIG_TASK_DFT);
+  AotIs("TkCpu, the image's CPU", AotCall0("TkCpu"), Gs);
+  t->sig = 0x89ABCDEF;
+  t->inh = -5;
+  t->wake = 0x100000007;
+  t->b0 = 0xF1;
+  t->b1 = -2;
+  t->h0 = 0x1111;
+  t->h1 = -3;
+  t->h2 = 0xF234;
+  t->ptr = more;
+  t->f = 0.5;
+  more[1] = 0x700000009;
+  c->num = 0x300000004;
+  c->seth = t;
+  //AotVal reads Fs->hash_table, so each function is found before Fs moves.
+  for (i = 0; i < 14; i++)
+    r[i] = 0;
+  f0 = AotVal("TkSelf");
+  f1 = AotVal("TkF64");
+  f2 = AotVal("TkBytes");
+  if (!f0 || !f1 || !f2)
+    return;
+  Fs = t;
+  Gs = c;
+  r[0] = (*f0)();
+  r[1] = (*f1)(2);
+  r[2] = (*f2)(1000, 1);
+  Fs = old_fs;
+  f0 = AotVal("TkSig");
+  f1 = AotVal("TkDeep");
+  f2 = AotVal("TkHalf");
+  Fs = t;
+  r[3] = (*f0)();
+  r[4] = (*f1)(1);
+  r[5] = (*f2)(0x100000, 1);
+  Fs = old_fs;
+  f0 = AotVal("TkInh");
+  f1 = AotVal("TkArg");
+  Fs = t;
+  r[6] = (*f0)();
+  r[7] = (*f1)(1);
+  Fs = old_fs;
+  f0 = AotVal("TkCpu");
+  f1 = AotVal("TkIf");
+  Fs = t;
+  r[8] = (*f0)();
+  r[9] = (*f1)(0x100000006) * 10 + (*f1)(0x100000007);
+  Fs = old_fs;
+  f0 = AotVal("TkNum");
+  f1 = AotVal("TkSet");
+  Fs = t;
+  r[10] = (*f0)();
+  (*f1)(-100);
+  Fs = old_fs;
+  f0 = AotVal("TkSeth");
+  Fs = t;
+  r[11] = (*f0)();
+  Fs = old_fs;
+  Gs = old_gs;
+  AotIs("TkSelf", r[0], t);
+  AotIs("TkF64(2)", r[1], 0x20000000F);
+  AotIs("TkBytes(1000,1)", r[2], 0xF1 * 1000 - 2);
+  AotIs("TkSig", r[3], 0x89ABCDEF);
+  AotIs("TkDeep(1)", r[4], 0x700000009);
+  AotIs("TkHalf(0x100000,1)", r[5], -3 * 0x100000 + 0xF234);
+  AotIs("TkInh", r[6], -5);
+  AotIs("TkArg(1)", r[7], 10 + 0x100000007 - (0xF1 - 1));
+  AotIs("TkCpu", r[8], c);
+  AotIs("TkIf", r[9], 12);
+  AotIs("TkNum", r[10], 0x300000004);
+  AotIs("TkSet's I16", t->h1, -100);
+  AotIs("TkSet's neighbours", t->b0 * 0x100000000 + t->h0 * 0x10000 + t->h2, 0xF1 * 0x100000000 + 0x1111F234);
+  AotIs("TkSet's I64, through Gs", r[11], 0x100000007 - 100);
+}
+
 U0 AotRefused(U8 *prj, U8 *src, U8 *bin)
 {
   if (!AotCmp(prj, src, bin)) {
@@ -312,6 +439,7 @@ U0 AotRun(I64 arg)
   AotFwd;
   AotRt;
   AotAsm;
+  AotTask;
   AotRefused("A:/BadOp.PRJ", "I64 BadG()\n{\n  return 1;\n}\nasm { BadOp:: ISA m68k; frob %d0 }\n", "A:/BadOp.BIN");
   AotRefused("A:/BadIsa.PRJ", "asm { BadIsa:: ISA arm64; ret }\n", "A:/BadIsa.BIN");
   AotRefused("A:/BadRv.PRJ", "asm { BadRv:: addi a0,a0,1 }\n", "A:/BadRv.BIN");

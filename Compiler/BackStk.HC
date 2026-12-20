@@ -268,6 +268,29 @@ U0 BSSysOp(CIntermediateCode *tmpi, I64 ic)
   BSStoreRes(tmpi, BS_A);
 }
 
+// Fs AND Gs (`_intern IC_FS CTask *Fs()`, KernelB.HH). No arm here has x86's segment registers: the
+// current task and CPU are the image's globals Fs and Gs, so both ICs read that slot when they run.
+// IC_FS/IC_GS is the pointer, a res_cnt-0 intern as the port group above. IC_MOV_FS/IC_MOV_GS is
+// what OptPass012 makes of Fs->member: ic_data is the member's offset and ic_class its class, whose
+// width is the load's (on a big-endian arm a wider load is a wrong value); it has an ordinary
+// result. In a module the slot is an import named bs_fs_slot/bs_gs_slot, NOT Fs/Gs: Load would find
+// the prompt's own global of that name (StkPubs.HC BSInternNames).
+U0 BSTaskReg(CIntermediateCode *tmpi, Bool is_gs, Bool is_mov)
+{
+  if (is_gs)
+    BSRtAddr(tmpi, BS_P, "bs_gs_slot", &Gs);
+  else
+    BSRtAddr(tmpi, BS_P, "bs_fs_slot", &Fs);
+  BSALoadThru(tmpi, BS_A, BS_P, RT_I64);
+  if (is_mov) {
+    BSAImm(tmpi, BS_B, tmpi->ic_data);
+    BSAOp(tmpi, BS_ADD);
+    BSALoadThru(tmpi, BS_A, BS_A, CmpRawType(tmpi->ic_class));
+  } else
+    BSARetFromA(tmpi);
+  BSStoreRes(tmpi, BS_A);
+}
+
 // The arm supplies three primitives for it alone: BSAGetSp (A = sp), BSASetSp and BSASetFp.
 // TRY / CATCH / THROW with the HOST's semantics (host/parser.c KW_TRY): a catch always ends the
 // exception, and throw unwinds to the innermost handler. The handler record is four machine-stack
@@ -1345,6 +1368,18 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip, Bool emit)
     case IC_LPAUSE :
     case IC_RDTSC :
     BSSysOp(tmpi, tmpi->ic_code);
+    break;
+    case IC_FS :
+    BSTaskReg(tmpi, FALSE, FALSE);
+    break;
+    case IC_GS :
+    BSTaskReg(tmpi, TRUE, FALSE);
+    break;
+    case IC_MOV_FS :
+    BSTaskReg(tmpi, FALSE, TRUE);
+    break;
+    case IC_MOV_GS :
+    BSTaskReg(tmpi, TRUE, TRUE);
     break;
     case IC_LTRY_ENTER :
     case IC_LTRY_LEAVE :

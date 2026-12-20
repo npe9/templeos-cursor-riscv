@@ -352,6 +352,8 @@ U0 BSRtNames()
 {
 #ifdef BS_AOT
   BSRtName("bs_try_top", &bs_try_top);
+  BSRtName("bs_fs_slot", &Fs);
+  BSRtName("bs_gs_slot", &Gs);
   BSARtNames;
 #endif
 }

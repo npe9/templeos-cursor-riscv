@@ -1419,9 +1419,16 @@ of the remaining x86-64/arm64 K5 items).
   before its block through an `extern` prototype, with no patch record of its own. A TempleOS x86 block is
   dropped with a warning, as the host and rv64 do (`PrsAsmBlkDrop`). Refused by name in a module: a block for
   another ISA, one inside a function, and globals on the data heap. The smoke's `aot` check compiles, Loads
-  and calls four modules and has six asm blocks refused; `redsea_img.py check-aot` judges the files. Compiler and loader are
+  and calls five modules and has six asm blocks refused; `redsea_img.py check-aot` judges the files. Compiler and loader are
   one image there, so only the host can see a compiling image's address left in a module. Not done: `Load` does not
   synchronise the 68040's caches (QEMU models none), so this is unproved on a real board.
+* **Fs and Gs (x86-64, arm64, m68k, 2026-12-20).** `IC_FS`, `IC_GS` and the folded `Fs->member` forms
+  `IC_MOV_FS`, `IC_MOV_GS` read the image's globals `Fs` and `Gs` when they run (`BSTaskReg`,
+  BackStk.HC); a member is loaded at its own width. A module imports the slot as `bs_fs_slot` or
+  `bs_gs_slot`, not `Fs`: that name is the prompt's own global. Two typed prompt lines check all three
+  arms; Task.PRJ in the `aot` check runs a module while the image points Fs and Gs elsewhere. Open:
+  `&Fs` in guest source is still the COMPILING image's address (PrsExp.HC), in a module too, and a
+  kernel the guest built has no Fs slot of its own.
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more
