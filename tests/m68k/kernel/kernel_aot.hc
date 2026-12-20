@@ -3,7 +3,7 @@
 //   Two.PRJ  two functions and a global, callee first; compiled twice (the host compares the files)
 //   Fwd.PRJ  a forward and a recursive call, an import of each kind, strings, a switch, a function
 //            pointer, a literal address, a top-level statement, and code across a 64 KiB block
-//   Div.PRJ, Asm.PRJ  what the back end cannot place in a module: errors, and no BIN
+//   Div.PRJ, Tsc.PRJ, Asm.PRJ  what the back end cannot place in a module: errors, and no BIN
 // A module that read and wrote its global through the same WRONG address would agree with itself,
 // so the module's stores are read here through the export's address, and the reverse.
 // The host judges the files: tests/kernel/redsea_img.py check-aot.
@@ -196,6 +196,7 @@ U0 AotRun(I64 arg)
   AotTwo;
   AotFwd;
   AotRefused("A:/Div.PRJ", "I64 Div(I64 a,I64 b)\n{\n  return a/b;\n}\n", "A:/Div.BIN");
+  AotRefused("A:/Tsc.PRJ", "public _intern IC_GET_TSC I64 TscPrim();\nI64 Tsc()\n{\n  return TscPrim;\n}\n", "A:/Tsc.BIN");
   AotRefused("A:/Asm.PRJ", "asm { AsmF:: ISA m68k; rts }\nI64 AsmG()\n{\n  return 1;\n}\n", "A:/Asm.BIN");
   Print("AOT: fails=%X\n", aot_fails);
 }

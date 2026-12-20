@@ -1408,9 +1408,9 @@ of the remaining x86-64/arm64 K5 items).
   front end gives module addresses as module offsets: they become PC-relative (`lea (bd.l,pc)`) and
   need no patch record. A call to a function with no body yet is patched by `AOTGlblsResolve` through
   the arm's `BSACallPatch`; an import is a `movea.l #imm32` that Load fills. Refused by name in a
-  module: division, F64 conversion, `try`/`throw` and a`b (they call or address the COMPILING image),
+  module: division, F64 conversion, `GetTSC`, `try`/`throw` and a`b (they call or address the COMPILING image),
   `asm{}`, and globals on the data heap. The smoke's `aot` check compiles, Loads and calls two modules
-  and has two more refused; `redsea_img.py check-aot` judges the files. Not done: `Load` does not
+  and has three more refused; `redsea_img.py check-aot` judges the files. Not done: `Load` does not
   synchronise the 68040's caches (QEMU models none), so this is unproved on a real board.
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary

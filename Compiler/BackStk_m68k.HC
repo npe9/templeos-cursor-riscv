@@ -662,6 +662,7 @@ U0 BSAGetTsc(CIntermediateCode *tmpi)
 {
   //movea.l #&bs_m68k_tsc,a1; move.l (a1),d0; move.l 4(a1),d1; moveq #1,d3; moveq #0,d2;
   //add.l d3,d1; addx.l d2,d0; move.l d0,(a1); move.l d1,4(a1)  (B is free here)
+  BSHostOnly(tmpi, "the software time-stamp counter");
   M68ImmA(tmpi, M68_A1, &bs_m68k_tsc);
   M68W(tmpi, 0x2011);
   M68W(tmpi, 0x2229);
