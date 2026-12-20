@@ -271,7 +271,18 @@ pin() {
 # test's own names, since the prompt's Fs is a global of its own; a digit each for the task's pointer
 # to itself through IC_FS and through IC_MOV_FS, its win_inhibit (TaskInit's
 # WIG_TASK_DFT, 0x52F3FF) as four bytes and as a U32, and
-# the CPU's pointer to the task, IC_MOV_GS); then the
+# the CPU's pointer to the task, IC_MOV_GS); pointer post-steps and StrLen (Pp: IC_STRLEN under a
+# test's own name SLen, 0x84, a call to the image's StrLen; *d++=*s++ copying a string, ASSIGN_PP
+# and DEREF_PP on locals by value; *cp->h++ on an I16 member through a pointer, DEREF_PP NOT by
+# value, sign-extended, stepping 2; *pp_w++ on a global I32 pointer, ASSIGN_PP by value, stepping 4
+# and leaving the next I32 alone; *q-- and *pp_w--, the MM forms. A digit each; Pq: *cp->h++=v,
+# ASSIGN_PP NOT by value; *pq_g++ on a global, DEREF_PP by value through the global's address; and
+# a loop of them and SLen whose sp must not drift, Ks() x1000 as in Kl); bit strings in a branch
+# (Bk: Bt and LBtr under their own `_intern`s, so the guest front end mirrors the index on m68k
+# as for the kernel's; a digit each for an I16 local whose bit 8 is in its second byte, a U8
+# array's bit 9, a pointer, a global with a variable index, and LBtr on a global, which OptPass4
+# folded into a by-value operand: refused, and Bt(&global,8) answered FALSE on m68k; LBtr's old bit
+# x1000000, taken outside the branch: in one, LBtr is BR_NOT_BTR, not lowered); then the
 # arm's ASM_LINES (asm{} blocks run by value, and three refused).
 # AsmList/AsmDoc (Compiler/StkAsmDoc.HC) over the arm's rendered catalog: the count AsmList
 # reports must be the number of records in Kernel/Arch/<isa>/ArchAsmDoc.HC, and AsmDoc of the
@@ -301,7 +312,12 @@ REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d
   'I64 Kc(I64 x){return (x>0)+((x>0)+((x>0)+(0<x<3<5)));} I64 Kd(F64 f){return (f>0.0)+((f>0.0)+(0.0<f<1.0<2.0<3.0));} I64 Ke(I64 x){I64 i,n=0,a=Ks(); for (i=0;i<3;i++) n+=(x>0)+(0<x<3<5); return (Ks()-a)*1000+n;} Kc(1)*100000+Kc(4)*10000+Kd(0.5)*1000+Kd(4.0)*100+Ke(4)*10+Ke(1);' \
   'I64 Kp(I64 x){U8 b[2]; *(U16 *)b=0x1234; return ((U8)x==0xFF)*10000+((I8)(x&0xFF)==-1)*1000+((U16)(x<<12)==0xF000)*100+(b[0]+b[1]==0x46)*10+((U64)-x>>60==15 && !((U64)-x<5));} Kp(0x1FF);' \
   'class CFsT {I64 self; U32 sig; U8 i0,i1,i2,i3;}; class CFsU {I64 self; U32 sig,inh;}; class CGsT {I64 pad[7]; CFsT *seth;}; public _intern 0x15 CFsT *FsReg(); public _intern 0x15 CFsU *FsInh(); public _intern 0x17 CGsT *GsReg();' \
-  'I64 Ff(){CFsT *t=FsReg; return (t->self==t)*10000+(FsReg->self==t)*1000+(FsReg->i0+FsReg->i1+FsReg->i2+FsReg->i3==0x244)*100+(FsInh->inh==0x52F3FF)*10+(GsReg->seth==t);} Ff;' ${ASM_LINES[@]+"${ASM_LINES[@]}"} \
+  'I64 Ff(){CFsT *t=FsReg; return (t->self==t)*10000+(FsReg->self==t)*1000+(FsReg->i0+FsReg->i1+FsReg->i2+FsReg->i3==0x244)*100+(FsInh->inh==0x52F3FF)*10+(GsReg->seth==t);} Ff;' \
+  'class CPp {I64 pad; I16 *h;}; public _intern 0x84 I64 SLen(U8 *s);' \
+  'U8 pp_b[8]; I32 *pp_w; I64 Pp(U8 *s){U8 *d=pp_b; I16 hs[3], *q; I32 ws[3]; CPp c, *cp=&c; I64 k=0, x, y, r; hs[0]=-7; hs[1]=300; hs[2]=5; ws[2]=0x12345; c.h=hs; r=(SLen(s)==5 && !SLen(""))*10000; while (*d++=*s++) k++; r+=(k==5 && d==&pp_b[6] && pp_b[4]==0x6F && !pp_b[5])*1000; x=*cp->h++; y=*cp->h++; r+=(x==-7 && y==300 && c.h==&hs[2])*100; pp_w=ws; *pp_w++=-2; *pp_w++=70000; r+=(ws[0]==-2 && ws[1]==70000 && ws[2]==0x12345 && pp_w==&ws[2])*10; q=&hs[2]; x=*q--; y=*q--; *pp_w--=11; r+=(x==5 && y==300 && q==hs && ws[2]==11 && pp_w==&ws[1]); return r;} Pp("hello");' \
+  'I16 *pq_g; I64 Pq(){I16 hs[3], gs[2]; CPp c, *cp=&c; I64 i, x, r, a=Ks(); c.h=hs; *cp->h++=-9; *cp->h++=0x1234; r=(hs[0]==-9 && hs[1]==0x1234 && c.h==&hs[2])*100; gs[0]=-3; gs[1]=7; pq_g=gs; x=*pq_g++; r+=(x==-3 && *pq_g++==7 && pq_g==&gs[2])*10; for (i=0;i<3;i++) {pq_g=gs; x+=SLen("ab")+*pq_g++; c.h=hs; *cp->h++=i;} return r+(Ks()==a && x==-3+3*(2-3) && hs[0]==2)+(Ks()-a)*1000;} Pq;' \
+  'public _intern 0x77 Bool Bt(U8 *f, I64 b); public _intern 0x7C Bool LBtr(U8 *f, I64 b);' \
+  'I64 bt_g=0x100; I64 Bk(I64 *p, I64 i){I64 r=0, a=Ks(); U8 x[2]; I16 h=0x100; x[0]=0; x[1]=2; if (Bt(&h,8)) r+=10000; if (Bt(x,9) && !Bt(x,8)) r+=1000; if (Bt(p,3) && !Bt(p,2)) r+=100; if (Bt(&bt_g,i) && !Bt(&bt_g,i+1)) r+=10; r+=LBtr(&bt_g,8)*1000000; if (!bt_g) r++; return r+(Ks()-a)*100000;} I64 bk=8; Bk(&bk,8);' ${ASM_LINES[@]+"${ASM_LINES[@]}"} \
   'AsmList;' "AsmDoc(\"$(printf '%s' "$ASM_DOC_MN" | tr '[:lower:]' '[:upper:]')\");" 'AsmDoc("frob");' \
   '#exe{StreamPrint("I64 zx=%d;",40+ON);} zx+1;' '__DIR__;' '0x4B36;')
 REPL_LAST='ans=19254'
@@ -443,7 +459,7 @@ v="$(k5protos)"
 # answering after it, and all three compile errors reported (one is a call with an argument too many).
 # A line whose compile failed answers 0 (ExePutS's catch); the faulting line answers nothing.
 # The asm lines: five definitions answer 0, Ga = 5*55+1+42, each refused block answers 0.
-REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=902 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=10011011 ans=111 ans=78 ans=3758 ans=123 ans=73 ans=433236 ans=11111 ans=0 ans=11111 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=42 ans=19254'
+REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=902 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=10011011 ans=111 ans=78 ans=3758 ans=123 ans=73 ans=433236 ans=11111 ans=0 ans=11111 ans=0 ans=11111 ans=111 ans=0 ans=1011111 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=42 ans=19254'
 repl_verdict() {
   local t
   t="$(LC_ALL=C tr -d '\r' <"$1")"

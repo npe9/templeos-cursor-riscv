@@ -1429,6 +1429,23 @@ of the remaining x86-64/arm64 K5 items).
   arms; Task.PRJ in the `aot` check runs a module while the image points Fs and Gs elsewhere. Open:
   `&Fs` in guest source is still the COMPILING image's address (PrsExp.HC), in a module too, and a
   kernel the guest built has no Fs slot of its own.
+* **StrLen and post-steps (x86-64, arm64, m68k, 2026-12-20).** `IC_STRLEN` is a call to the image's
+  `StrLen` (Kernel/KUtilsPortable.HC), as `a`b` is to `Pow`; a module imports it by that name.
+  `IC_DEREF_PP/MM` (`*p++`) and `IC_ASSIGN_PP/MM` (`*p++=v`) read and write the pointer variable as an
+  I64, by value (a folded local or global) or through its address, and load or store at the
+  pointee's width (`BSDerefIncDec`, `BSAssignIncDec`). Typed prompt lines Pp and Pq on all three
+  arms; Post.PRJ in the `aot` check.
+* **Bit strings in a branch (x86-64, arm64, m68k, 2026-12-20).** `if (Bt(f,n))` is one IC (OptLib
+  fuses `IC_BT` into `IC_BR_BT`/`IC_BR_NOT_BT`). BackStk lowered only OptPass3's form, `x & 1<<n` by
+  value, and refused the rest: a field whose address is computed (64 kernel uses), and a global
+  with a variable index (4), which OptPass4 had folded into a memory operand. A global with an
+  immediate index was folded too, and was tested as a VALUE: `Bt(&g,8)` on an I64 tested value bit
+  48 on m68k (the front end's M12b mirror) and answered FALSE, silently. The locked ops were refused
+  for the same fold on a global (`LBtr(&sys_semas[..],..)`, 33 kernel uses). Now OptPass4 does not
+  fold a bit string's field on the stack arms (`CMP_STK_ASM`), so BY_VAL means OptPass3's form
+  alone, and `BSBrBitStr` tests bit `n&7` of the byte at `f+(n>>3)`. Not lowered yet: the fused
+  test-and-modify branches (`IC_BR_BTS`/`BTR`/`BTC` and `NOT_` forms, which `if (LBtr(..))` also
+  becomes), and `IC_BT`/`BTS`/`BTR` by value. Probes: docs/handoff/d2-probe/m68k-2026-12-20/bitops/.
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more

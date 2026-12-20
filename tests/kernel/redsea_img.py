@@ -176,6 +176,10 @@ AOT_TASK_EXPORTS = "TkArg TkBytes TkCpu TkDeep TkF64 TkHalf TkIf TkInh TkNum TkS
 # One import per TkFs or TkGs in a body of Task.PRJ; TkF64 makes two I64s F64 and one F64 an I64.
 AOT_TASK_IMPORTS = {"bs_fs_slot": 16, "bs_gs_slot": 3, "M68BsI2F": 2, "M68BsF2I": 1}
 
+AOT_POST_EXPORTS = "PsBit PsCopy PsGlob PsHalf PsLen2 PsWide ps_b ps_bg ps_h ps_w ps_ws".split()
+# PsLen (IC_STRLEN) is a call to the image's StrLen: one import per PsLen in Post.PRJ.
+AOT_POST_IMPORTS = {"StrLen": 2}
+
 AOT_ASM_EXPORTS = "AsmAd AsmAft AsmFwd AsmIn AsmPtr AsmSum asm_pad".split()
 # Asm.PRJ's two blocks as m68k-elf-as encodes them.
 AOT_ASM_CODE = {
@@ -215,7 +219,7 @@ def check_aot(path: str) -> None:
         files, _, used, marked = read(f.read(), root_moved=True)
     need(used == marked, f"bitmap: {sorted(used ^ marked)[:8]}")
     bins = {n for n in files if n.endswith(".BIN")}
-    need(bins == {"Two.BIN", "Two2.BIN", "Fwd.BIN", "Rt.BIN", "Asm.BIN", "Task.BIN"}, f"BINs: {sorted(bins)}")
+    need(bins == {"Two.BIN", "Two2.BIN", "Fwd.BIN", "Rt.BIN", "Asm.BIN", "Task.BIN", "Post.BIN"}, f"BINs: {sorted(bins)}")
     need(files["Two.BIN"][0] == files["Two2.BIN"][0], "the same source compiled twice gave two modules")
     exports = [(16, "TwoMul"), (16, "TwoSum"), (16, "two_g")]
     got, _, _, _ = aot_table("Two.BIN", files["Two.BIN"][0])
@@ -233,6 +237,9 @@ def check_aot(path: str) -> None:
     got, _, _, uses = aot_table("Task.BIN", files["Task.BIN"][0])
     need([n for k, n in got if k == 16] == AOT_TASK_EXPORTS, f"Task.BIN: records {got}")
     need(uses == AOT_TASK_IMPORTS, f"Task.BIN: imports used {sorted(uses.items())}")
+    got, _, _, uses = aot_table("Post.BIN", files["Post.BIN"][0])
+    need([n for k, n in got if k == 16] == AOT_POST_EXPORTS, f"Post.BIN: records {got}")
+    need(uses == AOT_POST_IMPORTS, f"Post.BIN: imports used {sorted(uses.items())}")
     asm = files["Asm.BIN"][0]
     got, at, _, _ = aot_table("Asm.BIN", asm)
     need(got == [(16, n) for n in AOT_ASM_EXPORTS], f"Asm.BIN: records {got}")

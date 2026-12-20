@@ -474,6 +474,12 @@ p4_sib:
 	case IC_LBTS:
 	case IC_LBTR:
 	case IC_LBTC:
+#ifdef CMP_STK_ASM
+	  //The stack arms keep a bit string's field an ADDRESS (BackStk.HC BSBrBit, BSLockBit). Folded
+	  //into a memory operand, BR_BT is BY_VAL like OptPass3's `x&1<<n` form, which tests a VALUE:
+	  //Bt(&glbl,8) on an I64 then tested value bit 48 on m68k (M12b's byte-addressed index).
+	  break;
+#endif
 	  if (!(tmpi->ic_flags&ICF_BY_VAL)) {
 	    if (tmpi2->ic_code==IC_ADDR) {
 	      if (tmpi2->arg1.type&MDF_STK &&

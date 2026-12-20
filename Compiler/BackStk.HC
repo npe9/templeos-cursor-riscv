@@ -611,6 +611,92 @@ U0 BSPower(CIntermediateCode *tmpi)
   BSStoreRes(tmpi, BS_A);
 }
 
+// *p++ AND *p++=v (and --): OptPass012 merges the DEREF or ASSIGN with the __PP/__MM of its pointer
+// into DEREF_PP/MM or ASSIGN_PP/MM, upstream BackB.HC ICDerefPostIncDec/ICAssignPostIncDec. arg1 is
+// the POINTER VARIABLE: by value (ICF_BY_VAL, OptPass4 folded its LEA or global address) the
+// operand itself, else its address, which BSPtrVarLoad leaves in P for BSPtrVarStore. The variable
+// is read and written as an I64 whatever arg1's raw type says (OptPass4 gives a global the
+// POINTEE's). The step is the pointee's size: DEREF's ic_class is the pointee, ASSIGN's ic_class2
+// (OptPass4, from t.class2) the pointer.
+U0 BSPtrVarLoad(CIntermediateCode *tmpi, I64 dst)
+{
+  if (tmpi->ic_flags & ICF_BY_VAL) {
+    if (tmpi->arg1.type & (MDF_STK | MDF_IMM))
+      BSRefuse(tmpi, "a pointer variable by value that is not a place");
+    BSALoad(tmpi, dst, (tmpi->arg1.type & MDG_MASK) + RT_I64, tmpi->arg1.reg, tmpi->arg1.disp);
+  } else {
+    BSLoadArg(tmpi, BS_P, &tmpi->arg1);
+    BSALoadThru(tmpi, dst, BS_P, RT_I64);
+  }
+}
+
+U0 BSPtrVarStore(CIntermediateCode *tmpi, I64 src)
+{
+  if (tmpi->ic_flags & ICF_BY_VAL)
+    BSAStore(tmpi, src, (tmpi->arg1.type & MDG_MASK) + RT_I64, tmpi->arg1.reg, tmpi->arg1.disp);
+  else
+    BSAStoreThru(tmpi, BS_P, src, RT_I64);
+}
+
+U0 BSDerefIncDec(CIntermediateCode *tmpi, I64 sign)
+{
+  //A = p; p = p+step; A = *p_old at the POINTEE's width, as BSDeref. Upstream loads at the narrower
+  //of that and res's: the low end of a wider value at the same address only on little-endian.
+  I64 t = tmpi->arg1_type_pointed_to, step;
+  if (!tmpi->ic_class)
+    BSRefuse(tmpi, "a post-step dereference with no class");
+  step = tmpi->ic_class->size *sign;
+  if (!t)
+    t = tmpi->res.type & 0xFF;
+  BSPtrVarLoad(tmpi, BS_A);
+  BSAImm(tmpi, BS_B, step);
+  BSAOp(tmpi, BS_ADD);
+  BSPtrVarStore(tmpi, BS_A);
+  BSAOp(tmpi, BS_SUB);
+  //No result, no load: upstream's move to a null res emits nothing.
+  if (tmpi->res.type & MDG_MASK) {
+    BSALoadThru(tmpi, BS_A, BS_A, t);
+    BSStoreRes(tmpi, BS_A);
+  }
+}
+
+U0 BSAssignIncDec(CIntermediateCode *tmpi, I64 sign)
+{
+  //*p = v at the pointee's width, res = v, then p = p+step. v (arg2) is the later push: first.
+  CHashClass *c = tmpi->ic_class2;
+  I64 step;
+  if (!c || !c->ptr_stars_cnt)
+    BSRefuse(tmpi, "a post-step assignment with no pointer class");
+  step = (c - 1)->size *sign;
+  BSLoadArg(tmpi, BS_A, &tmpi->arg2);
+  BSPtrVarLoad(tmpi, BS_B);
+  BSAStoreThru(tmpi, BS_B, BS_A, BSLocType(tmpi));
+  BSStoreRes(tmpi, BS_A);
+  BSAImm(tmpi, BS_A, step);
+  BSAOp(tmpi, BS_ADD);
+  BSPtrVarStore(tmpi, BS_A);
+}
+
+// StrLen (`_intern IC_STRLEN`, KernelB.HH) is a call to the image's StrLen, as POWER is to Pow
+// (StkPubs.HC plants its BSPub line, so a module imports it by that name). A res_cnt-0 intern, as
+// the port group: the length goes to the return register for CALL_END.
+U0 BSStrLen(CIntermediateCode *tmpi)
+{
+  BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+  BSAPushLogical(tmpi, REG_RAX);
+  BSAPushLogical(tmpi, REG_R8);
+  BSAPushLogical(tmpi, 9);
+  BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0);
+  BSRtCall(tmpi, "StrLen", &StrLen, 1);
+  BSAAddSp(tmpi, 8);
+  BSAFromRet(tmpi);
+  BSAPopLogical(tmpi, 9);
+  BSAPopLogical(tmpi, REG_R8);
+  BSAPopLogical(tmpi, REG_RAX);
+  BSARetFromA(tmpi);
+  BSStoreRes(tmpi, BS_A);
+}
+
 U0 BSDeref(CIntermediateCode *tmpi)
 {
   I64 pt = tmpi->arg1_type_pointed_to;
@@ -705,14 +791,44 @@ U0 BSBranch(CIntermediateCode *tmpi, I64 cond, I64 rip, Bool two)
     BSAStore(tmpi, BS_B, tmpi->res.type, tmpi->res.reg, tmpi->res.disp);
 }
 
+U0 BSBrBitStr(CIntermediateCode *tmpi, I64 cond, I64 rip)
+{
+  //`if (Bt(field,bit))` (OptLib fuses IC_BT with the branch): bit (bit&7) of the BYTE at
+  //field+(bit>>3), arithmetic, as BSALockBit. Byte by byte on every arm; on a big-endian one the
+  //front end has already mirrored the index for the field's width (M12b). arg1 the bit, arg2 the
+  //field, as the locked ops. Two machine-stack slots carry what A and B cannot hold at once.
+  BSLoadArg(tmpi, BS_B, &tmpi->arg1);
+  BSLoadArg(tmpi, BS_A, &tmpi->arg2);
+  BSAStore(tmpi, BS_B, MDF_STK + RT_I64, 0, 0);
+  BSASwapAB(tmpi);
+  BSAStore(tmpi, BS_B, MDF_STK + RT_I64, 0, 0);
+  BSAImm(tmpi, BS_B, 3);
+  BSAOp(tmpi, BS_SAR);
+  BSALoad(tmpi, BS_B, MDF_STK + RT_I64, 0, 0);
+  BSAOp(tmpi, BS_ADD);
+  BSALoadThru(tmpi, BS_A, BS_A, RT_U8);
+  BSALoad(tmpi, BS_B, MDF_STK + RT_I64, 0, 0);
+  BSASwapAB(tmpi);
+  BSAStore(tmpi, BS_B, MDF_STK + RT_I64, 0, 0);
+  BSAImm(tmpi, BS_B, 7);
+  BSAOp(tmpi, BS_AND);
+  BSASwapAB(tmpi);
+  BSALoad(tmpi, BS_A, MDF_STK + RT_I64, 0, 0);
+  BSAOp(tmpi, BS_SHR);
+  BSAImm(tmpi, BS_B, 1);
+  BSABr(tmpi, cond, rip, BSBrAddr(tmpi));
+}
+
 U0 BSBrBit(CIntermediateCode *tmpi, I64 cond, I64 rip)
 {
   //OptPass3 turns BR_AND_ZERO / BR_AND_NOT_ZERO with a ONE-BIT immediate mask into BR_NOT_BT /
   //BR_BT by value (ICF_BY_VAL), the immediate rewritten to the bit's INDEX. Test the mask again.
-  //A bit-string branch (Bt on memory, not by value) is not lowered.
+  //Not by value it is a bit string (BSBrBitStr): OptPass4 never folds its field on these arms.
   CICArg *v, *b;
-  if (!(tmpi->ic_flags & ICF_BY_VAL))
-    BSRefuse(tmpi, "a bit-string branch (not by value)");
+  if (!(tmpi->ic_flags & ICF_BY_VAL)) {
+    BSBrBitStr(tmpi, cond, rip);
+    return;
+  }
   if ((tmpi->arg1.type & MDG_MASK) == MDF_IMM) {
     b = &tmpi->arg1;
     v = &tmpi->arg2;
@@ -1196,6 +1312,21 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip, Bool emit)
     break;
     case IC_DEREF :
     BSDeref(tmpi);
+    break;
+    case IC_DEREF_PP :
+    BSDerefIncDec(tmpi, 1);
+    break;
+    case IC_DEREF_MM :
+    BSDerefIncDec(tmpi, -1);
+    break;
+    case IC_ASSIGN_PP :
+    BSAssignIncDec(tmpi, 1);
+    break;
+    case IC_ASSIGN_MM :
+    BSAssignIncDec(tmpi, -1);
+    break;
+    case IC_STRLEN :
+    BSStrLen(tmpi);
     break;
     //ToF64/ToI64 (`_intern IC_TO_F64/IC_TO_I64`, KernelB.HH) are res_cnt-0 interns like the port
     //group: the value must reach the return register for CALL_END. Stored to res alone, the call

@@ -1,0 +1,13 @@
+public _intern 0x77 Bool Bt(U8 *f, I64 b);
+ans=0
+> I64 bg=0x100; I64 Bg(){if (Bt(&bg,8)) return 1; return 2;} Bg;
+ans=1
+> U8 bb[2]; bb[1]=2; I64 Bb(){if (Bt(bb,9)) return 1; return 2;} Bb;
+BackStk arm64: no lowering for IC BR_NOT_BT (a bit-string branch (not by value))
+ans=0
+> I64 Bv(I64 i){if (Bt(&bg,i)) return 1; return 2;} Bv(8);
+BackStk arm64: no lowering for IC BR_NOT_BT (a bit branch without an immediate bit index)
+ans=0
+> 1+2;
+ans=3
+> 

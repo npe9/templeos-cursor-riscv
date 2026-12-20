@@ -1,0 +1,7 @@
+public _intern 0x7C Bool LBtr(U8 *f, I64 b);
+I64 lb_g=0xF0; I64 Lg(){I64 o=LBtr(&lb_g,4); return o*1000+lb_g;} Lg;
+I64 Ll(){I64 x=0xF0, o=LBtr(&x,5); return o*1000+x;} Ll;
+I64 Lp(I64 *p){I64 o=LBtr(p,6); return o*1000+*p;} I64 lb_h=0xF0; Lp(&lb_h);
+class CLb {I64 a, f;};
+I64 Lm(CLb *c){I64 o=LBtr(&c->f,7); return o*1000+c->f;} CLb lb_c; lb_c.f=0xF0; Lm(&lb_c);
+1+2;

@@ -11,6 +11,10 @@
 //            image; x86 blocks in it are dropped, as the host drops them. The host compares the bytes
 //   Task.PRJ Fs and Gs (IC_FS, IC_MOV_FS, IC_GS, IC_MOV_GS) under its own names: members of every width
 //            at their offsets, after the image points Fs at another task and Gs at another CPU block
+//   Post.PRJ StrLen (IC_STRLEN, an import of the image's StrLen) and post-steps through pointers:
+//            *d++=*s++ on locals by value, *cp->h++ through a pointer, *ps_w++/-- on a module global
+//            (ASSIGN_PP folds its address, DEREF_PP does not in AOT), each at its pointee's width
+//            Bt in a branch and LBtr on fields by address: a local, a pointer, a global
 //   Bad*.PRJ blocks with no place in a module: an error each, and no BIN
 // A module that read and wrote its global through the same WRONG address would agree with itself,
 // so the module's stores are read here through the export's address, and the reverse.
@@ -418,6 +422,54 @@ U0 AotTask()
   AotIs("TkSet's I64, through Gs", r[11], 0x100000007 - 100);
 }
 
+U0 AotPost()
+{
+  U8 *src = "class CPs {I64 pad; I16 *h;};\n"
+        "public _intern 0x84 I64 PsLen(U8 *s);\n"
+        "U8 ps_b[8];\nI32 ps_ws[4];\nI32 *ps_w;\nI16 *ps_h;\n"
+        "I64 PsLen2(U8 *s)\n{\n  return PsLen(s)*10+PsLen(\"\");\n}\n"
+        "I64 PsCopy(U8 *s)\n{\n  U8 *d=ps_b;\n  I64 k=0;\n  while (*d++=*s++)\n    k++;\n  return k*100+(d==&ps_b[6]);\n}\n"
+        "I64 PsHalf()\n{\n  I16 hs[4];\n  CPs c,*cp=&c;\n  I64 x,y;\n  hs[0]=-7;\n  hs[1]=300;\n  c.h=hs;\n"
+        "  x=*cp->h++;\n  y=*cp->h++;\n  *cp->h++=-4;\n  return x*1000+y+(c.h==&hs[3] && hs[2]==-4)*1000000;\n}\n"
+        "I64 PsWide(I64 a)\n{\n  ps_w=ps_ws;\n  *ps_w++=a;\n  *ps_w++=-a;\n  *ps_w--=9;\n  return ps_w==&ps_ws[1];\n}\n"
+        "public _intern 0x77 Bool Bt(U8 *f, I64 b);\npublic _intern 0x7C Bool LBtr(U8 *f, I64 b);\nI64 ps_bg=0x100;\n"
+        "I64 PsBit(I64 *p,I64 i)\n{\n  I64 r=0;\n  I16 h=0x100;\n  if (Bt(&h,8))\n    r+=1000;\n  if (Bt(p,3) && !Bt(p,2))\n    r+=100;\n"
+        "  if (Bt(&ps_bg,i) && !Bt(&ps_bg,i+1))\n    r+=10;\n  r+=LBtr(&ps_bg,8)*1000000;\n  if (!ps_bg)\n    r++;\n  return r;\n}\n"
+        "I64 PsGlob()\n{\n  I64 x=*ps_h++,y=*ps_h++;\n  I64 z=*ps_h--;\n  return x*1000000+y*1000+z;\n}\n";
+  U8 *b;
+  I32 *ws;
+  I16 hs[4], **h;
+  I64 *bg, bv;
+  AotIs("Post.PRJ errors", AotCmp("A:/Post.PRJ", src, "A:/Post.BIN"), 0);
+  if (!AotLoad("A:/Post.BIN"))
+    return;
+  b = AotVal("ps_b");
+  ws = AotVal("ps_ws");
+  h = AotVal("ps_h");
+  if (!b || !ws || !h)
+    return;
+  AotIs("PsLen2", AotCall1("PsLen2", "hello"), 50);
+  AotIs("PsCopy", AotCall1("PsCopy", "hello"), 501);
+  AotIs("PsCopy's bytes", b[0] + b[4] * 0x100 + b[5] * 0x10000, 0x6F68);
+  AotIs("PsHalf", AotCall0("PsHalf"), 1000000 - 7000 + 300);
+  ws[3] = 0x12345;
+  AotIs("PsWide", AotCall1("PsWide", 70000), 1);
+  AotIs("PsWide's I32s", ws[0] == 70000 && ws[1] == -70000 && ws[2] == 9 && ws[3] == 0x12345, 1);
+  hs[0] = -1;
+  hs[1] = 2;
+  hs[2] = 3;
+  hs[3] = 4;
+  *h = hs;
+  AotIs("PsGlob", AotCall0("PsGlob"), -1000000 + 2000 + 3);
+  AotIs("PsGlob's pointer", *h, &hs[1]);
+  bg = AotVal("ps_bg");
+  if (!bg)
+    return;
+  bv = 8;
+  AotIs("PsBit", AotCall("PsBit", &bv, 8), 1001111);
+  AotIs("PsBit's LBtr", *bg, 0);
+}
+
 U0 AotRefused(U8 *prj, U8 *src, U8 *bin)
 {
   if (!AotCmp(prj, src, bin)) {
@@ -440,6 +492,7 @@ U0 AotRun(I64 arg)
   AotRt;
   AotAsm;
   AotTask;
+  AotPost;
   AotRefused("A:/BadOp.PRJ", "I64 BadG()\n{\n  return 1;\n}\nasm { BadOp:: ISA m68k; frob %d0 }\n", "A:/BadOp.BIN");
   AotRefused("A:/BadIsa.PRJ", "asm { BadIsa:: ISA arm64; ret }\n", "A:/BadIsa.BIN");
   AotRefused("A:/BadRv.PRJ", "asm { BadRv:: addi a0,a0,1 }\n", "A:/BadRv.BIN");

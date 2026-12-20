@@ -1,0 +1,4 @@
+public _intern 0x77 Bool Bt(U8 *f, I64 b);
+I64 Bq(){I64 r=0; U8 x[2]; I16 h=0x100; x[0]=0; x[1]=2; if (Bt(&h,8)) r+=10; if (Bt(x,9)) r+=1; return r;} Bq;
+I64 Br(I64 *p){I64 r=0; if (Bt(p,3)) r=1; return r;} I64 bz=8; Br(&bz);
+1+2;
