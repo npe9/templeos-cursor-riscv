@@ -5,6 +5,8 @@
   redsea_img.py blank FILE         write an all-zero image
   redsea_img.py check-seed FILE    judge a seeded image after the guest ran
   redsea_img.py check-blank FILE   judge a blank one, which the guest formatted
+  redsea_img.py check-bin FILE     judge a blank one on which tests/m68k/kernel/kernel_bin.hc wrote
+                                   Mod.BIN: every byte of it, built here from the format
 
 The check is its own reader of the on-disk format (little-endian by definition). It requires the
 exact tree, every file's contents and date, "." and ".." of every directory, and an allocation
@@ -122,6 +124,42 @@ def check(path: str, seeded: bool) -> None:
     need(marked - used == spare - used, f"marked but not in use: {sorted(marked - used - spare)[:8]}")
 
 
+def mod_bin() -> bytes:
+    """kernel_bin.hc's module: header and patch table little-endian, code and data the 68040's."""
+
+    def rec(kind: int, word: int, name: bytes = b"", rest: bytes = b"") -> bytes:
+        return struct.pack("<BI", kind, word) + name + b"\0" + rest
+
+    hello = bytes.fromhex("207c00000000 4e90 d2ba0016 4e75 0000")  # movea.l #BinHost,a0; jsr (a0); add.l 0x20(pc),d1; rts
+    main = bytes.fromhex("207c00000000 4e90 4e75").ljust(16, b"\0")  # movea.l #BinMain,a0; jsr (a0); rts
+    code = hello + main + struct.pack(">II3Q", 0x102, 0, 0, 0x20, 8)
+    table = (
+        rec(20, 1, rest=struct.pack("<I", 0x30))  # IET_ABS_ADDR
+        + rec(23, 1, rest=struct.pack("<qI", 0x12345, 0x38))  # IET_DATA_HEAP
+        + rec(16, 0, b"BinHello")  # IET_REL32_EXPORT
+        + rec(17, 0x89ABCDEF, b"BinConst")  # IET_IMM32_EXPORT
+        + rec(9, 0x02, b"BinHost") + rec(9, 0x24)  # IET_IMM_U32, two places
+        + rec(9, 0x12, b"BinMain")
+        + rec(11, 0x28, b"BinVal")  # IET_IMM_I64
+        + rec(25, 0x10)  # IET_MAIN
+        + b"\0"
+    )
+    size = (32 + len(code) + len(table) + 15) & ~15
+    head = struct.pack("<HBB4s3q", 0x1EEB, 4, 0, b"TOSB", 0x7FFFFFFFFFFFFFFF, 32 + len(code), size)
+    return (head + code + table).ljust(size, b"\0")
+
+
+def check_bin(path: str) -> None:
+    with open(path, "rb") as f:
+        files, dirs, used, marked = read(f.read())
+    need(dirs == {""} and set(files) == {"Mod.BIN"}, f"tree: {sorted(dirs)} {sorted(files)}")
+    need(used == marked, f"bitmap: {sorted(used ^ marked)[:8]}")
+    got, want = files["Mod.BIN"][0], mod_bin()
+    need(len(got) == len(want), f"Mod.BIN: {len(got)} bytes, want {len(want)}")
+    bad = [i for i in range(len(want)) if got[i] != want[i]]
+    need(not bad, f"Mod.BIN: {len(bad)} bytes differ, first at {bad[0] if bad else 0}")
+
+
 def main() -> int:
     mode, path = sys.argv[1:]
     try:
@@ -132,6 +170,8 @@ def main() -> int:
                 f.write(bytes(SECTS * BLK))
         elif mode in ("check-seed", "check-blank"):
             check(path, mode == "check-seed")
+        elif mode == "check-bin":
+            check_bin(path)
         else:
             raise Bad(f"unknown mode {mode}")
     except (Bad, struct.error) as e:

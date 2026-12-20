@@ -1390,7 +1390,14 @@ of the remaining x86-64/arm64 K5 items).
   `tests/kernel/files_body.hc` (seeded and blank disk: files, deletion, a directory that outgrows
   its block) runs on m68k and rv64, and `tests/kernel/redsea_img.py` judges the image on the host.
   Not converted, all still native reads: FAT32, ISO9660 and the MBR partition table (reached only
-  from the ATA/CD drivers), `DirTreeSerialize`, and the BIN module header (KLoad).
+  from the ATA/CD drivers), and `DirTreeSerialize`.
+* **.BIN modules (2026-12-20).** The CBinFile header and the patch table are file format, so
+  little-endian: `Kernel/KLoad.HC` reads them and `Compiler/CMain.HC` (`CmpBinHdr`, `CmpStore*`)
+  writes them by the byte. A patch INTO the module's code or data is the target's, a native store.
+  The smoke's `bin` check packs a module on m68k, writes it to the disk, Loads it, checks every
+  patched cell and calls it; `redsea_img.py check-bin` compares the file with one built on the host
+  from the format. The module is packed by hand: BackStk refuses an AOT compile, so `Cmp` cannot
+  write one on any stack arm yet. `%c` printed nothing on m68k until the same day (`StrPrintChars`).
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more

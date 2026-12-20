@@ -589,6 +589,10 @@ qemu_quiet() {
   [ -s "$OUT/$1.qemu" ] || return 0
   echo "$NAME: FAIL $1 -- QEMU logged guest errors:" >&2; head -5 "$OUT/$1.qemu" >&2; return 1
 }
+# A .BIN module on it: kernel_bin.hc packs one with the compiler's header and patch-table writers,
+# FileWrites it, Loads it and calls its exports; check-bin compares every byte of the file with the
+# module built on the host from the format. PASS needs both. CONTROL: header integers in the CPU's
+# order -- Load must throw BinModul and the host must name the header bytes.
 # files <seed|blank> <unit, or - for the kernel.elf already built> <the disk the guest must say it saw>
 files() {
   local n="files$1" v
@@ -616,6 +620,21 @@ if [ "$ARCH" = m68k ]; then
   else rc=1; fi
   files seed "$TDIR/kernel_files.hc" seeded || rc=1
   files blank - blank || rc=1
+  # bin <name> <unit> <wanted guest verdict> <wanted host verdict>
+  bin() {
+    local v
+    python3 -I "$ROOT/tests/kernel/redsea_img.py" blank "$OUT/$1.img" || return 1
+    img_args "$1"
+    check "$1" "$2" BIN 4b42 "$3" || return 1
+    v="$(python3 -I "$ROOT/tests/kernel/redsea_img.py" check-bin "$OUT/$1.img" 2>&1 | tail -1)"
+    [ "$v" = "$4" ] || { echo "$NAME: FAIL $1 -- the host on Mod.BIN: '${v:-as the format says}', want '${4:-as the format says}'" >&2; return 1; }
+    qemu_quiet "$1"
+  }
+  bin bin "$TDIR/kernel_bin.hc" "" "" || rc=1
+  bin bincontrol "$TDIR/kernel_bin_control.hc" "no ORACLE 4b42 (main did not return BIN_PASS)" \
+    "Mod.BIN: 10 bytes differ, first at 4" || rc=1
+  disk_has bincontrol 'BIN: Load threw BinModul' \
+    || { echo "$NAME: CONTROL FAIL bin -- Load did not refuse a header in the CPU's byte order" >&2; rc=1; }
   disk_args diskcontrol || rc=1
   check diskcontrol "$TDIR/kernel_disk_control.hc" DISK 4b44 "no ORACLE 4b44 (main did not return DISK_PASS)" || rc=1
   disk_has diskcontrol 'DISK: sector 1 status 1' \
@@ -665,7 +684,9 @@ if [ "$rc" = 0 ]; then
   echo "  a refused line left the context unchanged and the next line ran its own text"
   [ -n "$DISK_DONE" ] && echo "  disk: 3001 sectors of a host-written virtio-blk image read back exact, one written and found by the host;" \
     && echo "  its control (sector number in the CPU's byte order) got the device's I/O error at sector 1 and wrote nothing" \
-    && echo "  files: RedSea on a host-seeded and on a blank disk; the host's own reader found the exact tree, contents, dates and bitmap"
+    && echo "  files: RedSea on a host-seeded and on a blank disk; the host's own reader found the exact tree, contents, dates and bitmap" \
+    && echo "  bin: a module with ten patch records written to the disk, Loaded, patched and called; the host finds" \
+    && echo "  every byte of the file as the format says; its control (header in the CPU's order) was refused by both"
   if [ "$ARCH" != arm64 ]; then echo "  K1: the K2, K3, K4, K5 and prompt images' import lists equal their pins"
   else echo "  K1: the K3, K4, K5 and prompt images' import lists equal their pins"; fi
 fi

@@ -444,18 +444,36 @@ U0 CmpFixUpAOTAsm(CCmpCtrl *cc,CAOT *tmpaot)
   }
 }
 
-// Host AOT: `*ptr(U32 *)++` advances by 8 on RV (pointer width), not 4.
-// Same bug LoadU32 documents in KLoad.HC — patch-table writes must MemCpy+add.
+// The .BIN header and patch table are a file format, little-endian on every arm: written by the
+// byte (Kernel/KLoad.HC reads them so). Own bodies, not the kernel's LEPut*: a kernel name here
+// would be one more import of a separately loaded Compiler.BIN.
+U8 *CmpStoreLE(U8 *ptr,I64 v,I64 n)
+{
+  while (n--) {
+    *ptr=v;
+    ptr++;
+    v>>=8;
+  }
+  return ptr;
+}
 U8 *CmpStoreU32(U8 *ptr,I64 v)
 {
-  U32 u=v;
-  MemCpy(ptr,&u,4);
-  return ptr+4;
+  return CmpStoreLE(ptr,v,4);
 }
 U8 *CmpStoreI64(U8 *ptr,I64 v)
 {
-  MemCpy(ptr,&v,8);
-  return ptr+8;
+  return CmpStoreLE(ptr,v,8);
+}
+U0 CmpBinHdr(CBinFile *bfh,I64 org,I64 align_bits,I64 code_U8s,I64 size)
+{//The header of a .BIN whose patch table follows code_U8s bytes of code and data.
+  CmpStoreLE(&bfh->jmp,0xEB+256*(sizeof(CBinFile)-2),2);
+#assert sizeof(CBinFile)-2<=I8_MAX
+  bfh->module_align_bits=align_bits;
+  bfh->reserved=0;
+  CmpStoreU32(&bfh->bin_signature,BIN_SIGNATURE_VAL);
+  CmpStoreI64(&bfh->org,org);
+  CmpStoreI64(&bfh->patch_table_offset,sizeof(CBinFile)+code_U8s);
+  CmpStoreI64(&bfh->file_size,size);
 }
 
 I64 Cmp(U8 *filename,U8 *map_name=NULL,U8 *out_name=NULL,U8 mapfile_drv_let=0)
@@ -580,14 +598,7 @@ I64 Cmp(U8 *filename,U8 *map_name=NULL,U8 *out_name=NULL,U8 mapfile_drv_let=0)
 //Needs 16 ALIGN
     size=(sizeof(CBinFile)+aot_U8s+i+15)&-16;
     bfh=MAlloc(size);
-    bfh->jmp=0xEB+256*(sizeof(CBinFile)-2);
-#assert sizeof(CBinFile)-2<=I8_MAX
-    bfh->reserved=0;
-    bfh->bin_signature=BIN_SIGNATURE_VAL;
-    bfh->org=tmpaot->org;
-    bfh->module_align_bits=tmpaot->max_align_bits;
-    bfh->patch_table_offset=sizeof(CBinFile)+aot_U8s;
-    bfh->file_size=size;
+    CmpBinHdr(bfh,tmpaot->org,tmpaot->max_align_bits,aot_U8s,size);
     MemCpy(bfh(U8 *)+sizeof(CBinFile),tmpaot->buf,aot_U8s);
     MemCpy(bfh(U8 *)+sizeof(CBinFile)+aot_U8s,patch_table,
 	  size-aot_U8s-sizeof(CBinFile));

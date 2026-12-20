@@ -64,6 +64,7 @@
 #ifndef RV_THIN_LOADER
 #include "Compress" // SoftCall CompressSoft packs Arc into Kernel.BIN (→'CM')
 #include "KHashB"
+#include "ByteOrder" // LEGet*/LEPut*: external integers, whatever the CPU's byte order
 #include "KLoad" // SoftCall KLoadSoft packs LoadPass1 import+ABS into Kernel.BIN (→'LD')
 #include "RVHofyPatch" // HOFYIMP1 re-patch from Fs after Load(Compiler.BIN)
 #endif
@@ -136,7 +137,6 @@
 #include "EdLite"
 #endif
 #ifndef RV_THIN_LOADER
-#include "ByteOrder" // LEGet*/LEPut*: external integers, whatever the CPU's byte order
 #include "BlkDev/MakeBlkDev"
 #endif
 //x86: #include "FunSeg"

@@ -1,27 +1,32 @@
-// Load .BIN modules (CBinFile / TOSB). Host AOT: do not use `*src(U32 *)++` —
-// that advances the U8* by 8 on RV (pointer width), not 4. Use MemCpy + src+=4.
+// Load .BIN modules (CBinFile / TOSB). A .BIN is a file format, little-endian by definition: the
+// header and every integer of the patch table (offsets, counts, heap sizes) go through
+// Kernel/ByteOrder.HC. The module's own code and data are the TARGET's, so a patch into them
+// (every store through ptr2) is a native store.
+// Host AOT: do not use `*src(U32 *)++`, which advances the U8* by 8 on RV (pointer width), not 4.
 U32 LoadU32(U8 **_src)
 {
-  U32 v;
-  MemCpy(&v, *_src, 4);
+  U32 v = LEGet32(*_src);
   *_src += 4;
   return v;
 }
 
 I64 LoadI32(U8 **_src)
 {
-  I32 v;
-  MemCpy(&v, *_src, 4);
+  I32 v = LEGet32(*_src);
   *_src += 4;
   return v;
 }
 
 I64 LoadI64(U8 **_src)
 {
-  I64 v;
-  MemCpy(&v, *_src, 8);
+  I64 v = LEGet64(*_src);
   *_src += 8;
   return v;
+}
+
+Bool BinFileSigOk(CBinFile *bfh)
+{
+  return LEGet32(&bfh->bin_signature) == BIN_SIGNATURE_VAL;
 }
 
 U0 LoadOneImport(U8 **_src, U8 *module_base, I64 ld_flags)
@@ -193,13 +198,13 @@ U0 LoadPass2(U8 *src, U8 *module_base, I64)
 CBinFile *LoadPass(CBinFile *bfh, I64 size, U8 *absname_for_hash, I64 ld_flags = 0, CBinFile *bfh_addr = INVALID_PTR)
 {
   //Shared Load body: patch + optional MAIN. Caller owns/frees input `bfh` unless in-place.
-  U8 *module_base, *fbuf;
-  I64 module_align, misalignment;
+  U8 *module_base, *patch_table, *fbuf;
+  I64 module_align, misalignment, org = LEGet64(&bfh->org);
   module_align = 1 << bfh->module_align_bits;
-  if (!module_align || bfh->bin_signature != BIN_SIGNATURE_VAL)
+  if (!module_align || !BinFileSigOk(bfh))
     throw('BinModul');
   if (bfh_addr == INVALID_PTR) {
-    if (bfh->org == INVALID_PTR) {
+    if (org == INVALID_PTR) {
       misalignment = module_align - sizeof(CBinFile);
       if (misalignment < 0)
         misalignment &= module_align - 1;
@@ -214,7 +219,7 @@ CBinFile *LoadPass(CBinFile *bfh, I64 size, U8 *absname_for_hash, I64 ld_flags =
         goto lo_skip;
       }
     } else
-      bfh_addr = bfh->org;
+      bfh_addr = org;
   }
   if (bfh_addr != bfh) {
     MemCpy(bfh_addr, bfh, size);
@@ -222,6 +227,7 @@ CBinFile *LoadPass(CBinFile *bfh, I64 size, U8 *absname_for_hash, I64 ld_flags =
   }
   lo_skip:
   module_base = bfh_addr(U8 *) + sizeof(CBinFile);
+  patch_table = bfh_addr(U8 *) + LEGet64(&bfh_addr->patch_table_offset);
   if (absname_for_hash) {
     fbuf = StrNew(absname_for_hash);
     FileExtRem(fbuf);
@@ -229,9 +235,9 @@ CBinFile *LoadPass(CBinFile *bfh, I64 size, U8 *absname_for_hash, I64 ld_flags =
       HashGenericAdd(fbuf + 2, HTT_MODULE | HTF_PUBLIC, bfh_addr);
     Free(fbuf);
   }
-  LoadPass1(bfh_addr(U8 *) + bfh_addr->patch_table_offset, module_base, ld_flags);
+  LoadPass1(patch_table, module_base, ld_flags);
   if (!(ld_flags & LDF_JUST_LOAD))
-    LoadPass2(bfh_addr(U8 *) + bfh_addr->patch_table_offset, module_base, ld_flags);
+    LoadPass2(patch_table, module_base, ld_flags);
   return bfh_addr;
 }
 
@@ -239,7 +245,7 @@ CBinFile *LoadBuf(U8 *absname, CBinFile *src, I64 size, I64 ld_flags = 0)
 {
   //Load an in-memory TOSB (e.g. linked Compiler.BIN at RV_FULL_CMP_BIN).
   CBinFile *bfh;
-  if (!src || size < sizeof(CBinFile) || src->bin_signature != BIN_SIGNATURE_VAL)
+  if (!src || size < sizeof(CBinFile) || !BinFileSigOk(src))
     return NULL;
   bfh = MAlloc(size);
   MemCpy(bfh, src, size);
