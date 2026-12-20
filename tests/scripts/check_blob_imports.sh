@@ -36,7 +36,18 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # that from 122d6e88 until the fix: Kernel_RV.PRJ includes Compiler/CompilerA.HH, whose
 # `#define IC_INVLPG 0x65` hid the symbol's name. The xchg-atomic suite's probe does not include
 # that header, so it stayed green; this source does.
-MUST_BE_IN_BLOB=(Abs Sqr Floor Trunc Round Sin Cos Tan ATan Ceil Exp Ln MemCmp StrCat MinI64 Call SysHlt
+# RUNTIME18: the trap, timer, RX-interrupt and task-switch names, HolyC since 2026-12-19
+# (Kernel/Arch/riscv/ArchTrap.HC, ArchYield.HC, ArchTask.HC, Kernel/Drv/RVUartIrq.HC, RVCrashMon.HC).
+# bootstrap/holy_rt.h still has all of them, for the thin loader and the cases without a kernel.
+# RUNTIME_SHARED are the names that use the same state: an image that took one of THESE from the C
+# would read a tick count, a ring or a hook that nothing writes. The kernel does not call them, so
+# their absence from the trailer says nothing; both lists must also be in the blob's map.
+RUNTIME18=(RVCrashMon RVCrashMonInit RVJiffies RVJiffiesInit RVPreemptReal RVTaskSwitch RVTrapInit
+           RVTrapRecoverArm RVTrapRecoverCause RVTrapRecoverDisarm RVTrapRecoverEpc RVTrapRecoverRa
+           RVTrapRecoverTval RVUartGetBuffered RVUartIrqInit RVUartIrqOff RVVirtioPciIsrReg RVYieldInit)
+RUNTIME_SHARED=(RVTimerArm RVGetTicks RVSetDbgHook RVSetRxSink RVUartHasInput RVVirtioIrqs
+                RVPreemptInit RVPreemptSpawn RVPreemptExit RVSleep)
+MUST_BE_IN_BLOB=("${RUNTIME18[@]}" "${RUNTIME_SHARED[@]}" Abs Sqr Floor Trunc Round Sin Cos Tan ATan Ceil Exp Ln MemCmp StrCat MinI64 Call SysHlt
                  StrCpy StrCmp StrNCmp StrICmp StrMatch StrIMatch
                  MemSet MemCpy StrLen MemSetI64
                  ToUpper AbsI64 MaxI64 ClampI64 SqrI64 SwapI64 ModU64
@@ -64,5 +75,12 @@ if ! python3 "$ROOT/tools/blob_imports.py" "$OUT" --absent "${MUST_BE_IN_BLOB[@]
   echo "and line. Full inventory: tools/blob_imports.py $OUT" >&2
   exit 1
 fi
+
+MAP="${OUT%.bin}.map"
+missing=0
+for n in "${RUNTIME18[@]}" "${RUNTIME_SHARED[@]}"; do
+  grep -q " $n\$" "$MAP" || { echo "FAIL blob-imports — $n has no body in the blob ($MAP)" >&2; missing=1; }
+done
+[ "$missing" = 0 ] || exit 1
 
 echo "blob-imports: ${#MUST_BE_IN_BLOB[@]} name(s) resolved inside the blob  OK"

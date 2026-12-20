@@ -4,13 +4,15 @@
 # legacy slots at 0x87000100 and the canonical x0..x31 array at 0x87000400 — so one debugger
 # core can read either image. The demo plants markers in s1/s2/s5/s11/gp/tp, faults, recovers
 # via RVTrapRecoverArm, and checks each register came back.
+#
+# Twice: kernel_trapframe_demo.hc alone gets the C vector, and kernel_trapframe_holyc_demo.hc is the
+# same program over Kernel_RV.PRJ, whose vector is HolyC (Kernel/Arch/riscv/ArchTrap.HC).
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 HARNESS="$ROOT/tests/exec/harness"
 OUTDIR="$ROOT/build/exec"
 COMPILER="$ROOT/holyc-riscv"
-SRC="$ROOT/tests/exec/cases/kernel_trapframe_demo.hc"
 EXPECT="trapframe: PASS"
 EXPECT2="s11=000000000000005b ok"
 
@@ -37,6 +39,7 @@ fi
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 
+for SRC in "$ROOT/tests/exec/cases/kernel_trapframe_demo.hc" "$ROOT/tests/exec/cases/kernel_trapframe_holyc_demo.hc"; do
 if ! HOLYC_INCLUDE_ROOT="$ROOT" "$COMPILER" "$SRC" -o "$T/blob.bin" >/dev/null 2>&1; then
   echo "FAIL kernel-trapframe smoke — compile error" >&2; exit 1
 fi
@@ -46,10 +49,11 @@ fi
 
 out="$($TIMEOUT 30 "$QEMU" -M virt -bios none -kernel "$T/kp.elf" -nographic </dev/null 2>&1 | LC_ALL=C tr -d '\r')"
 if printf '%s\n' "$out" | grep -qF "$EXPECT" && printf '%s\n' "$out" | grep -qF "$EXPECT2"; then
-  echo "Kernel-trapframe smoke: OK (all 32 GPRs + mstatus frozen by the C trap vector)"
-  exit 0
+  continue
 fi
-echo "FAIL kernel-trapframe smoke — expected line not found:" >&2
+echo "FAIL kernel-trapframe smoke — $(basename "$SRC"), expected line not found:" >&2
 echo "  want: $EXPECT" >&2
 printf '%s\n' "$out" | grep -v 'import unresolved' | head -5 | sed 's/^/  got: /' >&2
 exit 1
+done
+echo "Kernel-trapframe smoke: OK (all 32 GPRs + mstatus frozen by the C trap vector and by the HolyC one)"

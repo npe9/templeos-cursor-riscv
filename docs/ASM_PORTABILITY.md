@@ -190,6 +190,22 @@ just an inventory, it is the checklist for the next phase: each `platform` row e
 kernel as HolyC/RISC-V asm, or the decision gets revisited on purpose rather than by default.
 `make portability-seam-check` fails in both directions, so the list cannot drift while that happens.
 
+### Done on 2026-12-19: 18 of the 22 rows are HolyC
+
+`RVTaskSwitch`, the trap and recovery names, the preemption, the jiffies, the RX interrupt and the crash monitor now have
+bodies in the kernel: `Kernel/Arch/riscv/ArchTrap.HC`, `ArchMisalign.HC`, `ArchTask.HC`, `ArchYield.HC`,
+`Kernel/Drv/RVUartIrq.HC` and `Kernel/RVCrashMon.HC`. They moved in one step because they share state, and ten names the
+kernel does not call itself moved with them (`RVTimerArm`, `RVSetDbgHook`, `RVPreemptInit`, ...): a program that took one of
+those from the C would read a tick count or a ring that nothing writes. `make blob-imports-check` holds both lists.
+
+* One vector, not three. It saves a frame, calls `RVTrapDispatch(frame)`, and resumes the frame that answers. A task
+  switch and the return to the prompt after a fault are both "answer another frame".
+* Device addresses come from `RVAutoConf.HH` and the selected drivers, so the RX interrupt is right for word-spaced 16550s.
+* The thin loader still takes these names from `bootstrap/holy_rt.h`, and so do programs without `Kernel_RV.PRJ`.
+* `ArchMisalign.HC` never runs from a trap under QEMU. `e_kernel_misalign.hc` calls it directly; no board has run it yet.
+
+The sections below are the analysis from before the move.
+
 ### Tier 2 was wrong, and the way it was wrong is the important part
 
 I moved `RVJiffies`/`RVJiffiesInit` into HolyC, gated it 11/11 on the timing smokes, and shipped it.

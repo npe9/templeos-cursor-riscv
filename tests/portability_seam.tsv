@@ -17,24 +17,6 @@
 #
 # name	category	provider today
 TaskEndNow	platform	bootstrap/holy_rt.h
-RVTaskSwitch	platform	bootstrap/holy_rt.h
-RVYieldInit	platform	bootstrap/holy_rt.h
-RVPreemptReal	platform	bootstrap/holy_rt_names.h + crt0.S
-RVJiffies	platform	bootstrap/holy_rt_names.h
-RVJiffiesInit	platform	bootstrap/holy_rt_names.h
-RVTrapInit	platform	bootstrap/holy_rt.h + crt0.S
-RVTrapRecoverArm	platform	bootstrap/holy_rt.h
-RVTrapRecoverCause	platform	bootstrap/holy_rt_names.h
-RVTrapRecoverDisarm	platform	bootstrap/holy_rt_names.h
-RVTrapRecoverEpc	platform	bootstrap/holy_rt_names.h
-RVTrapRecoverRa	platform	bootstrap/holy_rt_names.h
-RVTrapRecoverTval	platform	bootstrap/holy_rt_names.h
-RVUartGetBuffered	platform	bootstrap/holy_rt_names.h
-RVUartIrqInit	platform	bootstrap/holy_rt_names.h
-RVUartIrqOff	platform	bootstrap/holy_rt_names.h
-RVVirtioPciIsrReg	platform	bootstrap/holy_rt_names.h
-RVCrashMon	platform	bootstrap/holy_rt_names.h
-RVCrashMonInit	platform	bootstrap/holy_rt.h
 FarCall32	x86-only	bootstrap/holy_rt_names.h (stub)
 GetRAX	x86-only	bootstrap/holy_rt_names.h (stub)
 SaveExceptRegs	x86-only	bootstrap/holy_rt_names.h (stub)

@@ -74,6 +74,12 @@ U0 RVPlicEnable(I64 irq, I64 priority)
   RVPlicEnableHart(irq, priority, 0);
 }
 
+U0 RVPlicDisable(I64 irq)
+{
+  // Not done: the device's own interrupt enable is off when this is called.
+  irq = 0;
+}
+
 U0 RVPlicSetThreshold(I64 thr)
 {
   RVImsicInit;

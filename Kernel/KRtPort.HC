@@ -4,7 +4,7 @@
 // file uses only GetTSC (the board timer), the CTask list and the board UART.
 //
 // Included by a kernel project AFTER KernelCore.PRJ. Kernel_RV.PRJ does not include it: rv64
-// keeps the C runtime's versions until its own image is moved over.
+// has interrupts and preemption, so its bodies are others (Arch/riscv/ArchTrap.HC, Drv/RVUartIrq.HC).
 //
 // The `_extern` names (Yield = _YIELD, TaskEndNow = _TASK_END_NOW, SaveExceptRegs =
 // _SAVE_EXCEPT_REGS, FarCall32 = _FAR_CALL32) are declared long before this file. The host

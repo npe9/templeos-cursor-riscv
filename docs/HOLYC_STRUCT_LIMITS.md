@@ -2802,7 +2802,8 @@ Without that line the whole-kernel `Cmp` lost Kernel/RVDoc.HC from DocForm (3492
 none. The lone `$` is in the key map `"!@#$%^&*()"` (Kernel/Drv/VirtioInput.HC), 41 includes before DocForm's, the next string with a `$`.
 
 Measured on the whole kernel with #68-#71 and RVKMain's `Fs=` and `Gs=` through `&Fs` and `&Gs` (#58): 9 caught errors -> 0. `Errs:32` is
-32 functions with no body, 66 calls.
+32 functions with no body, 66 calls. With HolyC bodies for the C runtime's 18 names (docs/ASM_PORTABILITY.md, "18 of the 22 rows"):
+14 functions, 33 calls, still 0 caught errors.
 
 ## 70. The guest takes a missing `#include` as an empty file — OPEN, and SILENT
 

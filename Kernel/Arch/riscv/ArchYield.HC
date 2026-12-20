@@ -2,9 +2,7 @@
 // which every compiler for this ISA drops; until 2026-12-19 the C runtime's HolyYield stood in
 // (bootstrap/holy_rt.h), and a kernel the guest compiles has no C runtime. It does what HolyYield does.
 // The other arms have theirs in Kernel/KRtPort.HC, over their own ArchTask.HC.
-//
-// The C runtime's timer vector (RVPreemptReal) still switches with HolyYield. The two can be mixed:
-// both take the current task from Fs and leave the same frame at CTask.rsp.
+// The timer's preemption (RVPreemptReal, ArchTrap.HC) calls this same Yield.
 #ifndef ARCH_RISCV_YIELD_HC
 #define ARCH_RISCV_YIELD_HC
 // _RV_YIELD_SW(from, to): push s0..s11 and ra, store sp in *from, take sp from *to and unwind. The
@@ -55,21 +53,49 @@ asm {
 _extern _RV_YIELD_SW U0 RVYieldSw(I64 *from, I64 *to);
 _extern _RV_YIELD_IRQ_OFF U0 RVYieldIrqOff();
 _extern _RV_YIELD_IRQ_ON U0 RVYieldIrqOn();
+I64 rv_jiffy_div = 0; // clock ticks in a jiffy, 0 until RVJiffiesInit
+CTask **rv_fs_slot = NULL;
+I64 RVYieldInit(CTask **fs_slot)
+{
+  //Where the current-task pointer is. Without this call Yield uses this image's own Fs.
+  rv_fs_slot = fs_slot;
+  return 0;
+}
+
+I64 RVJiffiesInit(I64 ticks_per_jiffy)
+{
+  rv_jiffy_div = ticks_per_jiffy;
+  return 0;
+}
+
+I64 RVJiffies()
+{
+  //It follows the board's clock, so it advances whether or not anyone polls it.
+  if (!rv_jiffy_div)
+    return 0;
+  return GetTSC / rv_jiffy_div;
+}
+
 Bool RVYieldRunnable(CTask *t)
 {
   //Sched.HC's skip conditions: killed, suspended, awaiting a message, or asleep.
   if (t->task_flags & ((1 << TASKf_KILL_TASK) | (1 << TASKf_SUSPENDED) | (1 << TASKf_AWAITING_MSG)))
     return FALSE;
+  if (rv_jiffy_div)
+    return t->wake_jiffy <= RVJiffies;
   return t->wake_jiffy <= GetTSC / (CONFIG_TIMEBASE_FREQ / 1000);
 }
 
 U0 Yield()
 {
   //Give the CPU to the next runnable task. Returns at once while there is no task ring yet.
-  CTask **slot = &Fs;
-  CTask *cur = *slot;
+  CTask **slot = rv_fs_slot;
+  CTask *cur;
   CTask *nxt;
   I64 t0;
+  if (!slot)
+    slot = &Fs;
+  cur = *slot;
   if (!cur || !cur->next_task)
     return;
   while (TRUE) {

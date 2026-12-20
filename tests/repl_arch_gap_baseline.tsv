@@ -18,7 +18,7 @@ m68k       1
 # it may fall and must never rise.
 # 228 -> 232 (2026-12-05): 0f046fc8's _RV_HC_CALL veneer keeps sp for limit #42 (aligns, saves
 # ra + sp, restores both): 7 -> 11 words, all in the ASP; gap: stays 0.
-occ:IC_RAW_RV  232
+occ:IC_RAW_RV  457
 
 # THE GAP CAP. Of the occ: words above, those OUTSIDE Kernel/Arch/. Words inside it are the ASP,
 # one ISA's own bodies, which another arm replaces with its own Kernel/Arch/<isa>/ rather than
@@ -97,3 +97,16 @@ raw:Kernel/Arch/riscv/ArchCsr.HC:RVWinCsrrTime 2
 raw:Kernel/Arch/riscv/ArchRegs.HC:RVWinRegsRestoreOnly 17
 raw:Kernel/Arch/riscv/ArchRegs.HC:RVWinRegsSnapOnly 42
 raw:Kernel/Arch/riscv/ArchCsr.HC:RVWinSerialFaultAsm 2
+raw:Kernel/Arch/riscv/ArchTask.HC:RVTaskSwitch 29
+raw:Kernel/Arch/riscv/ArchTrap.HC:RVTrapRecoverArm 9
+raw:Kernel/Arch/riscv/ArchTrap.HC:_RV_FP_LOAD 33
+raw:Kernel/Arch/riscv/ArchTrap.HC:_RV_FP_SAVE 33
+raw:Kernel/Arch/riscv/ArchTrap.HC:_RV_MTIE_ON 3
+raw:Kernel/Arch/riscv/ArchTrap.HC:_RV_RECOVER_ARM_FN 2
+raw:Kernel/Arch/riscv/ArchTrap.HC:_RV_TRAP_LEAVE 3
+raw:Kernel/Arch/riscv/ArchTrap.HC:_RV_TRAP_ON 4
+raw:Kernel/Arch/riscv/ArchTrap.HC:_RV_TRAP_VEC 71
+raw:Kernel/Arch/riscv/ArchTrap.HC:_RV_TRAP_VEC_FN 2
+raw:Kernel/Arch/riscv/ArchYield.HC:_RV_YIELD_IRQ_OFF 2
+raw:Kernel/Arch/riscv/ArchYield.HC:_RV_YIELD_IRQ_ON 2
+raw:Kernel/Arch/riscv/ArchYield.HC:_RV_YIELD_SW 32

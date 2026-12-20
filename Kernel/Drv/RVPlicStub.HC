@@ -4,6 +4,11 @@ U0 RVPlicEnable(I64 irq, I64 priority)
   irq = priority;
 }
 
+U0 RVPlicDisable(I64 irq)
+{
+  irq = 0;
+}
+
 U0 RVPlicSetThreshold(I64 thr)
 {
   thr = 0;

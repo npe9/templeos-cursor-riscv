@@ -16,7 +16,7 @@ Option(OPTf_WARN_DUP_TYPES, ON);
 // Regenerate: make -C templeos-riscv defconfig | menuconfig. Default is QEMU virt (CI).
 #include "RVAutoConf.HH"
 #include "KernelCore.PRJ" // the neutral core, shared with every per-arm kernel PRJ
-#include "RVRtNames.HH" // prototypes of what the C runtime fills on rv64 (no HolyC body here)
+#include "RVRtNames.HH" // prototypes of the trap, timer and RX-interrupt names, called before their bodies
 #include "KCmpStubsRV" // HashAddAfter/CallExt*/Doc* stubs + SoftCall ENTER wrappers
 #include "Drv/RVSifivePlat.HC" // SiFive UART/CLINT/PLIC facade (Yes on sifive_u/e)
 #ifndef RV_THIN_LOADER
@@ -80,6 +80,10 @@ Option(OPTf_WARN_DUP_TYPES, ON);
 #include "/Adam/ABlkDev/FileMgr_RV" // FMRebuildDocDrv + soft shims; RVFileMgrOpen in RVWinMgr
 #include "Arch/ArchCsr.HH" // the contract for Arch/<isa>/ArchCsr.HC
 #include "Arch/Target/ArchCsr" // ASP: CSR readers for RVExplore + the `fault` insn (were in RVWinSerial)
+#include "Arch/Target/ArchTask" // ASP: RVTaskSwitch, under KBootRV's RVSpawn/RVYield
+#include "Drv/RVUartIrq.HC" // UART RX interrupt ring, virtio acknowledge (the trap vector calls it)
+#include "RVCrashMon"   // the crash> monitor, on the bare UART
+#include "Arch/Target/ArchTrap" // ASP: trap vector, fault recovery, timer preemption (needs ArchCsr, Yield)
 #include "Arch/Target/ArchRegs" // ASP: register snapshot/restore for the debugger (were in RVWinSerial)
 #include "Arch/ArchDbg.HH" // the contract for Arch/<isa>/ArchDbg.HC (RVWinSerial includes it in place)
 #include "RVWinSerial" // UART TTY + crash mon beside WinMgr (after rv_winmgr glbls)

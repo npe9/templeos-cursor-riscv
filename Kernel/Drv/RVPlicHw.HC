@@ -12,6 +12,12 @@ U0 RVPlicEnable(I64 irq, I64 priority)
   *en = *en | (1 << (irq & 31));
 }
 
+U0 RVPlicDisable(I64 irq)
+{
+  U32 *en = CONFIG_PLIC_BASE + CONFIG_PLIC_ENABLE_OFF + (irq / 32) * 4;
+  *en = *en & ~(1 << (irq & 31));
+}
+
 U0 RVPlicSetThreshold(I64 thr)
 {
 #ifdef CONFIG_PLATFORM_SHAKTI_C
