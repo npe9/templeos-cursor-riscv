@@ -167,10 +167,12 @@ For the op-hook rows these are the same operations, described from the two ends:
 
 | operation | x86 side (dropped) | RISC-V side (in the trailer) | who implements it today |
 |---|---|---|---|
-| switch a task's context | `Sched.HC:54` `_TASK_CONTEXT_RESTORE` | `RVTaskSwitch` (called at `Kernel/KBootRV.HC:116`) | `bootstrap/holy_rt.h` |
-| enter/leave a fault handler | `KExcept.HC:1` `_TAKE_EXCEPT` | `RVTrapInit`, `RVTrapRecover*` (7) | `bootstrap/holy_rt.h` + `crt0.S` |
-| the faulting address | `KDbg.HC:628` `MOV_RAX_CR2` | `mtval`, via `RVTrapRecoverTval` | `bootstrap/holy_rt.h` |
+| switch a task's context | `Sched.HC:54` `_TASK_CONTEXT_RESTORE` | `RVTaskSwitch` (called at `Kernel/KBootRV.HC:116`) | `Kernel/Arch/riscv/ArchTask.HC` |
+| enter/leave a fault handler | `KExcept.HC:1` `_TAKE_EXCEPT` | `RVTrapInit`, `RVTrapRecover*` (7) | `Kernel/Arch/riscv/ArchTrap.HC` (`crt0.S` until RVTrapInit) |
+| the faulting address | `KDbg.HC:628` `MOV_RAX_CR2` | `mtval`, via `RVTrapRecoverTval` | `Kernel/Arch/riscv/ArchTrap.HC` |
 | build the initial page tables | `Mem/PageTables.HC:1` `SYS_INIT_PAGE_TABLES` | — Sv39 set up in `KStartRV` | the port |
+
+(The last column is as of 2026-12-19; the text below was written when the first three rows were C.)
 
 So **the factoring the port needs already exists.** It is not missing; it is just implemented in C
 in the harness rather than in HolyC or RISC-V asm in the kernel, and until this document nothing
