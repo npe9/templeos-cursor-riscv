@@ -34,6 +34,11 @@ I64 main()
   if (StrCmp(buf, "-42 BEEF ok  3.25"))
     fails |= 4;
   Print("StrPrint: [%s]\n", buf);
+  // %c takes the chars of a const from the low byte up, whatever the CPU's byte order.
+  StrPrint(buf, "[%c] [%c] [%C]", 'A', 'BinModul', 'xy');
+  if (StrCmp(buf, "[A] [BinModul] [XY]"))
+    fails |= 4;
+  Print("StrPrint: %s\n", buf);
   // A hash table: add, find, and miss.
   CHashTable *ht = HashTableNew(64);
   CHashGeneric *h = CAlloc(sizeof(CHashGeneric));

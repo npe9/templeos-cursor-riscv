@@ -205,6 +205,16 @@ U8 *sys_pos_pows_lets=" KMGTPEZY",
 #define TMP_BUF_LEN	256
 #define SLOP		8
 
+U0 StrPrintChars(U8 *dst,I64 ch)
+{//%c: a char const holds its first char in the low byte, on every arm. Stored as an I64, a
+//big-endian arm printed nothing for 'A' and a longer const backwards.
+  I64 i;
+  for (i=0;i<8;i++) {
+    dst[i]=ch;
+    ch>>=8;
+  }
+}
+
 U8 *StrPrintJoin(U8 *dst,U8 *fmt,I64 argc,I64 *argv)
 {/*$LK,"Print(\"\") Fmt Strings",A="FI:::/Doc/Print.DD"$
 In float formatting, do not exceed 18-digits
@@ -390,13 +400,13 @@ to avoid this.
 	  case 'c':
 	    if (cur_arg>=argc)
 	      throw('StrPrint');
-	    tmp_buf[0](I64)=argv[cur_arg++];
+	    StrPrintChars(tmp_buf,argv[cur_arg++]);
 	    tmp_buf[8]=0;
 	    break;
 	  case 'C':
 	    if (cur_arg>=argc)
 	      throw('StrPrint');
-	    tmp_buf[0](I64)=argv[cur_arg++];
+	    StrPrintChars(tmp_buf,argv[cur_arg++]);
 	    tmp_buf[8]=0;
 	    ptr=tmp_buf;
 	    while (*ptr) {
