@@ -2,9 +2,11 @@
 // This ties the whole stack together: the kernel's block layer (BlkRead/BlkWrite) dispatches a new
 // BDT_VIRTIO type to VirtioBlkRead/VirtioBlkWrite (Kernel/BlkDev/DskVirtioRV.HC), so RedSeaFmt formats,
 // and FileWrite/FileRead read and write, an actual virtio-mmio disk -- no RAM disk, no ATA. QEMU virt
-// is launched with a blank 4096-sector image; RVMountVirtioDisk brings the device up and mounts it as
-// drive A:, BlkDevAdd formats it RedSea, then a file is written and read back off the real disk.
+// is launched twice, with an image the host seeded and with a blank one; RVMountVirtioDisk brings the
+// device up and mounts it as drive A: (BlkDevAdd formats the blank one RedSea). The checks are the
+// ISA-neutral tests/kernel/files_body.hc, which m68k runs too, and the host judges the image after.
 #include "/Kernel/Kernel_RV.PRJ"
+#include "/tests/kernel/files_body.hc"
 #define MEM_UART 0x10000000
 U0 Sh(U8 *s)
 {
@@ -38,14 +40,10 @@ I64 main()
   Gs = gs;
   RVYieldInit(&Fs);
   RVKernelInit();
-  Sh("mounting a real virtio-blk disk and formatting it RedSea (kernel's own driver + block layer)...\n");
+  Sh("mounting a real virtio-blk disk (kernel's own driver + block layer)...\n");
   RVMountVirtioDisk('A');
   HomeSet("A:/");
-  FileWrite("A:/HELLO.TXT", "hello from a real virtio disk", 29);
-  Sh("wrote A:/HELLO.TXT to the virtio disk\n");
-  I64 sz = 0;
-  U8 *b = FileRead("A:/HELLO.TXT", &sz, NULL);
-  if (b && sz == 29 && !StrNCmp(b, "hello from a real virtio disk", 29))
+  if (FilesRun == FILES_PASS)
     Sh("virtio RedSea read-back OK\n");
   else
     Sh("virtio RedSea FAILED\n");

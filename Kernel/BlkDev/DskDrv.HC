@@ -313,7 +313,7 @@ Bool Drv(U8 drv_let)
     if (dv->fs_type != FSt_9P) {
       if (bd->type == BDT_RAM)
         do_init = TRUE;
-#ifdef RISCV_VIRT
+#ifdef BLKDEV_VIRTIO
       if (bd->type == BDT_VIRTIO)
         do_init = TRUE;
 #endif

@@ -1,5 +1,82 @@
 // See $LK,"RedSea File System",A="FI:::/Doc/RedSea.DD"$
 
+//The disk's integers are little-endian, on every CPU ($LK,"ByteOrder",A="FF:::/Kernel/ByteOrder.HC,LEGet16"$).
+//They are converted HERE, where a boot blk or dir blks enter and leave memory;
+//all other code sees native CRedSeaBoot and CDirEntry members.
+
+U0 RedSeaDirRecsGet(U8 *rec,I64 cnt)
+{//cnt recs of CDIR_SIZE, as the disk has them, to native, in place.
+  CDirEntry *de;
+  I64 *dt;
+  while (cnt-->0) {
+    de=rec-offset(CDirEntry.start);
+    dt=&de->datetime;
+    de->attr=LEGet16(&de->attr);
+    de->clus=LEGet64(&de->clus);
+    de->size=LEGet64(&de->size);
+    *dt=LEGet64(dt);
+    rec+=CDIR_SIZE;
+  }
+}
+
+U0 RedSeaDirRecsPut(U8 *rec,I64 cnt)
+{//The inverse of RedSeaDirRecsGet().
+  CDirEntry *de;
+  I64 *dt;
+  while (cnt-->0) {
+    de=rec-offset(CDirEntry.start);
+    dt=&de->datetime;
+    LEPut16(&de->attr,de->attr);
+    LEPut64(&de->clus,de->clus);
+    LEPut64(&de->size,de->size);
+    LEPut64(dt,*dt);
+    rec+=CDIR_SIZE;
+  }
+}
+
+Bool RedSeaDirBlksRead(CDrv *dv,U8 *buf,I64 blk,I64 cnt)
+{//BlkRead() for the blks of a directory.
+  Bool res=BlkRead(dv,buf,blk,cnt);
+  RedSeaDirRecsGet(buf,cnt*BLK_SIZE/CDIR_SIZE);
+  return res;
+}
+
+Bool RedSeaDirBlksWrite(CDrv *dv,U8 *buf,I64 blk,I64 cnt)
+{//BlkWrite() for the blks of a directory.  buf stays native.
+  Bool res;
+  U8 *tmp=MAlloc(cnt*BLK_SIZE);
+  MemCpy(tmp,buf,cnt*BLK_SIZE);
+  RedSeaDirRecsPut(tmp,cnt*BLK_SIZE/CDIR_SIZE);
+  res=BlkWrite(dv,tmp,blk,cnt);
+  Free(tmp);
+  return res;
+}
+
+Bool RedSeaBootRead(CDrv *dv,CRedSeaBoot *br)
+{
+  Bool res=BlkRead(dv,br,dv->drv_offset,1);
+  br->drv_offset=LEGet64(&br->drv_offset);
+  br->sects=LEGet64(&br->sects);
+  br->root_clus=LEGet64(&br->root_clus);
+  br->bitmap_sects=LEGet64(&br->bitmap_sects);
+  br->unique_id=LEGet64(&br->unique_id);
+  br->signature2=LEGet16(&br->signature2);
+  return res;
+}
+
+Bool RedSeaBootWrite(CDrv *dv,CRedSeaBoot *br)
+{//br stays native.
+  CRedSeaBoot le;
+  MemCpy(&le,br,BLK_SIZE);
+  LEPut64(&le.drv_offset,br->drv_offset);
+  LEPut64(&le.sects,br->sects);
+  LEPut64(&le.root_clus,br->root_clus);
+  LEPut64(&le.bitmap_sects,br->bitmap_sects);
+  LEPut64(&le.unique_id,br->unique_id);
+  LEPut16(&le.signature2,br->signature2);
+  return BlkWrite(dv,&le,dv->drv_offset,1);
+}
+
 U0 RedSeaFreeFreeLst(CDrv *dv)
 {
   CFreeLst *tmpf,*tmpf1;
@@ -35,7 +112,7 @@ U0 RedSeaFreeLstBuild(CDrv *dv)
       i=0;  //count free clus
       while (first+i<max_blk) {
 	DrvFATBlkSet(dv,first+i);
-	if (Bt(dv->cur_fat_blk,(first+i-dv->data_area)&(BLK_SIZE<<3-1)))
+	if (Bt(dv->cur_fat_blk(U8 *),(first+i-dv->data_area)&(BLK_SIZE<<3-1)))
 	  break;
 	else
 	  i++;
@@ -61,7 +138,7 @@ U0 RedSeaInit(CDrv *dv)
   Bool unlock;
   try {
     unlock=DrvLock(dv);
-    BlkRead(dv,&br,dv->drv_offset,1);
+    RedSeaBootRead(dv,&br);
     if (br.signature!=MBR_PT_REDSEA || br.signature2!=0xAA55)
       throw('Drv');
     dv->fs_type=FSt_REDSEA;
@@ -84,7 +161,7 @@ Bool RedSeaValidate(U8 drv_let)
   CDrv *dv;
   CRedSeaBoot br;
   if ((dv=Let2Drv(drv_let,FALSE)) && dv->fs_type==FSt_REDSEA &&
-	BlkRead(dv,&br,dv->drv_offset,1) && br.signature==MBR_PT_REDSEA &&
+	RedSeaBootRead(dv,&br) && br.signature==MBR_PT_REDSEA &&
 	br.signature2==0xAA55)
     return TRUE;
   else
@@ -118,13 +195,13 @@ U0 RedSeaFmt(U8 drv_let,Bool quick=TRUE)
       i=dv->size;
     BlkWriteZero(dv,dv->drv_offset,i);
 
-    BlkWrite(dv,br,dv->drv_offset,1);
+    RedSeaBootWrite(dv,br);
     RedSeaInit(dv);
     ClusAlloc(dv,0,1,FALSE);	//Alloc #1
 
     root_dir_blks=MaxI64(1,dv->bd->init_root_dir_blks);
     br->root_clus=ClusAlloc(dv,0,root_dir_blks,FALSE);
-    BlkWrite(dv,br,dv->drv_offset,1);
+    RedSeaBootWrite(dv,br);
     root_dir=CAlloc(BLK_SIZE*root_dir_blks);
 
     d_native=root_dir-offset(CDirEntry.start);
@@ -143,7 +220,7 @@ U0 RedSeaFmt(U8 drv_let,Bool quick=TRUE)
     d_native->clus=br->root_clus;
     d_native->datetime=Now;
 
-    BlkWrite(dv,root_dir,br->root_clus,root_dir_blks);
+    RedSeaDirBlksWrite(dv,root_dir,br->root_clus,root_dir_blks);
     RedSeaInit(dv);
     DrvUnlock(dv);
   } catch
@@ -171,11 +248,11 @@ Bool RedSeaFileFind(CDrv *dv,I64 cur_dir_clus,U8 *name,
     try {
       unlock=DrvLock(dv);
       buf2=MAlloc(BLK_SIZE);
-      BlkRead(dv,buf2,cur_dir_clus,1);
+      RedSeaDirBlksRead(dv,buf2,cur_dir_clus,1);
 
       ptr=buf2(U8 *)-offset(CDirEntry.start);
       buf=MAlloc(ptr->size);
-      BlkRead(dv,buf,cur_dir_clus,ptr->size>>BLK_SIZE_BITS);
+      RedSeaDirBlksRead(dv,buf,cur_dir_clus,ptr->size>>BLK_SIZE_BITS);
       Free(buf2);
 
       ptr=buf(U8 *)-offset(CDirEntry.start);
@@ -279,7 +356,7 @@ U0 RedSeaFreeClus(CDrv *dv,I64 c,I64 cnt)
       }
       while (cnt-->0) {
 	DrvFATBlkSet(dv,c);
-	LBtr(dv->cur_fat_blk,(c-dv->data_area)&(BLK_SIZE<<3-1));
+	LBtr(dv->cur_fat_blk(U8 *),(c-dv->data_area)&(BLK_SIZE<<3-1));
 	LBts(&dv->fat_blk_dirty,0);
 	c++;
       }
@@ -324,7 +401,7 @@ I64 RedSeaAllocClus(CDrv *dv,I64 cnt)
     first=best_free->start;
     for (i=0;i<cnt;i++) {
       DrvFATBlkSet(dv,first+i);
-      LBts(dv->cur_fat_blk,(first+i-dv->data_area)&(BLK_SIZE<<3-1));
+      LBts(dv->cur_fat_blk(U8 *),(first+i-dv->data_area)&(BLK_SIZE<<3-1));
       LBts(&dv->fat_blk_dirty,0);
     }
     DrvFATBlkClean(dv);
@@ -360,11 +437,11 @@ Bool RedSeaDirNew(CDrv *dv,U8 *cur_dir,CDirEntry *tmpde,Bool free_old_chain)
     unlock=DrvLock(dv);
     cur_dir_clus=Name2DirClus(dv,cur_dir);
     buf2=MAlloc(BLK_SIZE);
-    BlkRead(dv,buf2,cur_dir_clus,1);
+    RedSeaDirBlksRead(dv,buf2,cur_dir_clus,1);
 
     ptr=buf2(U8 *)-offset(CDirEntry.start);
     buf=MAlloc(ptr->size);
-    BlkRead(dv,buf,cur_dir_clus,ptr->size>>BLK_SIZE_BITS);
+    RedSeaDirBlksRead(dv,buf,cur_dir_clus,ptr->size>>BLK_SIZE_BITS);
 
     dir_size=ptr->size;
     ptr=buf(U8 *)-offset(CDirEntry.start)+CDIR_SIZE;
@@ -374,7 +451,7 @@ Bool RedSeaDirNew(CDrv *dv,U8 *cur_dir,CDirEntry *tmpde,Bool free_old_chain)
 	if (!written)
 	  MemCpy(&ptr->start,&tmpde->start,CDIR_SIZE);
 	if ((i+1)*CDIR_SIZE+j<<BLK_SIZE_BITS<dir_size)
-	  BlkWrite(dv,buf(U8 *)+j<<BLK_SIZE_BITS,cur_dir_clus+j,1);
+	  RedSeaDirBlksWrite(dv,buf(U8 *)+j<<BLK_SIZE_BITS,cur_dir_clus+j,1);
 	else {
 	  buf2=CAlloc(dir_size+BLK_SIZE);
 	  MemCpy(buf2,buf,dir_size);
@@ -386,12 +463,12 @@ Bool RedSeaDirNew(CDrv *dv,U8 *cur_dir,CDirEntry *tmpde,Bool free_old_chain)
 	  ptr=buf(U8 *)-offset(CDirEntry.start);
 	  ptr->size=dir_size;
 	  ptr->clus=c;
-	  BlkWrite(dv,buf,c,dir_size>>BLK_SIZE_BITS);
+	  RedSeaDirBlksWrite(dv,buf,c,dir_size>>BLK_SIZE_BITS);
 	  if (cur_dir_clus==dv->root_clus) {
 	    br=CAlloc(BLK_SIZE);
-	    BlkRead(dv,br,dv->drv_offset,1);
+	    RedSeaBootRead(dv,br);
 	    br->root_clus=c;
-	    BlkWrite(dv,br,dv->drv_offset,1);
+	    RedSeaBootWrite(dv,br);
 	    Free(br);
 	    dv->root_clus=c;
 	  } else {
@@ -417,7 +494,7 @@ Bool RedSeaDirNew(CDrv *dv,U8 *cur_dir,CDirEntry *tmpde,Bool free_old_chain)
       } else if (ptr->attr & RS_ATTR_DELETED) {
 	if (!written) {
 	  MemCpy(&ptr->start,&tmpde->start,CDIR_SIZE);
-	  BlkWrite(dv,buf(U8 *)+j<<BLK_SIZE_BITS,cur_dir_clus+j,1);
+	  RedSeaDirBlksWrite(dv,buf(U8 *)+j<<BLK_SIZE_BITS,cur_dir_clus+j,1);
 	  written=TRUE;
 	}
       } else {
@@ -429,7 +506,7 @@ Bool RedSeaDirNew(CDrv *dv,U8 *cur_dir,CDirEntry *tmpde,Bool free_old_chain)
 	    MemCpy(&ptr->start,&tmpde->start,CDIR_SIZE);
 	  else
 	    ptr->attr|=RS_ATTR_DELETED;
-	  BlkWrite(dv,buf(U8 *)+j<<BLK_SIZE_BITS,cur_dir_clus+j,1);
+	  RedSeaDirBlksWrite(dv,buf(U8 *)+j<<BLK_SIZE_BITS,cur_dir_clus+j,1);
 	  break;
 	}
       }
@@ -464,11 +541,11 @@ I64 RedSeaFilesDel(CDrv *dv,U8 *cur_dir,U8 *files_find_mask,I64 fuf_flags,
     DrvLock(dv);
     cur_dir_clus=Name2DirClus(dv,cur_dir);
     buf2=MAlloc(BLK_SIZE);
-    BlkRead(dv,buf2,cur_dir_clus,1);
+    RedSeaDirBlksRead(dv,buf2,cur_dir_clus,1);
 
     ptr=buf2(U8 *)-offset(CDirEntry.start);
     buf=MAlloc(ptr->size);
-    BlkRead(dv,buf,cur_dir_clus,ptr->size>>BLK_SIZE_BITS);
+    RedSeaDirBlksRead(dv,buf,cur_dir_clus,ptr->size>>BLK_SIZE_BITS);
     Free(buf2);
 
     ptr=buf(U8 *)-offset(CDirEntry.start);
@@ -484,7 +561,7 @@ I64 RedSeaFilesDel(CDrv *dv,U8 *cur_dir,U8 *files_find_mask,I64 fuf_flags,
 	if (print_msg)
 	  "Del %s\n",ptr->name;
 	ptr->attr|=RS_ATTR_DELETED;
-	BlkWrite(dv,buf(U8 *)+j<<BLK_SIZE_BITS,cur_dir_clus+j,1);
+	RedSeaDirBlksWrite(dv,buf(U8 *)+j<<BLK_SIZE_BITS,cur_dir_clus+j,1);
 	RedSeaFreeClus(dv,ptr->clus,
 	      (ptr->size+BLK_SIZE-1)>>BLK_SIZE_BITS);
       }
@@ -546,11 +623,11 @@ CDirEntry *RedSeaFilesFind(U8 *files_find_mask,I64 fuf_flags,
     DrvLock(dv);
     cur_dir_clus=Name2DirClus(dv,Fs->cur_dir);
     buf2=MAlloc(BLK_SIZE);
-    BlkRead(dv,buf2,cur_dir_clus,1);
+    RedSeaDirBlksRead(dv,buf2,cur_dir_clus,1);
 
     ptr=buf2(U8 *)-offset(CDirEntry.start);
     buf=MAlloc(ptr->size);
-    BlkRead(dv,buf,cur_dir_clus,ptr->size>>BLK_SIZE_BITS);
+    RedSeaDirBlksRead(dv,buf,cur_dir_clus,ptr->size>>BLK_SIZE_BITS);
     Free(buf2);
 
     ptr=buf(U8 *)-offset(CDirEntry.start);
@@ -624,7 +701,7 @@ Bool RedSeaMkDir(CDrv *dv,U8 *cur_dir,U8 *name,I64 entry_cnt)
     d_native->clus=cur_dir_clus;
     d_native->size=0;
     d_native->datetime=Now;
-    BlkWrite(dv,buf,c,1);
+    RedSeaDirBlksWrite(dv,buf,c,1);
     Free(buf);
     if (unlock_break)
       BreakUnlock;

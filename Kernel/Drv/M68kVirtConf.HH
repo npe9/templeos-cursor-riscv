@@ -36,6 +36,13 @@
 // The Goldfish RTC counts nanoseconds, so the board timer ticks at 1 GHz by definition of the
 // device; tests/m68k/kernel/kernel_up.hc checks it against the PIC-free wall clock it advances by.
 #define CONFIG_TIMEBASE_FREQ 1000000000
+// 128 virtio-mmio slots, version 2 (`info mtree`, `info qtree`: force-legacy = false). QEMU fills
+// them from the LAST: the first -device is at 0xff01fe00 (BlkDev/DskVirtioMmio2.HC).
+#define CONFIG_VIRTIO_MMIO_BASE 0xFF010000
+#define CONFIG_VIRTIO_MMIO_STRIDE 0x200
+#define CONFIG_VIRTIO_MMIO_COUNT 128
+#define CONFIG_VIRTIO_DRV_RAM_BASE 0x12000000
+#define BLKDEV_VIRTIO 1
 #define MEM_UART CONFIG_UART_BASE
 #define MEM_RAM CONFIG_DRAM_BASE
 #define MEM_FIXED CONFIG_SYS_FIXED_AREA

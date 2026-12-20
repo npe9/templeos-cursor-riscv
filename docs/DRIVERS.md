@@ -26,6 +26,7 @@ in product docs. Matrix policy: **skips are not allowed** — see
 | SiFive facade | `RVSifivePlat.HC` → `RVSifiveSelected.HH` | `RVSifiveYes`, `RVSifiveNo` | UART_SIFIVE / sifive_* |
 | Virtio MMIO/PCI present | `RVVirtioPlat.HC` | `RVVirtioMmioYes/No`, `RVVirtioPciYes/No` | `HAS_VIRTIO_*` |
 | Virtio blk | `Kernel/BlkDev/DskVirtioRV.HC` | mmio first; PCI via `VirtioPciBlk` | virt map |
+| Virtio blk (modern) | `Kernel/BlkDev/DskVirtioMmio2.HC` | virtio-mmio version 2, polled; little-endian device fields swapped on a big-endian CPU | m68k `-M virt` |
 | Virtio-PCI blk | `VirtioPci.HC` + `VirtioPciBlk.HC` | ECAM + modern caps, LBA R/W | `HAS_VIRTIO_PCI` |
 | Virtio net | `VirtioNet.HC` (+ `VirtioPciNet`) | mmio TX/RX; PCI fallback | `HAS_VIRTIO_NET` |
 | SiFive GEM eth | `RVSifiveGem.HC` → `RVSifiveGemSelected.HH` | `RVSifiveGemYes` (Cadence GEM TX/RX + LBL self-test), `RVSifiveGemNo` | `SIFIVE_ETH_BASE≠0` |

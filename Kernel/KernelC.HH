@@ -363,6 +363,7 @@ public extern U8 Let2Let(U8 drv_let=0);
 extern I64 Name2DirClus(CDrv *dv,U8 *dirname);
 extern I64 Name2ParentDirClus(CDrv *dv,U8 *dirname);
 extern U0 RedSeaFreeClus(CDrv *dv,I64 c,I64 cnt);
+extern Bool RedSeaDirBlksRead(CDrv *dv,U8 *buf,I64 blk,I64 cnt);
 
 #help_index "File/Program Routines"
 public extern U0 DirEntryDel(CDirEntry *tmpde);

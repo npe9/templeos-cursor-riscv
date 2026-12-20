@@ -51,6 +51,7 @@ Option(OPTf_WARN_DUP_TYPES, ON);
 // G9 chicken-egg libs: MMIO-only virtio + raw RedSea + arena (no PCI/BlkDev).
 // Dropped when RV_THIN_EMBED_BIN links Kernel.BIN @0x81000000 (SoftCall owns virtio).
 #include "Drv/RVThinVirtioBlk.HC"
+#include "ByteOrder"
 #include "BlkDev/RVRedSeaRaw.HC"
 #endif
 #else

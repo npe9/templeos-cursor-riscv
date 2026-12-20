@@ -166,7 +166,7 @@ public U0 RVWinSoftDir()
     return;
   }
   buf1 = MAlloc(BLK_SIZE);
-  if (!buf1 || !BlkRead(dv, buf1, clus, 1)) {
+  if (!buf1 || !RedSeaDirBlksRead(dv, buf1, clus, 1)) {
     Free(buf1);
     Print("  (dir read fail)\n");
     return;
@@ -176,7 +176,7 @@ public U0 RVWinSoftDir()
   if (blks < 1)
     blks = 1;
   buf = MAlloc(blks << BLK_SIZE_BITS);
-  if (!buf || !BlkRead(dv, buf, clus, blks)) {
+  if (!buf || !RedSeaDirBlksRead(dv, buf, clus, blks)) {
     Free(buf1);
     Free(buf);
     Print("  (dir read fail)\n");

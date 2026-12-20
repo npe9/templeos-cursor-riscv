@@ -63,7 +63,7 @@ I64 RedSeaChkDsk(U8 drv_let,Bool *_fix,Bool *_confirm)
 
   //Get Root Dir size
   ptr2=MAlloc(bpc);
-  BlkRead(dv,ptr2,dv->root_clus,1);
+  RedSeaDirBlksRead(dv,ptr2,dv->root_clus,1);
   ptr=ptr2(U8 *)-offset(CDirEntry.start);
   j=(ptr->size+bpc-1)/bpc;
   Free(ptr2);

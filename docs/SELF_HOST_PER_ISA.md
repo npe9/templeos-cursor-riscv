@@ -1371,6 +1371,26 @@ of the remaining x86-64/arm64 K5 items).
   `cpusha bc` (M68kSyncCode, d06bbcf4). That one is checked by its bytes only, since QEMU models no cache.
 * Done since: the x87 intrinsics, as planted functions (above); the T4 native stepper session
   (section 9, T4); K6 measured and gated (above, 29/60).
+* **The disk driver (2026-12-20).** `Kernel/BlkDev/DskVirtioMmio2.HC`: VirtioBlkRead/Write/Capacity
+  over virtio-mmio **version 2**, polled. The board's 128 slots (0xff010000, 0x200 apart, the
+  first `-device` in the LAST one) have `force-legacy = false`, so the RISC-V driver's legacy queue
+  registers do not exist there, and a version 2 device is little-endian whatever the CPU is.
+  Every register, ring and header field goes through `LEGet*/LEPut*` (below).
+  The smoke's `disk` check reads all 3001 sectors of an image the host wrote, gets an I/O error
+  one past the end, writes one sector, and the HOST finds exactly that one changed. Its control
+  leaves the sector number in the CPU's order: the device refuses sector 1 and the image is untouched.
+  Not done: interrupts, and cache maintenance around requests (QEMU models no cache).
+* **Byte order is not the OS's business (2026-12-20, user decision: the Plan 9 rule).** An external
+  integer has the byte order its format defines, and is assembled from and taken apart into bytes:
+  `Kernel/ByteOrder.HC`. No `#ifdef CONFIG_BIG_ENDIAN` and no swap in kernel code; that macro is only
+  for the compiler's language rules (M12b-d).
+  RedSea converts at its boundary (`RedSeaDirBlksRead/Write`, `RedSeaBootRead/Write`), so one disk
+  image serves every arm. Its allocation bitmap is indexed through a `U8 *`: through the `U32 *`
+  that `cur_fat_blk` is declared as, M12b mirrors the bit within the word.
+  `tests/kernel/files_body.hc` (seeded and blank disk: files, deletion, a directory that outgrows
+  its block) runs on m68k and rv64, and `tests/kernel/redsea_img.py` judges the image on the host.
+  Not converted, all still native reads: FAT32, ISO9660 and the MBR partition table (reached only
+  from the ATA/CD drivers), `DirTreeSerialize`, and the BIN module header (KLoad).
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more

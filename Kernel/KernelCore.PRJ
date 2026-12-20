@@ -12,6 +12,11 @@
 #define SYS_FIXED_AREA CONFIG_SYS_FIXED_AREA
 #endif
 // RISCV_VIRT is set by RVAutoConf on PLATFORM_VIRT (Goldfish RTC path in KDate, etc.).
+// BLKDEV_VIRTIO: the project has VirtioBlkRead/Write, so BlkRead/BlkWrite dispatch BDT_VIRTIO to them.
+// A board header may define it itself (Drv/M68kVirtConf.HH).
+#ifdef RISCV_VIRT
+#define BLKDEV_VIRTIO 1
+#endif
 #include "KernelA.HH"
 #include "KStartRV"   // RISC-V stand-in for KStart16/32/64, KInts, MultiProc, FunSeg (needs KernelA.HH types)
 // x86: #include "KMathA"  — 648 of its 649 lines are ONE asm{} block of x87/SSE, which this
@@ -131,6 +136,7 @@
 #include "EdLite"
 #endif
 #ifndef RV_THIN_LOADER
+#include "ByteOrder" // LEGet*/LEPut*: external integers, whatever the CPU's byte order
 #include "BlkDev/MakeBlkDev"
 #endif
 //x86: #include "FunSeg"

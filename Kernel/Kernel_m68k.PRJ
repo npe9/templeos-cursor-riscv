@@ -15,6 +15,8 @@ kernel_cfg = KCfgNew;
 #include "KernelCore.PRJ"
 #include "Drv/GoldfishTty.HC" // the board console, behind KBootRV's console interface
 #include "Drv/GoldfishRtc.HC" // GetTSC over the RTC's nanosecond counter
+#include "BlkDev/DskVirtioMmio2" // virtio-blk, modern virtio-mmio, polled (VirtioBlkRead/Write)
+#include "BlkDev/DskVirtioMount"  // RVMountVirtioDisk
 #include "KBootRV"            // portable boot init: tables, console, MAlloc/Free over the arena
 #include "Arch/m68k/ArchTask" // the context switches (RVTaskSwitch, RVCtxSw)
 #include "Arch/m68k/ArchTrap" // the vector table at VBR and fault recovery

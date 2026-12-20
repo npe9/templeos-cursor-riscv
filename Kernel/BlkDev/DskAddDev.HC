@@ -60,7 +60,7 @@ I64 BlkDevAdd(CBlkDev *bd,I64 prt_num=I64_MIN,
       else
 	dv->dv_signature=0;
       break;
-#ifdef RISCV_VIRT
+#ifdef BLKDEV_VIRTIO
     case BDT_VIRTIO:   // real virtio-blk disk: validate the drive and RedSea-init/format it
       dv->dv_signature=DRV_SIGNATURE_VAL;
       dv->prt_num=num;

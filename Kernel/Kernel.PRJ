@@ -54,6 +54,7 @@
 #include "PCIBIOS"
 #include "MultiProc"
 #include "EdLite"
+#include "ByteOrder"
 #include "BlkDev/MakeBlkDev"
 #include "FunSeg"
 #include "KMain"

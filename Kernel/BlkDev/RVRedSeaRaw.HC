@@ -22,17 +22,17 @@ U8 *RVRedSeaRawFileRead(U8 *dirname, U8 *filename, I64 *sz_out)
   br = sec;
   if (br->signature != MBR_PT_REDSEA || sec[510] != 0x55 || sec[511] != 0xAA)
     return NULL;
-  dclus = br->root_clus;
+  dclus = LEGet64(&br->root_clus);
   if (dirname && *dirname) {
     if (VirtioBlkRead(dclus, sec))
       return NULL;
     dclus = -1;
     for (i = 0; i < BLK_SIZE / CDIR_SIZE; i++) {
       d = sec + i * CDIR_SIZE - offset(CDirEntry.start);
-      if (!(d->attr & RS_ATTR_DIR) || !d->name[0])
+      if (!(LEGet16(&d->attr) & RS_ATTR_DIR) || !d->name[0])
         continue;
       if (!StrCmp(d->name, dirname)) {
-        dclus = d->clus;
+        dclus = LEGet64(&d->clus);
         break;
       }
     }
@@ -45,11 +45,11 @@ U8 *RVRedSeaRawFileRead(U8 *dirname, U8 *filename, I64 *sz_out)
   fsz = 0;
   for (i = 0; i < BLK_SIZE / CDIR_SIZE; i++) {
     d = sec + i * CDIR_SIZE - offset(CDirEntry.start);
-    if ((d->attr & RS_ATTR_DIR) || !d->name[0])
+    if ((LEGet16(&d->attr) & RS_ATTR_DIR) || !d->name[0])
       continue;
     if (!StrCmp(d->name, filename)) {
-      fclus = d->clus;
-      fsz = d->size;
+      fclus = LEGet64(&d->clus);
+      fsz = LEGet64(&d->size);
       break;
     }
   }

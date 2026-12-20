@@ -190,12 +190,15 @@ build() {
 }
 
 # boot <name> <unit>: build, run; the serial log lands in $OUT/<name>.log.
+# BOOT_ARGS (an array) holds extra QEMU arguments for this boot; "-" as the unit boots the
+# kernel.elf that is already in $OUT/<name>.
+BOOT_ARGS=()
 boot() {
   local n="$1" d="$OUT/$1"
-  build "$1" "$2" || return 1
+  [ "$2" = - ] || build "$1" "$2" || return 1
   # The harness halts after ORACLE or TRAP. QEMU is killed after the poll; its exit code says
   # nothing and only the log is read. (perl's alarm does NOT stop every QEMU: background + kill.)
-  "$QEMU" "${QARGS[@]}" -kernel "$d/kernel.elf" </dev/null >"$OUT/$n.log" 2>&1 &
+  "$QEMU" "${QARGS[@]}" ${BOOT_ARGS[@]+"${BOOT_ARGS[@]}"} -kernel "$d/kernel.elf" </dev/null >"$OUT/$n.log" 2>&1 &
   local p=$! _
   for _ in $(seq 1 120); do
     LC_ALL=C grep -aq 'ORACLE \|TRAP halted\|^KTRAP ' "$OUT/$n.log" && break
@@ -564,6 +567,69 @@ if [ "$ARCH" = m68k ]; then
   done
   BE_RULES=1
 fi
+# The disk (m68k only so far): Kernel/BlkDev/DskVirtioMmio2.HC against an image disk_img.py wrote.
+# PASS needs "DISK: fails=0" (all 3001 sectors read as the host wrote them, the capacity, an I/O
+# error one past the end, one sector written), ORACLE 4b44, no guest error logged by QEMU's device
+# models, AND the host finding exactly that one sector changed in the file. CONTROL: the request's
+# sector number left in the CPU's byte order must fail at sector 1 with the device's I/O error, and
+# disk_img.py must call its untouched image unwritten, which proves the host half can go red. With
+# no disk attached, init must answer -1.
+#
+# The file system on it: kernel_files.hc runs tests/kernel/files_body.hc (the kernel's own RedSea,
+# which rv64 runs too, in kernel-virtiofs-smoke) on an image the host seeded and, with the same
+# kernel.elf, on a blank one it must format. PASS needs "FILES: fails=0", ORACLE 4b46, AND
+# tests/kernel/redsea_img.py, its own reader of the little-endian format, finding the exact tree,
+# contents, dates and allocation bitmap. Seen red: the dir records left in the CPU's order, and the
+# bitmap indexed as U32s (docs/SELF_HOST_PER_ISA.md 5.5).
+img_args() {
+  BOOT_ARGS=(-drive "file=$OUT/$1.img,if=none,format=raw,id=d0" -device "virtio-blk-device,drive=d0"
+    -d guest_errors -D "$OUT/$1.qemu")
+}
+qemu_quiet() {
+  [ -s "$OUT/$1.qemu" ] || return 0
+  echo "$NAME: FAIL $1 -- QEMU logged guest errors:" >&2; head -5 "$OUT/$1.qemu" >&2; return 1
+}
+# files <seed|blank> <unit, or - for the kernel.elf already built> <the disk the guest must say it saw>
+files() {
+  local n="files$1" v
+  python3 -I "$ROOT/tests/kernel/redsea_img.py" "$1" "$OUT/$n.img" >/dev/null || return 1
+  img_args "$n"
+  if [ "$2" = - ]; then mkdir -p "$OUT/$n" && cp "$OUT/filesseed/kernel.elf" "$OUT/$n/kernel.elf" || return 1; fi
+  check "$n" "$2" FILES 4b46 "" || return 1
+  disk_has "$n" "FILES: $3 disk" || { echo "$NAME: FAIL $n -- the guest did not see a $3 disk" >&2; return 1; }
+  v="$(python3 -I "$ROOT/tests/kernel/redsea_img.py" "check-$1" "$OUT/$n.img" | tail -1; exit "${PIPESTATUS[0]}")" \
+    || { echo "$NAME: FAIL $n -- the host reads the image back: $v" >&2; return 1; }
+  qemu_quiet "$n"
+}
+disk_args() {
+  python3 -I "$TDIR/disk_img.py" make "$OUT/$1.img" || return 1
+  img_args "$1"
+}
+disk_has() { LC_ALL=C tr -d '\r' <"$OUT/$1.log" | LC_ALL=C grep -aqx "$2"; }
+DISK_DONE=""
+if [ "$ARCH" = m68k ]; then
+  disk_args disk || rc=1
+  if check disk "$TDIR/kernel_disk.hc" DISK 4b44 ""; then
+    v="$(python3 -I "$TDIR/disk_img.py" check "$OUT/disk.img")" \
+      || { echo "$NAME: FAIL disk -- the host reads the image back: $v" >&2; rc=1; }
+    qemu_quiet disk || rc=1
+  else rc=1; fi
+  files seed "$TDIR/kernel_files.hc" seeded || rc=1
+  files blank - blank || rc=1
+  disk_args diskcontrol || rc=1
+  check diskcontrol "$TDIR/kernel_disk_control.hc" DISK 4b44 "no ORACLE 4b44 (main did not return DISK_PASS)" || rc=1
+  disk_has diskcontrol 'DISK: sector 1 status 1' \
+    || { echo "$NAME: CONTROL FAIL disk -- a sector number in the CPU's order did not fail as 'DISK: sector 1 status 1'" >&2
+         sed 's/^/    /' "$OUT/diskcontrol.log" >&2; rc=1; }
+  v="$(python3 -I "$TDIR/disk_img.py" check "$OUT/diskcontrol.img")" || true
+  [ "$v" = "sector 515 was never written" ] \
+    || { echo "$NAME: CONTROL FAIL disk -- the control's image: '${v:-accepted as written}'" >&2; rc=1; }
+  BOOT_ARGS=()
+  mkdir -p "$OUT/nodisk" && cp "$OUT/disk/kernel.elf" "$OUT/nodisk/kernel.elf" && boot nodisk -
+  disk_has nodisk 'DISK: init -1, 0 sectors, registers at 0' \
+    || { echo "$NAME: FAIL nodisk -- init without a disk did not answer -1" >&2; sed 's/^/    /' "$OUT/nodisk.log" >&2; rc=1; }
+  DISK_DONE=1
+fi
 [ "$ARCH" != arm64 ] && { pin k2 || rc=1; }
 pin k3 || rc=1
 pin k4 || rc=1
@@ -597,6 +663,9 @@ if [ "$rc" = 0 ]; then
   echo "  keep: a faulting step handed its caller back the $KEEP_WANT callee-saved registers a good step"
   echo "  keeps; its control (an unpark from a zeroed parked block) went red naming $KEEP_CTRL_LOST;"
   echo "  a refused line left the context unchanged and the next line ran its own text"
+  [ -n "$DISK_DONE" ] && echo "  disk: 3001 sectors of a host-written virtio-blk image read back exact, one written and found by the host;" \
+    && echo "  its control (sector number in the CPU's byte order) got the device's I/O error at sector 1 and wrote nothing" \
+    && echo "  files: RedSea on a host-seeded and on a blank disk; the host's own reader found the exact tree, contents, dates and bitmap"
   if [ "$ARCH" != arm64 ]; then echo "  K1: the K2, K3, K4, K5 and prompt images' import lists equal their pins"
   else echo "  K1: the K3, K4, K5 and prompt images' import lists equal their pins"; fi
 fi
