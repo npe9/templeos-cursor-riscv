@@ -9,8 +9,6 @@ DocInsDoc
 FarCall32
 GetRAX
 PopUpPickLst
-RVCrashMon
-RVCrashMonInit
 RVJiffies
 RVJiffiesInit
 RVPreemptReal
@@ -19,15 +17,12 @@ RVSifiveGemRd
 RVTaskSwitch
 RVTrapInit
 RVTrapRecoverArm
+RVTrapRecoverArmed
 RVTrapRecoverCause
 RVTrapRecoverDisarm
 RVTrapRecoverEpc
 RVTrapRecoverRa
 RVTrapRecoverTval
-RVUartGetBuffered
-RVUartIrqInit
-RVUartIrqOff
-RVVirtioPciIsrReg
 RVYieldInit
 SaveExceptRegs
 TaskEndNow

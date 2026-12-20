@@ -1,6 +1,15 @@
 # Names the arm32 REPL image still imports (tests/scripts/check_arch_imports.py).
 # A per-ISA body is DONE when its name leaves this list: delete the line then. A NEW name
 # fails the gate. Regenerate a view with: check_arch_imports.py --print
+# T0 (docs/SELF_HOST_PER_ISA.md section 9): the asm stepper's ISA half, Kernel/Arch/<isa>/ArchAsmCtx.HC.
+# Not written for this arm yet, so the empty stand-in leaves its seven contract names unresolved.
+AsmCtxFReg
+AsmCtxIo
+AsmCtxReg
+AsmCtxSpReg
+AsmFRegName
+AsmRegName
+AsmRegWords
 CPUId
 Csr
 CsrNum
@@ -28,8 +37,6 @@ RVBpClr
 RVBpRestoreAll
 RVBpSymPrint
 RVClkMeasureCoreHz
-RVCrashMon
-RVCrashMonInit
 RVJiffies
 RVJiffiesInit
 RVPreemptReal
@@ -38,15 +45,15 @@ RVSifiveGemRd
 RVTaskSwitch
 RVTrapInit
 RVTrapRecoverArm
+RVTrapRecoverArmed
 RVTrapRecoverCause
 RVTrapRecoverDisarm
 RVTrapRecoverEpc
 RVTrapRecoverRa
 RVTrapRecoverTval
-RVUartGetBuffered
-RVUartIrqInit
-RVUartIrqOff
-RVVirtioPciIsrReg
+RVWinCsrrMcause
+RVWinCsrrMepc
+RVWinCsrrMtval
 RVWinMcauseName
 RVWinSerialCsrs
 RVWinSerialFault
@@ -60,12 +67,3 @@ TaskEndNow
 Trunc
 Uptime
 Yield
-# T0 (docs/SELF_HOST_PER_ISA.md section 9): the asm stepper's ISA half, Kernel/Arch/<isa>/ArchAsmCtx.HC.
-# Not written for this arm yet, so the empty stand-in leaves its seven contract names unresolved.
-AsmCtxFReg
-AsmCtxIo
-AsmCtxReg
-AsmCtxSpReg
-AsmFRegName
-AsmRegName
-AsmRegWords
