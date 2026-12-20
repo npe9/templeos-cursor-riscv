@@ -1412,8 +1412,7 @@ of the remaining x86-64/arm64 K5 items).
   NAME (`BSRtAddr`, `BSRtFix`; the arm lists its own in `BSARtNames`), and `BSPubsInit` gives the
   names to the image that Loads. `try`/`catch` has the prompt's semantics, not stock's (`ThrowPrim` is
   planted for Cmp too), on the prompt's chain of handlers; a module imports `throw` and `Fs`
-  (the smoke's does). One that defines its own over `ThrowPrim` should work, but no test runs an
-  IC_LTHROW in a module. Two chains exist (read from the code, not tested): a throw by a HOST-compiled function goes to the host's
+  (the smoke's does), or throws over `ThrowPrim` itself (the smoke has one of those too). Two chains exist (read from the code, not tested): a throw by a HOST-compiled function goes to the host's
   innermost handler, over any guest `try` in between, and leaves `bs_try_top` on a dead record (the
   prompt clears it before each line; nothing does for a module). A top-level `asm { Name:: ISA m68k; }`
   block goes into the module as a function of it (`StkAsmPlace`, Compiler/AsmText.HC): exported, callable

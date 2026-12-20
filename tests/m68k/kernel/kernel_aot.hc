@@ -216,6 +216,8 @@ U0 AotRt()
         "I64 RtThrow(I64 a)\n{\n  if (a>2)\n    throw(a*0x100000001);\n  return a;\n}\n"
         "I64 RtTry(I64 a,I64 b)\n{\n  I64 r=b;\n  try {\n    r+=RtThrow(a);\n    r+=100;\n  } catch {\n    r+=Fs->except_ch;\n    r+=1000;\n  }\n  return r;\n}\n"
         "I64 RtNest(I64 a,I64 b)\n{\n  I64 r=0;\n  try {\n    try {\n      RtThrow(a);\n      r+=10;\n    } catch {\n      r+=1;\n      throw(Fs->except_ch+b);\n    }\n    r+=50;\n  } catch {\n    r+=Fs->except_ch;\n  }\n  return r;\n}\n"
+        "I64 RtOwnThrow(I64 a)\n{\n  if (a>2)\n    ThrowPrim;\n  return a;\n}\n"
+        "I64 RtOwn(I64 a,I64 b)\n{\n  I64 r=b;\n  try {\n    r+=RtOwnThrow(a);\n    r+=100;\n  } catch {\n    r+=1000;\n  }\n  return r;\n}\n"
         "I64 RtRet(I64 a,I64 b)\n{\n  try {\n    if (a)\n      return b/a;\n  } catch {\n    return 8;\n  }\n  return 7;\n}\n"
         "I64 RtTop()\n{\n  I64 in=0;\n  try {\n    in=AotTop;\n  } catch {\n    in=0;\n  }\n  if (in && in!=AotTop)\n    return 3;\n  return 0;\n}\n";
   I64 a = -1000000007, b = 13, i, t;
@@ -243,6 +245,8 @@ U0 AotRt()
   AotIs("RtTry(3,5)", AotCall("RtTry", 3, 5), 5 + 0x300000003 + 1000);
   AotIs("RtNest(1,9)", AotCall("RtNest", 1, 9), 60);
   AotIs("RtNest(4,9)", AotCall("RtNest", 4, 9), 1 + 0x400000004 + 9);
+  AotIs("RtOwn(2,5)", AotCall("RtOwn", 2, 5), 107);
+  AotIs("RtOwn(3,5), the module's own throw", AotCall("RtOwn", 3, 5), 1005);
   AotIs("RtRet(6,45)", AotCall("RtRet", 6, 45), 7);
   AotIs("RtRet(0,45)", AotCall("RtRet", 0, 45), 7);
   AotIs("RtRet(5,45)", AotCall("RtRet", 5, 45), 9);

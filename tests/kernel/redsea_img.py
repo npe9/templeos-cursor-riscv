@@ -165,11 +165,11 @@ def check_bin(path: str) -> None:
 
 AOT_FWD_EXPORTS = "FwdFact FwdHost FwdLater FwdPad FwdPoke FwdPtr FwdStr FwdSwitch FwdTop fwd_main fwd_pad fwd_s".split()
 AOT_FWD_IMPORTS = ["AotHost", "aot_host_g"]
-AOT_RT_EXPORTS = "RtAddEqu RtDiv RtDivEqu RtF RtFMod RtMod RtNest RtPow RtRet RtThrow RtTop RtTry RtTsc RtUDiv RtUMod".split()
+AOT_RT_EXPORTS = "RtAddEqu RtDiv RtDivEqu RtF RtFMod RtMod RtNest RtOwn RtOwnThrow RtPow RtRet RtThrow RtTop RtTry RtTsc RtUDiv RtUMod".split()
 # Counted from Rt.PRJ's source, one per use: a division or modulo one M68BsDivMod; an I64 made F64 one
 # I2F and the reverse one F2I (an F64 % has one of each); a try's entry two bs_try_top, its leaving one
-# (and one more for a `return` inside it).
-AOT_RT_IMPORTS = {"M68BsDivMod": 6, "M68BsI2F": 8, "M68BsF2I": 5, "Pow": 1, "bs_m68k_tsc": 1, "bs_try_top": 16}
+# (and one more for a `return` inside it), a ThrowPrim two.
+AOT_RT_IMPORTS = {"M68BsDivMod": 6, "M68BsI2F": 8, "M68BsF2I": 5, "Pow": 1, "bs_m68k_tsc": 1, "bs_try_top": 21}
 AOT_RT_IMPORTS |= {"AotTop": 2, "Fs": 3, "throw": 2}
 
 AOT_ASM_EXPORTS = "AsmAd AsmAft AsmFwd AsmIn AsmPtr AsmSum asm_pad".split()
