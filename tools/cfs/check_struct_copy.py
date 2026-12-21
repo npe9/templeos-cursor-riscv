@@ -265,6 +265,37 @@ def skip_subscripts(src, pos):
     return pos
 
 
+def skip_init(src, pos):
+    """Past an initialiser `= expr` after a declarator, to the next `,` or `;` outside brackets.
+
+    `I64 rv_rec_armed = 0, rv_rec_ra = 0, rv_rec_fp = 0;` (Kernel/Arch/riscv/ArchTrap.HC): with
+    the `= 0` in the way, DECL_MORE never reached `rv_rec_ra`, and `to[1] = rv_rec_ra` was a
+    right-hand side this gate could not resolve.
+    """
+    if pos >= len(src) or src[pos] != '=' or src[pos + 1:pos + 2] == '=':
+        return pos
+    depth, pos, quote = 0, pos + 1, None
+    while pos < len(src):
+        c = src[pos]
+        if quote:
+            if c == '\\':
+                pos += 1
+            elif c == quote:
+                quote = None
+        elif c in "'\"":
+            quote = c
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif c in ",;" and depth == 0:
+            break
+        pos += 1
+    return pos
+
+
 def declarators(src):
     """(name, type, pointer depth) for every declaration or parameter in `src`.
 
@@ -275,13 +306,13 @@ def declarators(src):
     """
     for m in DECL.finditer(src):
         yield m.group(3), m.group(1), len(m.group(2))
-        pos = skip_subscripts(src, m.end())
+        pos = skip_init(src, skip_subscripts(src, m.end()))
         while True:
             mm = DECL_MORE.match(src, pos)
             if not mm:
                 break
             yield mm.group(2), m.group(1), len(mm.group(1))
-            pos = skip_subscripts(src, mm.end())
+            pos = skip_init(src, skip_subscripts(src, mm.end()))
             if pos >= len(src) or src[pos] not in ",":
                 break
     for m in DECL_FNPTR.finditer(src):
