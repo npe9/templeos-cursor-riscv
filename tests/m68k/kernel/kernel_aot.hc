@@ -18,7 +18,8 @@
 //   Que.PRJ the interns that are calls to the image's own functions (BackStk.HC BSRtIntern), each an
 //            import by name: QueInit/QueIns/QueInsRev/QueRem walked in ring order, ToUpper, and
 //            Sqr/Sqrt/Abs (no CALL_START: their value is their res); and Bts/Btr/Btc/Bt by value and
-//            in branches on an I16 local
+//            in branches on an I16 local; the integer ones (AbsI64, SqrI64 for SqrI64 and SqrU64,
+//            MaxI64, MinI64, ModU64, SwapI64)
 //   Bad*.PRJ blocks with no place in a module: an error each, and no BIN
 // A module that read and wrote its global through the same WRONG address would agree with itself,
 // so the module's stores are read here through the export's address, and the reverse.
@@ -494,6 +495,11 @@ U0 AotQue()
         "public _intern 0xB4 F64 Rt2(F64 d);\npublic _intern 0xB3 F64 Ab2(F64 d);\n"
         "public _intern 0x77 Bool Bt(U8 *f, I64 b);\npublic _intern 0x78 Bool Bts(U8 *f, I64 b);\n"
         "public _intern 0x79 Bool Btr(U8 *f, I64 b);\npublic _intern 0x7A Bool Btc(U8 *f, I64 b);\n"
+        "public _intern 0xA9 I64 Ab3(I64 i);\npublic _intern 0xB0 I64 Sq3(I64 i);\npublic _intern 0xB1 U64 Sq4(U64 i);\n"
+        "public _intern 0xAD I64 Mx(I64 a,I64 b);\npublic _intern 0xAB I64 Mn(I64 a,I64 b);\n"
+        "public _intern 0xAF U64 Md(U64 *q,U64 d);\npublic _intern 0xA8 U0 Sw(I64 *a,I64 *b);\n"
+        "I64 QuInt(I64 n)\n{\n  I64 a=n,b=-n,r;\n  U64 q=100;\n  r=(Ab3(-n)==n)+(Sq3(-n)==49)*10+(Sq4(n+1)==64)*100+(Mx(n,-3)==n && Mn(n,-3)==-3)*1000;\n"
+        "  r+=(Md(&q,n)==2 && q==14)*10000;\n  Sw(&a,&b);\n  return r+(a==-n && b==n)*100000;\n}\n"
         "I64 qu_h[2],qu_a[2],qu_b[2],qu_c[2];\n"
         "I64 QuWalk()\n{\n  I64 w=0,*p=qu_h[0];\n  while (p!=qu_h) {\n    w=w*10+(p==qu_a)+(p==qu_b)*2+(p==qu_c)*3;\n    p=*p;\n  }\n  return w;\n}\n"
         "I64 QuRing()\n{\n  I64 r;\n  QI(qu_h);\n  QIn(qu_a,qu_h);\n  QIn(qu_b,qu_h);\n  QIr(qu_c,qu_h);\n  r=QuWalk;\n  QR(qu_a);\n  return r*1000+QuWalk;\n}\n"
@@ -513,6 +519,7 @@ U0 AotQue()
   AotIs("QuUp", AotCall1("QuUp", 'q') * 0x100 + AotCall1("QuUp", 'Q'), 0x5151);
   AotIs("QuSqr", AotCall0("QuSqr"), 25409);
   AotIs("QuBits", AotCall1("QuBits", 9), 111);
+  AotIs("QuInt", AotCall1("QuInt", 7), 111111);
 }
 
 U0 AotRun(I64 arg)

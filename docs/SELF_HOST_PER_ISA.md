@@ -1458,7 +1458,10 @@ of the remaining x86-64/arm64 K5 items).
   (KUtilsPortable.HC; Kernel/Arch/<isa>/ArchF64.HC), as `IC_STRLEN` is (`BSRtIntern`); StkPubs
   plants the four queue names, and a module imports each by name. An intern's `arg1` is its LAST
   parameter, so `QueIns(entry,pred)` pushes `pred` first. `IC_SQR..IC_ATAN` are PrsFunCall's
-  "template" range: no `CALL_START`/`CALL_END`, so their value is their res alone. Prompt line Qu;
+  "template" range: no `CALL_START`/`CALL_END`, so their value is their res alone. The integer
+  group the same way (2026-12-21): `IC_ABS_I64`, `IC_SQR_I64` and `IC_SQR_U64` (both `SqrI64`: the low
+  64 bits of i*i agree), `IC_MAX_I64`, `IC_MIN_I64`, `IC_MOD_U64`, `IC_SWAP_I64`; `MaxU64`, `MinU64` and
+  `SignI64` have no body in the image yet. Prompt lines Qu and Iq;
   Que.PRJ in the `aot` check. Open: a whole-kernel Cmp compiles these same bodies, so its BIN
   imports names it also defines; not yet looked at how Load resolves that.
 

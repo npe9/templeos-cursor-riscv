@@ -289,7 +289,8 @@ pin() {
 # x10000000; the interns that are calls to the image's own functions (Qu, BackStk.HC BSRtIntern):
 # QueInit/QueIns/QueInsRev/QueRem walked in ring order with three entries (swapped arguments
 # change the order), ToUpper, and Sqr/Sqrt/Abs, which have no CALL_START (3 x100000: a live 2.0
-# across Sqr in a loop); then the
+# across Sqr in a loop); and the integer ones (Iq: AbsI64, SqrI64 and SqrU64, MaxI64/MinI64, ModU64
+# dividing through its pointer, SwapI64, a digit each, and Max and Sqr in a loop); then the
 # arm's ASM_LINES (asm{} blocks run by value, and three refused).
 # AsmList/AsmDoc (Compiler/StkAsmDoc.HC) over the arm's rendered catalog: the count AsmList
 # reports must be the number of records in Kernel/Arch/<isa>/ArchAsmDoc.HC, and AsmDoc of the
@@ -328,7 +329,9 @@ REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d
   'public _intern 0x78 Bool Bts(U8 *f, I64 b); public _intern 0x79 Bool Btr(U8 *f, I64 b); public _intern 0x7A Bool Btc(U8 *f, I64 b); public _intern 0x7B Bool LBts(U8 *f, I64 b);' \
   'I64 bo_g=0; I64 Bo(I64 i){I64 r=0, a=Ks(), x, k; I16 h=0x400; U8 v; v=Bts(&h,i); r+=(!v && h==0x600); x=Bt(&h,i)+Bt(&h,i-1)*2; v=Bts(&h,i); r+=(x==1 && v==1 && h==0x600)*10; k=0; if (Btr(&h,i)) k+=1; if (!Btr(&h,i)) k+=2; r+=(k==3 && h==0x400)*100; k=0; if (!Bts(&bo_g,i)) k+=1; if (!Bts(&bo_g,i)) k+=2; r+=(k==1 && bo_g==0x200)*1000; x=bo_g; k=0; if (Btc(&bo_g,i)) k=1; r+=(k && x==0x200 && !bo_g)*10000; k=0; if (!Btc(&bo_g,i+1)) k+=1; if (!Btc(&bo_g,i+1)) k+=2; r+=(k==1 && !bo_g)*100000; bo_g=0x400; if (LBts(&bo_g,i+1) && !LBts(&bo_g,i)) r+=(bo_g==0x600)*1000000; return r+(Ks()-a)*10000000;} Bo(9);' \
   'public _intern 0x80 U0 QI(I64 *h); public _intern 0x81 U0 QIn(I64 *e,I64 *p); public _intern 0x82 U0 QIr(I64 *e,I64 *s); public _intern 0x83 U0 QR(I64 *e); public _intern 0x1E I64 TU(U8 ch); public _intern 0xB2 F64 Sq2(F64 d); public _intern 0xB4 F64 Rt2(F64 d); public _intern 0xB3 F64 Ab2(F64 d);' \
-  'I64 qh[2], qa[2], qb[2], qc[2]; I64 Qw(){I64 w=0, *p=qh[0]; while (p!=qh) {w=w*10+(p==qa)+(p==qb)*2+(p==qc)*3; p=*p;} return w;} I64 Qu(){I64 r=0, a=Ks(), i; QI(qh); r+=(qh[0]==qh && qh[1]==qh); QIn(qa,qh); QIn(qb,qh); QIr(qc,qh); r+=(Qw==213 && qh[1]==qc)*10; QR(qa); r+=(Qw==23 && qb[0]==qc && qc[1]==qb)*100; r+=(TU(0x71)==0x51 && TU(0x51)==0x51 && TU(0x35)==0x35)*1000; r+=(Sq2(3.0)==9.0 && Rt2(16.0)==4.0 && Ab2(-2.5)==2.5)*10000; for (i=0;i<3;i++) r+=(2.0+Sq2(i+1.0)==3.0+i*(i+2))*100000; return r+(Ks()-a)*10000000;} Qu;' ${ASM_LINES[@]+"${ASM_LINES[@]}"} \
+  'I64 qh[2], qa[2], qb[2], qc[2]; I64 Qw(){I64 w=0, *p=qh[0]; while (p!=qh) {w=w*10+(p==qa)+(p==qb)*2+(p==qc)*3; p=*p;} return w;} I64 Qu(){I64 r=0, a=Ks(), i; QI(qh); r+=(qh[0]==qh && qh[1]==qh); QIn(qa,qh); QIn(qb,qh); QIr(qc,qh); r+=(Qw==213 && qh[1]==qc)*10; QR(qa); r+=(Qw==23 && qb[0]==qc && qc[1]==qb)*100; r+=(TU(0x71)==0x51 && TU(0x51)==0x51 && TU(0x35)==0x35)*1000; r+=(Sq2(3.0)==9.0 && Rt2(16.0)==4.0 && Ab2(-2.5)==2.5)*10000; for (i=0;i<3;i++) r+=(2.0+Sq2(i+1.0)==3.0+i*(i+2))*100000; return r+(Ks()-a)*10000000;} Qu;' \
+  'public _intern 0xA9 I64 Ab3(I64 i); public _intern 0xB0 I64 Sq3(I64 i); public _intern 0xB1 U64 Sq4(U64 i); public _intern 0xAD I64 Mx(I64 a,I64 b); public _intern 0xAB I64 Mn(I64 a,I64 b); public _intern 0xAF U64 Md(U64 *q,U64 d); public _intern 0xA8 U0 Sw(I64 *a,I64 *b);' \
+  'I64 iq_a, iq_b; U64 iq_q; I64 Iq(I64 n){I64 r=0, a=Ks(), i, s=0; r+=(Ab3(-n)==n && Ab3(n)==n); r+=(Sq3(-n)==49 && Sq4(n+1)==64)*10; r+=(Mx(n,-3)==n && Mx(-3,n)==n && Mn(n,-3)==-3 && Mn(-3,n)==-3)*100; iq_q=100; r+=(Md(&iq_q,n)==2 && iq_q==14)*1000; iq_a=n; iq_b=-n; Sw(&iq_a,&iq_b); r+=(iq_a==-n && iq_b==n)*10000; for (i=0;i<3;i++) s+=1+Mx(i,1)*Sq3(i); r+=(s==12)*100000; return r+(Ks()-a)*1000000;} Iq(7);' ${ASM_LINES[@]+"${ASM_LINES[@]}"} \
   'AsmList;' "AsmDoc(\"$(printf '%s' "$ASM_DOC_MN" | tr '[:lower:]' '[:upper:]')\");" 'AsmDoc("frob");' \
   '#exe{StreamPrint("I64 zx=%d;",40+ON);} zx+1;' '__DIR__;' '0x4B36;')
 REPL_LAST='ans=19254'
@@ -470,7 +473,7 @@ v="$(k5protos)"
 # answering after it, and all three compile errors reported (one is a call with an argument too many).
 # A line whose compile failed answers 0 (ExePutS's catch); the faulting line answers nothing.
 # The asm lines: five definitions answer 0, Ga = 5*55+1+42, each refused block answers 0.
-REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=902 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=10011011 ans=111 ans=78 ans=3758 ans=123 ans=73 ans=433236 ans=11111 ans=0 ans=11111 ans=0 ans=11111 ans=111 ans=0 ans=1011111 ans=0 ans=1111111 ans=0 ans=311111 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=42 ans=19254'
+REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=902 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=10011011 ans=111 ans=78 ans=3758 ans=123 ans=73 ans=433236 ans=11111 ans=0 ans=11111 ans=0 ans=11111 ans=111 ans=0 ans=1011111 ans=0 ans=1111111 ans=0 ans=311111 ans=0 ans=111111 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=42 ans=19254'
 repl_verdict() {
   local t
   t="$(LC_ALL=C tr -d '\r' <"$1")"

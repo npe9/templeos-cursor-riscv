@@ -1396,6 +1396,27 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip, Bool emit)
     case IC_ABS :
     BSRtIntern(tmpi, "Abs", &Abs, 1);
     break;
+    //The integer group (KUtilsPortable.HC). SqrU64 is SqrI64: the low 64 bits of i*i are the
+    //same signed or unsigned. MaxU64, MinU64 and SignI64 have no body in the image yet.
+    case IC_ABS_I64 :
+    BSRtIntern(tmpi, "AbsI64", &AbsI64, 1);
+    break;
+    case IC_SQR_I64 :
+    case IC_SQR_U64 :
+    BSRtIntern(tmpi, "SqrI64", &SqrI64, 1);
+    break;
+    case IC_MAX_I64 :
+    BSRtIntern(tmpi, "MaxI64", &MaxI64, 2);
+    break;
+    case IC_MIN_I64 :
+    BSRtIntern(tmpi, "MinI64", &MinI64, 2);
+    break;
+    case IC_MOD_U64 :
+    BSRtIntern(tmpi, "ModU64", &ModU64, 2);
+    break;
+    case IC_SWAP_I64 :
+    BSRtIntern(tmpi, "SwapI64", &SwapI64, 2);
+    break;
     //ToF64/ToI64 (`_intern IC_TO_F64/IC_TO_I64`, KernelB.HH) are res_cnt-0 interns like the port
     //group: the value must reach the return register for CALL_END. Stored to res alone, the call
     //answered whatever that register held (ToI64(-87.3) read 0x41B57B0; Exp(-60.0) was a NaN).
