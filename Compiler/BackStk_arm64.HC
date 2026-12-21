@@ -349,6 +349,11 @@ U0 BSAInvlPg(CIntermediateCode *tmpi)
   A64W(tmpi, 0xD5033FDF);
 }
 
+U0 BSATrap(CIntermediateCode *tmpi)
+{
+  A64W(tmpi, 0xD4200000); //brk #0
+}
+
 U0 BSAHlt(CIntermediateCode *tmpi)
 {
   A64W(tmpi, 0xD503207F); //wfi

@@ -217,8 +217,9 @@ U0 BSLockBit(CIntermediateCode *tmpi, I64 op)
 // on m68k, which has no counter, the host's software counter (advances by one per read).
 // PUSHFD parks the GET word in one machine-stack slot (the arm's STK push, as an IC result is
 // pushed) and POPFD pops it back through SET: balanced within a statement list, as on the host.
-// PAUSE is the spin hint (pause / yield / nop). SET_RBP (SetRBP, KExcept.HC) writes the frame
-// register with the arm's BSASetFp, the one a throw uses; GetRBP/GetRSP are calls (BSRtIntern).
+// PAUSE is the spin hint (pause / yield / nop). LINT (`INT n`, Panic's debugger entry; n is
+// dropped, as on the host) is the host's trap word: int3 / brk #0 / illegal. SET_RBP (SetRBP,
+// KExcept.HC) writes the frame register with the arm's BSASetFp, the one a throw uses; GetRBP/GetRSP are calls (BSRtIntern).
 U0 BSSysOp(CIntermediateCode *tmpi, I64 ic)
 {
   switch (ic) {
@@ -259,6 +260,10 @@ U0 BSSysOp(CIntermediateCode *tmpi, I64 ic)
     break;
     case IC_LPAUSE :
     BSAPause(tmpi);
+    BSAImm(tmpi, BS_A, 0);
+    break;
+    case IC_LINT :
+    BSATrap(tmpi);
     BSAImm(tmpi, BS_A, 0);
     break;
     case IC_RDTSC :
@@ -1663,6 +1668,7 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip, Bool emit)
     case IC_LPUSHFD :
     case IC_LPOPFD :
     case IC_LPAUSE :
+    case IC_LINT :
     case IC_RDTSC :
     case IC_SET_RBP :
     BSSysOp(tmpi, tmpi->ic_code);

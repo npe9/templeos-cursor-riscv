@@ -691,6 +691,11 @@ U0 BSAGetTsc(CIntermediateCode *tmpi)
   M68W(tmpi, 0x0004);
 }
 
+U0 BSATrap(CIntermediateCode *tmpi)
+{
+  M68W(tmpi, 0x4AFC); //illegal
+}
+
 U0 BSAPause(CIntermediateCode *tmpi)
 {
   M68W(tmpi, 0x4E71); //nop

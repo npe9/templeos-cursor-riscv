@@ -376,6 +376,11 @@ U0 BSAInvlPg(CIntermediateCode *tmpi)
   BSW32(tmpi, 0x3A010F41); //invlpg [r10]
 }
 
+U0 BSATrap(CIntermediateCode *tmpi)
+{
+  BSB(tmpi, 0xCC); //int3
+}
+
 U0 BSAHlt(CIntermediateCode *tmpi)
 {
   BSB(tmpi, 0xF4);
