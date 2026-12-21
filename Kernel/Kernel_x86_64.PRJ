@@ -7,10 +7,11 @@ Cd(__DIR__);
 ;
 Option(OPTf_WARN_PAREN, ON);
 Option(OPTf_WARN_DUP_TYPES, ON);
-#include "KCfg"
-CKCfg *kernel_cfg;
-kernel_cfg = KCfgNew;
 };
+// No KCfg here, as in Kernel_RV.PRJ: it asks at the keyboard, while the kernel compiles, for x86
+// settings (IDE drives and ports, BIOS memory fills, the core count). KERNEL_NO_CFG takes out the
+// #exe{} blocks that read its answers.
+#define KERNEL_NO_CFG 1
 #include "Drv/X86PcConf.HH"
 #include "KernelCore.PRJ"
 #include "Drv/Uart16550Pio.HC" // COM1, behind KBootRV's console interface
