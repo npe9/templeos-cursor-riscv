@@ -1462,7 +1462,11 @@ of the remaining x86-64/arm64 K5 items).
   group the same way (2026-12-21): `IC_ABS_I64`, `IC_SQR_I64` and `IC_SQR_U64` (both `SqrI64`: the low
   64 bits of i*i agree), `IC_MAX_I64`, `IC_MIN_I64`, `IC_MOD_U64`, `IC_SWAP_I64`; `MaxU64`, `MinU64` and
   `SignI64` have no body in the image yet. `IC_BSF`/`IC_BSR` call `Bsf`/`Bsr` the same way, and the
-  smoke's refusal probe moved from Bsf to `IC_CARRY` (a stack machine has no carry flag). Prompt lines Qu and Iq;
+  smoke's refusal probe moved from Bsf to `IC_CARRY` (a stack machine has no carry flag). `IC_GET_RBP`/`IC_GET_RSP`
+  call the image's `GetRBP`/`GetRSP` (Kernel/Arch/<isa>/ArchStack.HC, functions by the decision above);
+  `IC_SET_RBP` is the arm's `BSASetFp`; `IC_BR_MM_ZERO`/`NOT_ZERO` (`if (--x)`) decrement at the target's
+  width and branch on the new value. Prompt line Mm; QuFr in Que.PRJ. Found on the way, OPEN: this front
+  end reads `--*q` as `*--q` (PrsExp.HC PE_DEREFERENCE); `--q[0]` is right. Prompt lines Qu and Iq;
   Que.PRJ in the `aot` check. Open: a whole-kernel Cmp compiles these same bodies, so its BIN
   imports names it also defines; not yet looked at how Load resolves that.
 

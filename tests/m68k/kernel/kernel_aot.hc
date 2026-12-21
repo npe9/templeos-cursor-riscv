@@ -19,7 +19,7 @@
 //            import by name: QueInit/QueIns/QueInsRev/QueRem walked in ring order, ToUpper, and
 //            Sqr/Sqrt/Abs (no CALL_START: their value is their res); and Bts/Btr/Btc/Bt by value and
 //            in branches on an I16 local; the integer ones (AbsI64, SqrI64 for SqrI64 and SqrU64,
-//            MaxI64, MinI64, ModU64, SwapI64), and Bsf/Bsr
+//            MaxI64, MinI64, ModU64, SwapI64), Bsf/Bsr, GetRBP/GetRSP, and `--x` in a branch
 //   Bad*.PRJ blocks with no place in a module: an error each, and no BIN
 // A module that read and wrote its global through the same WRONG address would agree with itself,
 // so the module's stores are read here through the export's address, and the reverse.
@@ -502,6 +502,11 @@ U0 AotQue()
         "  r+=(Md(&q,n)==2 && q==14)*10000;\n  Sw(&a,&b);\n  return r+(a==-n && b==n)*100000;\n}\n"
         "public _intern 0x7E I64 Bf(I64 v);\npublic _intern 0x7F I64 Br(I64 v);\n"
         "I64 QuBs(I64 n)\n{\n  return (Bf(n*16)==4)+(Br(n*16)==6)*10+(Bf(n-7)==-1 && Br(n-7)==-1)*100+(Bf(-n)==0)*1000+(Br(-n)==63)*10000;\n}\n"
+        "public _intern 0x71 U8 *GR();\npublic _intern 0x73 U8 *GS();\n"
+        "U8 **QuGq()\n{\n  return GR;\n}\n"
+        "I64 QuFr(I64 n)\n{\n  I64 i=n,r=0;\n  U8 b=2,*q=&b,**f=GR,*s=GS,**g=QuGq;\n  I32 *p;\n  while (--i)\n    r++;\n"
+        "  if (--q[0])\n    r+=10;\n  if (!--q[0])\n    r+=100;\n  p=8;\n  if (--p)\n    r+=1000;\n  if (!--p)\n    r+=10000;\n"
+        "  return r+(*g==f && s<f)*100000;\n}\n"
         "I64 qu_h[2],qu_a[2],qu_b[2],qu_c[2];\n"
         "I64 QuWalk()\n{\n  I64 w=0,*p=qu_h[0];\n  while (p!=qu_h) {\n    w=w*10+(p==qu_a)+(p==qu_b)*2+(p==qu_c)*3;\n    p=*p;\n  }\n  return w;\n}\n"
         "I64 QuRing()\n{\n  I64 r;\n  QI(qu_h);\n  QIn(qu_a,qu_h);\n  QIn(qu_b,qu_h);\n  QIr(qu_c,qu_h);\n  r=QuWalk;\n  QR(qu_a);\n  return r*1000+QuWalk;\n}\n"
@@ -523,6 +528,7 @@ U0 AotQue()
   AotIs("QuBits", AotCall1("QuBits", 9), 111);
   AotIs("QuInt", AotCall1("QuInt", 7), 111111);
   AotIs("QuBs", AotCall1("QuBs", 7), 11111);
+  AotIs("QuFr", AotCall1("QuFr", 4), 111113);
 }
 
 U0 AotRun(I64 arg)

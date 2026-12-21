@@ -217,7 +217,8 @@ U0 BSLockBit(CIntermediateCode *tmpi, I64 op)
 // on m68k, which has no counter, the host's software counter (advances by one per read).
 // PUSHFD parks the GET word in one machine-stack slot (the arm's STK push, as an IC result is
 // pushed) and POPFD pops it back through SET: balanced within a statement list, as on the host.
-// PAUSE is the spin hint (pause / yield / nop).
+// PAUSE is the spin hint (pause / yield / nop). SET_RBP (SetRBP, KExcept.HC) writes the frame
+// register with the arm's BSASetFp, the one a throw uses; GetRBP/GetRSP are calls (BSRtIntern).
 U0 BSSysOp(CIntermediateCode *tmpi, I64 ic)
 {
   switch (ic) {
@@ -262,6 +263,11 @@ U0 BSSysOp(CIntermediateCode *tmpi, I64 ic)
     break;
     case IC_RDTSC :
     BSAGetTsc(tmpi);
+    break;
+    case IC_SET_RBP :
+    BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+    BSASetFp(tmpi);
+    BSAImm(tmpi, BS_A, 0);
     break;
   }
   BSARetFromA(tmpi);
@@ -572,6 +578,23 @@ U0 BSIncDec(CIntermediateCode *tmpi, I64 sign, Bool post)
   BSStoreRes(tmpi, BS_A);
 }
 
+// IC_BR_MM_ZERO/NOT_ZERO: OptBrZero's `if (--x)` / `while (--x)` (an integer IC_MM_ in a branch).
+// The decrement is stored at the target's width, by value or through the pointer, and the branch
+// tests the NEW value as stored in A. A pointer steps by its pointee's size, as BSIncDec.
+U0 BSBrMM(CIntermediateCode *tmpi, I64 cond, I64 rip)
+{
+  CHashClass *tmpc = tmpi->ic_class;
+  I64 step = -1;
+  if (tmpc && tmpc->ptr_stars_cnt && (tmpc - 1)->size != 1)
+    step = -(tmpc - 1)->size;
+  BSLocPtr(tmpi);
+  BSLocLoad(tmpi, BS_A);
+  BSAImm(tmpi, BS_B, step);
+  BSAOp(tmpi, BS_ADD);
+  BSLocStore(tmpi, BS_A);
+  BSABr(tmpi, cond, rip, BSBrAddr(tmpi));
+}
+
 U0 BSRtCall(CIntermediateCode *tmpi, U8 *name, U8 *addr, I64 n)
 {
   //Call the image's run-time function <name> with the n arguments pushed.
@@ -684,10 +707,14 @@ U0 BSAssignIncDec(CIntermediateCode *tmpi, I64 sign)
 // Most are res_cnt-0 interns, as the port group: the value goes to the return register for
 // CALL_END. PrsFunCall gives the template range (IC_SQR..IC_ATAN) no CALL_START or CALL_END:
 // their value is their res alone, as BSPower's. Either way the front end's three live
-// temporaries are saved here, as BSPower does.
+// temporaries are saved here, as BSPower does. n 0 is GetRBP/GetRSP (Kernel/Arch/<isa>/ArchStack.HC,
+// functions by the user's decision, docs/SELF_HOST_PER_ISA.md): the body answers ITS CALLER's frame
+// pointer, which is this function's, and the caller's sp at the call, which is below the three
+// saved temporaries.
 U0 BSRtIntern(CIntermediateCode *tmpi, U8 *name, U8 *addr, I64 n)
 {
-  BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+  if (n)
+    BSLoadArg(tmpi, BS_A, &tmpi->arg1);
   if (n == 2) {
     BSASwapAB(tmpi);
     BSLoadArg(tmpi, BS_A, &tmpi->arg2);
@@ -697,9 +724,11 @@ U0 BSRtIntern(CIntermediateCode *tmpi, U8 *name, U8 *addr, I64 n)
   BSAPushLogical(tmpi, 9);
   if (n == 2)
     BSAStore(tmpi, BS_B, MDF_STK + RT_I64, 0, 0);
-  BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0);
+  if (n)
+    BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0);
   BSRtCall(tmpi, name, addr, n);
-  BSAAddSp(tmpi, 8 * n);
+  if (n)
+    BSAAddSp(tmpi, 8 * n);
   BSAFromRet(tmpi);
   BSAPopLogical(tmpi, 9);
   BSAPopLogical(tmpi, REG_R8);
@@ -1424,6 +1453,12 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip, Bool emit)
     case IC_BSR :
     BSRtIntern(tmpi, "Bsr", &Bsr, 1);
     break;
+    case IC_GET_RBP :
+    BSRtIntern(tmpi, "GetRBP", &GetRBP, 0);
+    break;
+    case IC_GET_RSP :
+    BSRtIntern(tmpi, "GetRSP", &GetRSP, 0);
+    break;
     //ToF64/ToI64 (`_intern IC_TO_F64/IC_TO_I64`, KernelB.HH) are res_cnt-0 interns like the port
     //group: the value must reach the return register for CALL_END. Stored to res alone, the call
     //answered whatever that register held (ToI64(-87.3) read 0x41B57B0; Exp(-60.0) was a NaN).
@@ -1444,6 +1479,12 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip, Bool emit)
     break;
     case IC_BR_NOT_ZERO :
     BSBranch(tmpi, BS_NZ, rip, FALSE);
+    break;
+    case IC_BR_MM_ZERO :
+    BSBrMM(tmpi, BS_Z, rip);
+    break;
+    case IC_BR_MM_NOT_ZERO :
+    BSBrMM(tmpi, BS_NZ, rip);
     break;
     case IC_BR_AND_ZERO :
     BSBranch(tmpi, BS_ANDZ, rip, FALSE);
@@ -1623,6 +1664,7 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip, Bool emit)
     case IC_LPOPFD :
     case IC_LPAUSE :
     case IC_RDTSC :
+    case IC_SET_RBP :
     BSSysOp(tmpi, tmpi->ic_code);
     break;
     case IC_FS :

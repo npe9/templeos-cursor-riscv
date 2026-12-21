@@ -291,7 +291,11 @@ pin() {
 # change the order), ToUpper, and Sqr/Sqrt/Abs, which have no CALL_START (3 x100000: a live 2.0
 # across Sqr in a loop); and the integer ones (Iq: AbsI64, SqrI64 and SqrU64, MaxI64/MinI64, ModU64
 # dividing through its pointer, SwapI64, a digit each, Max and Sqr in a loop, and Bsf/Bsr
-# of a nonzero, a zero and a negative value); then the
+# of a nonzero, a zero and a negative value); the frame register (Mm: GetRBP and GetRSP, calls to the
+# image's Kernel/Arch/<isa>/ArchStack.HC bodies: a local lies between them, a callee's saved frame
+# pointer is ours; SetRBP moves the frame register and GetRBP sees it) and `--x` in a branch
+# (IC_BR_MM_ZERO/NOT_ZERO: a while loop, a U8 through a pointer wrapping to 255, an I32 * stepping
+# by 4; `--q[0]`, because this front end reads `--*q` as `*--q`); then the
 # arm's ASM_LINES (asm{} blocks run by value, and three refused).
 # AsmList/AsmDoc (Compiler/StkAsmDoc.HC) over the arm's rendered catalog: the count AsmList
 # reports must be the number of records in Kernel/Arch/<isa>/ArchAsmDoc.HC, and AsmDoc of the
@@ -332,7 +336,9 @@ REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d
   'public _intern 0x80 U0 QI(I64 *h); public _intern 0x81 U0 QIn(I64 *e,I64 *p); public _intern 0x82 U0 QIr(I64 *e,I64 *s); public _intern 0x83 U0 QR(I64 *e); public _intern 0x1E I64 TU(U8 ch); public _intern 0xB2 F64 Sq2(F64 d); public _intern 0xB4 F64 Rt2(F64 d); public _intern 0xB3 F64 Ab2(F64 d);' \
   'I64 qh[2], qa[2], qb[2], qc[2]; I64 Qw(){I64 w=0, *p=qh[0]; while (p!=qh) {w=w*10+(p==qa)+(p==qb)*2+(p==qc)*3; p=*p;} return w;} I64 Qu(){I64 r=0, a=Ks(), i; QI(qh); r+=(qh[0]==qh && qh[1]==qh); QIn(qa,qh); QIn(qb,qh); QIr(qc,qh); r+=(Qw==213 && qh[1]==qc)*10; QR(qa); r+=(Qw==23 && qb[0]==qc && qc[1]==qb)*100; r+=(TU(0x71)==0x51 && TU(0x51)==0x51 && TU(0x35)==0x35)*1000; r+=(Sq2(3.0)==9.0 && Rt2(16.0)==4.0 && Ab2(-2.5)==2.5)*10000; for (i=0;i<3;i++) r+=(2.0+Sq2(i+1.0)==3.0+i*(i+2))*100000; return r+(Ks()-a)*10000000;} Qu;' \
   'public _intern 0xA9 I64 Ab3(I64 i); public _intern 0xB0 I64 Sq3(I64 i); public _intern 0xB1 U64 Sq4(U64 i); public _intern 0xAD I64 Mx(I64 a,I64 b); public _intern 0xAB I64 Mn(I64 a,I64 b); public _intern 0xAF U64 Md(U64 *q,U64 d); public _intern 0xA8 U0 Sw(I64 *a,I64 *b); public _intern 0x7E I64 Bf(I64 v); public _intern 0x7F I64 Br(I64 v);' \
-  'I64 iq_a, iq_b; U64 iq_q; I64 Iq(I64 n){I64 r=0, a=Ks(), i, s=0; r+=(Ab3(-n)==n && Ab3(n)==n); r+=(Sq3(-n)==49 && Sq4(n+1)==64)*10; r+=(Mx(n,-3)==n && Mx(-3,n)==n && Mn(n,-3)==-3 && Mn(-3,n)==-3)*100; iq_q=100; r+=(Md(&iq_q,n)==2 && iq_q==14)*1000; iq_a=n; iq_b=-n; Sw(&iq_a,&iq_b); r+=(iq_a==-n && iq_b==n)*10000; for (i=0;i<3;i++) s+=1+Mx(i,1)*Sq3(i); r+=(s==12)*100000; r+=(Bf(n*16)==4 && Br(n*16)==6 && Bf(n-7)==-1 && Br(n-7)==-1 && Bf(-n)==0 && Br(-n)==63)*1000000; return r+(Ks()-a)*10000000;} Iq(7);' ${ASM_LINES[@]+"${ASM_LINES[@]}"} \
+  'I64 iq_a, iq_b; U64 iq_q; I64 Iq(I64 n){I64 r=0, a=Ks(), i, s=0; r+=(Ab3(-n)==n && Ab3(n)==n); r+=(Sq3(-n)==49 && Sq4(n+1)==64)*10; r+=(Mx(n,-3)==n && Mx(-3,n)==n && Mn(n,-3)==-3 && Mn(-3,n)==-3)*100; iq_q=100; r+=(Md(&iq_q,n)==2 && iq_q==14)*1000; iq_a=n; iq_b=-n; Sw(&iq_a,&iq_b); r+=(iq_a==-n && iq_b==n)*10000; for (i=0;i<3;i++) s+=1+Mx(i,1)*Sq3(i); r+=(s==12)*100000; r+=(Bf(n*16)==4 && Br(n*16)==6 && Bf(n-7)==-1 && Br(n-7)==-1 && Bf(-n)==0 && Br(-n)==63)*1000000; return r+(Ks()-a)*10000000;} Iq(7);' \
+  'public _intern 0x71 U8 *GR(); public _intern 0x73 U8 *GS(); public _intern 0x72 U0 SR(U8 *d);' \
+  'U8 *sx_m; I64 sx_r; I64 Sx(){sx_m=GR; SR(sx_m-0x200); sx_r=(GR==sx_m-0x200); SR(sx_m); return sx_r;} U8 **Gq(){return GR;} I64 Mm(I64 n){I64 r=0, a=Ks(), i=n, k=0, x; U8 b=2, *q=&b, **f=GR, *s=GS, **g=Gq, *xp=&x; I32 *p; while (--i) r++; r+=(i==0)*10; if (--q[0]) k+=1; if (--q[0]) k+=2; if (!--q[0]) k+=4; k+=(b==255)*8; p=8; if (--p) k+=10; if (!--p) k+=20; r+=k*100; r+=(*g==f)*100000+(s<xp<f)*1000000+(Sx==1)*10000000; return r+(Ks()-a)*100000000;} Mm(4);' ${ASM_LINES[@]+"${ASM_LINES[@]}"} \
   'AsmList;' "AsmDoc(\"$(printf '%s' "$ASM_DOC_MN" | tr '[:lower:]' '[:upper:]')\");" 'AsmDoc("frob");' \
   '#exe{StreamPrint("I64 zx=%d;",40+ON);} zx+1;' '__DIR__;' '0x4B36;')
 REPL_LAST='ans=19254'
@@ -474,7 +480,7 @@ v="$(k5protos)"
 # answering after it, and all three compile errors reported (one is a call with an argument too many).
 # A line whose compile failed answers 0 (ExePutS's catch); the faulting line answers nothing.
 # The asm lines: five definitions answer 0, Ga = 5*55+1+42, each refused block answers 0.
-REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=902 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=10011011 ans=111 ans=78 ans=3758 ans=123 ans=73 ans=433236 ans=11111 ans=0 ans=11111 ans=0 ans=11111 ans=111 ans=0 ans=1011111 ans=0 ans=1111111 ans=0 ans=311111 ans=0 ans=1111111 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=42 ans=19254'
+REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=902 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=10011011 ans=111 ans=78 ans=3758 ans=123 ans=73 ans=433236 ans=11111 ans=0 ans=11111 ans=0 ans=11111 ans=111 ans=0 ans=1011111 ans=0 ans=1111111 ans=0 ans=311111 ans=0 ans=1111111 ans=0 ans=11103913 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=42 ans=19254'
 repl_verdict() {
   local t
   t="$(LC_ALL=C tr -d '\r' <"$1")"

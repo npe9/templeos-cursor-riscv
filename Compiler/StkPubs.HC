@@ -20,7 +20,7 @@
 // and the calling convention sees only an 8-byte slot. A NULL default is written 0: the
 // guest table has no kernel macros either (NULL there is an "Invalid lval", and the extern
 // is left with NO members).
-#define BS_PUBS_KERNEL 64
+#define BS_PUBS_KERNEL 66
 I64 bs_pubs_planted = 0, bs_pubs_bad = 0;
 U8 *BSPubRt(CHashClass *c)
 {
@@ -409,6 +409,9 @@ I64 BSPubsInit()
   //IC_BSF and IC_BSR's bodies (KUtilsPortable.HC)
   BSPub("I64 Bsf(I64 v)", &Bsf);
   BSPub("I64 Bsr(I64 v)", &Bsr);
+  //IC_GET_RBP and IC_GET_RSP's bodies (Kernel/Arch/<isa>/ArchStack.HC)
+  BSPub("U8 *GetRBP()", &GetRBP);
+  BSPub("U8 *GetRSP()", &GetRSP);
   //try/throw at the prompt (BSInternNames' throw()): the innermost handler record, and the
   //image's own throw for a line with none
   BSPub("I64 BSTryTop()", &BSTryTop);
