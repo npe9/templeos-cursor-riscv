@@ -15,6 +15,10 @@
 //            *d++=*s++ on locals by value, *cp->h++ through a pointer, *ps_w++/-- on a module global
 //            (ASSIGN_PP folds its address, DEREF_PP does not in AOT), each at its pointee's width
 //            Bt in a branch and LBtr on fields by address: a local, a pointer, a global
+//   Que.PRJ the interns that are calls to the image's own functions (BackStk.HC BSRtIntern), each an
+//            import by name: QueInit/QueIns/QueInsRev/QueRem walked in ring order, ToUpper, and
+//            Sqr/Sqrt/Abs (no CALL_START: their value is their res); and Bts/Btr/Btc/Bt by value and
+//            in branches on an I16 local
 //   Bad*.PRJ blocks with no place in a module: an error each, and no BIN
 // A module that read and wrote its global through the same WRONG address would agree with itself,
 // so the module's stores are read here through the export's address, and the reverse.
@@ -482,6 +486,35 @@ U0 AotRefused(U8 *prj, U8 *src, U8 *bin)
   }
 }
 
+U0 AotQue()
+{
+  U8 *src = "public _intern 0x80 U0 QI(I64 *h);\npublic _intern 0x81 U0 QIn(I64 *e,I64 *p);\n"
+        "public _intern 0x82 U0 QIr(I64 *e,I64 *s);\npublic _intern 0x83 U0 QR(I64 *e);\n"
+        "public _intern 0x1E I64 TU(U8 ch);\npublic _intern 0xB2 F64 Sq2(F64 d);\n"
+        "public _intern 0xB4 F64 Rt2(F64 d);\npublic _intern 0xB3 F64 Ab2(F64 d);\n"
+        "public _intern 0x77 Bool Bt(U8 *f, I64 b);\npublic _intern 0x78 Bool Bts(U8 *f, I64 b);\n"
+        "public _intern 0x79 Bool Btr(U8 *f, I64 b);\npublic _intern 0x7A Bool Btc(U8 *f, I64 b);\n"
+        "I64 qu_h[2],qu_a[2],qu_b[2],qu_c[2];\n"
+        "I64 QuWalk()\n{\n  I64 w=0,*p=qu_h[0];\n  while (p!=qu_h) {\n    w=w*10+(p==qu_a)+(p==qu_b)*2+(p==qu_c)*3;\n    p=*p;\n  }\n  return w;\n}\n"
+        "I64 QuRing()\n{\n  I64 r;\n  QI(qu_h);\n  QIn(qu_a,qu_h);\n  QIn(qu_b,qu_h);\n  QIr(qu_c,qu_h);\n  r=QuWalk;\n  QR(qu_a);\n  return r*1000+QuWalk;\n}\n"
+        "I64 QuUp(I64 c)\n{\n  return TU(c);\n}\n"
+        "I64 QuSqr()\n{\n  return Sq2(3.0)+Rt2(16.0)*100.0+Ab2(-2.5)*10000.0;\n}\n"
+        "I64 QuBits(I64 i)\n{\n  I64 r=0;\n  I16 h=0x400;\n  r+=Bts(&h,i)*1000000;\n  if (!Bts(&h,i))\n    r+=1000;\n"
+        "  if (Btr(&h,i))\n    r+=100;\n  if (Btc(&h,i))\n    r+=5000;\n  r+=Bt(&h,i)*10;\n  return r+(h==0x600);\n}\n";
+  I64 *qh;
+  AotIs("Que.PRJ errors", AotCmp("A:/Que.PRJ", src, "A:/Que.BIN"), 0);
+  if (!AotLoad("A:/Que.BIN"))
+    return;
+  qh = AotVal("qu_h");
+  if (!qh)
+    return;
+  AotIs("QuRing", AotCall0("QuRing"), 213023);
+  AotIs("QuRing's tail", qh[1], AotVal("qu_c"));
+  AotIs("QuUp", AotCall1("QuUp", 'q') * 0x100 + AotCall1("QuUp", 'Q'), 0x5151);
+  AotIs("QuSqr", AotCall0("QuSqr"), 25409);
+  AotIs("QuBits", AotCall1("QuBits", 9), 111);
+}
+
 U0 AotRun(I64 arg)
 {
   no_warn arg;
@@ -493,6 +526,7 @@ U0 AotRun(I64 arg)
   AotAsm;
   AotTask;
   AotPost;
+  AotQue;
   AotRefused("A:/BadOp.PRJ", "I64 BadG()\n{\n  return 1;\n}\nasm { BadOp:: ISA m68k; frob %d0 }\n", "A:/BadOp.BIN");
   AotRefused("A:/BadIsa.PRJ", "asm { BadIsa:: ISA arm64; ret }\n", "A:/BadIsa.BIN");
   AotRefused("A:/BadRv.PRJ", "asm { BadRv:: addi a0,a0,1 }\n", "A:/BadRv.BIN");

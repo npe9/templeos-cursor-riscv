@@ -677,23 +677,35 @@ U0 BSAssignIncDec(CIntermediateCode *tmpi, I64 sign)
   BSPtrVarStore(tmpi, BS_A);
 }
 
-// StrLen (`_intern IC_STRLEN`, KernelB.HH) is a call to the image's StrLen, as POWER is to Pow
-// (StkPubs.HC plants its BSPub line, so a module imports it by that name). A res_cnt-0 intern, as
-// the port group: the length goes to the return register for CALL_END.
-U0 BSStrLen(CIntermediateCode *tmpi)
+// An intern whose body is the image's own function <name> (StkPubs.HC plants its BSPub line, so
+// a module imports it by that name), as POWER is a call to Pow: StrLen, ToUpper, the queue ops
+// (Kernel/KUtilsPortable.HC) and Sqr/Sqrt/Abs (Kernel/Arch/<isa>/ArchF64.HC). n is 1 or 2. An
+// intern's arg1 is its LAST parameter (BSXchg), so with two, arg2 is pushed last, into slot 0.
+// Most are res_cnt-0 interns, as the port group: the value goes to the return register for
+// CALL_END. PrsFunCall gives the template range (IC_SQR..IC_ATAN) no CALL_START or CALL_END:
+// their value is their res alone, as BSPower's. Either way the front end's three live
+// temporaries are saved here, as BSPower does.
+U0 BSRtIntern(CIntermediateCode *tmpi, U8 *name, U8 *addr, I64 n)
 {
   BSLoadArg(tmpi, BS_A, &tmpi->arg1);
+  if (n == 2) {
+    BSASwapAB(tmpi);
+    BSLoadArg(tmpi, BS_A, &tmpi->arg2);
+  }
   BSAPushLogical(tmpi, REG_RAX);
   BSAPushLogical(tmpi, REG_R8);
   BSAPushLogical(tmpi, 9);
+  if (n == 2)
+    BSAStore(tmpi, BS_B, MDF_STK + RT_I64, 0, 0);
   BSAStore(tmpi, BS_A, MDF_STK + RT_I64, 0, 0);
-  BSRtCall(tmpi, "StrLen", &StrLen, 1);
-  BSAAddSp(tmpi, 8);
+  BSRtCall(tmpi, name, addr, n);
+  BSAAddSp(tmpi, 8 * n);
   BSAFromRet(tmpi);
   BSAPopLogical(tmpi, 9);
   BSAPopLogical(tmpi, REG_R8);
   BSAPopLogical(tmpi, REG_RAX);
-  BSARetFromA(tmpi);
+  if (!(IC_SQR <= tmpi->ic_code <= IC_ATAN))
+    BSARetFromA(tmpi);
   BSStoreRes(tmpi, BS_A);
 }
 
@@ -1358,7 +1370,31 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip, Bool emit)
     BSAssignIncDec(tmpi, -1);
     break;
     case IC_STRLEN :
-    BSStrLen(tmpi);
+    BSRtIntern(tmpi, "StrLen", &StrLen, 1);
+    break;
+    case IC_TOUPPER :
+    BSRtIntern(tmpi, "ToUpper", &ToUpper, 1);
+    break;
+    case IC_QUE_INIT :
+    BSRtIntern(tmpi, "QueInit", &QueInit, 1);
+    break;
+    case IC_QUE_INS :
+    BSRtIntern(tmpi, "QueIns", &QueIns, 2);
+    break;
+    case IC_QUE_INS_REV :
+    BSRtIntern(tmpi, "QueInsRev", &QueInsRev, 2);
+    break;
+    case IC_QUE_REM :
+    BSRtIntern(tmpi, "QueRem", &QueRem, 1);
+    break;
+    case IC_SQR :
+    BSRtIntern(tmpi, "Sqr", &Sqr, 1);
+    break;
+    case IC_SQRT :
+    BSRtIntern(tmpi, "Sqrt", &Sqrt, 1);
+    break;
+    case IC_ABS :
+    BSRtIntern(tmpi, "Abs", &Abs, 1);
     break;
     //ToF64/ToI64 (`_intern IC_TO_F64/IC_TO_I64`, KernelB.HH) are res_cnt-0 interns like the port
     //group: the value must reach the return register for CALL_END. Stored to res alone, the call

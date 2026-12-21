@@ -180,6 +180,12 @@ AOT_POST_EXPORTS = "PsBit PsCopy PsGlob PsHalf PsLen2 PsWide ps_b ps_bg ps_h ps_
 # PsLen (IC_STRLEN) is a call to the image's StrLen: one import per PsLen in Post.PRJ.
 AOT_POST_IMPORTS = {"StrLen": 2}
 
+AOT_QUE_EXPORTS = "QuBits QuRing QuSqr QuUp QuWalk qu_a qu_b qu_c qu_h".split()
+# Each intern in Que.PRJ that is a call to the image's own function is one import of it by name;
+# QuSqr's F64 sum returned as an I64 is the one M68BsF2I.
+AOT_QUE_IMPORTS = {"QueInit": 1, "QueIns": 2, "QueInsRev": 1, "QueRem": 1, "ToUpper": 1, "Sqr": 1,
+                   "Sqrt": 1, "Abs": 1, "M68BsF2I": 1}
+
 AOT_ASM_EXPORTS = "AsmAd AsmAft AsmFwd AsmIn AsmPtr AsmSum asm_pad".split()
 # Asm.PRJ's two blocks as m68k-elf-as encodes them.
 AOT_ASM_CODE = {
@@ -219,7 +225,7 @@ def check_aot(path: str) -> None:
         files, _, used, marked = read(f.read(), root_moved=True)
     need(used == marked, f"bitmap: {sorted(used ^ marked)[:8]}")
     bins = {n for n in files if n.endswith(".BIN")}
-    need(bins == {"Two.BIN", "Two2.BIN", "Fwd.BIN", "Rt.BIN", "Asm.BIN", "Task.BIN", "Post.BIN"}, f"BINs: {sorted(bins)}")
+    need(bins == {"Two.BIN", "Two2.BIN", "Fwd.BIN", "Rt.BIN", "Asm.BIN", "Task.BIN", "Post.BIN", "Que.BIN"}, f"BINs: {sorted(bins)}")
     need(files["Two.BIN"][0] == files["Two2.BIN"][0], "the same source compiled twice gave two modules")
     exports = [(16, "TwoMul"), (16, "TwoSum"), (16, "two_g")]
     got, _, _, _ = aot_table("Two.BIN", files["Two.BIN"][0])
@@ -240,6 +246,9 @@ def check_aot(path: str) -> None:
     got, _, _, uses = aot_table("Post.BIN", files["Post.BIN"][0])
     need([n for k, n in got if k == 16] == AOT_POST_EXPORTS, f"Post.BIN: records {got}")
     need(uses == AOT_POST_IMPORTS, f"Post.BIN: imports used {sorted(uses.items())}")
+    got, _, _, uses = aot_table("Que.BIN", files["Que.BIN"][0])
+    need([n for k, n in got if k == 16] == AOT_QUE_EXPORTS, f"Que.BIN: records {got}")
+    need(uses == AOT_QUE_IMPORTS, f"Que.BIN: imports used {sorted(uses.items())}")
     asm = files["Asm.BIN"][0]
     got, at, _, _ = aot_table("Asm.BIN", asm)
     need(got == [(16, n) for n in AOT_ASM_EXPORTS], f"Asm.BIN: records {got}")

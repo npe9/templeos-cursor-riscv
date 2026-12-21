@@ -1453,6 +1453,14 @@ of the remaining x86-64/arm64 K5 items).
   `BR_NOT_BTS`. A first test line set only the bit under test, and a mutation that dropped the
   0/1 mask still passed; and complementing a clear bit equals setting it, so a `BR_BTC` that SET
   passed too. Prompt line Bo works on an I16 with a neighbouring bit set and complements a set bit.
+* **Interns that are the image's own functions (x86-64, arm64, m68k, 2026-12-21).** `IC_TOUPPER`,
+  `IC_QUE_INIT`/`INS`/`INS_REV`/`REM` and `IC_SQR`/`SQRT`/`ABS` are calls to the image's bodies
+  (KUtilsPortable.HC; Kernel/Arch/<isa>/ArchF64.HC), as `IC_STRLEN` is (`BSRtIntern`); StkPubs
+  plants the four queue names, and a module imports each by name. An intern's `arg1` is its LAST
+  parameter, so `QueIns(entry,pred)` pushes `pred` first. `IC_SQR..IC_ATAN` are PrsFunCall's
+  "template" range: no `CALL_START`/`CALL_END`, so their value is their res alone. Prompt line Qu;
+  Que.PRJ in the `aot` check. Open: a whole-kernel Cmp compiles these same bodies, so its BIN
+  imports names it also defines; not yet looked at how Load resolves that.
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more
