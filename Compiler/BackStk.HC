@@ -791,12 +791,13 @@ U0 BSBranch(CIntermediateCode *tmpi, I64 cond, I64 rip, Bool two)
     BSAStore(tmpi, BS_B, tmpi->res.type, tmpi->res.reg, tmpi->res.disp);
 }
 
-U0 BSBrBitStr(CIntermediateCode *tmpi, I64 cond, I64 rip)
+U0 BSBitStrGet(CIntermediateCode *tmpi)
 {
-  //`if (Bt(field,bit))` (OptLib fuses IC_BT with the branch): bit (bit&7) of the BYTE at
-  //field+(bit>>3), arithmetic, as BSALockBit. Byte by byte on every arm; on a big-endian one the
-  //front end has already mirrored the index for the field's width (M12b). arg1 the bit, arg2 the
-  //field, as the locked ops. Two machine-stack slots carry what A and B cannot hold at once.
+  //Bt's test (IC_BT, and `if (Bt(field,bit))`, which OptLib fuses into BR_BT): bit (bit&7) of the
+  //BYTE at field+(bit>>3), arithmetic, as BSALockBit. Byte by byte on every arm; on a big-endian
+  //one the front end has already mirrored the index for the field's width (M12b). arg1 the bit,
+  //arg2 the field, as the locked ops. Two machine-stack slots carry what A and B cannot hold at
+  //once. Leaves the byte shifted down in A and 1 in B: the bit is A&B.
   BSLoadArg(tmpi, BS_B, &tmpi->arg1);
   BSLoadArg(tmpi, BS_A, &tmpi->arg2);
   BSAStore(tmpi, BS_B, MDF_STK + RT_I64, 0, 0);
@@ -816,6 +817,37 @@ U0 BSBrBitStr(CIntermediateCode *tmpi, I64 cond, I64 rip)
   BSALoad(tmpi, BS_A, MDF_STK + RT_I64, 0, 0);
   BSAOp(tmpi, BS_SHR);
   BSAImm(tmpi, BS_B, 1);
+}
+
+U0 BSBrBitStr(CIntermediateCode *tmpi, I64 cond, I64 rip)
+{
+  BSBitStrGet(tmpi);
+  BSABr(tmpi, cond, rip, BSBrAddr(tmpi));
+}
+
+// Bt as a VALUE (IC_BT outside a branch): a res_cnt-0 intern as the locked ops, so the bit goes
+// to the return register for CALL_END too.
+U0 BSBitTest(CIntermediateCode *tmpi)
+{
+  if (tmpi->ic_flags & (ICF_BY_VAL | ICF_SWAP))
+    BSRefuse(tmpi, "a bit test with a folded operand");
+  BSBitStrGet(tmpi);
+  BSAOp(tmpi, BS_AND);
+  BSARetFromA(tmpi);
+  BSStoreRes(tmpi, BS_A);
+}
+
+// Bts/Btr/Btc in a branch (OptLib fuses `if (Bts(..))` into BR_BTS, and LBts the same way with
+// ICF_LOCK): the bit op, then a branch on its old bit. The op is BSALockBit's for both: a locked
+// op is a right unlocked one, and the fused LBtr keeps its lock. OptPass3 folds only BR_BT and
+// BR_NOT_BT by value, and OptPass4 nothing on these arms, so a folded operand here is refused.
+U0 BSBrBitOp(CIntermediateCode *tmpi, I64 op, I64 cond, I64 rip)
+{
+  if (tmpi->ic_flags & (ICF_BY_VAL | ICF_SWAP))
+    BSRefuse(tmpi, "a bit-op branch with a folded operand");
+  BSLoadArg(tmpi, BS_B, &tmpi->arg1);
+  BSLoadArg(tmpi, BS_A, &tmpi->arg2);
+  BSALockBit(tmpi, op);
   BSABr(tmpi, cond, rip, BSBrAddr(tmpi));
 }
 
@@ -1361,6 +1393,24 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip, Bool emit)
     case IC_BR_NOT_BT :
     BSBrBit(tmpi, BS_ANDZ, rip);
     break;
+    case IC_BR_BTS :
+    BSBrBitOp(tmpi, 0, BS_NZ, rip);
+    break;
+    case IC_BR_NOT_BTS :
+    BSBrBitOp(tmpi, 0, BS_Z, rip);
+    break;
+    case IC_BR_BTR :
+    BSBrBitOp(tmpi, 1, BS_NZ, rip);
+    break;
+    case IC_BR_NOT_BTR :
+    BSBrBitOp(tmpi, 1, BS_Z, rip);
+    break;
+    case IC_BR_BTC :
+    BSBrBitOp(tmpi, 2, BS_NZ, rip);
+    break;
+    case IC_BR_NOT_BTC :
+    BSBrBitOp(tmpi, 2, BS_Z, rip);
+    break;
     case IC_BR_EQU_EQU :
     BSBranch(tmpi, BS_EQ, rip, FALSE);
     break;
@@ -1479,8 +1529,19 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip, Bool emit)
     case IC_LXCHG_I64 :
     BSXchg(tmpi);
     break;
+    case IC_BT :
+    BSBitTest(tmpi);
+    break;
+    //Bts/Btr/Btc: the locked forms are right unlocked ones (BSBrBitOp).
+    case IC_BTS :
     case IC_LBTS :
     BSLockBit(tmpi, 0);
+    break;
+    case IC_BTR :
+    BSLockBit(tmpi, 1);
+    break;
+    case IC_BTC :
+    BSLockBit(tmpi, 2);
     break;
     case IC_LBTR :
     BSLockBit(tmpi, 1);

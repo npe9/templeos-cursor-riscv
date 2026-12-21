@@ -1443,9 +1443,16 @@ of the remaining x86-64/arm64 K5 items).
   48 on m68k (the front end's M12b mirror) and answered FALSE, silently. The locked ops were refused
   for the same fold on a global (`LBtr(&sys_semas[..],..)`, 33 kernel uses). Now OptPass4 does not
   fold a bit string's field on the stack arms (`CMP_STK_ASM`), so BY_VAL means OptPass3's form
-  alone, and `BSBrBitStr` tests bit `n&7` of the byte at `f+(n>>3)`. Not lowered yet: the fused
-  test-and-modify branches (`IC_BR_BTS`/`BTR`/`BTC` and `NOT_` forms, which `if (LBtr(..))` also
-  becomes), and `IC_BT`/`BTS`/`BTR` by value. Probes: docs/handoff/d2-probe/m68k-2026-12-20/bitops/.
+  alone, and `BSBrBitStr` tests bit `n&7` of the byte at `f+(n>>3)`. Probes:
+  docs/handoff/d2-probe/m68k-2026-12-20/bitops/.
+* **The rest of the bit family (x86-64, arm64, m68k, 2026-12-21).** `IC_BT` by value is
+  `BSBrBitStr`'s test masked to 0/1. `IC_BTS`/`BTR`/`BTC` and the fused branches
+  `IC_BR_[NOT_]BTS`/`BTR`/`BTC` use the LOCKED op (`BSALockBit`), whose old bit is exactly 0 or 1: a
+  locked op is a right unlocked one, and `if (LBtr(..))`, which OptLib fuses into `BR_NOT_BTR` with
+  `ICF_LOCK`, keeps its lock. `if (!Bts(..))` is `BR_BTS` (the branch skips the body), not
+  `BR_NOT_BTS`. A first test line set only the bit under test, and a mutation that dropped the
+  0/1 mask still passed; and complementing a clear bit equals setting it, so a `BR_BTC` that SET
+  passed too. Prompt line Bo works on an I16 with a neighbouring bit set and complements a set bit.
 
 **Why last:** the only big-endian arm, and the only one whose branch reach is crossed by ordinary
 image size. Its value is as a portability sanity check — which is why it is in the oracle — more
