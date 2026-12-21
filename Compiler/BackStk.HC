@@ -1417,6 +1417,13 @@ U0 ICToStk(CCmpCtrl *cc, CIntermediateCode *tmpi, I64 rip, Bool emit)
     case IC_SWAP_I64 :
     BSRtIntern(tmpi, "SwapI64", &SwapI64, 2);
     break;
+    //The bit scans (KUtilsPortable.HC): -1 for zero, and the scan is over the 64 UNSIGNED bits.
+    case IC_BSF :
+    BSRtIntern(tmpi, "Bsf", &Bsf, 1);
+    break;
+    case IC_BSR :
+    BSRtIntern(tmpi, "Bsr", &Bsr, 1);
+    break;
     //ToF64/ToI64 (`_intern IC_TO_F64/IC_TO_I64`, KernelB.HH) are res_cnt-0 interns like the port
     //group: the value must reach the return register for CALL_END. Stored to res alone, the call
     //answered whatever that register held (ToI64(-87.3) read 0x41B57B0; Exp(-60.0) was a NaN).

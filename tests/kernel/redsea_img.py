@@ -180,12 +180,12 @@ AOT_POST_EXPORTS = "PsBit PsCopy PsGlob PsHalf PsLen2 PsWide ps_b ps_bg ps_h ps_
 # PsLen (IC_STRLEN) is a call to the image's StrLen: one import per PsLen in Post.PRJ.
 AOT_POST_IMPORTS = {"StrLen": 2}
 
-AOT_QUE_EXPORTS = "QuBits QuInt QuRing QuSqr QuUp QuWalk qu_a qu_b qu_c qu_h".split()
+AOT_QUE_EXPORTS = "QuBits QuBs QuInt QuRing QuSqr QuUp QuWalk qu_a qu_b qu_c qu_h".split()
 # Each intern in Que.PRJ that is a call to the image's own function is one import of it by name;
 # QuSqr's F64 sum returned as an I64 is the one M68BsF2I.
 AOT_QUE_IMPORTS = {"QueInit": 1, "QueIns": 2, "QueInsRev": 1, "QueRem": 1, "ToUpper": 1, "Sqr": 1,
                    "Sqrt": 1, "Abs": 1, "M68BsF2I": 1, "AbsI64": 1, "SqrI64": 2, "MaxI64": 1,
-                   "MinI64": 1, "ModU64": 1, "SwapI64": 1}
+                   "MinI64": 1, "ModU64": 1, "SwapI64": 1, "Bsf": 3, "Bsr": 3}
 
 AOT_ASM_EXPORTS = "AsmAd AsmAft AsmFwd AsmIn AsmPtr AsmSum asm_pad".split()
 # Asm.PRJ's two blocks as m68k-elf-as encodes them.

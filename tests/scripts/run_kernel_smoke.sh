@@ -253,10 +253,10 @@ pin() {
 # and argv[] after a fixed argument, then two calls in one expression, so the run-time-sized
 # argument block must be popped exactly), a NARROW fixed parameter before `...` (big-endian m68k
 # must copy it to its slot's head in the varargs prologue too: it answered 2, not 902), the power operator (a call to the kernel's Pow), the
-# planted F64 library (Sqrt, Sin, Pow), a line the guest BACK END refuses (the time
-# bit scan, IC_BSF, as a numbered `_intern 126`; `$$` was the probe until IC_RIP was lowered, then the
-# time counter IC_RDTSC until it was too (the argument is a parameter: OptPass012 folds Bsf of a
-# constant before the back end sees it): the refusal names the IC, the
+# planted F64 library (Sqrt, Sin, Pow), a line the guest BACK END refuses (the
+# carry flag, IC_CARRY, as a numbered `_intern 109`, which a stack machine has no flag for; `$$` was the
+# probe until IC_RIP was lowered, then the time counter IC_RDTSC, then the bit scan IC_BSF, until each
+# was too: the refusal names the IC, the
 # line answers 0, the next line still answers), and a
 # global kept across lines: defined, changed by a function, and through a pointer; chained
 # compares (1<x<5: IC_PUSH_CMP, integer, 3-long, F64 and mixed, an integer chain in a branch, and F64,
@@ -290,7 +290,8 @@ pin() {
 # QueInit/QueIns/QueInsRev/QueRem walked in ring order with three entries (swapped arguments
 # change the order), ToUpper, and Sqr/Sqrt/Abs, which have no CALL_START (3 x100000: a live 2.0
 # across Sqr in a loop); and the integer ones (Iq: AbsI64, SqrI64 and SqrU64, MaxI64/MinI64, ModU64
-# dividing through its pointer, SwapI64, a digit each, and Max and Sqr in a loop); then the
+# dividing through its pointer, SwapI64, a digit each, Max and Sqr in a loop, and Bsf/Bsr
+# of a nonzero, a zero and a negative value); then the
 # arm's ASM_LINES (asm{} blocks run by value, and three refused).
 # AsmList/AsmDoc (Compiler/StkAsmDoc.HC) over the arm's rendered catalog: the count AsmList
 # reports must be the number of records in Kernel/Arch/<isa>/ArchAsmDoc.HC, and AsmDoc of the
@@ -309,7 +310,7 @@ REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d
   'I64 Vn(U8 a,...){return a*10+argc;} Vn(0x5A,1,2);' \
   'I64 Pw(I64 a){return a`2;} Pw(3);' \
   'I64 Fq(F64 d){return Sqrt(d)*1000000;} Fq(2.0);' 'I64 Fs(){return Sin(0.5)*1000000+Pow(2.0,10.0);} Fs;' \
-  'public _intern 126 I64 BsfP(I64 v); I64 Rb(I64 v){return BsfP(v);} Rb(8)>0;' \
+  'public _intern 109 I64 CaP(); I64 Rb(I64 v){return CaP+v;} Rb(8)>0;' \
   'I64 gx=40;' 'I64 Ug(){gx++; return gx;} Ug+1;' 'I64 *gp=&gx; *gp+=1; gx;' \
   'I64 Ch(I64 x){return (1<x<5)*1000+(1<x<2)*100+(5>x>=3)*10+(0<x<4<9);} Ch(3)+Ch(2)*10000;' \
   'I64 Cf(F64 f){return (1.0<f<5.0)*10+(f<2<9);} Cf(1.5)+Cf(0.5)*100;' \
@@ -330,8 +331,8 @@ REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d
   'I64 bo_g=0; I64 Bo(I64 i){I64 r=0, a=Ks(), x, k; I16 h=0x400; U8 v; v=Bts(&h,i); r+=(!v && h==0x600); x=Bt(&h,i)+Bt(&h,i-1)*2; v=Bts(&h,i); r+=(x==1 && v==1 && h==0x600)*10; k=0; if (Btr(&h,i)) k+=1; if (!Btr(&h,i)) k+=2; r+=(k==3 && h==0x400)*100; k=0; if (!Bts(&bo_g,i)) k+=1; if (!Bts(&bo_g,i)) k+=2; r+=(k==1 && bo_g==0x200)*1000; x=bo_g; k=0; if (Btc(&bo_g,i)) k=1; r+=(k && x==0x200 && !bo_g)*10000; k=0; if (!Btc(&bo_g,i+1)) k+=1; if (!Btc(&bo_g,i+1)) k+=2; r+=(k==1 && !bo_g)*100000; bo_g=0x400; if (LBts(&bo_g,i+1) && !LBts(&bo_g,i)) r+=(bo_g==0x600)*1000000; return r+(Ks()-a)*10000000;} Bo(9);' \
   'public _intern 0x80 U0 QI(I64 *h); public _intern 0x81 U0 QIn(I64 *e,I64 *p); public _intern 0x82 U0 QIr(I64 *e,I64 *s); public _intern 0x83 U0 QR(I64 *e); public _intern 0x1E I64 TU(U8 ch); public _intern 0xB2 F64 Sq2(F64 d); public _intern 0xB4 F64 Rt2(F64 d); public _intern 0xB3 F64 Ab2(F64 d);' \
   'I64 qh[2], qa[2], qb[2], qc[2]; I64 Qw(){I64 w=0, *p=qh[0]; while (p!=qh) {w=w*10+(p==qa)+(p==qb)*2+(p==qc)*3; p=*p;} return w;} I64 Qu(){I64 r=0, a=Ks(), i; QI(qh); r+=(qh[0]==qh && qh[1]==qh); QIn(qa,qh); QIn(qb,qh); QIr(qc,qh); r+=(Qw==213 && qh[1]==qc)*10; QR(qa); r+=(Qw==23 && qb[0]==qc && qc[1]==qb)*100; r+=(TU(0x71)==0x51 && TU(0x51)==0x51 && TU(0x35)==0x35)*1000; r+=(Sq2(3.0)==9.0 && Rt2(16.0)==4.0 && Ab2(-2.5)==2.5)*10000; for (i=0;i<3;i++) r+=(2.0+Sq2(i+1.0)==3.0+i*(i+2))*100000; return r+(Ks()-a)*10000000;} Qu;' \
-  'public _intern 0xA9 I64 Ab3(I64 i); public _intern 0xB0 I64 Sq3(I64 i); public _intern 0xB1 U64 Sq4(U64 i); public _intern 0xAD I64 Mx(I64 a,I64 b); public _intern 0xAB I64 Mn(I64 a,I64 b); public _intern 0xAF U64 Md(U64 *q,U64 d); public _intern 0xA8 U0 Sw(I64 *a,I64 *b);' \
-  'I64 iq_a, iq_b; U64 iq_q; I64 Iq(I64 n){I64 r=0, a=Ks(), i, s=0; r+=(Ab3(-n)==n && Ab3(n)==n); r+=(Sq3(-n)==49 && Sq4(n+1)==64)*10; r+=(Mx(n,-3)==n && Mx(-3,n)==n && Mn(n,-3)==-3 && Mn(-3,n)==-3)*100; iq_q=100; r+=(Md(&iq_q,n)==2 && iq_q==14)*1000; iq_a=n; iq_b=-n; Sw(&iq_a,&iq_b); r+=(iq_a==-n && iq_b==n)*10000; for (i=0;i<3;i++) s+=1+Mx(i,1)*Sq3(i); r+=(s==12)*100000; return r+(Ks()-a)*1000000;} Iq(7);' ${ASM_LINES[@]+"${ASM_LINES[@]}"} \
+  'public _intern 0xA9 I64 Ab3(I64 i); public _intern 0xB0 I64 Sq3(I64 i); public _intern 0xB1 U64 Sq4(U64 i); public _intern 0xAD I64 Mx(I64 a,I64 b); public _intern 0xAB I64 Mn(I64 a,I64 b); public _intern 0xAF U64 Md(U64 *q,U64 d); public _intern 0xA8 U0 Sw(I64 *a,I64 *b); public _intern 0x7E I64 Bf(I64 v); public _intern 0x7F I64 Br(I64 v);' \
+  'I64 iq_a, iq_b; U64 iq_q; I64 Iq(I64 n){I64 r=0, a=Ks(), i, s=0; r+=(Ab3(-n)==n && Ab3(n)==n); r+=(Sq3(-n)==49 && Sq4(n+1)==64)*10; r+=(Mx(n,-3)==n && Mx(-3,n)==n && Mn(n,-3)==-3 && Mn(-3,n)==-3)*100; iq_q=100; r+=(Md(&iq_q,n)==2 && iq_q==14)*1000; iq_a=n; iq_b=-n; Sw(&iq_a,&iq_b); r+=(iq_a==-n && iq_b==n)*10000; for (i=0;i<3;i++) s+=1+Mx(i,1)*Sq3(i); r+=(s==12)*100000; r+=(Bf(n*16)==4 && Br(n*16)==6 && Bf(n-7)==-1 && Br(n-7)==-1 && Bf(-n)==0 && Br(-n)==63)*1000000; return r+(Ks()-a)*10000000;} Iq(7);' ${ASM_LINES[@]+"${ASM_LINES[@]}"} \
   'AsmList;' "AsmDoc(\"$(printf '%s' "$ASM_DOC_MN" | tr '[:lower:]' '[:upper:]')\");" 'AsmDoc("frob");' \
   '#exe{StreamPrint("I64 zx=%d;",40+ON);} zx+1;' '__DIR__;' '0x4B36;')
 REPL_LAST='ans=19254'
@@ -473,7 +474,7 @@ v="$(k5protos)"
 # answering after it, and all three compile errors reported (one is a call with an argument too many).
 # A line whose compile failed answers 0 (ExePutS's catch); the faulting line answers nothing.
 # The asm lines: five definitions answer 0, Ga = 5*55+1+42, each refused block answers 0.
-REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=902 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=10011011 ans=111 ans=78 ans=3758 ans=123 ans=73 ans=433236 ans=11111 ans=0 ans=11111 ans=0 ans=11111 ans=111 ans=0 ans=1011111 ans=0 ans=1111111 ans=0 ans=311111 ans=0 ans=111111 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=42 ans=19254'
+REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=902 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=10011011 ans=111 ans=78 ans=3758 ans=123 ans=73 ans=433236 ans=11111 ans=0 ans=11111 ans=0 ans=11111 ans=111 ans=0 ans=1011111 ans=0 ans=1111111 ans=0 ans=311111 ans=0 ans=1111111 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=42 ans=19254'
 repl_verdict() {
   local t
   t="$(LC_ALL=C tr -d '\r' <"$1")"
@@ -491,7 +492,7 @@ repl_verdict() {
   LC_ALL=C grep -aq 'Missing expression' <<<"$t" || { echo "no compile error for '1+;'"; return; }
   LC_ALL=C grep -aq 'Undefined identifier' <<<"$t" || { echo "no compile error for 'Nope(1);'"; return; }
   LC_ALL=C grep -aq "Fun 'Sq' wants 1 args, more given" <<<"$t" || { echo "no too-many-arguments error for 'Sq(1,2);'"; return; }
-  LC_ALL=C grep -aq 'no lowering for IC BSF (not lowered yet)' <<<"$t" || { echo "no back-end refusal for IC_BSF"; return; }
+  LC_ALL=C grep -aq 'no lowering for IC CARRY (not lowered yet)' <<<"$t" || { echo "no back-end refusal for IC_CARRY"; return; }
   LC_ALL=C grep -aq "no $ARCH encoder for this form (frob with 1 operand(s))" <<<"$t" || { echo "no refusal of the unknown asm form"; return; }
   LC_ALL=C grep -aq "asm{} on $ARCH: the block must start \`Name::\`" <<<"$t" || { echo "no refusal of the unlabelled (RISC-V) asm block"; return; }
   LC_ALL=C grep -aq "Fe is $ASM_OTHER code, and this compiler emits $ARCH" <<<"$t" || { echo "no refusal of the other ISA's asm block"; return; }
