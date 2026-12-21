@@ -16,8 +16,8 @@ kernel_cfg = KCfgNew;
 #include "Drv/Uart16550Pio.HC" // COM1, behind KBootRV's console interface
 #include "Arch/x86_64/ArchTimer" // ASP: GetTSC (rdtsc)
 #include "Drv/X86Tsc.HC"       // GetTSC over rdtsc, calibrated against the PIT
+#include "Arch/x86_64/ArchTask" // the context switches (RVTaskSwitch, RVCtxSw), before KBootRV calls them
 #include "KBootRV"             // portable boot init: tables, console, MAlloc/Free over the arena
-#include "Arch/x86_64/ArchTask" // the context switches (RVTaskSwitch, RVCtxSw)
 #include "Arch/x86_64/ArchTrap" // the IDT and fault recovery
 #include "KRtPort"             // HolyC bodies of the neutral C-runtime names: Yield, jiffies, UART input
 #include "KCmpStubs"           // the compiler's ISA-neutral stand-ins (HashAddAfter, CallExt*, LastFun, ...)

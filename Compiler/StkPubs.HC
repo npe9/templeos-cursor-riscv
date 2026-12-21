@@ -305,6 +305,15 @@ U0 BSCmpNames()
   BSCmpWord("PUSHFD", "PushFdPrim;");
   BSCmpWord("POPFD", "PopFdPrim;");
   BSCmpWord("PAUSE", "PausePrim;");
+  //x86 statements with no meaning here, which the host skips (host/parser.c, the same eight).
+  BSCmpWord("CLD", ";");
+  BSCmpWord("STD", ";");
+  BSCmpWord("MOV_RAX_CR2", ";");
+  BSCmpWord("MOV_CR2_RAX", ";");
+  BSCmpWord("MOV_RAX_CR3", ";");
+  BSCmpWord("MOV_CR3_RAX", ";");
+  BSCmpWord("WBINVD", ";");
+  BSCmpWord("INVD", ";");
   //try/catch with the prompt's semantics (PrsStmt.HC PrsTryHost), on the same chain of handlers:
   //a module's throw() is its own, or an import of the prompt's.
   BSInternDecl("public _intern %d U0 ThrowPrim();\n", IC_LTHROW);

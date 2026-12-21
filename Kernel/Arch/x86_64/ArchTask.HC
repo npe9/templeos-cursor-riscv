@@ -86,4 +86,8 @@ asm {
 	mov rsp, [rsp]
 	ret
 }
+// Declared here because KBootRV (RVYield) and KRtPort (_YIELD) call them: the guest, as stock,
+// refuses a call to a name it has not seen, so the project includes this file before KBootRV.
+_extern RVTaskSwitch I64 RVTaskSwitch(I64 *save, I64 *load);
+_extern RVCtxSw U0 RVCtxSw(I64 *from_rsp_slot, I64 *to_rsp_slot);
 _extern X86CallOnStack U0 X86CallOnStack(I64 top, U0 (*fn)(I64), I64 arg);
