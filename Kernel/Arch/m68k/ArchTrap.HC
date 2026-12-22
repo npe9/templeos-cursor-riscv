@@ -221,3 +221,19 @@ I64 RVCrashMonInit()
   //No crash monitor on this ISA yet: an unrecovered fault prints KTRAP and halts.
   return RVTrapInit;
 }
+// --- KExcept.HC's `_extern _TEST_EXCEPT`/`_TAKE_EXCEPT` are x86 asm. A try here pushes a
+// bs_try_top record (Compiler/BackStk.HC BSTry), never a SysTry CExcept, so throw()'s walk of
+// Fs->next_except finds nothing and these are not reached. If one is, say so and stop.
+U0 _TEST_EXCEPT()
+{
+  Print("\nKPANIC: TestExcept (x86 SysTry unwind) on m68k\n");
+  while (TRUE)
+    ;
+}
+
+U0 _TAKE_EXCEPT()
+{
+  Print("\nKPANIC: TakeExcept (x86 SysTry unwind) on m68k\n");
+  while (TRUE)
+    ;
+}

@@ -11,8 +11,3 @@ DocUnlock
 DocWrite
 GetRAX
 OptPass789A
-RVAotLibSync
-RVCmpWireAsmHash
-Virtio9pFilesFindMask
-Virtio9pNormSharePath
-Virtio9pReadPath

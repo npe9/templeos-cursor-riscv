@@ -12,10 +12,5 @@ ExePrint
 GetRAX
 Lex
 LexStmt2Bin
-RVAotLibSync
-RVCmpWireAsmHash
 U
 Ui
-Virtio9pFilesFindMask
-Virtio9pNormSharePath
-Virtio9pReadPath

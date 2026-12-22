@@ -10,8 +10,3 @@ DocSize
 DocUnlock
 DocWrite
 GetRAX
-RVAotLibSync
-RVCmpWireAsmHash
-Virtio9pFilesFindMask
-Virtio9pNormSharePath
-Virtio9pReadPath

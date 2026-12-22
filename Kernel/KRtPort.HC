@@ -125,3 +125,35 @@ I64 RVVirtioPciIsrReg(I64 a)
   RtNotOnThisIsa("RVVirtioPciIsrReg");
   return 0;
 }
+// --- The 9P share (BlkDev/FileSys9P_RV.HC, neutral) calls the virtio-9p driver, which only
+// Kernel_RV.PRJ includes. No P: drive is ever mounted here, so FSt_9P never dispatches to these.
+I64 Virtio9pReadPath(U8 *path, U8 *buf, I64 cap)
+{
+  no_warn path, buf, cap;
+  RtNotOnThisIsa("Virtio9pReadPath");
+  return -1;
+}
+
+U0 Virtio9pNormSharePath(U8 *path, U8 *out, I64 cap)
+{
+  no_warn path, out, cap;
+  RtNotOnThisIsa("Virtio9pNormSharePath");
+}
+
+CDirEntry *Virtio9pFilesFindMask(U8 *dir, U8 *mask, I64 fuf_flags)
+{
+  no_warn dir, mask, fuf_flags;
+  RtNotOnThisIsa("Virtio9pFilesFindMask");
+  return NULL;
+}
+// --- Job.HC's JOBT_EXE_STR syncs a SEPARATELY loaded Compiler.BIN with this task (rv64's
+// Compiler/RVExePubs.HC). The compiler of a stack-arm image is in the image, so there is
+// nothing to sync: no-ops, not stops, since a real job reaches them.
+U0 RVAotLibSync(I64 fs, I64 gs)
+{
+  no_warn fs, gs;
+}
+
+U0 RVCmpWireAsmHash()
+{
+}
