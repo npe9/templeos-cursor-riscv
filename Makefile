@@ -196,6 +196,10 @@ cross-exec-oracle:
 	@$(MAKE) arm64-kernel-smoke
 	@$(MAKE) x86-kernel-smoke
 	@$(MAKE) m68k-kernel-smoke
+	# And the m68k kernel compiled BY THE GUEST (~5 min): Kernel_m68k's BIN, written on the
+	# guest's RedSea disk, boots in a fresh QEMU to the host twin's KernelEntry line; a red
+	# control with the divide helper unbound must stop before it.
+	@$(MAKE) m68k-guest-boot
 	# And what each arm's REPL image still IMPORTS, name by name (tests/arch_imports/): the
 	# measured per-ISA gap, which must only shrink unless a name is added with its reason.
 	@$(MAKE) arch-imports-check

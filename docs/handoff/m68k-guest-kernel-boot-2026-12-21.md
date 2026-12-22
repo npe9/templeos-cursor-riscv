@@ -25,7 +25,7 @@ compiler/Adam imports (Lex, CmpCtrlNew, ExePrint, DocSave, U, Ui, ...) are bound
    divides through the same unbound helper, recursively. A red with a clean TRAP line would unbind a non-divide name.
 3. A guest-written kernel that reaches the prompt needs the 10 compiler/Adam names: the compiler in the image.
 
-**Decisions for the user**: should `m68k-guest-boot` (5 min) join `make ci` / qemu-integration? Not added.
+**Decisions for the user**: none open. `m68k-guest-boot` runs in `make ci` via cross-exec-oracle, after m68k-kernel-smoke (2026-12-22); not in Actions (no m68k toolchain there).
 
 **Running / where things are**: nothing running. Logs: /private/tmp/claude-501/s/370708622357/scratchpad/r13-*.log;
 gate output build/m68k-guest-boot/. `--bin BIN.Z` boots a kept BIN without recompiling.
