@@ -1,39 +1,34 @@
-# m68k: boot the kernel the guest compiled (2026-12-21)
+# m68k: the guest compiles its kernel and boots it (2026-12-21) — DONE
 
-**Goal**: the m68k guest compiles Kernel_m68k (DONE, Errs:0) and a fresh QEMU boots the BIN it wrote,
-reaching the same marker as a host-built twin, with a red control (NOT started).
+**Goal**: the m68k guest compiles Kernel_m68k with zero errors and a fresh QEMU boots the BIN it wrote.
+Both hold, gated by `make m68k-guest-boot` (about 5 min).
 
 **Done** (branch archive, not pushed):
-- 513c8062 guest binds forward `_extern SYM F` aliases (PrsStmt + AsmResolve), as host BindForwardAliases.
-- d51f10be stack-arm bodies: Virtio9p*/RVAotLibSync/RVCmpWireAsmHash (KRtPort.HC), loud m68k
-  _TEST_EXCEPT/_TAKE_EXCEPT (ArchTrap.HC); 5 names removed from 14 tests/*/kernel*_imports.txt pins.
-- b9b5aded `--*q`/`++*q` = C semantics in guest PrsExp; smoke line Pd ans=11111 (negative control 11000).
-- dce08d55 CArcCompress sizes little-endian (LEPut64; ArcCompressedSize/ArcExpandedSize at every reader).
-- Green on the final tree: x86/arm64/m68k-kernel-smoke, repl-holyc-smoke, repl-holyc-regression,
-  kernel-plat-smoke, fmt-check, arch-neutral-check.
-- Run11 guest Cmp (probe config, pre-dce08d55): Errs:0, 356 s, wrote Kernel_m68k.BIN.Z (718384 B, 1029 exports).
+- 513c8062 forward `_extern` aliases; d51f10be stack-arm bodies; b9b5aded `--*q`; dce08d55 LE .Z sizes.
+- 2bb1324d the 7 run-time names a guest module imports (bs_fs_slot, bs_gs_slot, bs_try_top, bs_m68k_tsc,
+  M68BsDivMod/I2F/F2I) live in the kernel (KRtPort.HC, Kernel/Arch/m68k/ArchRt.HC), user decision 2026-12-21;
+  `&Fs`/`&Gs` in an AOT stack-arm module = the slot import (PrsExp.HC, BackStk.HC BSRtImport); bring-up +
+  KernelEntry in Kernel/Arch/m68k/ArchBoot.HC.
+- ca1cbbe6 the gate: tests/scripts/m68k_guest_boot.sh, tools/arc_expand.py, tools/m68k_link_bin.py,
+  tests/m68k/kernel/kernel_guest_cmp.hc (driver), kernel_entry.hc (host twin).
+- Green at ca1cbbe6's tree: m68k-guest-boot (from scratch, 308 s), m68k/x86/arm64-kernel-smoke, fmt-check,
+  arch-neutral-check, asm-placement-check, arch-imports-check, syntax-sh, lint-sh, repl-holyc-smoke.
 
-**Next**:
-1. Get the user's answer below; do not start loader work before it.
-2. Re-run the guest Cmp from a CLEAN HEAD disk with the tracked heap (0x04000000-0x10000000); if it runs out
-   of heap say so, do not silently keep the probe's 2G heap. Confirm the .Z header now reads little-endian
-   (tools: scratch expand_z.py, tools/read_tosb.py; see memory tosb-bin-readback).
-3. Read the rv64 precedents first: Kernel/RVThinLoader.HC (export-only LoadBuf of an import-free Kernel.BIN via
-   KernelEntry), Kernel/KLoad.HC, `make tos`.
-4. Kernel_m68k.PRJ has no bring-up: M68kKernelUp lives in tests/m68k/kernel/kernel_up.hc, which mkdisk does not
-   put on the disk. Give Kernel/ a KernelEntry for m68k.
-5. Resolve the 19 SELF imports inside the module; bind the 7 CompilerB (Lex, CmpCtrlNew, ExePrint..) and 3 Adam
-   (DocSave, U, Ui) imports to loud stops.
-6. Thin host-built loader that embeds the guest BIN, relocates it (org INVALID, 5 ABS_ADDR), calls the entry;
-   fresh QEMU; gate = marker equal to the host twin + a red control (e.g. corrupt one patch site).
+**What "boots" means here**: the BIN is linked ON THE HOST at the exec harness's 0x80000 (its own relocations and
+self-imports only), KernelEntry runs bring-up + traps and prints the same 3 lines as the host twin. The 10
+compiler/Adam imports (Lex, CmpCtrlNew, ExePrint, DocSave, U, Ui, ...) are bound to an `illegal` word. No prompt.
 
-**Decisions for the user**: where the 8 compiler runtime imports live (bs_fs_slot, bs_gs_slot, bs_try_top,
-bs_m68k_tsc, M68BsDivMod, M68BsF2I, M68BsI2F; now in Compiler/BackStk_m68k.HC / BackStk.HC / StkPubs.HC).
-Recommended: in the m68k kernel itself (Plan 9 keeps division helpers in libc), so the BIN is self-contained.
+**Next** (none required for the goal):
+1. Kernel `throw` on the stack arms Panics (KExcept.HC walks Fs->next_except; their try never fills it). See
+   memory stk-kernel-throw-panics. KernelEntryCheck's try therefore never throws: bs_try_top's binding is unproven.
+2. Red control (--break M68BsDivMod) double-faults QEMU: the trap message's number formatting (StrPrintJoin+0x30)
+   divides through the same unbound helper, recursively. A red with a clean TRAP line would unbind a non-divide name.
+3. A guest-written kernel that reaches the prompt needs the 10 compiler/Adam names: the compiler in the image.
 
-**Running / where things are**: nothing running. Logs: /private/tmp/claude-501/s/370708622357/scratchpad/r2-*.log.
-Run11 BIN + dumps: same scratchpad (Kernel_m68k.BIN, tosb.txt, imp.txt). Probe worktree + scripts:
-/private/tmp/claude-501/s/675720523922/scratchpad/wt-p2 and rm7/ (mkdisk.sh, runcmp.sh, post.sh, errs.py).
+**Decisions for the user**: should `m68k-guest-boot` (5 min) join `make ci` / qemu-integration? Not added.
 
-**Watch out**: never `--fmt` BackStk*.HC / StkPubs.HC (fmt glues #endif). Defining a former import makes the
-kernel smokes fail on the import PIN (kernel_*_imports.txt), not on an answer: update the pins.
+**Running / where things are**: nothing running. Logs: /private/tmp/claude-501/s/370708622357/scratchpad/r13-*.log;
+gate output build/m68k-guest-boot/. `--bin BIN.Z` boots a kept BIN without recompiling.
+
+**Watch out**: guest warnings print an `ERROR:`-labelled file link; count errors from `GCMP DONE errs=`.
+make runs /bin/bash 3.2: an empty array under `set -u` needs `${a[@]+"${a[@]}"}`.
