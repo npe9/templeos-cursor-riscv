@@ -373,7 +373,8 @@ pe_check_binary_ops2:
 	  tmpc=tmpi->ic_class;
 	  // Guard stars: host-AOT `type+1` byte-add left bogus ptr_stars and
 	  // tmpc-- walked off-slab → OptClassFwd fault hang on *"lit".
-	  if (stk_op.u16[0]==IC_DEREF && tmpc &&
+	  if ((stk_op.u16[0]==IC_DEREF || stk_op.u16[0]==IC_PP_ ||
+		stk_op.u16[0]==IC_MM_) && tmpc &&
 		0<tmpc->ptr_stars_cnt<=PTR_STARS_NUM)
 	    tmpc--;
 	  else if (stk_op.u16[0]==IC_ADDR) {
@@ -1007,7 +1008,15 @@ I64 PrsUnaryTerm(CCmpCtrl *cc,CPrsStk *ps,CMemberLst **_local_var,
 	i=IC_NOT;
       else if (cc->token=='-')
 	i=IC_UNARY_MINUS;
-      else
+      else if (cc->flags&CCF_PREINC) {
+//`++*q`: the ++ is the OUTERMOST deref's, as in C and on the host. Left set, PE_DEREFERENCE
+//gave it to the first deref it reached, q's own load: `*++q` (stock TempleOS reads it so too).
+	i=IC_PP_;
+	cc->flags&=~CCF_PREINC;
+      } else if (cc->flags&CCF_PREDEC) {
+	i=IC_MM_;
+	cc->flags&=~CCF_PREDEC;
+      } else
 	i=IC_DEREF;
       Lex(cc); //Skip op
       PrsPush(ps,tmpc);

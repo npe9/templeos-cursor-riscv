@@ -295,8 +295,9 @@ pin() {
 # image's Kernel/Arch/<isa>/ArchStack.HC bodies: a local lies between them, a callee's saved frame
 # pointer is ours; SetRBP moves the frame register and GetRBP sees it) and `--x` in a branch
 # (IC_BR_MM_ZERO/NOT_ZERO: a while loop, a U8 through a pointer wrapping to 255, an I32 * stepping
-# by 4; `--q[0]`, because this front end reads `--*q` as `*--q`); `INT 3` (Tp, a recovered trap); GetRAX
-# (Gx: the return register after a call, 43); then the
+# by 4; `--q[0]`); `INT 3` (Tp, a recovered trap); GetRAX (Gx: the return register after a call,
+# 43); `--*q` and `++*q` step the U8 q points at, not q (Pd, 11111: stock's front end, and this
+# one's until 2026-12-21, stepped q, as `*--q`); then the
 # arm's ASM_LINES (asm{} blocks run by value, and three refused).
 # AsmList/AsmDoc (Compiler/StkAsmDoc.HC) over the arm's rendered catalog: the count AsmList
 # reports must be the number of records in Kernel/Arch/<isa>/ArchAsmDoc.HC, and AsmDoc of the
@@ -341,7 +342,8 @@ REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d
   'public _intern 0x71 U8 *GR(); public _intern 0x73 U8 *GS(); public _intern 0x72 U0 SR(U8 *d);' \
   'U8 *sx_m; I64 sx_r; I64 Sx(){sx_m=GR; SR(sx_m-0x200); sx_r=(GR==sx_m-0x200); SR(sx_m); return sx_r;} U8 **Gq(){return GR;} I64 Mm(I64 n){I64 r=0, a=Ks(), i=n, k=0, x; U8 b=2, *q=&b, **f=GR, *s=GS, **g=Gq, *xp=&x; I32 *p; while (--i) r++; r+=(i==0)*10; if (--q[0]) k+=1; if (--q[0]) k+=2; if (!--q[0]) k+=4; k+=(b==255)*8; p=8; if (--p) k+=10; if (!--p) k+=20; r+=k*100; r+=(*g==f)*100000+(s<xp<f)*1000000+(Sx==1)*10000000; return r+(Ks()-a)*100000000;} Mm(4);' \
   'I64 tp_n=5; U0 Tp(){tp_n=7; INT 3; tp_n=9;} Tp;' 'tp_n;' \
-  'public _intern 0x6F I64 GX(); I64 Rv(I64 a){return a*3+1;} I64 Gx(){Rv(14); return GX;} Gx;' ${ASM_LINES[@]+"${ASM_LINES[@]}"} \
+  'public _intern 0x6F I64 GX(); I64 Rv(I64 a){return a*3+1;} I64 Gx(){Rv(14); return GX;} Gx;' \
+  'I64 Pd(){U8 b[3], *q=&b[1]; I64 r=0, x; b[0]=10; b[1]=20; b[2]=30; x=--*q; r+=(x==19)+(b[1]==19)*10+(q==&b[1])*100; ++*q; r+=(b[1]==20)*1000+(q==&b[1])*10000; return r;} Pd;' ${ASM_LINES[@]+"${ASM_LINES[@]}"} \
   'AsmList;' "AsmDoc(\"$(printf '%s' "$ASM_DOC_MN" | tr '[:lower:]' '[:upper:]')\");" 'AsmDoc("frob");' \
   '#exe{StreamPrint("I64 zx=%d;",40+ON);} zx+1;' '__DIR__;' '0x4B36;')
 REPL_LAST='ans=19254'
@@ -485,7 +487,7 @@ v="$(k5protos)"
 # Tp's `INT 3` (IC_LINT, the trap word) is the second fault: tp_n answers 7 (9 = it ran as a nop,
 # 0 = refused).
 # The asm lines: five definitions answer 0, Ga = 5*55+1+42, each refused block answers 0.
-REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=902 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=10011011 ans=111 ans=78 ans=3758 ans=123 ans=73 ans=433236 ans=11111 ans=0 ans=11111 ans=0 ans=11111 ans=111 ans=0 ans=1011111 ans=0 ans=1111111 ans=0 ans=311111 ans=0 ans=1111111 ans=0 ans=11103913 ans=7 ans=43 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=42 ans=19254'
+REPL_ANS='ans=3 ans=144 ans=10 ans=5 ans=0 ans=49 ans=0 ans=0 ans=10 ans=523 ans=357 ans=902 ans=9 ans=1414213 ans=480449 ans=0 ans=0 ans=42 ans=42 ans=10011011 ans=111 ans=78 ans=3758 ans=123 ans=73 ans=433236 ans=11111 ans=0 ans=11111 ans=0 ans=11111 ans=111 ans=0 ans=1011111 ans=0 ans=1111111 ans=0 ans=311111 ans=0 ans=1111111 ans=0 ans=11103913 ans=7 ans=43 ans=11111 ans=0 ans=0 ans=0 ans=0 ans=0 ans=318 ans=0 ans=0 ans=0 ans=42 ans=19254'
 repl_verdict() {
   local t
   t="$(LC_ALL=C tr -d '\r' <"$1")"
