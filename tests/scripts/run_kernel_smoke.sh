@@ -87,6 +87,7 @@ case "$ARCH" in
     KEEP_NAMES='x19 x20 x21 x22 x23 x24 x25 x26 x27 x28'; KEEP_WANT=10
     KEEP_ASM='asm { Kk:: ISA arm64; stp x29, x30, [sp, #-16]!; stp x19, x20, [sp, #-16]!; stp x21, x22, [sp, #-16]!; stp x23, x24, [sp, #-16]!; stp x25, x26, [sp, #-16]!; stp x27, x28, [sp, #-16]!; stp x1, x0, [sp, #-16]!; movz x19, #0x51; movz x20, #0x52; movz x21, #0x53; movz x22, #0x54; movz x23, #0x55; movz x24, #0x56; movz x25, #0x57; movz x26, #0x58; movz x27, #0x59; movz x28, #0x5A; blr x0; ldp x1, x0, [sp], #16; str x19, [x1]; str x20, [x1, #8]; str x21, [x1, #16]; str x22, [x1, #24]; str x23, [x1, #32]; str x24, [x1, #40]; str x25, [x1, #48]; str x26, [x1, #56]; str x27, [x1, #64]; str x28, [x1, #72]; ldp x27, x28, [sp], #16; ldp x25, x26, [sp], #16; ldp x23, x24, [sp], #16; ldp x21, x22, [sp], #16; ldp x19, x20, [sp], #16; ldp x29, x30, [sp], #16; ret }'
     KEEP_A='movz x0, #5'; KEEP_B='movz x2, #6'; KEEP_FAULT='brk #0'
+    ASM_REPL_REG=x0; ASM_REPL_FAULT='brk'
     K3CTRL='KTRAP vec=4' ;;
   x86-64)
     NAME=x86-kernel-smoke; TDIR="$ROOT/tests/x86/kernel"; PFX="${X86_PREFIX:-x86_64-elf-}"
@@ -109,6 +110,7 @@ case "$ARCH" in
     KEEP_NAMES='rbx r12 r13 r14 r15'; KEEP_WANT=5
     KEEP_ASM='asm { Kk:: ISA x86-64; push rbx; push r12; push r13; push r14; push r15; push rsi; push rsi; movabs rbx, 0x51; movabs r12, 0x52; movabs r13, 0x53; movabs r14, 0x54; movabs r15, 0x55; call rdi; pop rsi; pop rsi; mov [rsi], rbx; mov [rsi+8], r12; mov [rsi+16], r13; mov [rsi+24], r14; mov [rsi+32], r15; pop r15; pop r14; pop r13; pop r12; pop rbx; ret }'
     KEEP_A='movabs rax, 5'; KEEP_B='movabs rdx, 6'; KEEP_FAULT='ud2'
+    ASM_REPL_REG=rax; ASM_REPL_FAULT='invalid opcode'
     K3CTRL='KTRAP vec=6' ;;
   m68k)
     # The ladder's third arm (docs/SELF_HOST_PER_ISA.md 5.5), through K5 and the prompt. No MMU
@@ -138,7 +140,8 @@ case "$ARCH" in
     # scratch without saving them), so only those three are kept by a step without a fault.
     KEEP_NAMES='d2 d3 d4 d5 d6 d7 a2 a3 a4 a5'; KEEP_WANT=3
     KEEP_ASM='asm { Kk:: ISA m68k; move.l %d2,-(%sp); move.l %d3,-(%sp); move.l %d4,-(%sp); move.l %d5,-(%sp); move.l %d6,-(%sp); move.l %d7,-(%sp); move.l %a2,-(%sp); move.l %a3,-(%sp); move.l %a4,-(%sp); move.l %a5,-(%sp); move.l #0x51,%d2; move.l #0x52,%d3; move.l #0x53,%d4; move.l #0x54,%d5; move.l #0x55,%d6; move.l #0x56,%d7; movea.l #0x57,%a2; movea.l #0x58,%a3; movea.l #0x59,%a4; movea.l #0x5A,%a5; movea.l 56(%sp),%a0; jsr (%a0); movea.l 48(%sp),%a0; move.l %d2,4(%a0); move.l %d3,12(%a0); move.l %d4,20(%a0); move.l %d5,28(%a0); move.l %d6,36(%a0); move.l %d7,44(%a0); move.l %a2,52(%a0); move.l %a3,60(%a0); move.l %a4,68(%a0); move.l %a5,76(%a0); movea.l (%sp)+,%a5; movea.l (%sp)+,%a4; movea.l (%sp)+,%a3; movea.l (%sp)+,%a2; move.l (%sp)+,%d7; move.l (%sp)+,%d6; move.l (%sp)+,%d5; move.l (%sp)+,%d4; move.l (%sp)+,%d3; move.l (%sp)+,%d2; rts }'
-    KEEP_A='moveq #5, %d0'; KEEP_B='moveq #6, %d2'; KEEP_FAULT='illegal' ;;
+    KEEP_A='moveq #5, %d0'; KEEP_B='moveq #6, %d2'; KEEP_FAULT='illegal'
+    ASM_REPL_REG=d0; ASM_REPL_FAULT='illegal instruction' ;;
   *) echo "run_kernel_smoke: --arch arm64 | x86-64 | m68k (got '$ARCH')" >&2; exit 2 ;;
 esac
 OUT="$ROOT/build/kernel-smoke/$ARCH${RUN_UNIT:+-run}${REPL:+-repl}"
@@ -344,6 +347,7 @@ REPL_LINES=('1+2;' 'I64 Sq(I64 a){return a*a;} Sq(12);' 'Sq(3)+1;' 'Print("hi %d
   'I64 tp_n=5; U0 Tp(){tp_n=7; INT 3; tp_n=9;} Tp;' 'tp_n;' \
   'public _intern 0x6F I64 GX(); I64 Rv(I64 a){return a*3+1;} I64 Gx(){Rv(14); return GX;} Gx;' \
   'I64 Pd(){U8 b[3], *q=&b[1]; I64 r=0, x; b[0]=10; b[1]=20; b[2]=30; x=--*q; r+=(x==19)+(b[1]==19)*10+(q==&b[1])*100; ++*q; r+=(b[1]==20)*1000+(q==&b[1])*10000; return r;} Pd;' ${ASM_LINES[@]+"${ASM_LINES[@]}"} \
+  'AsmRepl;' "$KEEP_A" 'frob' "$KEEP_FAULT" 'r' 'q' \
   'AsmList;' "AsmDoc(\"$(printf '%s' "$ASM_DOC_MN" | tr '[:lower:]' '[:upper:]')\");" 'AsmDoc("frob");' \
   '#exe{StreamPrint("I64 zx=%d;",40+ON);} zx+1;' '__DIR__;' '0x4B36;')
 REPL_LAST='ans=19254'
@@ -365,10 +369,10 @@ repl_session() {
   # (the last line never echoed). Each send waits for one more "> " than before it.
   local ln k
   for ln in "${REPL_LINES[@]}"; do
-    k="$(LC_ALL=C tr -d '\r' <"$OUT/$n.log" | LC_ALL=C grep -ac '^> ')"
+    k="$(LC_ALL=C tr -d '\r' <"$OUT/$n.log" | LC_ALL=C grep -acE '^(asm)?> ')"
     printf '%s\r' "$ln" >&3
     for _ in $(seq 1 120); do
-      [ "$(LC_ALL=C tr -d '\r' <"$OUT/$n.log" | LC_ALL=C grep -ac '^> ')" -gt "$k" ] && break
+      [ "$(LC_ALL=C tr -d '\r' <"$OUT/$n.log" | LC_ALL=C grep -acE '^(asm)?> ')" -gt "$k" ] && break
       LC_ALL=C grep -aq 'TRAP halted\|^KTRAP ' "$OUT/$n.log" && break 2
       sleep 0.1
     done
@@ -514,6 +518,17 @@ repl_verdict() {
     || { echo "no 'AsmList: $ASM_DOC_N $ARCH mnemonics' line"; return; }
   LC_ALL=C grep -aqxF "     $ASM_DOC_MN - $ASM_DOC_SUM" <<<"$t" || { echo "AsmDoc did not print '$ASM_DOC_MN - $ASM_DOC_SUM'"; return; }
   LC_ALL=C grep -aqF "AsmDoc: unknown 'frob' on $ARCH" <<<"$t" || { echo "AsmDoc did not refuse 'frob'"; return; }
+  # AsmRepl (Compiler/StkAsmRepl.HC): the changed register by name, the assembler's own refusal,
+  # a fault named and recovered, every register on `r`, and `q` back to HolyC (the answers after
+  # it are the HolyC prompt's, checked above).
+  LC_ALL=C grep -aqx "asm> $KEEP_A" <<<"$t" || { echo "AsmRepl: no 'asm> ' prompt echoing '$KEEP_A'"; return; }
+  LC_ALL=C grep -aqx "  $ASM_REPL_REG=5" <<<"$t" || { echo "AsmRepl: '$KEEP_A' did not print '$ASM_REPL_REG=5'"; return; }
+  LC_ALL=C grep -aqxF "  ? line 1: 'frob': no $ARCH encoder for this form (frob with 0 operand(s))" <<<"$t" \
+    || { echo "AsmRepl: no one-line refusal of 'frob'"; return; }
+  LC_ALL=C grep -aqE "^  FAULT [0-9A-F]+: $ASM_REPL_FAULT -- registers as before the line$" <<<"$t" \
+    || { echo "AsmRepl: '$KEEP_FAULT' did not print a FAULT naming '$ASM_REPL_FAULT'"; return; }
+  LC_ALL=C grep -aqE "^  $ASM_REPL_REG=5  " <<<"$t" || { echo "AsmRepl: 'r' did not list $ASM_REPL_REG=5 (kept across the fault)"; return; }
+  LC_ALL=C grep -aqx '  back to HolyC (AsmRepl; returns, with the registers kept)' <<<"$t" || { echo "AsmRepl: 'q' did not leave"; return; }
 }
 repl_session repl "$TDIR/kernel_repl.hc"
 v="$(repl_verdict "$OUT/repl.log")"

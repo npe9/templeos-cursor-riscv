@@ -77,3 +77,35 @@ asm {
 	ret
 }
 _extern AsmStkUnpark U0 AsmStkUnpark(I64 *park);
+// For AsmRepl (Compiler/StkAsmRepl.HC): what a fault's vector means (RVTrapRecoverCause is
+// error code << 8 | vector), and rflags decoded.
+U8 *AsmStkCauseName(I64 cause)
+{
+  switch (cause & 0xFF) {
+    case 0 :
+    return "divide error";
+    case 1 :
+    return "debug";
+    case 3 :
+    return "breakpoint (int3)";
+    case 4 :
+    return "overflow (into)";
+    case 5 :
+    return "bound range";
+    case 6 :
+    return "invalid opcode";
+    case 13 :
+    return "general protection";
+    case 14 :
+    return "page fault: no memory at that address";
+    case 17 :
+    return "alignment check";
+  }
+  return "exception";
+}
+
+U0 AsmStkFlagsPrint(I64 v)
+{
+  //rflags: OF 11, SF 7, ZF 6, AF 4, PF 2, CF 0
+  Print(" (%s%s%s%s%s%s)", Bt(&v, 11) ? "O" : "-", Bt(&v, 7) ? "S" : "-", Bt(&v, 6) ? "Z" : "-", Bt(&v, 4) ? "A" : "-", Bt(&v, 2) ? "P" : "-", Bt(&v, 0) ? "C" : "-");
+}

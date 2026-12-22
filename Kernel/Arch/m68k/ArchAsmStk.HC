@@ -85,3 +85,40 @@ asm {
 	rts
 }
 _extern AsmStkUnpark U0 AsmStkUnpark(I64 *park);
+// For AsmRepl (Compiler/StkAsmRepl.HC): what a fault means, and ccr decoded. The cause is the
+// exception frame's format/offset word (ArchTrap.HC): the vector is its offset / 4.
+U8 *AsmStkCauseName(I64 cause)
+{
+  cause = (cause & 0xFFF) >> 2;
+  switch (cause) {
+    case 2 :
+    return "bus error: no memory at that address";
+    case 3 :
+    return "address error: a word or long access at an odd address";
+    case 4 :
+    return "illegal instruction";
+    case 5 :
+    return "divide by zero";
+    case 6 :
+    return "chk: value out of bounds";
+    case 7 :
+    return "trapv: overflow set";
+    case 8 :
+    return "privilege violation: a supervisor-only instruction";
+    case 9 :
+    return "trace";
+    case 10 :
+    return "line A: unimplemented opcode";
+    case 11 :
+    return "line F: FPU or unimplemented opcode";
+  }
+  if (32 <= cause < 48)
+    return "trap #n";
+  return "exception";
+}
+
+U0 AsmStkFlagsPrint(I64 v)
+{
+  //ccr: X N Z V C in bits 4..0
+  Print(" (%s%s%s%s%s)", Bt(&v, 4) ? "X" : "-", Bt(&v, 3) ? "N" : "-", Bt(&v, 2) ? "Z" : "-", Bt(&v, 1) ? "V" : "-", Bt(&v, 0) ? "C" : "-");
+}

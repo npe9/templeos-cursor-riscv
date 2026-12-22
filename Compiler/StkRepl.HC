@@ -6,7 +6,7 @@
 // ExePutS itself. A CPU fault in a line (an unmapped address) comes back through the image's recovery point (RVTrapRecoverArm, the arm's
 // ArchTrap.HC) and the prompt continues.
 //
-// Include after Compiler/StkPubs.HC and Compiler/StkAsmStep.HC. The arm's unit calls BSReplMain on a large stack
+// Include after Compiler/StkPubs.HC, Compiler/StkAsmStep.HC and Compiler/StkAsmRepl.HC. The arm's unit calls BSReplMain on a large stack
 // (KCallOnStack), after KUp and RVTrapInit.
 //
 // RECOVERY RESTORES ONLY ra, sp AND fp. A register the line clobbered is still clobbered when
@@ -111,10 +111,18 @@ U0 BSReplMain(I64 arg)
   n = BSPubsInit;
   AsmStkPubs;
   StkAsmDocPubs;
+  StkAsmReplPubs;
   //AsmList/AsmDoc over the arm's catalog (Compiler/StkAsmDoc.HC), also apart from the count
   //the native asm stepper (Compiler/StkAsmStep.HC), apart from the kernel count above
   Print("TempleOS/%s HolyC prompt: the guest compiler emits %s (%d kernel functions)\n", BS_ARCH, BS_ARCH, n);
   while (TRUE) {
+    if (asm_repl_on) {
+      //AsmRepl's mode (Compiler/StkAsmRepl.HC): the line is an instruction or an asm command
+      Print("asm> ");
+      if (BSReplGetLine > 0)
+        AsmReplLine(bs_repl_buf);
+      continue;
+    }
     Print("> ");
     n = BSReplGetLine;
     if (!n)

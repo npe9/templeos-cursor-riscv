@@ -2003,6 +2003,18 @@ also run by cross-exec-oracle):
   refused=0 differ=0` (159/159 arm64, 160/160 x86-64). Controls: one flipped word (arm64 `ret`)
   and one flipped SIB byte (x86) went red, 1 and 5 rows. Prompt: a loop, a forward branch and an
   extern's arguments run by value (`Ga` = 318), three wrong blocks refused.
+* **`AsmRepl;` for people on x86-64, arm64 and m68k (2026-12-22).** `Compiler/StkAsmRepl.HC`:
+  `AsmRepl;` at the prompt switches the prompt LOOP (StkRepl.HC) to `asm> ` lines -- a mode, not a
+  nested loop, so each line runs at the top level with its own recovery point. A line prints the
+  registers it changed BY NAME (flags decoded by the arm's `AsmStkFlagsPrint`), a refused line
+  the guest assembler's own one-line reason (assembled alone first, so the compiler's report
+  about the wrapper never prints), a fault its cause (`AsmStkCauseName`). Commands: `r`,
+  `d [ADDR [N]]`, `list`, `doc MN`, `reset`, `q`. The engine is the stepper above, run QUIETLY
+  (`asm_stk_quiet`), so the T3/T4 protocol is unchanged. Gate: the kernel smoke's repl session
+  (`AsmRepl:` checks); control: suppressing the changed-register print went red on x86-64.
+  Not yet: rv64's full-screen panes and line editor (Kernel/RVAsmReplUi.HC on RVLineEd, RVDocVT,
+  RVRegPane), and an m68k encoder broad enough to teach with (no `cmp #imm`, `cmpi`, `divu`, `.b`/`.w`
+  on most ALU forms: tests/isa/m68k.tsv holds what the compiler emits).
 * **Native stepper session DONE on x86-64, arm64 and m68k (2026-12-02).** The T3 session,
   `tests/tether/<arm>.script` unchanged in its steps, runs ON the arm through the guest assembler
   and gives the same changed-register sets: 40 steps on arm64, 25 on x86-64, 24 on m68k, the

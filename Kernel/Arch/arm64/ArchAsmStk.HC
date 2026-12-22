@@ -89,3 +89,33 @@ asm {
 	ret
 }
 _extern AsmStkUnpark U0 AsmStkUnpark(I64 *park);
+// For AsmRepl (Compiler/StkAsmRepl.HC): what a fault's ESR class (bits 31..26) means, and nzcv
+// decoded.
+U8 *AsmStkCauseName(I64 cause)
+{
+  switch ((cause >> 26) & 0x3F) {
+    case 0x00 :
+    return "undefined instruction";
+    case 0x15 :
+    return "svc";
+    case 0x20 :
+    case 0x21 :
+    return "instruction abort";
+    case 0x22 :
+    return "pc alignment";
+    case 0x24 :
+    case 0x25 :
+    return "data abort: no memory at that address";
+    case 0x26 :
+    return "sp alignment";
+    case 0x3C :
+    return "brk";
+  }
+  return "exception";
+}
+
+U0 AsmStkFlagsPrint(I64 v)
+{
+  //nzcv: N 31, Z 30, C 29, V 28
+  Print(" (%s%s%s%s)", Bt(&v, 31) ? "N" : "-", Bt(&v, 30) ? "Z" : "-", Bt(&v, 29) ? "C" : "-", Bt(&v, 28) ? "V" : "-");
+}

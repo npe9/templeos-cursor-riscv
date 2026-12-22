@@ -44,11 +44,19 @@ I64 asm_stk_n = 0, asm_stk_control = 0, asm_stk_addr = 0;
 I64 asm_stk_n2 = 0;
 // the control-2 loop index: a global, as no local is trusted after recovery
 U8 *asm_stk_src = NULL;
+// AsmRepl (Compiler/StkAsmRepl.HC) steps QUIETLY: no protocol lines, the outcome in
+// asm_stk_status (ASM_STK_OK / _REFUSED / _FAULT) and, for a fault, the cause and the offset.
+#define ASM_STK_OK      0
+#define ASM_STK_REFUSED 1
+#define ASM_STK_FAULT   2
+I64 asm_stk_quiet = 0, asm_stk_status = ASM_STK_OK, asm_stk_cause = 0, asm_stk_off = 0;
 // The arm's half reads the arrays above (their addresses go into the wrapper text).
 #include "/Kernel/Arch/Target/ArchAsmStk"
 U0 AsmStkState()
 {
   I64 i;
+  if (asm_stk_quiet)
+    return;
   Print("S");
   for (i = 0; i < ASM_STK_SLOTS; i++)
     Print(" %X", asm_stk_ctx[i]);
@@ -67,7 +75,8 @@ U0 AsmStkBoot(I64 control = 0)
   // 256-aligned, as the stub's is: x86's `sub rsp, 16` row expects PF from a low byte of 0xF0
   asm_stk_ctx[ASM_STK_SP_SLOT] = (asm_stk_stack(I64) + ASM_STK_STACK_SZ) & ~255;
   asm_stk_control = control;
-  Print("TETHER %s\nREGS %s\n", ASM_STK_ISA, ASM_STK_NAMES);
+  if (!asm_stk_quiet)
+    Print("TETHER %s\nREGS %s\n", ASM_STK_ISA, ASM_STK_NAMES);
   AsmStkState;
 }
 
@@ -88,7 +97,9 @@ U0 AsmStkStep(U8 *line)
     asm_stk_addr = ExePutS(asm_stk_src);
   Free(asm_stk_src);
   if (!asm_stk_addr) {
-    Print("A refused\n");
+    asm_stk_status = ASM_STK_REFUSED;
+    if (!asm_stk_quiet)
+      Print("A refused\n");
     AsmStkState;
     return;
   }
@@ -104,11 +115,16 @@ U0 AsmStkStep(U8 *line)
       AsmStkUnpark(asm_stk_park);
     }
     RVTrapRecoverDisarm;
-    Print("F %X %X\n", RVTrapRecoverCause, RVTrapRecoverEpc - asm_stk_addr - ASM_STK_LINE_OFF);
+    asm_stk_status = ASM_STK_FAULT;
+    asm_stk_cause = RVTrapRecoverCause;
+    asm_stk_off = RVTrapRecoverEpc - asm_stk_addr - ASM_STK_LINE_OFF;
+    if (!asm_stk_quiet)
+      Print("F %X %X\n", asm_stk_cause, asm_stk_off);
     AsmStkState;
     return;
   }
   fn = asm_stk_addr;
+  asm_stk_status = ASM_STK_OK;
   fn();
   RVTrapRecoverDisarm;
   AsmStkState;

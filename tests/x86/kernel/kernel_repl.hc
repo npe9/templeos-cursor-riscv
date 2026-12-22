@@ -12,6 +12,7 @@
 #include "/Compiler/StkPubs.HC"
 #include "/Compiler/StkAsmStep.HC"
 #include "/Compiler/StkAsmDoc.HC"
+#include "/Compiler/StkAsmRepl.HC"
 #include "/Compiler/StkRepl.HC"
 #define REPL_STACK 0x100000
 I64 main()
