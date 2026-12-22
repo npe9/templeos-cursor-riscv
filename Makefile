@@ -120,7 +120,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check raw-bytes-check isa-table-check asm-repl-tether-smoke arm64-kernel-smoke x86-kernel-smoke m68k-kernel-smoke x86-repl arm64-repl m68k-repl k6-parity arch-imports-check backend-controls repl-arch-gap fixture-literals-check
+.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check raw-bytes-check isa-table-check asm-repl-tether-smoke arm64-kernel-smoke x86-kernel-smoke m68k-kernel-smoke m68k-guest-boot x86-repl arm64-repl m68k-repl k6-parity arch-imports-check backend-controls repl-arch-gap fixture-literals-check
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -278,6 +278,12 @@ x86-kernel-smoke: holyc-riscv
 # instruction and an access fault, and the context switches (ArchTask.HC) run tasks.
 m68k-kernel-smoke: holyc-riscv
 	@/bin/bash tests/scripts/run_kernel_smoke.sh --arch m68k
+
+# The m68k guest compiles Kernel_m68k (errs=0) and a fresh QEMU boots the BIN it wrote, linked on the
+# host at the harness's address (tools/m68k_link_bin.py); its KernelEntry lines must equal the
+# host-built twin's, and the BIN with M68BsDivMod unbound must trap. About 5 minutes.
+m68k-guest-boot: holyc-riscv
+	@/bin/bash tests/scripts/m68k_guest_boot.sh
 
 # The HolyC prompt on x86-64 / arm64 / m68k (K5): the guest compiler behind a UART line loop
 # (Compiler/StkRepl.HC), booted on this terminal. Ctrl-A x quits QEMU. Gated by the repl, T4 and
@@ -1887,6 +1893,7 @@ help:
 	@echo "  arm64-kernel-smoke - the AArch64 HolyC kernel boots on -M virt (K2): own PL011 console + a console-moved control"
 	@echo "  x86-kernel-smoke   - the x86-64 HolyC kernel boots on -M q35 (K2): own COM1 console + a console-moved control"
 	@echo "  m68k-kernel-smoke  - the m68k HolyC kernel on -M virt -cpu m68040 (K2+K3): own Goldfish TTY console, own vector table, task switches"
+	@echo "  m68k-guest-boot    - the m68k guest compiles Kernel_m68k and a fresh QEMU boots the BIN it wrote (twin + red control)"
 	@echo "  x86-repl / arm64-repl - boot the HolyC prompt (guest compiler emits the arm's code) on this terminal"
 	@echo "  isa-table-check - tests/isa/<isa>.tsv: every row vs GNU as, encoder catalog covered, docs both ways, ArchAsmDoc.HC fresh"
 	@echo "  raw-bytes-check - every ISA/BYTES; body in Kernel/Arch/<isa>/ against that ISA's GNU as (run by cross-exec-oracle)"
