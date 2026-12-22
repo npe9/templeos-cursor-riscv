@@ -62,9 +62,9 @@
 //x86: #include "KInts"
 #include "KDataTypes"
 #ifndef RV_THIN_LOADER
+#include "ByteOrder" // LEGet*/LEPut*: external integers, whatever the CPU's byte order (Compress too)
 #include "Compress" // SoftCall CompressSoft packs Arc into Kernel.BIN (→'CM')
 #include "KHashB"
-#include "ByteOrder" // LEGet*/LEPut*: external integers, whatever the CPU's byte order
 #include "KLoad" // SoftCall KLoadSoft packs LoadPass1 import+ABS into Kernel.BIN (→'LD')
 #include "RVHofyPatch" // HOFYIMP1 re-patch from Fs after Load(Compiler.BIN)
 #endif

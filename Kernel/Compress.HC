@@ -186,28 +186,41 @@ U0 ArcCtrlDel(CArcCtrl *c)
   Free(c);
 }
 
+//A CArcCompress is file data: its two sizes are little-endian on every CPU (Kernel/ByteOrder.HC).
+//Read them through these, never as arc->compressed_size / arc->expanded_size.
+I64 ArcCompressedSize(CArcCompress *arc)
+{
+  return LEGet64(&arc->compressed_size);
+}
+
+I64 ArcExpandedSize(CArcCompress *arc)
+{
+  return LEGet64(&arc->expanded_size);
+}
+
 U8 *ExpandBuf(CArcCompress *arc,CTask *mem_task=NULL)
 {//See $LK,"::/Demo/Dsk/SerializeTree.HC"$.
   CArcCtrl *c;
   U8 *res;
 
+  I64 expanded=ArcExpandedSize(arc);
   if (!(CT_NONE<=arc->compression_type<=CT_8_BIT) ||
-	arc->expanded_size>mem_mapped_space)
+	expanded>mem_mapped_space)
     throw('Compress');
 
-  res=MAlloc(arc->expanded_size+1,mem_task);
-  res[arc->expanded_size]=0; //terminate
+  res=MAlloc(expanded+1,mem_task);
+  res[expanded]=0; //terminate
   switch [arc->compression_type] {
     case CT_NONE:
-      MemCpy(res,&arc->body,arc->expanded_size);
+      MemCpy(res,&arc->body,expanded);
       break;
     case CT_7_BIT:
     case CT_8_BIT:
       c=ArcCtrlNew(TRUE,arc->compression_type);
-      c->src_size=arc->compressed_size<<3;
+      c->src_size=ArcCompressedSize(arc)<<3;
       c->src_pos=sizeof(CArcCompress)<<3;
       c->src_buf=arc;
-      c->dst_size=arc->expanded_size;
+      c->dst_size=expanded;
       c->dst_buf=res;
       c->dst_pos=0;
       ArcExpandBuf(c);
@@ -233,14 +246,14 @@ CArcCompress *CompressBuf(U8 *src,I64 size,CTask *mem_task=NULL)
     arc=MAlloc(size_out,mem_task);
     MemCpy(arc,c->dst_buf,size_out);
     arc->compression_type=compression_type;
-    arc->compressed_size=size_out;
+    LEPut64(&arc->compressed_size,size_out);
   } else {
     arc=MAlloc(size+sizeof(CArcCompress),mem_task);
     MemCpy(&arc->body,src,size);
     arc->compression_type=CT_NONE;
-    arc->compressed_size=size+sizeof(CArcCompress);
+    LEPut64(&arc->compressed_size,size+sizeof(CArcCompress));
   }
-  arc->expanded_size=size;
+  LEPut64(&arc->expanded_size,size);
   Free(c->dst_buf);
   ArcCtrlDel(c);
   return arc;

@@ -1630,7 +1630,7 @@ U8 *DCSave(CRVDC *dc, I64 *_size = NULL, I64 dcsf_flags = 0)
     if (!arc)
       return NULL;
     payload = arc;
-    payload_size = arc->compressed_size;
+    payload_size = ArcCompressedSize(arc);
     flags |= DCF_COMPRESSED;
   } else {
     payload = body8;
@@ -1677,7 +1677,7 @@ CRVDC *DCLoad(U8 *src, I64 *_size = NULL)
   body_size = hdr->width_internal * hdr->height;
   if (hdr->flags & DCF_COMPRESSED) {
     arc = body(CArcCompress *);
-    payload_size = arc->compressed_size;
+    payload_size = ArcCompressedSize(arc);
     body8 = ExpandBuf(arc);
     if (!body8)
       return NULL;
