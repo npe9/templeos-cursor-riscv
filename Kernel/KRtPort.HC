@@ -167,3 +167,9 @@ U0 RVCmpWireAsmHash()
 I64 bs_try_top = 0;
 CTask *bs_fs_slot = NULL;
 CCPU *bs_gs_slot = NULL;
+
+I64 KTryTop()
+{
+  //The try chain's head, for KExcept.HC's throw, which comes before this file.
+  return bs_try_top;
+}

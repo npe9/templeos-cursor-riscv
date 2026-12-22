@@ -81,6 +81,9 @@ U0 SysUntry()
   Free(tmpt);
 }
 
+#ifdef ThrowPrim
+I64 KTryTop(); //KRtPort.HC: bs_try_top, defined after this file
+#endif
 U0 throw(I64 ch = 0, Bool no_log = FALSE)
 {
   //ch can be up to 8 chars like $LK,"PutChars",A="MN:PutChars"$().
@@ -95,6 +98,14 @@ U0 throw(I64 ch = 0, Bool no_log = FALSE)
   Fs->catch_except = FALSE;
   if (!no_log)
     AdamLog("Except:%c:%p:%p:%p:%p:%p:%p\n", ch, Fs->except_callers[0], Fs->except_callers[1], Fs->except_callers[2], Fs->except_callers[3], Fs->except_callers[4], Fs->except_callers[5], Fs->except_callers[6], Fs->except_callers[7]);
+#ifdef ThrowPrim
+  //A compiler that plants ThrowPrim (the stack arms, Compiler/StkPubs.HC) lowers `try` to a
+  //record on bs_try_top (BackStk.HC BSTry), never a SysTry CExcept, so the walk below would find
+  //nothing. ThrowPrim unwinds to that innermost record. The host never compiles this body (its
+  //throw is an intrinsic) and its #ifdef sees only #defines.
+  if (KTryTop)
+    ThrowPrim;
+#endif
   while (Fs->next_except != &Fs->next_except) {
     TestExcept;
     if (Fs->catch_except)

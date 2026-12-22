@@ -34,6 +34,11 @@ U0 M68kKernelUp()
   Print("TempleOS/m68k: HolyC kernel up on %s, console is the Goldfish TTY\n", CONFIG_PLATFORM_NAME);
 }
 
+U0 KernelEntryThrow(I64 ch)
+{
+  throw(ch);
+}
+
 I64 KernelEntryCheck(I64 n, I64 d)
 {
   //One answer from each run-time name the stack back end's code reaches (ArchRt.HC, KRtPort.HC):
@@ -49,14 +54,16 @@ I64 KernelEntryCheck(I64 n, I64 d)
   t0 = GetTSC;
   t1 = GetTSC;
   r += (t1 > t0) * 1000;
-  //A try that does not throw: entering and leaving it pushes and pops a record on the chain
-  //(bs_try_top in a guest-written kernel, the host's own cell in a host-built one, so the cell is
-  //not read here). No throw: the kernel's throw (KExcept.HC) walks Fs->next_except, which this
-  //arm's try never fills, and would Panic.
+  //A throw from a called function, caught here: the unwind crosses a frame and lands on the
+  //catch with this frame's sp and fp. In a guest-written kernel the try is a bs_try_top record
+  //and throw is KExcept.HC's (which hands it to ThrowPrim); in a host-built one both are the
+  //host's own. The code must arrive through Fs.
   try {
-    r += 10000;
-  } catch
+    KernelEntryThrow('Chk');
     r = -1;
+  } catch
+    if (Fs->except_ch == 'Chk')
+      r += 10000;
   return r;
 }
 
