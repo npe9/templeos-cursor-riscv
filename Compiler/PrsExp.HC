@@ -1066,6 +1066,17 @@ I64 PrsUnaryTerm(CCmpCtrl *cc,CPrsStk *ps,CMemberLst **_local_var,
 	    } else if ((tmpf->exe_addr==IC_FS || tmpf->exe_addr==IC_GS) &&
 		  PrsIdentIsWhole(cc)) {
 //`&Fs` is the slot IC_FS loads from (RVEmitFsGs()). It used to come out as Fs itself, with no error.
+#ifdef CMP_STK_ASM
+//In a module the slot is the import BSTaskReg loads through (bs_fs_slot), not this image's: a
+//guest-written kernel that sets its own Fs must store into its own slot.
+	      if (cc->flags&CCF_AOT_COMPILE) {
+		ICAdd(cc,IC_ADDR_IMPORT,BSRtImport(cc,
+		      tmpf->exe_addr==IC_FS ? "bs_fs_slot" : "bs_gs_slot"),
+		      cmp.internal_types[RT_PTR]);
+		Lex(cc);
+		return PE_MAYBE_MODIFIERS;
+	      }
+#endif
 	      if (tmpf->exe_addr==IC_FS)
 		i=&Fs;
 	      else

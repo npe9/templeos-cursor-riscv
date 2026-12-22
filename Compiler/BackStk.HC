@@ -320,8 +320,7 @@ U0 BSTaskReg(CIntermediateCode *tmpi, Bool is_gs, Bool is_mov)
 // keeps no local in a register (and the front end sets CCF_NO_REG_OPT in a function with a try).
 // The except_ch stores are the planted throw()'s (StkPubs.HC), not the IC's. A record a `break`
 // or `goto` jumps out of stays on the chain (as stock TempleOS's SysTry record does); the prompt
-// clears bs_try_top before every line (StkRepl.HC).
-I64 bs_try_top = 0;
+// clears bs_try_top before every line (StkRepl.HC). bs_try_top is the kernel's (KRtPort.HC).
 I64 BSTryTop()
 {
   return bs_try_top;
@@ -992,6 +991,27 @@ U0 BSCall(CIntermediateCode *tmpi, I64 how)
   BSACall(tmpi, tmpi->ic_data, n, va_slot, how);
 }
 
+CHashExport *BSRtImport(CCmpCtrl *cc, U8 *name)
+{
+  //The module's import entry for the run-time <name>, made on first use. The entry's own name has
+  //a space, so no source can mean it: a module that defines or imports the same name itself keeps
+  //its own entry. PrsExp.HC uses it for `&Fs` (IC_ADDR_IMPORT of bs_fs_slot).
+  CHashExport *h;
+  U8 *st = MStrPrint("run time %s", name);
+  h = HashSingleTableFind(st, cc->htc.glbl_hash_table, HTT_EXPORT_SYS_SYM);
+  if (h)
+    Free(st);
+  else {
+    h = CAlloc(sizeof(CHashExport));
+    h->str = st;
+    h->type = HTT_EXPORT_SYS_SYM | HTF_IMPORT;
+    h->import_name = StrNew(name);
+    HashAdd(h, cc->htc.glbl_hash_table);
+  }
+  h->use_cnt++; //AOTGlblsResolve drops the list of an entry nobody used
+  return h;
+}
+
 #ifdef BS_AOT
 U0 BSImportRecAt(CHashExport *h, I64 at)
 {
@@ -1014,26 +1034,10 @@ U0 BSImportRec(CHashExport *h, Bool emit)
 
 U0 BSRtRecs(CCmpCtrl *cc)
 {
-  //The emitted IC's run-time names, as imports. The entry's own name has a space, so no source
-  //can mean it: a module that defines or imports the same name itself keeps its own entry.
-  CHashExport *h;
-  U8 *st;
+  //The emitted IC's run-time names, as imports.
   I64 i;
-  for (i = 0; i < bs_rt_cnt; i++) {
-    st = MStrPrint("run time %s", bs_rt_name[i]);
-    h = HashSingleTableFind(st, cc->htc.glbl_hash_table, HTT_EXPORT_SYS_SYM);
-    if (h)
-      Free(st);
-    else {
-      h = CAlloc(sizeof(CHashExport));
-      h->str = st;
-      h->type = HTT_EXPORT_SYS_SYM | HTF_IMPORT;
-      h->import_name = StrNew(bs_rt_name[i]);
-      HashAdd(h, cc->htc.glbl_hash_table);
-    }
-    h->use_cnt++; //AOTGlblsResolve drops the list of an entry nobody used
-    BSImportRecAt(h, bs_rt_at[i]);
-  }
+  for (i = 0; i < bs_rt_cnt; i++)
+    BSImportRecAt(BSRtImport(cc, bs_rt_name[i]), bs_rt_at[i]);
 }
 
 U0 BSExternRec(CHashFun *f, Bool emit)

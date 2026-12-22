@@ -1,34 +1,7 @@
-// The kernel bring-up the m68k kernel tests share, the sibling of tests/arm64/kernel_up.hc: the
-// Adam task, the arena and heap, the per-CPU block, then KBootRV's RVKernelInit (tables and the
-// Goldfish TTY console). After this, Print is the kernel's own:
-// Print -> KeyDev -> RVConsolePutS -> Drv/GoldfishTty.HC.
+// The kernel bring-up the m68k kernel tests share, the sibling of tests/arm64/kernel_up.hc. The
+// bring-up itself is the kernel's (Kernel/Arch/m68k/ArchBoot.HC M68kKernelUp), so a kernel the guest
+// compiler writes has it too.
 #include "/Kernel/Kernel_m68k.PRJ"
-U0 M68kKernelUp()
-{
-  CTask *adam = CONFIG_ADAM_TASK_BASE;
-  MemSet(adam, 0, sizeof(CTask));
-  Fs = adam;
-  adam_task = adam;
-  MemSet(the_heap, 0, sizeof(CHeapCtrl));
-  heap_next = CONFIG_HEAP_BASE + 0x400;
-  heap_end = CONFIG_HEAP_END;
-  CBlkPool *bp = CONFIG_BLKPOOL_BASE;
-  BlkPoolInit(bp, 0x2000);
-  sys_code_bp = bp;
-  CHeapCtrl *ah = HeapCtrlInit(NULL, NULL, bp);
-  adam->code_heap = ah;
-  adam->data_heap = ah;
-  MemSet(SYS_FIXED_AREA, 0, 8192);
-  TaskInit(adam, 0);
-  CCPU *gs = CONFIG_CPU_BASE;
-  MemSet(gs, 0, sizeof(CCPU));
-  gs->seth_task = adam;
-  adam->gs = gs;
-  Gs = gs;
-  RVKernelInit();
-  // The banner the smoke requires: only this console path can print it.
-  Print("TempleOS/m68k: HolyC kernel up on %s, console is the Goldfish TTY\n", CONFIG_PLATFORM_NAME);
-}
 // The K2 hooks (tests/kernel/k2_body.hc).
 U0 KUp()
 {

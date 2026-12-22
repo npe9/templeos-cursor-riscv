@@ -76,6 +76,7 @@ U0 AOTLocalsResolve(CCmpCtrl *cc)
 
 #ifdef CMP_STK_ASM
 extern U0 BSAotCallPatch(CCmpCtrl *cc,I64 rip,I64 target);
+extern CHashExport *BSRtImport(CCmpCtrl *cc,U8 *name);
 #endif
 I64 AOTGlblsResolve(CCmpCtrl *cc,CAOT *tmpaot)
 {//Returns the number of funs that are called but have no body. Those are counted, not thrown, so

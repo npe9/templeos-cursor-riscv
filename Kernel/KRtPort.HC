@@ -157,3 +157,13 @@ U0 RVAotLibSync(I64 fs, I64 gs)
 U0 RVCmpWireAsmHash()
 {
 }
+
+// The stack back end's run-time cells (Compiler/BackStk.HC BSTaskReg, BSTry). A module the guest
+// compiler writes imports them BY NAME, so they are the kernel's, and a guest-written kernel finds
+// its own. bs_try_top heads the try chain in every image. bs_fs_slot and bs_gs_slot are Fs and Gs
+// in a GUEST-written module: there every Fs/Gs and `&Fs` goes through them. A host-built image has
+// its own Fs and Gs and never reads these two; a module Loaded into it gets &Fs as bs_fs_slot
+// (StkPubs.HC BSRtNames).
+I64 bs_try_top = 0;
+CTask *bs_fs_slot = NULL;
+CCPU *bs_gs_slot = NULL;
