@@ -7,28 +7,48 @@
 // GNU (MIT) syntax: source first. Registers with or without `%`. A branch must name its size
 // (.s, .w or .l), as on the host: an unsized one would be relaxed by GNU, and a body whose bytes
 // depend on a relaxation choice is the m68k reach bug waiting to recur. A form the host does not
-// have is not added here first: the host's encoder catalog is what GNU as checks.
+// have is not added here first: the host's encoder catalog is what GNU as checks, and
+// `make m68k-ea-check` holds the host's effective-address families (M68AsEaForms here) to it over
+// every size and mode. So must every other mnemonic with more than one size name it: GNU reads a
+// bare `add` as add.w.
+// THE KIND IS THE EA MODE'S BIT NUMBER: 0..6 are the mode field itself, 7..11 are mode 7's
+// register field plus 7, so an EA class (M68C_*) is a mask over kinds.
 #define M68K_D		0
 #define M68K_A		1
 #define M68K_AIND	2
 #define M68K_POST	3
 #define M68K_PRE	4
 #define M68K_DISP	5
-#define M68K_IMM	6
-#define M68K_FP		7
-#define M68K_OTHER	8
-// the move opcode's size field: NOT in size order (byte 0x1000, long 0x2000, word 0x3000)
-#define M68K_SZB	0x1000
-#define M68K_SZL	0x2000
-#define M68K_SZW	0x3000
+#define M68K_IDX	6
+#define M68K_ABSW	7
+#define M68K_ABSL	8
+#define M68K_PCD	9
+#define M68K_PCX	10
+#define M68K_IMM	11
+#define M68K_FP		12
+#define M68K_OTHER	13
+#define M68C_ALL	0xFFF
+#define M68C_DATA	0xFFD
+#define M68C_ALT	0x1FF
+#define M68C_DALT	0x1FD
+#define M68C_MALT	0x1FC
+#define M68C_CTL	0x7E4
+#define M68C_CALT	0x1E4
 #define M68K_FMT_L	0
 #define M68K_FMT_D	5
 class CM68AsOp
 {
   I64 kind, rn, v;
+  I64 xw;
+  //IDX, PCX: the brief extension word without its displacement
+  U8 pc[96];
+  //PCD, PCX: the target's text, empty when v is a literal displacement
 };
-
 U8 *m68as_p = NULL;
+U8 *m68as_out = NULL;
+CAsmText *m68as_a = NULL;
+I64 m68as_sz = 0;
+// the statement being encoded: its bytes, its block, its size suffix (0: none)
 U0 M68AsW(I64 w)
 {
   m68as_p[0] = (w >> 8) & 0xFF;
@@ -38,7 +58,7 @@ U0 M68AsW(I64 w)
 
 U0 M68AsL(I64 v)
 {
-  M68AsW((v >> 16) & 0xFFFF);
+  M68AsW ((v >> 16) & 0xFFFF);
   M68AsW(v & 0xFFFF);
 }
 
@@ -80,57 +100,184 @@ Bool M68AsAReg(U8 *s, I64 *rn)
   return M68AsRegName(s, &k, rn) && k == M68K_A;
 }
 
+Bool M68AsIndex(U8 *s, I64 *xw)
+{
+  //`Xn`, `Xn.w`, `Xn.l`, each with an optional `*1|2|4|8`: the brief extension word's top byte.
+  I64 k, n, scale = 0, lng = 1;
+  U8 *q = AsmTextChr(s, '*');
+  if (q) {
+    if (q[1] == '1')
+      scale = 0;
+    else if (q[1] == '2')
+      scale = 1;
+    else if (q[1] == '4')
+      scale = 2;
+    else if (q[1] == '8')
+      scale = 3;
+    else
+      return FALSE;
+    if (q[2])
+      return FALSE;
+    *q = 0;
+  }
+  q = AsmTextChr(s, '.');
+  if (q) {
+    if (AsmTextEq(q, ".w"))
+      lng = 0;
+    else if (!AsmTextEq(q, ".l"))
+      return FALSE;
+    *q = 0;
+  }
+  if (!M68AsRegName(s, &k, &n) || k > M68K_A)
+    return FALSE;
+  *xw = (k << 15) | (n << 12) | (lng << 11) | (scale << 9);
+  return TRUE;
+}
+
+Bool M68AsAbs(U8 *num, U8 *suf, CM68AsOp *o)
+{
+  //An absolute address: .w or .l as written, else the short form when its sign extension is the
+  //address, as GNU picks. A .w that does not reach is refused.
+  Bool fits;
+  if (!AsmTextNum(num, &o->v) || o->v < -0x80000000 || o->v > 0xFFFFFFFF)
+    return FALSE;
+  o->v = o->v & 0xFFFFFFFF;
+  fits = o->v < 0x8000 || o->v >= 0xFFFF8000;
+  if (!*suf) {
+    if (fits)
+      o->kind = M68K_ABSW;
+    else
+      o->kind = M68K_ABSL;
+  } else if (AsmTextEq(suf, ".l"))
+    o->kind = M68K_ABSL;
+  else if (AsmTextEq(suf, ".w") && fits)
+    o->kind = M68K_ABSW;
+  else
+    return FALSE;
+  return TRUE;
+}
+
+Bool M68AsIsPc(U8 *s)
+{
+  return AsmTextEq(s, "%pc") || AsmTextEq(s, "pc");
+}
+
 Bool M68AsOp(U8 *s0, CM68AsOp *o)
 {
   U8 s[96];
-  U8 *c;
+  U8 *part[3];
   U8 *par;
-  I64 l = StrLen(s0);
-  if (l >= 96)
+  U8 *q;
+  I64 l = StrLen(s0), np = 0, i = 0;
+  Bool pc;
+  if (l >= 96 || !l)
     return FALSE;
   StrCpy(s, s0);
   o->kind = 0;
   o->rn = 0;
   o->v = 0;
+  o->xw = 0;
+  o->pc[0] = 0;
   if (M68AsRegName(s, &o->kind, &o->rn))
     return TRUE;
   if (s[0] == '#') {
     o->kind = M68K_IMM;
     return AsmTextNum(s + 1, &o->v);
   }
-  if (l > 3 && s[0] == '-' && s[1] == '(' && s[l - 1] == ')') {
+  par = AsmTextChr(s, '(');
+  if (!par) {
+    //0x1000, 0x1000.w, 0x1000.l; anything else is a name
+    if (s[0] >= '0' && s[0] <= '9') {
+      q = AsmTextChr(s, '.');
+      if (!q)
+        return M68AsAbs(s, "", o);
+      *q = 0;
+      if (q[1] && !q[2] && AsmTextLower(q[1]) == 'w')
+        return M68AsAbs(s, ".w", o);
+      if (q[1] && !q[2] && AsmTextLower(q[1]) == 'l')
+        return M68AsAbs(s, ".l", o);
+      return FALSE;
+    }
+    o->kind = M68K_OTHER;
+    return TRUE;
+  }
+  if (s[0] == '-' && par == s + 1 && s[l - 1] == ')') {
     s[l - 1] = 0;
     o->kind = M68K_PRE;
     return M68AsAReg(s + 2, &o->rn);
   }
-  if (l > 3 && s[0] == '(' && s[l - 1] == '+' && s[l - 2] == ')') {
+  if (par == s && l > 3 && s[l - 1] == '+' && s[l - 2] == ')') {
     s[l - 2] = 0;
     o->kind = M68K_POST;
     return M68AsAReg(s + 1, &o->rn);
   }
-  if (l > 2 && s[0] == '(' && s[l - 1] == ')') {
-    s[l - 1] = 0;
-    c = AsmTextChr(s, ',');
-    if (!c) {
-      o->kind = M68K_AIND;
-      return M68AsAReg(s + 1, &o->rn);
-    }
-    *c = 0;
-    o->kind = M68K_DISP;
-    if (AsmTextNum(s + 1, &o->v) && M68AsAReg(c + 1, &o->rn))
-      return TRUE;
-    //(target.l,%pc) and the like: the instruction decides
+  q = AsmTextChr(par, ')');
+  if (q && par == s && q[1] == '.') {
+    //(0x1000).w
+    *q = 0;
+    return M68AsAbs(s + 1, q + 1, o);
+  }
+  if (!q || q[1]) {
+    //(%a1):(%a2) and the like: the instruction decides
     o->kind = M68K_OTHER;
     return TRUE;
   }
-  par = AsmTextChr(s, '(');
-  if (par && l > 1 && s[l - 1] == ')') {
-    *par = 0;
-    s[l - 1] = 0;
-    o->kind = M68K_DISP;
-    return AsmTextNum(s, &o->v) && M68AsAReg(par + 1, &o->rn);
+  //d(%aN), (d,%aN), and either with an index; %pc for %aN
+  *q = 0;
+  *par = 0;
+  if (par != s)
+    part[np++] = s;
+  q = par + 1;
+  while (q) {
+    if (np == 3)
+      return FALSE;
+    while (*q == ' ')
+      q++;
+    part[np++] = q;
+    q = AsmTextChr(q, ',');
+    if (q) {
+      *q = 0;
+      q++;
+    }
   }
-  o->kind = M68K_OTHER;
+  if (np == 1) {
+    if (M68AsAReg(part[0], &o->rn)) {
+      o->kind = M68K_AIND;
+      return TRUE;
+    }
+    return M68AsAbs(part[0], "", o);
+  }
+  if (!M68AsAReg(part[0], &o->rn) && !M68AsIsPc(part[0])) {
+    //a displacement comes first
+    i = 1;
+    if (!AsmTextNum(part[0], &o->v))
+      StrCpy(o->pc, part[0]);
+  }
+  pc = M68AsIsPc(part[i]);
+  if (!pc && (!M68AsAReg(part[i], &o->rn) || o->pc[0]))
+    return FALSE;
+  if (np > i + 2)
+    return FALSE;
+  if (np == i + 2) {
+    if (!M68AsIndex(part[i + 1], &o->xw))
+      return FALSE;
+    if (pc)
+      o->kind = M68K_PCX;
+    else
+      o->kind = M68K_IDX;
+    return TRUE;
+  }
+  if (pc) {
+    o->kind = M68K_PCD;
+    l = StrLen(o->pc);
+    //lea (target.l,%pc) is a form of its own
+    if (l > 2 && AsmTextEq(o->pc + l - 2, ".l"))
+      o->kind = M68K_OTHER;
+  } else if (o->v)
+    o->kind = M68K_DISP;
+  else
+    //0(%aN) is (%aN), as GNU encodes it
+    o->kind = M68K_AIND;
   return TRUE;
 }
 
@@ -202,7 +349,6 @@ I64 M68AsCtrlReg(U8 *s)
     return 0x801;
   return -1;
 }
-
 // The cache set a cpusha operand names (dc 1, ic 2, bc 3), or -1.
 I64 M68AsCaches(U8 *s)
 {
@@ -217,11 +363,6 @@ I64 M68AsCaches(U8 *s)
   return -1;
 }
 
-U0 M68AsMoveSz(I64 sz, I64 dmode, I64 dreg, I64 src_ea)
-{
-  M68AsW(sz | ((dreg & 7) << 9) | (dmode << 6) | src_ea);
-}
-
 I64 M68AsD16(I64 d)
 {
   //A 16-bit displacement word; 1 when d does not fit.
@@ -234,13 +375,13 @@ I64 M68AsD16(I64 d)
 U0 M68AsFpFromEa(I64 fmt, I64 opmode, I64 dst, I64 ea)
 {
   M68AsW(0xF200 | ea);
-  M68AsW((1 << 14) | (fmt << 10) | (dst << 7) | opmode);
+  M68AsW ((1 << 14) | (fmt << 10) | (dst << 7) | opmode);
 }
 
 U0 M68AsFpToEa(I64 fmt, I64 src, I64 ea)
 {
   M68AsW(0xF200 | ea);
-  M68AsW((3 << 13) | (fmt << 10) | (src << 7));
+  M68AsW ((3 << 13) | (fmt << 10) | (src << 7));
 }
 
 I64 M68AsBranch(I64 sz, I64 cond, I64 t, I64 r)
@@ -261,22 +402,668 @@ I64 M68AsBranch(I64 sz, I64 cond, I64 t, I64 r)
   return d < -0x80000000 || d > 0x7FFFFFFF;
 }
 
-Bool M68AsShift(U8 *base, I64 *type, I64 *dir)
+I64 M68AsFail(U8 *fmt, U8 *arg)
 {
-  //asl/asr/lsl/lsr/roxl/roxr/rol/ror: the type field and the direction (1 = left).
-  I64 l = StrLen(base);
-  if (!StrCmp(base, "asl") || !StrCmp(base, "asr"))
-    *type = 0;
-  else if (!StrCmp(base, "lsl") || !StrCmp(base, "lsr"))
-    *type = 1;
-  else if (!StrCmp(base, "roxl") || !StrCmp(base, "roxr"))
-    *type = 2;
-  else if (!StrCmp(base, "rol") || !StrCmp(base, "ror"))
-    *type = 3;
-  else
+  StrPrint(m68as_a->err, fmt, arg);
+  return -1;
+}
+
+Bool M68AsIs(CM68AsOp *o, I64 cls)
+{
+  return o->kind <= M68K_IMM && ((cls >> o->kind) & 1);
+}
+
+I64 M68AsEa(CM68AsOp *o)
+{
+  if (o->kind <= M68K_IDX)
+    return (o->kind << 3) | o->rn;
+  return 0x38 | (o->kind - M68K_ABSW);
+}
+
+Bool M68AsNoSize(U8 *mn, U8 *want)
+{
+  //Is the size suffix missing or not one of want ("bwl")? The reason is in err.
+  if (!m68as_sz) {
+    StrPrint(m68as_a->err, "%s must name its size: %s", mn, want);
+    return TRUE;
+  }
+  if (!AsmTextChr(want, m68as_sz)) {
+    StrPrint(m68as_a->err, "%s: the sizes are %s", mn, want);
+    return TRUE;
+  }
+  return FALSE;
+}
+
+Bool M68AsByteA(CM68AsOp *o)
+{
+  if (m68as_sz != 'b' || o->kind != M68K_A)
     return FALSE;
-  *dir = base[l - 1] == 'l';
+  M68AsFail("an address register has no byte size%s", "");
   return TRUE;
+}
+
+I64 M68AsImm(I64 v)
+{
+  //An immediate of the instruction's size. A byte's word is the value's low 16 bits, as GNU writes
+  //it (#-1 is ffff, #255 is 00ff); the CPU reads the low byte.
+  I64 lo = -0x80000000, hi = 0xFFFFFFFF;
+  if (m68as_sz == 'b') {
+    lo = -128;
+    hi = 255;
+  } else if (m68as_sz == 'w') {
+    lo = -32768;
+    hi = 65535;
+  }
+  if (v < lo || v > hi)
+    return M68AsFail("the immediate does not fit the size%s", "");
+  if (m68as_sz == 'l')
+    M68AsW ((v >> 16) & 0xFFFF);
+  M68AsW(v & 0xFFFF);
+  return 1;
+}
+
+I64 M68AsExt(CM68AsOp *o)
+{
+  //The operand's own extension words. A %pc displacement counts from ITS extension word.
+  //1, or -1 with err set.
+  I64 d = o->v, t = 0;
+  if (o->kind == M68K_IMM)
+    return M68AsImm(d);
+  if (o->pc[0]) {
+    if (!AsmTextTarget(m68as_a, o->pc, &t))
+      return -1;
+    d = t - (AsmTextPc(m68as_a) + (m68as_p - m68as_out));
+  }
+  if (o->kind == M68K_DISP || o->kind == M68K_PCD) {
+    if (d < -32768 || d > 32767)
+      return M68AsFail("the displacement does not fit 16 bits%s", "");
+    M68AsW(d & 0xFFFF);
+  } else if (o->kind == M68K_IDX || o->kind == M68K_PCX) {
+    if (d < -128 || d > 127)
+      return M68AsFail("a displacement with an index is -128..127%s", "");
+    M68AsW(o->xw | (d & 0xFF));
+  } else if (o->kind == M68K_ABSW)
+    M68AsW(d & 0xFFFF);
+  else if (o->kind == M68K_ABSL)
+    M68AsL(d);
+  return 1;
+}
+
+I64 M68AsExt2(CM68AsOp *s, CM68AsOp *d)
+{
+  if (M68AsExt(s) < 0)
+    return -1;
+  return M68AsExt(d);
+}
+
+I64 M68AsRegList(U8 *s0)
+{
+  //A movem register list, %d0-%d3/%a0/%a6, as the mask with d0 at bit 0. 0 if it is not one.
+  U8 s[96];
+  U8 *p = s;
+  U8 *q;
+  U8 *dash;
+  I64 m = 0, k, rn, k2, r2, last;
+  if (StrLen(s0) >= 96)
+    return 0;
+  StrCpy(s, s0);
+  while (p) {
+    q = AsmTextChr(p, '/');
+    if (q) {
+      *q = 0;
+      q++;
+    }
+    dash = AsmTextChr(p, '-');
+    if (dash) {
+      *dash = 0;
+      dash++;
+    }
+    if (!M68AsRegName(p, &k, &rn) || k > M68K_A)
+      return 0;
+    if (k)
+      rn += 8;
+    last = rn;
+    if (dash) {
+      if (!M68AsRegName(dash, &k2, &r2) || k2 > M68K_A)
+        return 0;
+      if (k2)
+        r2 += 8;
+      last = r2;
+      if (last < rn)
+        return 0;
+    }
+    while (rn <= last) {
+      m |= 1 << rn;
+      rn++;
+    }
+    p = q;
+  }
+  return m;
+}
+
+I64 M68AsDPair(U8 *s0, I64 *hi, I64 *lo)
+{
+  //"Dh:Dl" or "Dl" (then *hi = *lo). 2 or 1 registers read, 0 if neither.
+  U8 s[48];
+  U8 *c;
+  I64 k;
+  if (StrLen(s0) >= 48)
+    return 0;
+  StrCpy(s, s0);
+  c = AsmTextChr(s, ':');
+  if (!c) {
+    if (!M68AsRegName(s, &k, lo) || k != M68K_D)
+      return 0;
+    *hi = *lo;
+    return 1;
+  }
+  *c = 0;
+  if (!M68AsRegName(s, &k, hi) || k != M68K_D)
+    return 0;
+  if (!M68AsRegName(c + 1, &k, lo) || k != M68K_D)
+    return 0;
+  return 2;
+}
+
+I64 M68AsZf()
+{
+  //The usual size field, bits 7..6.
+  if (m68as_sz == 'b')
+    return 0;
+  if (m68as_sz == 'w')
+    return 0x40;
+  return 0x80;
+}
+// The families below are the host's M68AsmEaForms, one function a family. Each returns 1:
+// encoded; 0: not these operands (the caller goes on); -1: refused, err set. b is the mnemonic
+// without its size, in lower case; mn as typed.
+I64 M68AsMove(U8 *mn, U8 *b, U8 **op, CM68AsOp *s, CM68AsOp *d)
+{
+  I64 w = 0;
+  if (!b[4] && m68as_sz == 'w') {
+    //the status register, whole (supervisor) or its low byte
+    if (AsmTextEq(op[0], "%sr"))
+      w = 0x40C0;
+    else if (AsmTextEq(op[0], "%ccr"))
+      w = 0x42C0;
+    if (w && M68AsIs(d, M68C_DALT)) {
+      M68AsW(w | M68AsEa(d));
+      return M68AsExt(d);
+    }
+    w = 0;
+    if (AsmTextEq(op[1], "%sr"))
+      w = 0x46C0;
+    else if (AsmTextEq(op[1], "%ccr"))
+      w = 0x44C0;
+    if (w && M68AsIs(s, M68C_DATA)) {
+      M68AsW(w | M68AsEa(s));
+      return M68AsExt(s);
+    }
+  }
+  if (s->kind > M68K_IMM || d->kind > M68K_IMM)
+    return 0;
+  if (M68AsNoSize(mn, "bwl") || M68AsByteA(s) || M68AsByteA(d))
+    return -1;
+  if (b[4] && d->kind != M68K_A)
+    return M68AsFail("%s needs an address register destination", mn);
+  if (!M68AsIs(d, M68C_ALT))
+    return M68AsFail("%s cannot write its second operand", mn);
+  if (m68as_sz == 'l' && s->kind == M68K_IMM && d->kind == M68K_D && ((s->v >= -128 && s->v <= 127) || (s->v >= 0xFFFFFF80 && s->v <= 0xFFFFFFFF))) {
+    //moveq, as GNU encodes it
+    M68AsW(0x7000 | (d->rn << 9) | (s->v & 0xFF));
+    return 1;
+  }
+  //the move opcode's size field is NOT in size order: byte 0x1000, long 0x2000, word 0x3000
+  w = 0x2000;
+  if (m68as_sz == 'b')
+    w = 0x1000;
+  else if (m68as_sz == 'w')
+    w = 0x3000;
+  M68AsW(w | ((M68AsEa(d) & 7) << 9) | ((M68AsEa(d) >> 3) << 6) | M68AsEa(s));
+  return M68AsExt2(s, d);
+}
+
+I64 M68AsAddSub(U8 *mn, U8 *b, CM68AsOp *s, CM68AsOp *d)
+{
+  //add sub, adda suba, addi subi, addq subq, addx subx
+  I64 w = 0xD000, zf = M68AsZf, form = b[3], q = 0x5000, imm = 0x0600;
+  if (b[0] == 's') {
+    w = 0x9000;
+    q = 0x5100;
+    imm = 0x0400;
+  }
+  if (form == 'x') {
+    if (s->kind != d->kind || (s->kind != M68K_D && s->kind != M68K_PRE))
+      return 0;
+    if (M68AsNoSize(mn, "bwl"))
+      return -1;
+    if (s->kind == M68K_PRE)
+      w |= 8;
+    M68AsW(w | 0x100 | (d->rn << 9) | zf | s->rn);
+    return 1;
+  }
+  if (s->kind > M68K_IMM || d->kind > M68K_IMM)
+    return 0;
+  if ((form == 'i' || form == 'q') && s->kind != M68K_IMM)
+    return 0;
+  if (M68AsNoSize(mn, "bwl") || (form != 'i' && (M68AsByteA(s) || M68AsByteA(d))))
+    return -1;
+  if (form == 'a' && d->kind != M68K_A)
+    return M68AsFail("%s needs an address register destination", mn);
+  if (form == 'q' && (s->v < 1 || s->v > 8))
+    return M68AsFail("%s takes #1..8", mn);
+  if ((form == 'q' && !M68AsIs(d, M68C_ALT)) || (form == 'i' && !M68AsIs(d, M68C_DALT)))
+    return M68AsFail("%s cannot write its second operand", mn);
+  if (form == 'q' || (!form && s->kind == M68K_IMM && s->v >= 1 && s->v <= 8 && M68AsIs(d, M68C_ALT))) {
+    M68AsW(q | ((s->v & 7) << 9) | zf | M68AsEa(d));
+    return M68AsExt(d);
+  }
+  if (form == 'i' || (d->kind != M68K_A && s->kind == M68K_IMM && M68AsIs(d, M68C_DALT))) {
+    M68AsW(imm | zf | M68AsEa(d));
+    return M68AsExt2(s, d);
+  }
+  if (d->kind == M68K_A) {
+    if (m68as_sz == 'l')
+      w |= 0x100;
+    M68AsW(w | 0xC0 | (d->rn << 9) | M68AsEa(s));
+    return M68AsExt(s);
+  }
+  if (d->kind == M68K_D) {
+    M68AsW(w | (d->rn << 9) | zf | M68AsEa(s));
+    return M68AsExt(s);
+  }
+  if (s->kind == M68K_D && M68AsIs(d, M68C_MALT)) {
+    M68AsW(w | 0x100 | (s->rn << 9) | zf | M68AsEa(d));
+    return M68AsExt(d);
+  }
+  return M68AsFail("one operand of %s must be a register or #immediate", mn);
+}
+
+I64 M68AsLogic(U8 *mn, U8 *b, U8 **op, CM68AsOp *s, CM68AsOp *d)
+{
+  //and or eor, andi ori eori
+  I64 k = 0, w = 0x8000, zf = M68AsZf;
+  Bool imm = b[StrLen(b) - 1] == 'i', sr;
+  if (b[0] == 'a') {
+    k = 0x0200;
+    w = 0xC000;
+  } else if (b[0] == 'e') {
+    k = 0x0A00;
+    w = 0xB000;
+  }
+  sr = AsmTextEq(op[1], "%sr");
+  if (s->kind == M68K_IMM && (sr || AsmTextEq(op[1], "%ccr"))) {
+    if (sr) {
+      if (M68AsNoSize(mn, "w"))
+        return -1;
+    } else if (M68AsNoSize(mn, "b"))
+      return -1;
+    M68AsW(k | 0x3C | zf);
+    return M68AsExt(s);
+  }
+  if (s->kind > M68K_IMM || d->kind > M68K_IMM)
+    return 0;
+  if (M68AsNoSize(mn, "bwl"))
+    return -1;
+  if (s->kind == M68K_IMM && M68AsIs(d, M68C_DALT)) {
+    M68AsW(k | zf | M68AsEa(d));
+    return M68AsExt2(s, d);
+  }
+  if (imm)
+    return M68AsFail("%s takes #immediate and a data register or memory", mn);
+  if (b[0] == 'e') {
+    //eor exists only as eor Dn,<ea>
+    if (s->kind != M68K_D || !M68AsIs(d, M68C_DALT))
+      return M68AsFail("%s takes a data register or #immediate first", mn);
+  } else if (d->kind == M68K_D && M68AsIs(s, M68C_DATA)) {
+    M68AsW(w | (d->rn << 9) | zf | M68AsEa(s));
+    return M68AsExt(s);
+  } else if (s->kind != M68K_D || !M68AsIs(d, M68C_MALT))
+    return M68AsFail("%s works on data registers, memory and #immediate, one of them not memory", mn);
+  M68AsW(w | 0x100 | (s->rn << 9) | zf | M68AsEa(d));
+  return M68AsExt(d);
+}
+
+I64 M68AsCmp(U8 *mn, U8 *b, CM68AsOp *s, CM68AsOp *d)
+{
+  //cmp cmpa cmpi cmpm
+  I64 form = b[3], zf = M68AsZf, w = 0xB0C0;
+  if (s->kind > M68K_IMM || d->kind > M68K_IMM)
+    return 0;
+  if (M68AsNoSize(mn, "bwl") || M68AsByteA(s) || M68AsByteA(d))
+    return -1;
+  if ((!form || form == 'a') && d->kind == M68K_A) {
+    if (m68as_sz == 'l')
+      w = 0xB1C0;
+    M68AsW(w | (d->rn << 9) | M68AsEa(s));
+    return M68AsExt(s);
+  }
+  if ((!form || form == 'i') && s->kind == M68K_IMM && M68AsIs(d, M68C_DATA) && d->kind != M68K_IMM) {
+    M68AsW(0x0C00 | zf | M68AsEa(d));
+    return M68AsExt2(s, d);
+  }
+  if ((!form || form == 'm') && s->kind == M68K_POST && d->kind == M68K_POST) {
+    M68AsW(0xB108 | (d->rn << 9) | zf | s->rn);
+    return 1;
+  }
+  if (!form && d->kind == M68K_D) {
+    M68AsW(0xB000 | (d->rn << 9) | zf | M68AsEa(s));
+    return M68AsExt(s);
+  }
+  return M68AsFail("%s compares its SECOND operand, a register (or memory with #immediate)", mn);
+}
+
+I64 M68AsMulDiv(U8 *mn, U8 *b, U8 **op, CM68AsOp *s)
+{
+  //mulu muls divu divs, divul divsl
+  I64 two, hi = 0, lo = 0, x;
+  Bool div = b[0] == 'd', sgn = b[3] == 's';
+  if (!M68AsIs(s, M68C_DATA))
+    return 0;
+  if (b[4]) {
+    if (M68AsNoSize(mn, "l"))
+      return -1;
+  } else if (M68AsNoSize(mn, "wl"))
+    return -1;
+  two = M68AsDPair(op[1], &hi, &lo);
+  if (!two || (two == 2 && m68as_sz == 'w'))
+    return M68AsFail("%s takes a data register, or with .l two: Dh:Dl", mn);
+  if (m68as_sz == 'w') {
+    x = 0xC0C0;
+    if (div)
+      x = 0x80C0;
+    if (sgn)
+      x |= 0x100;
+    M68AsW(x | (lo << 9) | M68AsEa(s));
+    return M68AsExt(s);
+  }
+  x = 0x4C00;
+  if (div)
+    x = 0x4C40;
+  M68AsW(x | M68AsEa(s));
+  x = lo << 12;
+  if (sgn)
+    x |= 0x800;
+  if (two == 2 && !b[4])
+    x |= 0x400;
+  if (div || two == 2)
+    x |= hi;
+  M68AsW(x);
+  return M68AsExt(s);
+}
+
+I64 M68AsShiftType(U8 *b)
+{
+  //asl asr 0, lsl lsr 1, roxl roxr 2, rol ror 3; -1: not a shift
+  if (!StrCmp(b, "asl") || !StrCmp(b, "asr"))
+    return 0;
+  if (!StrCmp(b, "lsl") || !StrCmp(b, "lsr"))
+    return 1;
+  if (!StrCmp(b, "roxl") || !StrCmp(b, "roxr"))
+    return 2;
+  if (!StrCmp(b, "rol") || !StrCmp(b, "ror"))
+    return 3;
+  return -1;
+}
+
+I64 M68AsShift(U8 *mn, U8 *b, I64 n, CM68AsOp *s, CM68AsOp *d)
+{
+  I64 type = M68AsShiftType(b), w = 0xE000, zf = M68AsZf;
+  if (b[StrLen(b) - 1] == 'l')
+    w |= 0x100;
+  if (n == 1 && M68AsIs(s, M68C_MALT)) {
+    //memory: one bit, a word
+    if (M68AsNoSize(mn, "w"))
+      return -1;
+    M68AsW(w | 0xC0 | (type << 9) | M68AsEa(s));
+    return M68AsExt(s);
+  }
+  if (n != 2 || d->kind != M68K_D || (s->kind != M68K_IMM && s->kind != M68K_D))
+    return M68AsFail("%s takes #1..8 or a data register, then a data register (or one memory word)", mn);
+  if (M68AsNoSize(mn, "bwl"))
+    return -1;
+  w |= zf | (type << 3) | d->rn;
+  if (s->kind == M68K_IMM) {
+    if (s->v < 1 || s->v > 8)
+      return M68AsFail("an immediate shift is #1..8%s", "");
+    M68AsW(w | ((s->v & 7) << 9));
+  } else
+    M68AsW(w | 0x20 | (s->rn << 9));
+  return 1;
+}
+
+I64 M68AsBit(U8 *mn, U8 *b, CM68AsOp *s, CM68AsOp *d)
+{
+  //btst bchg bclr bset
+  I64 k = 0, cls = M68C_DALT, want = 'b', top = 7;
+  if (b[1] == 't')
+    cls = M68C_DATA;
+  else if (!StrCmp(b, "bchg"))
+    k = 0x40;
+  else if (!StrCmp(b, "bclr"))
+    k = 0x80;
+  else
+    k = 0xC0;
+  if ((s->kind != M68K_IMM && s->kind != M68K_D) || d->kind > M68K_IMM)
+    return 0;
+  if (!M68AsIs(d, cls) || (s->kind == M68K_IMM && d->kind == M68K_IMM))
+    return M68AsFail("%s cannot take that operand", mn);
+  if (d->kind == M68K_D) {
+    want = 'l';
+    top = 31;
+  }
+  if (m68as_sz && m68as_sz != want)
+    return M68AsFail("%s is .l on a data register and .b on memory", b);
+  if (s->kind == M68K_IMM) {
+    if (s->v < 0 || s->v > top)
+      return M68AsFail("the bit number is 0..31 in a data register, 0..7 in memory%s", "");
+    M68AsW(0x0800 | k | M68AsEa(d));
+    M68AsW(s->v);
+  } else
+    M68AsW(0x0100 | (s->rn << 9) | k | M68AsEa(d));
+  m68as_sz = 'b';
+  return M68AsExt(d);
+}
+
+I64 M68AsMovem(U8 *mn, U8 **op, CM68AsOp *s, CM68AsOp *d)
+{
+  I64 m, w = 0, k, zf = 0;
+  if (M68AsNoSize(mn, "wl"))
+    return -1;
+  if (m68as_sz == 'l')
+    zf = 0x40;
+  m = M68AsRegList(op[0]);
+  if (m && (M68AsIs(d, M68C_CALT) || d->kind == M68K_PRE)) {
+    if (d->kind == M68K_PRE) {
+      //-(An) reads the mask from the other end
+      for (k = 0; k < 16; k++)
+        if ((m >> k) & 1)
+          w |= 0x8000 >> k;
+      m = w;
+    }
+    M68AsW(0x4880 | zf | M68AsEa(d));
+    M68AsW(m);
+    return M68AsExt(d);
+  }
+  m = M68AsRegList(op[1]);
+  if (m && (M68AsIs(s, M68C_CTL) || s->kind == M68K_POST)) {
+    M68AsW(0x4C80 | zf | M68AsEa(s));
+    M68AsW(m);
+    return M68AsExt(s);
+  }
+  return M68AsFail("%s takes a register list and -(%%aN), or (%%aN)+ and a list, or other memory", mn);
+}
+
+I64 M68AsOneOp(U8 *mn, U8 *b, CM68AsOp *s)
+{
+  //one operand: neg negx not clr tst, jsr jmp pea, tas, s<cc>, swap ext unlk trap
+  I64 k = -1, sz = m68as_sz, cls = M68C_DALT;
+  if (!StrCmp(b, "neg"))
+    k = 0x4400;
+  else if (!StrCmp(b, "negx"))
+    k = 0x4000;
+  else if (!StrCmp(b, "not"))
+    k = 0x4600;
+  else if (!StrCmp(b, "clr"))
+    k = 0x4200;
+  else if (!StrCmp(b, "tst")) {
+    k = 0x4A00;
+    cls = M68C_ALL;
+  }
+  if (k >= 0) {
+    if (s->kind > M68K_IMM)
+      return 0;
+    if (M68AsNoSize(mn, "bwl") || M68AsByteA(s))
+      return -1;
+    if (!M68AsIs(s, cls))
+      return M68AsFail("%s cannot take that operand", mn);
+    M68AsW(k | M68AsZf | M68AsEa(s));
+    return M68AsExt(s);
+  }
+  if (!StrCmp(b, "jsr"))
+    k = 0x4E80;
+  else if (!StrCmp(b, "jmp"))
+    k = 0x4EC0;
+  else if (!StrCmp(b, "pea"))
+    k = 0x4840;
+  if (k >= 0 && M68AsIs(s, M68C_CTL) && (!sz || (sz == 'l' && k == 0x4840))) {
+    M68AsW(k | M68AsEa(s));
+    return M68AsExt(s);
+  }
+  if (!StrCmp(b, "swap") && s->kind == M68K_D && (!sz || sz == 'w')) {
+    M68AsW(0x4840 | s->rn);
+    return 1;
+  }
+  if (!StrCmp(b, "ext") && s->kind == M68K_D && (sz == 'w' || sz == 'l')) {
+    if (sz == 'w')
+      M68AsW(0x4880 | s->rn);
+    else
+      M68AsW(0x48C0 | s->rn);
+    return 1;
+  }
+  if (!StrCmp(b, "unlk") && s->kind == M68K_A && !sz) {
+    M68AsW(0x4E58 | s->rn);
+    return 1;
+  }
+  if (!StrCmp(b, "trap") && s->kind == M68K_IMM && !sz) {
+    if (s->v < 0 || s->v > 15)
+      return M68AsFail("%s takes #0..15", mn);
+    M68AsW(0x4E40 | s->v);
+    return 1;
+  }
+  if (sz && sz != 'b')
+    return 0;
+  if (!StrCmp(b, "tas") && M68AsIs(s, M68C_DALT)) {
+    M68AsW(0x4AC0 | M68AsEa(s));
+    return M68AsExt(s);
+  }
+  //GNU spells shs and slo scc and scs
+  if (b[0] == 's' && M68AsIs(s, M68C_DALT) && StrCmp(b, "shs") && StrCmp(b, "slo")) {
+    k = M68AsCond(b + 1);
+    if (k >= 0) {
+      M68AsW(0x50C0 | (k << 8) | M68AsEa(s));
+      return M68AsExt(s);
+    }
+  }
+  return 0;
+}
+
+I64 M68AsDbcc(U8 *mn, U8 *b, U8 **op, CM68AsOp *s)
+{
+  I64 k, t = 0;
+  if (!StrCmp(b, "dbra"))
+    k = 1;
+  else
+    k = M68AsCond(b + 2);
+  if (k < 0 || !StrCmp(b, "dblo"))
+    return 0;
+  if (s->kind != M68K_D || (m68as_sz && m68as_sz != 'w'))
+    return M68AsFail("%s takes a data register and a target", mn);
+  if (!AsmTextTarget(m68as_a, op[1], &t))
+    return -1;
+  t -= AsmTextPc(m68as_a) + 2;
+  if (t < -32768 || t > 32767)
+    return M68AsFail("the target does not reach%s", "");
+  M68AsW(0x50C8 | (k << 8) | s->rn);
+  M68AsW(t & 0xFFFF);
+  return 1;
+}
+
+I64 M68AsTwoRegs(U8 *mn, U8 *b, CM68AsOp *s, CM68AsOp *d)
+{
+  //lea exg link
+  I64 sz = m68as_sz;
+  if (!StrCmp(b, "lea") && d->kind == M68K_A && M68AsIs(s, M68C_CTL) && (!sz || sz == 'l')) {
+    M68AsW(0x41C0 | (d->rn << 9) | M68AsEa(s));
+    return M68AsExt(s);
+  }
+  if (!StrCmp(b, "exg") && !sz && s->kind <= M68K_A && d->kind <= M68K_A) {
+    if (s->kind == M68K_D && d->kind == M68K_D)
+      M68AsW(0xC140 | (s->rn << 9) | d->rn);
+    else if (s->kind == d->kind)
+      M68AsW(0xC148 | (s->rn << 9) | d->rn);
+    else if (s->kind == M68K_D)
+      //the data register's field is first
+      M68AsW(0xC188 | (s->rn << 9) | d->rn);
+    else
+      M68AsW(0xC188 | (d->rn << 9) | s->rn);
+    return 1;
+  }
+  if (!StrCmp(b, "link") && s->kind == M68K_A && d->kind == M68K_IMM && sz != 'b') {
+    if (!sz) {
+      m68as_sz = 'w';
+      if (d->v < -32768 || d->v > 32767)
+        m68as_sz = 'l';
+    }
+    if (m68as_sz == 'w') {
+      if (d->v < -32768 || d->v > 32767)
+        return M68AsFail("%s takes -32768..32767", mn);
+      M68AsW(0x4E50 | s->rn);
+    } else
+      M68AsW(0x4808 | s->rn);
+    return M68AsExt(d);
+  }
+  return 0;
+}
+
+I64 M68AsEaForms(U8 *mn, U8 *b, I64 n, U8 **op, CM68AsOp *s, CM68AsOp *d)
+{
+  //The families with a general effective address, every size and mode the 68040 has for them.
+  if (n == 1) {
+    if (M68AsShiftType(b) >= 0)
+      return M68AsShift(mn, b, n, s, d);
+    return M68AsOneOp(mn, b, s);
+  }
+  if (!n) {
+    if (M68AsShiftType(b) >= 0)
+      return M68AsShift(mn, b, n, s, d);
+    if (!StrCmp(b, "trapv") && !m68as_sz) {
+      M68AsW(0x4E76);
+      return 1;
+    }
+    return 0;
+  }
+  if (n != 2)
+    return 0;
+  if (!StrCmp(b, "move") || !StrCmp(b, "movea"))
+    return M68AsMove(mn, b, op, s, d);
+  if ((!StrNCmp(b, "add", 3) || !StrNCmp(b, "sub", 3)) && (!b[3] || (!b[4] && AsmTextChr("aiqx", b[3]))))
+    return M68AsAddSub(mn, b, s, d);
+  if (!StrNCmp(b, "cmp", 3) && (!b[3] || (!b[4] && AsmTextChr("aim", b[3]))))
+    return M68AsCmp(mn, b, s, d);
+  if (!StrCmp(b, "and") || !StrCmp(b, "or") || !StrCmp(b, "eor") || !StrCmp(b, "andi") || !StrCmp(b, "ori") || !StrCmp(b, "eori"))
+    return M68AsLogic(mn, b, op, s, d);
+  if (!StrCmp(b, "mulu") || !StrCmp(b, "muls") || !StrCmp(b, "divu") || !StrCmp(b, "divs") || !StrCmp(b, "divul") || !StrCmp(b, "divsl"))
+    return M68AsMulDiv(mn, b, op, s);
+  if (M68AsShiftType(b) >= 0)
+    return M68AsShift(mn, b, n, s, d);
+  if (!StrCmp(b, "btst") || !StrCmp(b, "bchg") || !StrCmp(b, "bclr") || !StrCmp(b, "bset"))
+    return M68AsBit(mn, b, s, d);
+  if (!StrCmp(b, "movem"))
+    return M68AsMovem(mn, op, s, d);
+  if (b[0] == 'd' && b[1] == 'b')
+    return M68AsDbcc(mn, b, op, s);
+  return M68AsTwoRegs(mn, b, s, d);
 }
 
 I64 M68AsFpOp(U8 *base)
@@ -355,15 +1142,16 @@ I64 BSAAsmStmt(CAsmText *a, U8 *stmt, U8 *out)
   U8 base[16];
   U8 x[96];
   U8 *dot;
-  U8 *colon;
   CM68AsOp o0, o1, o2;
-  I64 n = AsmTextSplit(stmt, &mn, op, 4), r, t = 0, rc = 0, cond, sz = 0, szf, i, l, k, dh, dl, type, dir, src, dst, dc1, dc2, du1, du2, an1, an2, k1, k2, k3, k4;
+  I64 n = AsmTextSplit(stmt, &mn, op, 4), r, t = 0, rc = 0, cond, sz = 0, i, l, k, dc1, dc2, du1, du2, an1, an2, k1, k2, k3, k4;
   Bool d0, d1;
   if (n < 0) {
     StrPrint(a->err, "too many operands");
     return -1;
   }
   m68as_p = out;
+  m68as_out = out;
+  m68as_a = a;
   r = AsmTextPc(a);
   o0.kind = M68K_OTHER;
   o1.kind = M68K_OTHER;
@@ -386,19 +1174,20 @@ I64 BSAAsmStmt(CAsmText *a, U8 *stmt, U8 *out)
   dot = AsmTextChr(base, '.');
   if (dot) {
     sz = dot[1];
-    if (dot[2]) {
+    if (!sz || dot[2]) {
       StrPrint(a->err, "bad size suffix in '%s'", mn);
       return -1;
     }
     *dot = 0;
   }
-  szf = M68K_SZL;
-  if (sz == 'b')
-    szf = M68K_SZB;
-  else if (sz == 'w')
-    szf = M68K_SZW;
   d0 = o0.kind == M68K_D;
   d1 = o1.kind == M68K_D;
+  m68as_sz = sz;
+  k = M68AsEaForms(mn, base, n, op, &o0, &o1);
+  if (k < 0)
+    return -1;
+  if (k)
+    return m68as_p - out;
   if (!StrCmp(base, "rts") && !n && !sz)
     M68AsW(0x4E75);
   else if (!StrCmp(base, "nop") && !n && !sz)
@@ -408,19 +1197,10 @@ I64 BSAAsmStmt(CAsmText *a, U8 *stmt, U8 *out)
   else if (!StrCmp(base, "stop") && n == 1 && o0.kind == M68K_IMM && !sz) {
     M68AsW(0x4E72);
     M68AsW(o0.v & 0xFFFF);
-  } else if ((!StrCmp(base, "jsr") || !StrCmp(base, "jmp")) && n == 1 && o0.kind == M68K_AIND && !sz) {
-    if (base[1] == 's')
-      M68AsW(0x4E90 | o0.rn);
-    else
-      M68AsW(0x4ED0 | o0.rn);
   } else if (!StrCmp(base, "pflush") && n == 1 && o0.kind == M68K_AIND && !sz)
     M68AsW(0xF508 | o0.rn);
   else if (!StrCmp(base, "cpusha") && n == 1 && !sz && o0.kind == M68K_OTHER && M68AsCaches(op[0]) >= 0)
     M68AsW(0xF438 | M68AsCaches(op[0]) << 6);
-  else if (!StrCmp(base, "tas") && n == 1 && o0.kind == M68K_AIND && !sz)
-    M68AsW(0x4AD0 | o0.rn);
-  else if (!StrCmp(base, "clr") && n == 1 && sz == 'b' && o0.kind == M68K_AIND)
-    M68AsW(0x4210 | o0.rn);
   else if (n == 1 && base[0] == 'b' && (sz == 's' || sz == 'w' || sz == 'l') && (!StrCmp(base, "bra") || !StrCmp(base, "bsr") || M68AsCond(base + 1) >= 0)) {
     if (!StrCmp(base, "bra"))
       cond = 0;
@@ -439,25 +1219,9 @@ I64 BSAAsmStmt(CAsmText *a, U8 *stmt, U8 *out)
   } else if (n == 1 && !sz && base[0] == 'b') {
     StrPrint(a->err, "a branch must name its size: %s.s, %s.w or %s.l", mn, mn, mn);
     return -1;
-  } else if (n == 1 && d0 && base[0] == 's' && !sz && (cond = M68AsCond(base + 1)) >= 0)
-    M68AsW(0x50C0 | (cond << 8) | o0.rn);
-  else if (n == 1 && d0 && !sz && base[0] == 'f' && base[1] == 's' && (cond = M68AsFsCond(base + 2)) >= 0) {
+  } else if (n == 1 && d0 && !sz && base[0] == 'f' && base[1] == 's' && (cond = M68AsFsCond(base + 2)) >= 0) {
     M68AsW(0xF240 | o0.rn);
     M68AsW(cond & 0x3F);
-  } else if (n == 1 && sz == 'l' && d0 && (!StrCmp(base, "neg") || !StrCmp(base, "negx") || !StrCmp(base, "not") || !StrCmp(base, "tst"))) {
-    if (!StrCmp(base, "neg"))
-      M68AsW(0x4480 | o0.rn);
-    else if (!StrCmp(base, "negx"))
-      M68AsW(0x4080 | o0.rn);
-    else if (!StrCmp(base, "not"))
-      M68AsW(0x4680 | o0.rn);
-    else
-      M68AsW(0x4A80 | o0.rn);
-  } else if (!StrCmp(base, "ext") && n == 1 && d0 && (sz == 'w' || sz == 'l')) {
-    if (sz == 'w')
-      M68AsW(0x4880 | o0.rn);
-    else
-      M68AsW(0x48C0 | o0.rn);
   } else if (!StrCmp(base, "extb") && n == 1 && d0 && sz == 'l')
     M68AsW(0x49C0 | o0.rn);
   else if (!StrCmp(base, "moveq") && n == 2 && !sz && o0.kind == M68K_IMM && d1) {
@@ -466,109 +1230,19 @@ I64 BSAAsmStmt(CAsmText *a, U8 *stmt, U8 *out)
       return -1;
     }
     M68AsW(0x7000 | (o1.rn << 9) | (o0.v & 0xFF));
-  } else if ((!StrCmp(base, "add") || !StrCmp(base, "sub")) && n == 2 && sz == 'l' && d0 && d1) {
-    if (base[0] == 's')
-      M68AsW(0x9080 | (o1.rn << 9) | o0.rn);
-    else
-      M68AsW(0xD080 | (o1.rn << 9) | o0.rn);
-  } else if ((!StrCmp(base, "addx") || !StrCmp(base, "subx")) && n == 2 && sz == 'l' && d0 && d1) {
-    if (base[0] == 's')
-      M68AsW(0x9180 | (o1.rn << 9) | o0.rn);
-    else
-      M68AsW(0xD180 | (o1.rn << 9) | o0.rn);
-  } else if ((!StrCmp(base, "and") || !StrCmp(base, "or") || !StrCmp(base, "eor")) && n == 2 && sz == 'l' && d0 && d1) {
-    //eor exists only as EOR.L Dn,<ea>: its register field is the SOURCE
-    if (base[0] == 'e')
-      M68AsW(0xB180 | (o0.rn << 9) | o1.rn);
-    else if (base[0] == 'a')
-      M68AsW(0xC080 | (o1.rn << 9) | o0.rn);
-    else
-      M68AsW(0x8080 | (o1.rn << 9) | o0.rn);
-  } else if ((!StrCmp(base, "addq") || !StrCmp(base, "subq")) && n == 2 && sz == 'l' && o0.kind == M68K_IMM && d1) {
-    if (o0.v < 1 || o0.v > 8) {
-      StrPrint(a->err, "%s takes #1..8", mn);
-      return -1;
-    }
-    M68AsW(0x5000 | ((o0.v & 7) << 9) | ((base[0] == 's') << 8) | (2 << 6) | o1.rn);
-  } else if (!StrCmp(base, "andi") && n == 2 && sz == 'l' && o0.kind == M68K_IMM && d1) {
-    M68AsW(0x0280 | o1.rn);
-    M68AsL(o0.v & 0xFFFFFFFF);
-  } else if (!StrCmp(base, "subi") && n == 2 && sz == 'l' && o0.kind == M68K_IMM && d1) {
-    M68AsW(0x0480 | o1.rn);
-    M68AsL(o0.v & 0xFFFFFFFF);
-  } else if ((!StrCmp(base, "andi") || !StrCmp(base, "ori")) && n == 2 && sz == 'w' && o0.kind == M68K_IMM && o1.kind == M68K_OTHER && AsmTextEq(op[1], "%sr")) {
-    if (base[0] == 'a')
-      M68AsW(0x027C);
-    else
-      M68AsW(0x007C);
-    M68AsW(o0.v & 0xFFFF);
-  } else if (!StrCmp(base, "move") && n == 2 && sz == 'w' && o0.kind == M68K_OTHER && AsmTextEq(op[0], "%sr") && d1)
-    M68AsW(0x40C0 | o1.rn);
-  else if (!StrCmp(base, "move") && n == 2 && sz == 'w' && d0 && o1.kind == M68K_OTHER && AsmTextEq(op[1], "%sr"))
-    M68AsW(0x46C0 | o0.rn);
-  else if (!StrCmp(base, "move") && n == 2 && sz == 'w' && o0.kind == M68K_OTHER && AsmTextEq(op[0], "%ccr")) {
-    //MOVE from CCR (68010+), to a no-extension ea that is not An: the host's M68MoveCcrToEa
-    dst = M68AsEaNoExt(&o1);
-    if (dst < 0 || dst >> 3 == 1) {
-      StrPrint(a->err, "move.w %%ccr takes %%dN, (%%aN), (%%aN)+ or -(%%aN)");
-      return -1;
-    }
-    M68AsW(0x42C0 | dst);
-  } else if (!StrCmp(base, "move") && n == 2 && sz == 'w' && o1.kind == M68K_OTHER && AsmTextEq(op[1], "%ccr")) {
-    //MOVE to CCR: the host's M68MoveEaToCcr
-    src = M68AsEaNoExt(&o0);
-    if (src < 0 || src >> 3 == 1) {
-      StrPrint(a->err, "move.w to %%ccr takes %%dN, (%%aN), (%%aN)+ or -(%%aN)");
-      return -1;
-    }
-    M68AsW(0x44C0 | src);
-  }
-  else if (!StrCmp(base, "movec") && n == 2 && !sz && o0.kind == M68K_OTHER && M68AsCtrlReg(op[0]) >= 0 && d1) {
+  } else if (!StrCmp(base, "movec") && n == 2 && !sz && o0.kind == M68K_OTHER && M68AsCtrlReg(op[0]) >= 0 && d1) {
     M68AsW(0x4E7A);
-    M68AsW((o1.rn << 12) | M68AsCtrlReg(op[0]));
+    M68AsW ((o1.rn << 12) | M68AsCtrlReg(op[0]));
   } else if (!StrCmp(base, "movec") && n == 2 && !sz && d0 && o1.kind == M68K_OTHER && M68AsCtrlReg(op[1]) >= 0) {
     M68AsW(0x4E7B);
-    M68AsW((o0.rn << 12) | M68AsCtrlReg(op[1]));
-  } else if (!StrCmp(base, "bclr") && n == 2 && !sz && o0.kind == M68K_IMM && d1) {
-    if (o0.v < 0 || o0.v > 31) {
-      StrPrint(a->err, "bclr #0..31 on a data register");
-      return -1;
-    }
-    M68AsW(0x0880 | o1.rn);
-    M68AsW(o0.v & 31);
-  } else if (!StrCmp(base, "mulu") && n == 2 && sz == 'l' && d0) {
-    if (StrLen(op[1]) >= 48) {
-      StrPrint(a->err, "bad Dl");
-      return -1;
-    }
-    StrCpy(x, op[1]);
-    dh = 0;
-    colon = AsmTextChr(x, ':');
-    if (colon) {
-      *colon = 0;
-      if (!M68AsRegName(x, &k, &dh) || k != M68K_D) {
-        StrPrint(a->err, "bad Dh");
-        return -1;
-      }
-      colon++;
-    } else
-      colon = x;
-    if (!M68AsRegName(colon, &k, &dl) || k != M68K_D) {
-      StrPrint(a->err, "bad Dl");
-      return -1;
-    }
-    M68AsW(0x4C00 | o0.rn);
-    if (colon != x)
-      M68AsW((dl << 12) | (1 << 10) | dh);
-    else
-      M68AsW(dl << 12);
+    M68AsW ((o0.rn << 12) | M68AsCtrlReg(op[1]));
   } else if (!StrCmp(base, "cas") && n == 3 && sz == 'b' && d0 && d1) {
     if (!M68AsOp(op[2], &o2) || o2.kind != M68K_AIND) {
       StrPrint(a->err, "cas.b Dc,Du,(An)");
       return -1;
     }
     M68AsW(0x0AD0 | o2.rn);
-    M68AsW((o1.rn << 6) | o0.rn);
+    M68AsW ((o1.rn << 6) | o0.rn);
   } else if (!StrCmp(base, "cas2") && n == 3 && sz == 'l') {
     if (!M68AsPairRegs(op[0], &k1, &dc1, &k2, &dc2, FALSE) || !M68AsPairRegs(op[1], &k3, &du1, &k4, &du2, FALSE) || k1 || k2 || k3 || k4 || !M68AsPairRegs(op[2], &k1, &an1, &k2, &an2, TRUE)) {
       StrPrint(a->err, "cas2.l takes data registers and (An):(An)");
@@ -577,98 +1251,22 @@ I64 BSAAsmStmt(CAsmText *a, U8 *stmt, U8 *out)
     M68AsW(0x0EFC);
     M68AsW(0x8000 | (an1 << 12) | (du1 << 6) | dc1);
     M68AsW(0x8000 | (an2 << 12) | (du2 << 6) | dc2);
-  } else if (n == 2 && sz == 'l' && d1 && (o0.kind == M68K_IMM || d0) && M68AsShift(base, &type, &dir)) {
-    if (o0.kind == M68K_IMM) {
-      if (o0.v < 1 || o0.v > 8) {
-        StrPrint(a->err, "an immediate shift is #1..8");
-        return -1;
-      }
-      M68AsW(0xE000 | ((o0.v & 7) << 9) | (dir << 8) | (2 << 6) | (type << 3) | o1.rn);
-    } else
-      M68AsW(0xE000 | (o0.rn << 9) | (dir << 8) | (2 << 6) | (1 << 5) | (type << 3) | o1.rn);
   } else if (!StrCmp(base, "lea") && n == 2 && o1.kind == M68K_A) {
-    if (o0.kind == M68K_DISP) {
-      M68AsW(0x41C0 | (o1.rn << 9) | 0x28 | o0.rn);
-      rc = M68AsD16(o0.v);
-    } else {
-      //(target.l,%pc): the full-format PC form, always 32-bit
-      l = StrLen(op[0]);
-      if (l >= 96 || l <= 8 || op[0][0] != '(' || !AsmTextEq(op[0] + l - 7, ".l,%pc)")) {
-        StrPrint(a->err, "lea takes d16(%%aN) or (target.l,%%pc)");
-        return -1;
-      }
-      StrCpy(x, op[0]);
-      x[l - 7] = 0;
-      if (!AsmTextTarget(a, x + 1, &t))
-        return -1;
-      M68AsW(0x41C0 | (o1.rn << 9) | 0x3B);
-      M68AsW(0x0170);
-      M68AsL((t - (r + 2)) & 0xFFFFFFFF);
-    }
-  } else if ((!StrCmp(base, "move") || !StrCmp(base, "movea")) && n == 2 && sz) {
-    if (base[4] == 'a' && o1.kind != M68K_A) {
-      StrPrint(a->err, "movea needs an address register destination");
+    //(target.l,%pc): the full-format PC form, always 32-bit
+    l = StrLen(op[0]);
+    if (l >= 96 || l <= 8 || op[0][0] != '(' || !AsmTextEq(op[0] + l - 7, ".l,%pc)")) {
+      StrPrint(a->err, "lea takes a memory address, not a register, #immediate, (%%aN)+ or -(%%aN)");
       return -1;
     }
-    if (o1.kind == M68K_A && sz == 'b') {
-      StrPrint(a->err, "no byte move to an address register");
+    StrCpy(x, op[0]);
+    x[l - 7] = 0;
+    if (!AsmTextTarget(a, x + 1, &t))
       return -1;
-    }
-    if (o0.kind == M68K_IMM && sz == 'l') {
-      if (o1.kind == M68K_A) {
-        M68AsW(0x2040 | (o1.rn << 9) | 0x3C);
-        M68AsL(o0.v & 0xFFFFFFFF);
-      } else if (d1) {
-        M68AsMoveSz(M68K_SZL, 0, o1.rn, 0x3C);
-        M68AsL(o0.v & 0xFFFFFFFF);
-      } else {
-        StrPrint(a->err, "move.l #imm takes a register destination");
-        return -1;
-      }
-    } else if (o0.kind == M68K_DISP && d1) {
-      if (!o0.v)
-        M68AsMoveSz(szf, 0, o1.rn, 0x10 | o0.rn);
-      else {
-        M68AsMoveSz(szf, 0, o1.rn, 0x28 | o0.rn);
-        rc = M68AsD16(o0.v);
-      }
-    } else if (o0.kind == M68K_DISP && o1.kind == M68K_A && sz == 'l') {
-      if (!o0.v)
-        M68AsW(0x2040 | (o1.rn << 9) | 0x10 | o0.rn);
-      else {
-        M68AsW(0x2040 | (o1.rn << 9) | 0x28 | o0.rn);
-        rc = M68AsD16(o0.v);
-      }
-    } else if (o1.kind == M68K_DISP && d0) {
-      if (!o1.v)
-        M68AsMoveSz(szf, 2, o1.rn, o0.rn);
-      else {
-        M68AsMoveSz(szf, 5, o1.rn, o0.rn);
-        rc = M68AsD16(o1.v);
-      }
-    } else if (o1.kind == M68K_DISP && o0.kind == M68K_A && sz == 'l') {
-      if (!o1.v)
-        M68AsMoveSz(M68K_SZL, 2, o1.rn, 0x08 | o0.rn);
-      else {
-        M68AsMoveSz(M68K_SZL, 5, o1.rn, 0x08 | o0.rn);
-        rc = M68AsD16(o1.v);
-      }
-    } else {
-      src = M68AsEaNoExt(&o0);
-      dst = M68AsEaNoExt(&o1);
-      if (src < 0 || dst < 0) {
-        StrPrint(a->err, "no move encoder for these operands");
-        return -1;
-      }
-      M68AsMoveSz(szf, dst >> 3, dst & 7, src);
-    }
-    if (!rc && ((o0.kind == M68K_DISP && !o0.v) || (o1.kind == M68K_DISP && !o1.v))) {
-      StrPrint(a->err, "a zero displacement: write (%%aN), which is what this encodes");
-      return -1;
-    }
-  }
-  //floating point
-  else if (!StrCmp(base, "fmove") && n == 2 && sz == 'l' && d0 && o1.kind == M68K_FP)
+    M68AsW(0x41C0 | (o1.rn << 9) | 0x3B);
+    M68AsW(0x0170);
+    M68AsL ((t - (r + 2)) & 0xFFFFFFFF);
+  } else if (!StrCmp(base, "fmove") && n == 2 && sz == 'l' && d0 && o1.kind == M68K_FP)
+    //floating point from here on
     M68AsFpFromEa(M68K_FMT_L, 0x00, o1.rn, o0.rn);
   else if (!StrCmp(base, "fmove") && n == 2 && sz == 'l' && o0.kind == M68K_FP && d1)
     M68AsFpToEa(M68K_FMT_L, o0.rn, o1.rn);
@@ -699,7 +1297,7 @@ I64 BSAAsmStmt(CAsmText *a, U8 *stmt, U8 *out)
       return -1;
     }
     M68AsW(0xF200);
-    M68AsW((o0.rn << 10) | (o1.rn << 7) | k);
+    M68AsW ((o0.rn << 10) | (o1.rn << 7) | k);
   } else {
     StrPrint(a->err, "no m68k encoder for this form (%s with %d operand(s))", mn, n);
     return -1;

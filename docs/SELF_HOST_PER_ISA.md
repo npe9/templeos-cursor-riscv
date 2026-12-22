@@ -1885,6 +1885,15 @@ arm64, arm32, m68k and (after X1) x86-64, 2026-11-24** (`make isa-table-check`, 
   passes `asm-catalog-check`.
 * Controls (`--self-test`): a flipped bit, a deleted doc row, a deleted catalog row, a `|` in a
   summary, and a stale render each go red.
+* **m68k holds the forms people type, not only the ones the back end emits (2026-12-22):** 90/294
+  rows. One effective-address encoder (host `M68AsmEaForms`, guest `M68AsEaForms`) covers move,
+  add/sub, the logic and compare families, multiply/divide, shifts, bit operations, movem, link,
+  dbcc and more in every size and addressing mode, indexed, absolute and PC-relative included.
+  `make m68k-ea-check` generates 40,479 combinations and holds the host to GNU's bytes (9,435
+  accepted, the rest refused); `make m68k-ea-guest` holds the guest assembler, on the 68040, to
+  the host's answer for each. It follows GNU's substitutions (`add #1..8` is addq, `cmp #n` is
+  cmpi, `move.l #n,Dn` is moveq when it fits). It is stricter in the seven ways the check lists
+  by name; the one people meet is that a mnemonic must name its size, where GNU assumes `.w`.
 * **Not yet:** nothing DISPLAYS these docs on a non-RISC-V port, because no kernel there runs a
   REPL; T3 is the first consumer. The prose (summary, semantics) is written from the manuals and
   no tool checks it. The table is concrete instances, not encoding templates: T2 decides the

@@ -9,6 +9,26 @@ bra.s . + 4; moveq #1, %d3 => none          // the branch skips the moveq: d3 st
 subq.l #5, %d0             => d0=0, ccr=4   // Z
 illegal                    => FAULT         // the stub survives a fault...
 move.l (%a2), %d4          => d4=8, ccr=0   // ...and the context from before it is intact (move clears the Z subq set)
+# WHAT PEOPLE TYPE FIRST: divide, compare, bits, frames, lists of registers, a loop, an array.
+# Expected values from the 68000 manual, not from a run.
+move.l #100007, %d0        => d0=186a7
+divu.w #10, %d0            => d0=72710      // remainder 7 : quotient 10000 (0x2710)
+swap %d0                   => d0=27100007
+cmp.w #7, %d0              => ccr=4         // Z: only the low word is compared
+bne.s . + 4; moveq #1, %d3 => d3=1, ccr=0   // equal, so not taken
+cmp.l #10, %d1             => ccr=9         // 8 - 10: N, and C (a borrow), d1 not written
+scs %d5; btst #0, %d1      => d5=ff, ccr=d  // btst: Z because bit 0 is 0, the rest kept
+bset #0, %d1; exg %d1, %a4 => d1=0, a4=9
+muls.w #-3, %d2            => d2=ffffffe8, ccr=8
+add.b #0x18, %d2           => d2=ffffff00, ccr=15   // only the low byte; X Z C
+addx.b %d3, %d3            => d3=3, ccr=0   // 1 + 1 + X
+link.w %a6, #-8            => a6=@sp-4, sp=@sp-c
+unlk %a6; movem.l %d2-%d3/%a4, -(%sp) => a6=0   // 12 bytes pushed: sp is where link left it
+movem.l (%sp)+, %d5-%d7    => d5=ffffff00, d6=3, d7=9, sp=@sp
+moveq #0, %d6; moveq #3, %d7; addq.l #1, %d6; dbra %d7, . - 2 => d6=4, d7=ffff   // 4 passes, ends at -1.w
+move.l #0x11223344, 4(%a2); moveq #1, %d0; move.b 2(%a2,%d0.l*4), %d6 => d0=1, d6=33
+moveq #100, %d0; moveq #7, %d5; divul.l %d5, %d4:%d0 => d0=e, d4=2, d5=7
+divu.w #0, %d0             => FAULT         // divide by zero
 # THE SWEEP: one distinct value into every carried GPR (sp moved above), each expected alone,
 # so a wrong load/store offset or a REGS name out of place on ANY slot goes red.
 moveq #0x20, %d0           => d0=20

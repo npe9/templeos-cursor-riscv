@@ -33,7 +33,8 @@ asm {
   a compile **error**, never a silent drop.
 * Quirks: x86 takes GNU's encoding choice (imm8 > short rax form > imm32, rel8 > rel32;
   `{disp32}` forces rel32), and `mov r64, imm` is not a form yet, so use `movabs`. m68k branches
-  must say `.s`, `.w` or `.l`.
+  must say `.s`, `.w` or `.l`, and so must every m68k mnemonic with more than one size (GNU reads
+  a bare `add` as `add.w`). m68k takes every size and addressing mode for the integer families.
 
 ### The contract a body must honour (measured from `--target <arm>` output)
 
@@ -119,6 +120,9 @@ in `Kernel/Arch/<isa>/ArchAsmStk.HC`. Each step takes several seconds, because i
 3. Gates, cheapest first:
    * `make encoder-check`
    * `make isa-table-check`: every enc row through `--asm` and GNU `as`
+   * m68k: `make m68k-ea-check` (seconds) and `make m68k-ea-guest` (a minute): every mnemonic x
+     size x mode, host against GNU `as`, then the guest assembler against the host. Port a change
+     in `M68AsmEaForms` (host) to `M68AsEaForms` (Compiler/AsmStk_m68k.HC) in the same commit.
    * `make raw-bytes-check`: every ISA block in the tree, host bytes vs GNU `as`, plus refusal rows
    * `make asm-repl-tether-smoke`: the four tether scripts plus the store-drop control
 4. If a Kernel/Arch body changed, also run `make cross-exec-oracle` (once; it is a battery).

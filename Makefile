@@ -120,7 +120,7 @@ codegen-bytediff-record: $(COMPILER_BIN)
 	@chmod +x tests/scripts/run_codegen_bytediff.sh
 	@tests/scripts/run_codegen_bytediff.sh record
 
-.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check raw-bytes-check isa-table-check asm-repl-tether-smoke arm64-kernel-smoke x86-kernel-smoke m68k-kernel-smoke m68k-guest-boot x86-repl arm64-repl m68k-repl k6-parity arch-imports-check backend-controls repl-arch-gap fixture-literals-check
+.PHONY: xchg-atomic-check codegen-bytediff codegen-bytediff-record ic-names ic-names-check x86-exec-oracle cross-exec-oracle arch-neutral-check asm-placement-check arm-harness-check encoder-check raw-bytes-check isa-table-check m68k-ea-check m68k-ea-guest asm-repl-tether-smoke arm64-kernel-smoke x86-kernel-smoke m68k-kernel-smoke m68k-guest-boot x86-repl arm64-repl m68k-repl k6-parity arch-imports-check backend-controls repl-arch-gap fixture-literals-check
 
 # Host HolyC→RISC-V codegen semantics (curated exec oracles + negatives + soft patterns).
 # Host unit test for the M-mode misaligned load/store emulator (bootstrap/holy_misaligned.h).
@@ -188,6 +188,10 @@ cross-exec-oracle:
 	# And each arm's instruction TABLE (tests/isa/<isa>.tsv): every row against GNU as, the
 	# encoder catalog covered by it verbatim, docs both ways, the rendered ArchAsmDoc.HC fresh.
 	@$(MAKE) isa-table-check
+	# And m68k's effective-address families over EVERY size and mode, not the table's rows: the host
+	# against GNU as, then the guest assembler on the 68040 against the host.
+	@$(MAKE) m68k-ea-check
+	@$(MAKE) m68k-ea-guest
 	# And the tethered asm REPL on each arm (T3): the host assembles a line with the T2 encoder,
 	# a stub in that arm's exec harness runs it, and every step's changed registers are exact.
 	@$(MAKE) asm-repl-tether-smoke
@@ -311,6 +315,17 @@ m68k-repl: holyc-riscv
 isa-table-check: holyc-riscv
 	@python3 -I tests/scripts/check_isa_tables.py
 	@python3 -I tests/scripts/check_isa_tables.py --self-test
+
+# 40,000 generated m68k forms (mnemonic x size x source mode x destination mode): the host's
+# assembler gives m68k-elf-as's bytes or refuses, and refuses what GNU takes only for a declared
+# reason. Seconds. m68k-ea-guest: the guest's assembler, on the emulated 68040, gives the host's
+# answer for each of them (about a minute).
+m68k-ea-check: holyc-riscv
+	@python3 -I tests/scripts/check_m68k_ea.py
+	@python3 -I tests/scripts/check_m68k_ea.py --self-test
+
+m68k-ea-guest: holyc-riscv
+	@/bin/bash tests/scripts/run_m68k_ea_guest.sh
 
 # Every asm{} ISA block under Kernel/Arch/<isa>/ (host bytes vs that ISA's GNU as), any BYTES;
 # DU8 line likewise, the refusal rows, then the self-test. Needs the four cross assemblers.
@@ -1900,6 +1915,7 @@ help:
 	@echo "  m68k-guest-boot    - the m68k guest compiles Kernel_m68k and a fresh QEMU boots the BIN it wrote (twin + red control)"
 	@echo "  x86-repl / arm64-repl - boot the HolyC prompt (guest compiler emits the arm's code) on this terminal"
 	@echo "  isa-table-check - tests/isa/<isa>.tsv: every row vs GNU as, encoder catalog covered, docs both ways, ArchAsmDoc.HC fresh"
+	@echo "  m68k-ea-check / m68k-ea-guest - 40,000 generated m68k forms: host asm vs GNU as / guest asm (on the 68040) vs the host"
 	@echo "  raw-bytes-check - every ISA/BYTES; body in Kernel/Arch/<isa>/ against that ISA's GNU as (run by cross-exec-oracle)"
 	@echo "  arch-imports-check - each arm's REPL-image imports, pinned name by name (tests/arch_imports/)"
 	@echo "  k6-parity       - K6: the guest compiler on x86-64/arm64/m68k answers every exec case as the host --target does (after cross-exec-oracle)"
