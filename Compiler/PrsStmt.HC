@@ -305,7 +305,13 @@ U0 PrsGlblVarLst(CCmpCtrl *cc,I64 saved_mode,CHashClass *saved_tmpc,
 	    tmpf->type|=HTF_RESOLVE;
 	  return;
 	case PRS0_EXTERN:
-	  PrsImpSlotNew(cc,PrsFunJoin(cc,tmpc,st,fsp_flags));
+	  tmpf=PrsFunJoin(cc,tmpc,st,fsp_flags);
+	  if (mode&PRSF_NO_LABEL && val && cc->flags&CCF_AOT_COMPILE &&
+		!(tmpf->type&(HTF_IMPORT|HTF_RESOLVE))) {
+	    Free(tmpf->import_name);
+	    tmpf->import_name=StrNew(val); //the forward `_extern` SYM, see AOTGlblsResolve
+	  }
+	  PrsImpSlotNew(cc,tmpf);
 	  return;
 	case PRS0__IMPORT:
 	  if (!(fsp_flags&FSF__))
@@ -1209,6 +1215,10 @@ Bool PrsStmt(CCmpCtrl *cc,I64 try_cnt=0,
 // later body or `F::` label. Kernel/KernelB.HH declares `_extern _CALL I64 Call(..)`
 // and Kernel/Arch/<isa>/ArchCall.HC defines `Call::`, not `_CALL::`
 // (tests/x86/exec/x_callptr.hc). A defined SYM still binds as stock does.
+// SYM is kept (import_name) so AOTGlblsResolve can bind F to a body named SYM that comes
+// LATER, as host/parser.c BindForwardAliases does: `_extern _YIELD U0 Yield();` with
+// `U0 _YIELD()` in Kernel/KRtPort.HC.
+		      import_name=StrNew(cc->cur_str);
 		      if (Lex(cc)!=TK_IDENT)
 			LexExcept(cc,"Expecting type at ");
 		      no_label=PRSF_NO_LABEL; //a glbl var gets storage, see PrsGlblVarLst()
@@ -1259,7 +1269,12 @@ sm_extern_type:
 		    if (Bt(&cc->opts,OPTf_EXTERNS_TO_IMPORTS))
 		      goto sm_import;
 		    Lex(cc);
-		    PrsGlblVarLst(cc,PRS0_EXTERN|PRS1_NULL|no_label,tmpex,0,fsp_flags);
+		    if (no_label) {
+		      PrsGlblVarLst(cc,PRS0_EXTERN|PRS1_NULL|no_label,tmpex,import_name,
+			    fsp_flags);
+		      Free(import_name);
+		    } else
+		      PrsGlblVarLst(cc,PRS0_EXTERN|PRS1_NULL,tmpex,0,fsp_flags);
 		    break;
 		  case KW_IMPORT:
 		    if (cc->token!=TK_IDENT || !(tmpex=cc->hash_entry) ||

@@ -86,7 +86,7 @@ I64 AOTGlblsResolve(CCmpCtrl *cc,CAOT *tmpaot)
   I64 i,j,hi,w1,w2,undef_funs=0;
   CAOTImportExport *tmpie,*tmpie1;
   CAsmUndefHash *tmpauh;
-  CHashExport *tmpex;
+  CHashExport *tmpex,*alias;
   U8 *label;
   Bool undefined;
   CExternUsage *tmpeu,*tmpeu8;
@@ -133,6 +133,33 @@ I64 AOTGlblsResolve(CCmpCtrl *cc,CAOT *tmpaot)
     LinkedLstDel(tmpu->asm_undef_hash);
     Free(tmpu);
     tmpu=tmpu1;
+  }
+
+  //`_extern SYM T F(..);` read before SYM existed left F an extern with SYM in import_name
+  //(PrsGlblVarLst). If this module defines SYM -- a HolyC body or an asm `SYM::` -- F is SYM,
+  //as host/parser.c BindForwardAliases makes it; the walk below then patches F's calls.
+  for (i=0;i<=cc->htc.glbl_hash_table->mask;i++) {
+    tmpex=cc->htc.glbl_hash_table->body[i];
+    while (tmpex) {
+      if (tmpex->type & HTT_FUN && tmpex->import_name &&
+	    !(tmpex->type & (HTF_RESOLVE|HTF_IMPORT))) {
+	tmpf=tmpex(CHashFun *);
+	if ((alias=HashSingleTableFind(tmpex->import_name,
+	      cc->htc.glbl_hash_table,HTT_FUN)) &&
+	      alias->type & HTF_RESOLVE && !(alias->type & HTF_IMPORT)) {
+	  tmpf->exe_addr=alias(CHashFun *)->exe_addr;
+	  tmpf->type|=HTF_RESOLVE;
+	  LBtr(&tmpf->flags,Cf_EXTERN);
+	} else if ((alias=HashSingleTableFind(tmpex->import_name,
+	      cc->htc.glbl_hash_table,HTT_EXPORT_SYS_SYM)) &&
+	      !(alias->type & (HTF_UNRESOLVED|HTF_IMPORT))) {
+	  tmpf->exe_addr=alias->val;
+	  tmpf->type|=HTF_RESOLVE;
+	  LBtr(&tmpf->flags,Cf_EXTERN);
+	}
+      }
+      tmpex=tmpex->next;
+    }
   }
 
   for (i=0;i<=cc->htc.glbl_hash_table->mask;i++) {
