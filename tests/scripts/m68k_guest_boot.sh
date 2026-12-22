@@ -10,9 +10,10 @@
 #     kernel cannot supply (the compiler's and Adam's) are bound to an `illegal` word.
 #  3. A fresh QEMU runs those bytes: KernelEntry (Kernel/Arch/m68k/ArchBoot.HC) must print the same
 #     lines as the HOST-built kernel's KernelEntry (tests/m68k/kernel/kernel_entry.hc), the twin.
-#  4. Red control: the same BIN linked with M68BsDivMod bound to the stop must stop loudly (a trap,
-#     or QEMU's fatal fault dump) and must not print the KernelEntry line -- so the green run did
-#     use the module's own helper.
+#  4. Red control: the same BIN linked with M68BsI2F (KernelEntryCheck's `f = n`) bound to the stop
+#     must print the kernel's own TRAP line and no KernelEntry line -- so the green run did use the
+#     module's own helper. Not M68BsDivMod: the trap message's number formatting divides through
+#     it, so the handler faulted again and QEMU died with its register dump instead.
 #
 # Usage: m68k_guest_boot.sh [--bin BIN.Z]   (--bin skips steps 1's compile and boots a kept BIN)
 set -u
@@ -81,7 +82,7 @@ fi
 python3 -I "$ROOT/tools/arc_expand.py" "$BIN_Z" "$OUT/Kernel_m68k.BIN" > /dev/null || fail "the BIN did not expand"
 mkdir -p "$OUT/guest" "$OUT/red" "$OUT/twin"
 python3 -I "$ROOT/tools/m68k_link_bin.py" "$OUT/Kernel_m68k.BIN" "$OUT/guest/blob.bin" > "$OUT/link.log" || fail "link ($OUT/link.log)"
-python3 -I "$ROOT/tools/m68k_link_bin.py" "$OUT/Kernel_m68k.BIN" "$OUT/red/blob.bin" --break M68BsDivMod > /dev/null || fail "red link"
+python3 -I "$ROOT/tools/m68k_link_bin.py" "$OUT/Kernel_m68k.BIN" "$OUT/red/blob.bin" --break M68BsI2F > /dev/null || fail "red link"
 for d in guest red; do
   m68k-elf-gcc -ffreestanding -nostdlib -c "$H/exec_m68k.S" -o "$OUT/$d/h.o" && blob "$OUT/$d" || fail "harness link ($d)"
 done
@@ -97,10 +98,11 @@ want="$(lines "$OUT/twin.log")"
 got="$(lines "$OUT/guest.log")"
 [ "$got" = "$want" ] || { echo "$NAME: FAIL the guest-written kernel's lines differ from the twin's (< twin, > guest):" >&2
   diff <(echo "$want") <(echo "$got") | grep '^[<>]' >&2; tail -5 "$OUT/guest.log" >&2; exit 1; }
-LC_ALL=C grep -aq '^KernelEntry: ' "$OUT/red.log" && fail "red control: printed a KernelEntry line with M68BsDivMod unbound ($OUT/red.log)"
-# The stop word traps; the kernel's own handler (RVTrapInit has replaced the harness's table) may
-# itself fault, and QEMU then dies with its register dump: either way the run stops loudly.
-LC_ALL=C grep -aqE 'TRAP|^MMUSR .*fault at' "$OUT/red.log" || fail "red control: no trap with M68BsDivMod unbound ($OUT/red.log)"
+LC_ALL=C grep -aq '^KernelEntry: ' "$OUT/red.log" && fail "red control: printed a KernelEntry line with M68BsI2F unbound ($OUT/red.log)"
+# The stop word traps and the kernel's own handler (RVTrapInit has replaced the harness's table)
+# reports it. A QEMU register dump means the handler itself faulted: that is red too.
+LC_ALL=C grep -aqE '^MMUSR .*fault at' "$OUT/red.log" && fail "red control: the trap handler faulted (QEMU dump) with M68BsI2F unbound ($OUT/red.log)"
+LC_ALL=C grep -aqE 'KTRAP|TRAP vec|TRAP halted' "$OUT/red.log" || fail "red control: no TRAP line with M68BsI2F unbound ($OUT/red.log)"
 
 echo "$NAME: PASS -- the BIN the m68k guest wrote boots: $(sed -n 1p "$OUT/link.log" | sed 's/^m68k_link_bin: //')"
-echo "  $(echo "$got" | sed -n 2p); twin agrees; red control (M68BsDivMod unbound) stops"
+echo "  $(echo "$got" | sed -n 2p); twin agrees; red control (M68BsI2F unbound) traps cleanly"
