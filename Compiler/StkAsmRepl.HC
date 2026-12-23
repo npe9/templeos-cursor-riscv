@@ -111,7 +111,7 @@ U8 *AsmReplNum(U8 *s, I64 *_v)
   if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
     s += 2;
   while (TRUE) {
-    c = ToUpper(*s);
+    c = ToUpper (*s);
     if ('0' <= c <= '9')
       v = (v << 4) + c - '0';
     else if ('A' <= c <= 'F')
@@ -126,7 +126,6 @@ U8 *AsmReplNum(U8 *s, I64 *_v)
   *_v = v;
   return s;
 }
-
 #include "/Compiler/StkAsmReplUi.HC"
 U0 AsmReplHelp()
 {
@@ -134,15 +133,15 @@ U0 AsmReplHelp()
   Print("  changed are printed. Registers carry from line to line.\n");
   Print("    r            all registers\n");
   Print("    d [ADDR [N]] dump N bytes (default 64) at ADDR (hex, or a register name);\n");
-  Print("                 no ADDR: %s, which points at %d bytes of scratch memory\n", AsmReplName(ASM_STK_SCRATCH_SLOT),
-    ASM_STK_SCRATCH_SZ);
+  Print("                 no ADDR: %s, which points at %d bytes of scratch memory\n", AsmReplName(ASM_STK_SCRATCH_SLOT), ASM_STK_SCRATCH_SZ);
   Print("    list         the instruction forms this assembler knows\n");
   Print("    doc MN       what instruction MN does\n");
   Print("    reset        zero the registers\n");
   Print("    q            back to the HolyC prompt\n");
+  Print("  Up/Down recall lines, Tab completes a mnemonic, Ctrl-U clears the line.\n");
   if (asm_ui_on) {
     Print("  Full screen: d ADDR points the memory pane at ADDR (a register name: it follows that\n");
-    Print("  register); r redraws. Up/Down recall lines, Tab completes a mnemonic, Ctrl-U clears.\n");
+    Print("  register); r redraws.\n");
   }
 }
 
@@ -167,8 +166,7 @@ U0 AsmReplEnter()
   asm_repl_enter = 0;
   AsmUiOpen(asm_repl_want);
   Print("asm REPL on %s: one instruction per line; ? for help, q to leave.\n", ASM_STK_ISA);
-  Print("%s points at scratch memory (%X); %s is a stack of its own.\n", AsmReplName(ASM_STK_SCRATCH_SLOT),
-    asm_stk_ctx[ASM_STK_SCRATCH_SLOT], AsmReplName(ASM_STK_SP_SLOT));
+  Print("%s points at scratch memory (%X); %s is a stack of its own.\n", AsmReplName(ASM_STK_SCRATCH_SLOT), asm_stk_ctx[ASM_STK_SCRATCH_SLOT], AsmReplName(ASM_STK_SP_SLOT));
 }
 
 U0 AsmReplDump(U8 *arg)

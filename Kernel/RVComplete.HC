@@ -54,6 +54,8 @@ I64 RVCompScan(CHashTable *table, U8 *word, I64 n, U8 *out, I64 max, I64 list)
   }
   if (list && listed && listed % 6)
     "\n";
+  if (list && hits > listed)
+    "  ... and %d more\n", hits - listed;
   return hits;
 }
 // RVHashComplete -- Tab hook for the HolyC prompt
@@ -64,15 +66,30 @@ I64 RVCompScan(CHashTable *table, U8 *word, I64 n, U8 *out, I64 max, I64 list)
 // DESCRIPTION
 //   Completes against every symbol the REPL can resolve, including ones defined a moment ago.
 //   Returns 1 when it filled `out`, 2 when it printed a list (the editor just redraws), 0 when
-//   there was nothing to say.
+//   there was nothing to say. The editor's word ends at a space, a comma or a bracket; only the
+//   name at its end is looked up, so `x=Str` completes Str. After `.` or `->` a class member is
+//   wanted, which the table cannot give: nothing.
 // SEE ALSO
 //   RVLineEd  AsmRepl
 I64 RVHashComplete(U8 *word, U8 *out, I64 max)
 {
-  U8 best[160];
-  I64 n, hits;
+  U8 best[160], *whole = word, *s;
+  I64 n, hits, c, pre;
   if (!word || !*word || !Fs || !Fs->hash_table)
     return 0;
+  s = word + StrLen(word);
+  while (s > word) {
+    c = s[-1];
+    if (!('a' <= c <= 'z' || 'A' <= c <= 'Z' || '0' <= c <= '9' || c == '_'))
+      break;
+    s--;
+  }
+  if (!*s || '0' <= *s <= '9')
+    return 0;
+  if (s > word && (s[-1] == '.' || s[-1] == '>' && s - word > 1 && s[-2] == '-'))
+    return 0;
+  word = s;
+  pre = word - whole;
   n = StrLen(word);
   best[0] = 0;
   hits = RVCompScan(Fs->hash_table, word, n, best, 160, FALSE);
@@ -80,9 +97,10 @@ I64 RVHashComplete(U8 *word, U8 *out, I64 max)
     return 0;
   if (StrLen(best) > n) {
     // the common prefix is longer than what was typed: take it, however many matched
-    StrCpy(out, best);
-    if (StrLen(out) >= max)
-      out[max - 1] = 0;
+    if (pre + StrLen(best) >= max)
+      return 0;
+    MemCpy(out, whole, pre);
+    StrCpy(out + pre, best);
     return 1;
   }
   // nothing more to add — show what the choices are instead of beeping

@@ -410,7 +410,6 @@ U0 AsmUiOpen(I64 want)
   asm_ui_steps = asm_stk_n;
   AsmUiMemLatch;
   AsmUiScreen;
-  RVLineEdComplete(&AsmUiComplete);
   RVVtOnResize(&AsmUiResized);
   RVVtResizeReports(TRUE);
 }

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Drive the full-screen AsmRepl (Compiler/StkAsmReplUi.HC) of a stack arm's prompt image.
+"""Drive the line editor and the full-screen AsmRepl of a stack arm's prompt image, as a person does.
 
-usage: check_stk_asm_ui.py [--size RxC] [--show] [--no-answer | --small | --no-region] ARCH KERNEL.ELF -- QEMU ARGS...
+usage: check_stk_asm_ui.py [--size RxC] [--show] [--no-answer | --small | --no-region | --holyc
+                           | --holyc-silent | --lie] ARCH KERNEL.ELF -- QEMU ARGS...
 
 The kernel smoke's repl session is a pipe, which never answers the size probe, so it only ever
 sees the PLAIN mode. This is the other half: QEMU on a pty whose far end is a small VT100 (cursor
@@ -12,7 +13,11 @@ what a person SEES -- the cells of the screen and their colour -- and not about 
 no escape after its one probe. --small is a 12x60 terminal,
 which has no room for the panes: AsmRepl must say so and be plain. --no-region is the CONTROL: a
 terminal that ignores the scroll region, on which the prompt's text pushes the panes off, so the
-session must go red naming that. --show prints the screen after each step.
+session must go red naming that. --holyc is the line editor at the HolyC prompt (Compiler/StkRepl.HC):
+history, cursor keys, Tab over the symbol table, a line wider than the screen, Ctrl-C, a source
+block; --holyc-silent is the same prompt on a terminal that never answers. --lie is --holyc's CONTROL: a terminal that says it is
+wider than it is, so the wide line cannot be redrawn on one row and the session must go red naming it.
+--show prints the screen after each step.
 """
 import os
 import pty
@@ -45,6 +50,7 @@ class Term:
         self.answer = True
         self.escapes = 0
         self.regions = True
+        self.lie = 0
 
     def resize(self, rows, cols):
         self.rows, self.cols = rows, cols
@@ -78,6 +84,13 @@ class Term:
             self.c = min(max(n[1], 1), self.cols) - 1
         elif fin == "J" and n[:1] == [2]:
             self.cell = [[(" ", 0)] * self.cols for _ in range(self.rows)]
+        elif fin == "J" and not n:
+            for c in range(min(self.c, self.cols), self.cols):
+                self.cell[self.r][c] = (" ", 0)
+            for r in range(self.r + 1, self.rows):
+                self.cell[r] = [(" ", 0)] * self.cols
+        elif fin == "A":
+            self.r = max(self.r - (n[0] if n and n[0] else 1), 0)
         elif fin == "K":
             for c in range(min(self.c, self.cols), self.cols):
                 self.cell[self.r][c] = (" ", 0)
@@ -94,7 +107,7 @@ class Term:
             self.r = self.c = 0
         elif fin == "n" and n == [6]:
             if self.answer:
-                self.reply += b"\x1b[%d;%dR" % (self.r + 1, self.c + 1)
+                self.reply += b"\x1b[%d;%dR" % (self.r + 1, self.c + 1 + self.lie)
         elif fin == "q":
             pass
         else:
@@ -351,6 +364,130 @@ def plain(s, a):
     s.line("q", prompt="> ")
 
 
+def holyc(s, a):
+    """The editor at the HolyC prompt."""
+    t = s.t
+    cols = t.cols
+
+    def shows(want, what, col=None):
+        s.until(lambda: t.text(t.r) == want and (col is None or t.c == col), 5, what)
+        s.look(what)
+
+    def has(text):
+        return any(t.text(r) == text for r in range(t.rows))
+
+    def clear():
+        s.type("\x15")
+        s.until(lambda: s.at_prompt("> "), 5, "Ctrl-U to clear the line")
+
+    s.check(b"\x1b[6n" not in s.raw.split(b"HolyC prompt:")[1], "nothing is asked of the terminal at boot")
+    e = t.escapes
+    s.line("I64 ZebraTwice(I64 x){return x*2;}", prompt="> ")
+    s.type("ZebraTwice(4);\x7f\x7f\x7f\x7f")
+    shows("> ZebraTwice", "Backspace four times", 12)
+    s.type("(21);\r")
+    s.until(lambda: has("ans=42") and s.at_prompt("> "), 10, "ans=42 after Backspace")
+    s.check(t.escapes == e, "typing and Backspace send no escape code")
+
+    # typed past the right edge BEFORE any editing key: the terminal wrapped it, then Left
+    wide = "0" + "+1" * ((cols + 20) // 2) + ";"
+    s.type(wide)
+    s.until(lambda: t.c == (2 + len(wide)) % cols, 5, "the wide line to wrap")
+    row = t.r
+    s.type("\x1b[D")
+    s.until(lambda: t.r == row - 1 and t.text(t.r).startswith("> ") and t.text(t.r + 1) == "", 5,
+            "the wrapped line to be redrawn on one row")
+    s.look("wide line, Left")
+    s.type("\x1b[H9+\r")
+    n = 9 + wide.count("+")
+    s.until(lambda: has(f"ans={n}") and s.at_prompt("> "), 10, f"ans={n} from the edited wide line")
+    s.look("wide line run")
+
+    # history: arrows, and an abandoned recall
+    s.type("\x1b[A")
+    s.until(lambda: t.text(t.r).startswith("> ") and t.text(t.r).endswith("+1") or t.text(t.r).endswith("+1;"), 5,
+            "Up to recall the wide line")
+    s.check(t.text(t.r).startswith("> ") and t.c < cols, "a recalled wide line stays on one row")
+    s.type("\x1b[A")
+    shows("> ZebraTwice(21);", "Up Up to recall the call", 19 - 2)
+    s.type("\x1b[D\x1b[D\x7f\x7f33")
+    shows("> ZebraTwice(33);", "Left and Backspace inside the line", 15)
+    s.type("\x1b[F\r")
+    s.until(lambda: has("ans=66") and s.at_prompt("> "), 10, "ans=66 from the edited recall")
+    s.type("\x1b[A\x1b[A\x1b[A\x03")
+    s.until(lambda: s.at_prompt("> "), 5, "Ctrl-C to give the line up")
+    s.pump(0.3)
+    s.check(s.at_prompt("> "), "Ctrl-C ran nothing")
+    s.type("\x1b[A")
+    shows("> ZebraTwice(33);", "Up after Ctrl-C to start from the last line")
+    clear()
+
+    # Tab over the symbol table
+    s.type("1+Zeb\t")
+    shows("> 1+ZebraTwice", "Tab to complete a function defined at the prompt")
+    s.type("(1);\r")
+    s.until(lambda: has("ans=3") and s.at_prompt("> "), 10, "ans=3 from the completed line")
+    s.type("Zeb(8);" + "\x1b[D" * 4 + "\t")
+    shows("> ZebraTwice(8);", "Tab inside a line to keep what is right of the cursor", 12)
+    clear()
+    s.type("StrLe\t")
+    shows("> StrLen", "Tab to complete a kernel function")
+    clear()
+    s.type("Str\t")
+    s.until(lambda: any(re.search(r"\bStrLen\b", t.text(r)) for r in range(t.rows)) and t.text(t.r) == "> Str", 5,
+            "Tab to list the Str functions and redraw the line")
+    s.look("Str Tab")
+    clear()
+    s.type("swa\t")
+    s.pump(0.3)
+    s.check(t.text(t.r) == "> swa", "Tab does not complete mnemonics at the HolyC prompt")
+    clear()
+
+    # a block, with the editor in use
+    n0 = len(s.raw)
+    s.type("\x02I64 Blk()\n{\n  return 77;\n}\nBlk;\n\x03")
+    s.until(lambda: b"ans=77" in s.raw[n0:] and s.at_prompt("> "), 10, "ans=77 from a source block")
+    n0 = s.raw.count(b"> ")
+    s.type("5;\r\n6;\r\n")
+    s.until(lambda: has("ans=6") and s.at_prompt("> "), 10, "ans=6 from CR LF lines")
+    s.pump(0.3)
+    s.check(s.raw.count(b"> ") == n0 + 2, "CR LF ends one line, not two")
+
+    # each prompt has its own Tab; the history is shared
+    one, whole = a["tab"][:2]
+    s.line("AsmRepl;")
+    s.type(one + "\t")
+    shows("asm> " + whole, "Tab to complete a mnemonic in AsmRepl")
+    s.type("\x15")
+    s.until(lambda: s.at_prompt("asm> "), 5, "Ctrl-U in AsmRepl")
+    s.line("q", prompt="> ")
+    s.type("Zeb\t")
+    shows("> ZebraTwice", "Tab to complete HolyC again after q")
+    clear()
+
+    # a fault leaves the editor working
+    s.line("*(0x7f000000(I64 *))=1;" if a["width"] == 8 else "*(0x4000000000(I64 *))=1;", prompt="> ")
+    s.check(any("fault in that line" in t.text(r) for r in range(t.rows)), "the fault is reported")
+    s.type("\x1b[A\x1b[B5+6;\r")
+    s.until(lambda: has("ans=11") and s.at_prompt("> "), 10, "ans=11 after a fault")
+
+
+def holyc_silent(s, a):
+    t = s.t
+    t.answer = False
+    s.line("1+2;", prompt="> ")
+    s.type("99\x7f\x7f1234\x15")
+    s.until(lambda: s.at_prompt("> "), 5, "Backspace and Ctrl-U")
+    s.check(t.escapes == s.boot_escapes, "Backspace and Ctrl-U send no escape code")
+    s.type("\x1b[A\x1b[D\x7f7\r")
+    s.until(lambda: any(t.text(r) == "ans=8" for r in range(t.rows)) and s.at_prompt("> "), 10,
+            "ans=8 from a recalled and edited line")
+    for _ in range(2):
+        s.type("\x1b[A\r")
+        s.pump(0.8)
+    s.check(s.raw.count(b"\x1b[6n") == 1, "a terminal that does not answer is asked once")
+
+
 def small(s, a):
     t = s.t
     s.line("AsmRepl;")
@@ -363,6 +500,7 @@ def small(s, a):
 def main():
     av = sys.argv[1:]
     rows, cols, show, mode, regions = 25, 80, False, "full", True
+    lie = 0
     while av and av[0].startswith("--"):
         o = av.pop(0)
         if o == "--size":
@@ -373,6 +511,12 @@ def main():
             mode = "plain"
         elif o == "--no-region":
             regions = False
+        elif o == "--holyc":
+            mode = "holyc"
+        elif o == "--lie":
+            mode, lie = "holyc", 40
+        elif o == "--holyc-silent":
+            mode = "silent"
         elif o == "--small":
             mode, rows, cols = "small", 12, 60
         else:
@@ -382,9 +526,14 @@ def main():
     a = ARMS[av[0]]
     s = Session([*av[3:], "-kernel", av[1]], rows, cols, show)
     s.t.regions = regions
+    s.t.lie = lie
     try:
         if s.until(lambda: b"HolyC prompt:" in s.raw and s.at_prompt("> "), 60, "the HolyC prompt"):
-            full(s, a, rows, cols) if mode == "full" else {"plain": plain, "small": small}[mode](s, a)
+            s.boot_escapes = s.t.escapes
+            if mode == "full":
+                full(s, a, rows, cols)
+            else:
+                {"plain": plain, "small": small, "holyc": holyc, "silent": holyc_silent}[mode](s, a)
     finally:
         s.stop()
     for f in s.fails:

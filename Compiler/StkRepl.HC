@@ -12,12 +12,13 @@
 // RECOVERY RESTORES ONLY ra, sp AND fp. A register the line clobbered is still clobbered when
 // the second return of RVTrapRecoverArm lands, so nothing the loop needs after a fault may live
 // in a register across the line: the loop's state is in these globals.
+#include "/Kernel/RVComplete.HC"
 #define BS_REPL_LINE 1024
 U8 bs_repl_buf[BS_REPL_LINE];
 I64 bs_repl_lines = 0, bs_repl_faults = 0, bs_repl_last = 0;
 // A BLOCK: STX (0x02) at the start of a line, then raw bytes up to ETX (0x03), compiled by ONE
 // ExePutS. A whole source file -- multi-line functions, // comments, #define -- goes in this
-// way; a typed line cannot carry one (BSReplGetLine drops control bytes and stops at
+// way; a typed line cannot carry one (the line editor drops control bytes and stops at
 // BS_REPL_LINE). The guest answers "block n=<bytes> sum=<byte sum>" BEFORE compiling, so a
 // driver can tell a short or damaged transfer from a program that compiled differently.
 // K6 (docs/SELF_HOST_PER_ISA.md) loads each exec-oracle case this way.
@@ -50,37 +51,43 @@ U0 BSReplGetBlock()
   bs_repl_blk[bs_repl_blk_n] = 0;
   Print("block n=%d sum=%d\n", bs_repl_blk_n, sum);
 }
-
-I64 BSReplGetLine()
+// THE LINE EDITOR (Kernel/RVLineEd.HC, the rv64 REPL's) reads both prompts' lines: history, cursor
+// keys, Tab. It sends escape codes only in answer to an editing key, so a pipe sees plain text.
+// The first such key of a line asks the terminal how wide it is (a line longer than that scrolls
+// sideways instead of wrapping), never before: tools/k6_parity.py needs the first "> " right after
+// the banner. A terminal that does not answer is not asked again.
+#define BS_LED_WIDTH_MIN 36
+//Backspace in a line this long asks too: it may have wrapped, and "\b" does not go back up a row
+I64 bs_led_asked = 0, bs_led_silent = 0;
+U0 BSReplAskWidth()
 {
-  //Read one line into bs_repl_buf, echoing it. CR, LF or CR LF ends it; BS/DEL erases.
-  I64 n = 0, c;
-  while (TRUE) {
-    c = RVUartGetC;
-    if (c == '\n' && bs_repl_last == '\r') {
-      bs_repl_last = 0;
-      continue;
-    }
-    bs_repl_last = c;
-    if (c == 2 && !n) {
-      BSReplGetBlock;
-      return -1;
-    }
-    if (c == '\r' || c == '\n') {
-      Print("\n");
-      bs_repl_buf[n] = 0;
-      return n;
-    }
-    if (c == 8 || c == 127) {
-      if (n) {
-        n--;
-        Print("\b \b");
-      }
-    } else if (c >= ' ' && n < BS_REPL_LINE - 1) {
-      bs_repl_buf[n++] = c;
-      PutChars(c);
-    }
+  I64 ms = ASM_UI_PROBE_MS;
+  bs_led_asked = 1;
+  if (bs_led_silent)
+    return;
+  if (rv_vt_probe_ok)
+    ms = RVVtProbeBudget;
+  if (RVVtProbeSize(ms) || rv_vt_probe_ok)
+    RVLineEdWrap(rv_vt_term_cols);
+  else
+    bs_led_silent = 1;
+}
+
+I64 BSReplKey(I64 ch, I64 n)
+{
+  //rv_led_key_fn: STX starts a block, the LF of a CR LF is dropped, an editing key asks the width
+  I64 last = bs_repl_last, wide;
+  bs_repl_last = ch;
+  if (ch == '\n')
+    return !n && last == '\r';
+  if (ch == 2 && !n) {
+    BSReplGetBlock;
+    return 2;
   }
+  wide = (ch == 8 || ch == 127 || ch == 21) && n >= BS_LED_WIDTH_MIN && !rv_led_wrap;
+  if (!asm_ui_on && !bs_led_asked && (ch == 27 || ch == 9 && n || wide))
+    BSReplAskWidth;
+  return 0;
 }
 
 U0 BSReplEval()
@@ -108,6 +115,7 @@ U0 BSReplMain(I64 arg)
   I64 n;
   no_warn arg;
   CInit;
+  rv_led_key_fn = &BSReplKey;
   n = BSPubsInit;
   AsmStkPubs;
   StkAsmDocPubs;
@@ -116,28 +124,25 @@ U0 BSReplMain(I64 arg)
   //the native asm stepper (Compiler/StkAsmStep.HC), apart from the kernel count above
   Print("TempleOS/%s HolyC prompt: the guest compiler emits %s (%d kernel functions)\n", BS_ARCH, BS_ARCH, n);
   while (TRUE) {
+    bs_led_asked = 0;
     if (asm_repl_on) {
       //AsmRepl's mode (Compiler/StkAsmRepl.HC): the line is an instruction or an asm command
       if (asm_repl_enter)
         AsmReplEnter;
-      if (asm_ui_on)
-        n = RVLineEd(bs_repl_buf, BS_REPL_LINE, "asm> ");
-      else {
-        Print("asm> ");
-        n = BSReplGetLine;
-      }
+      RVLineEdComplete(&AsmUiComplete);
+      n = RVLineEd(bs_repl_buf, BS_REPL_LINE, "asm> ");
       if (n > 0)
         AsmReplLine(bs_repl_buf);
       continue;
     }
-    Print("> ");
-    n = BSReplGetLine;
-    if (!n)
-      continue;
-    if (n < 0)
+    RVLineEdComplete(&RVHashComplete);
+    n = RVLineEd(bs_repl_buf, BS_REPL_LINE, "> ");
+    if (n == -2)
       bs_repl_src = bs_repl_blk;
-    else
+    else if (n > 0)
       bs_repl_src = bs_repl_buf;
+    else
+      continue; //an empty line, or Ctrl-C
     bs_repl_lines++;
     BSReplEval;
   }

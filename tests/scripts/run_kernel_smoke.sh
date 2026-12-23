@@ -581,6 +581,25 @@ for i in 0 1 2 3 4; do
     echo "$NAME: FAIL asm-ui ${UI_RUNS[$i]}:" >&2; sed 's/^/    /' "$OUT/asm_ui.${UI_RUNS[$i]}.log" >&2; rc=1
   fi
 done
+# THE LINE EDITOR at the HolyC prompt (Compiler/StkRepl.HC), the same way and after the five above
+# (each session is a QEMU polling its UART, a whole CPU): arrows, Tab, a line wider than the screen,
+# Ctrl-C, a block; a terminal that never answers; and the CONTROL, one that lies about its width.
+UI_RUNS=(holyc silent lie); UI_PIDS=()
+asm_ui holyc --holyc & UI_PIDS+=($!)
+asm_ui silent --holyc-silent & UI_PIDS+=($!)
+asm_ui lie --lie & UI_PIDS+=($!)
+for i in 0 1 2; do
+  if wait "${UI_PIDS[$i]}"; then ui=0; else ui=1; fi
+  if [ "${UI_RUNS[$i]}" = lie ]; then
+    if [ "$ui" = 0 ]; then
+      echo "$NAME: CONTROL FAIL editor -- a terminal that lies about its width passes" >&2; rc=1
+    elif ! grep -q 'FAIL .*the wrapped line to be redrawn on one row' "$OUT/asm_ui.lie.log"; then
+      echo "$NAME: CONTROL FAIL editor -- red WITHOUT naming the wide line:" >&2; sed 's/^/    /' "$OUT/asm_ui.lie.log" >&2; rc=1
+    fi
+  elif [ "$ui" != 0 ]; then
+    echo "$NAME: FAIL editor ${UI_RUNS[$i]}:" >&2; sed 's/^/    /' "$OUT/asm_ui.${UI_RUNS[$i]}.log" >&2; rc=1
+  fi
+done
 # KEEP and REFUSE: what T4's script cannot see, on the same prompt image.
 # KEEP: a step that faults must hand its caller back the callee-saved registers a step without a
 # fault does. The probe Kk (KEEP_ASM, asm at the prompt) loads 0x51.. into the arm's callee-saved
@@ -790,6 +809,9 @@ if [ "$rc" = 0 ]; then
   echo "  asm-ui: AsmRepl's full screen on a pty VT100 (25x80 and 50x160): changed registers and memory in"
   echo "  red, history, Tab, a resize; plain on a terminal that does not answer or is too small; its"
   echo "  control (a terminal without a scroll region) went red for text over the panes"
+  echo "  editor: at the HolyC prompt history, cursor keys, Tab over the symbol table, a line wider than the"
+  echo "  screen, Ctrl-C and a source block; a terminal that never answers is asked its width once; its"
+  echo "  control (a terminal that lies about its width) went red for the wide line"
   echo "  keep: a faulting step handed its caller back the $KEEP_WANT callee-saved registers a good step"
   echo "  keeps; its control (an unpark from a zeroed parked block) went red naming $KEEP_CTRL_LOST;"
   echo "  a refused line left the context unchanged and the next line ran its own text"

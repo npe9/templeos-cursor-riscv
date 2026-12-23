@@ -417,6 +417,21 @@ U0 RVLedPushDigits(I64 v)
   while (n > 0)
     RVVtStash(d[--n]);
 }
+// Stash the part of a reply read so far: ESC, then '[' (st >= 2), the row, ';' (st 3), the column.
+U0 RVVtStashReply(I64 st, I64 digits, I64 r, I64 c)
+{
+  RVVtStash(27);
+  if (st >= 2) {
+    RVVtStash('[');
+    if (st == 3 || digits)
+      RVLedPushDigits(r);
+    if (st == 3) {
+      RVVtStash(';');
+      if (digits)
+        RVLedPushDigits(c);
+    }
+  }
+}
 I64 rv_vt_probe_rtt_ms = 0; // how long the terminal took to answer the last probe that it answered
 // RVVtProbeBudget -- how long a per-prompt probe may wait
 // DESCRIPTION
@@ -434,7 +449,7 @@ public I64 RVVtProbeBudget()
 
 public I64 RVVtProbeSize(I64 ms = 300)
 {
-  I64 deadline, ch, r = 0, c = 0, st = 0, t0;
+  I64 deadline, ch, r = 0, c = 0, st = 0, dg = 0, t0;
   RVVtSaveCur();
   RVVtGoto(998, 998);
   RVVtCsi();
@@ -462,6 +477,7 @@ public I64 RVVtProbeSize(I64 ms = 300)
     if (st == 1) {
       if (ch == '[') {
         st = 2;
+        dg = 0;
       } else {
         RVVtStash(27);
         RVVtStash(ch);
@@ -474,10 +490,12 @@ public I64 RVVtProbeSize(I64 ms = 300)
         r = r * 10 + ch - '0';
       else
         c = c * 10 + ch - '0';
+      dg++;
       continue;
     }
     if (ch == ';' && st == 2) {
       st = 3;
+      dg = 0;
       continue;
     }
     if (ch == 'R' && st == 3) {
@@ -489,7 +507,9 @@ public I64 RVVtProbeSize(I64 ms = 300)
       // TRUE means the terminal answered, not that the size changed
       return rv_vt_probe_ok;
     }
-    // not the reply after all
+    // not the reply after all: a key that sends an escape sequence (an arrow), typed meanwhile
+    RVVtStashReply(st, dg, r, c);
+    RVVtStash(ch);
     st = 0;
     r = 0;
     c = 0;
@@ -497,17 +517,8 @@ public I64 RVVtProbeSize(I64 ms = 300)
   // Gave up with a reply half-read: hand back exactly what was consumed, so the line editor's own
   // CSI parser (which understands "ESC [ r ; c R") gets the whole sequence instead of its tail.
   // Eating the ESC and leaving "[98;133R" is how that text got pasted into the first line typed.
-  if (st >= 1) {
-    RVVtStash(27);
-    if (st >= 2) {
-      RVVtStash('[');
-      RVLedPushDigits(r);
-      if (st == 3) {
-        RVVtStash(';');
-        RVLedPushDigits(c);
-      }
-    }
-  }
+  if (st >= 1)
+    RVVtStashReply(st, dg, r, c);
   RVVtStashGiveBack;
   return FALSE;
 }

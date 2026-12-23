@@ -27,6 +27,10 @@ I64 rv_led_wrap;
 // "? ad" completes a mnemonic, "ad" on its own could be anything.
 U8 *rv_led_line;
 I64 rv_led_pos;
+// I64 fn(I64 ch, I64 n): sees every control key first; n = the length of the line so far.
+// 0 = the editor handles it, 1 = eaten, 2 = give the line up: RVLineEd returns -2. The stack
+// arms' prompt (Compiler/StkRepl.HC) takes a whole source block this way.
+I64 rv_led_key_fn;
 U0 RVLedPutC(I64 ch)
 {
   U8 e[2];
@@ -108,6 +112,21 @@ U0 RVLedRedraw(U8 *prompt, U8 *buf, I64 n, I64 cur)
     i--;
   }
 }
+// The column's width became known while a line was already typed across it: the terminal has
+// wrapped it. Go back up to its first row and clear from there, for a redraw on one row.
+U0 RVLedUnwrap(I64 len)
+{
+  I64 up = (len - 1) / rv_led_wrap;
+  RVLedPutC('\r');
+  if (up > 0) {
+    RVVtCsi;
+    RVVtPutNum(up);
+    RVVtPut('A');
+  }
+  RVVtCsi;
+  RVVtPut('J');
+  RVVtFlush;
+}
 // RVLineEdPrePrompt -- RVLineEdPrePrompt(&fn)
 // NAME
 //   RVLineEdPrePrompt - install what runs just before each line is read
@@ -149,7 +168,9 @@ public U0 RVLineEdComplete(I64 fn)
 // SYNOPSIS
 //   I64 RVLineEd(U8 *buf, I64 max, U8 *prompt = NULL);
 // DESCRIPTION
-//   Returns the length, or -1 if the line was abandoned with Ctrl-C. History is shared by every
+//   Returns the length, -1 if the line was abandoned with Ctrl-C, or -2 if rv_led_key_fn gave it
+//   up. Escape codes are sent only in answer to an editing key (arrows, Home/End, Tab), so a pipe
+//   or a terminal that knows none sees plain text, Backspace included. History is shared by every
 //   prompt that uses this, which is what you want when you flip between the HolyC prompt and
 //   the asm REPL.
 // SEE ALSO
@@ -157,7 +178,8 @@ public U0 RVLineEdComplete(I64 fn)
 public I64 RVLineEd(U8 *buf, I64 max, U8 *prompt = NULL)
 {
   U8 word[64], comp[128];
-  I64 n = 0, cur = 0, ch, i, j, plen = 0;
+  I64 n = 0, cur = 0, ch, i, j, k, plen = 0;
+  I64 (*key)(I64 ch, I64 n);
   I64 (*complete)(U8 *w, U8 *o, I64 m);
   U0 (*pre)();
   if (rv_led_pre_fn) {
@@ -166,6 +188,7 @@ public I64 RVLineEd(U8 *buf, I64 max, U8 *prompt = NULL)
   }
   if (max > RV_LED_MAX)
     max = RV_LED_MAX;
+  rv_led_hist_pos = rv_led_hist_n; //an abandoned recall must not leave Up starting further back
   if (prompt) {
     plen = StrLen(prompt);
     RVUartPutS(prompt);
@@ -175,6 +198,21 @@ public I64 RVLineEd(U8 *buf, I64 max, U8 *prompt = NULL)
   buf[0] = 0;
   while (TRUE) {
     ch = RVUartGetC;
+    if (rv_led_key_fn && (ch < ' ' || ch == 127)) {
+      key = rv_led_key_fn;
+      j = rv_led_wrap;
+      k = key(ch, n);
+      if (!j && rv_led_wrap && plen + n >= rv_led_wrap) {
+        RVLedUnwrap(plen + n);
+        RVLedRedraw(prompt, buf, n, cur);
+      }
+      if (k == 1)
+        continue;
+      if (k == 2) {
+        buf[0] = 0;
+        return -2;
+      }
+    }
     if (ch == '\r' || ch == '\n') {
       RVUartPutS("\n\r");
       RVDolAnsiCol(0);
@@ -193,6 +231,15 @@ public I64 RVLineEd(U8 *buf, I64 max, U8 *prompt = NULL)
     }
     if (ch == 21) {
       // Ctrl-U
+      if (cur == n && !rv_led_wrap) {
+        while (n) {
+          RVUartPutS("\b \b");
+          n--;
+        }
+        cur = 0;
+        buf[0] = 0;
+        continue;
+      }
       n = 0;
       cur = 0;
       buf[0] = 0;
@@ -209,7 +256,10 @@ public I64 RVLineEd(U8 *buf, I64 max, U8 *prompt = NULL)
         n--;
         cur--;
         buf[n] = 0;
-        RVLedRedraw(prompt, buf, n, cur);
+        if (cur == n && !rv_led_wrap)
+          RVUartPutS("\b \b");
+        else
+          RVLedRedraw(prompt, buf, n, cur);
       }
       continue;
     }
@@ -218,12 +268,12 @@ public I64 RVLineEd(U8 *buf, I64 max, U8 *prompt = NULL)
       if (!rv_led_complete_fn)
         continue;
       i = cur;
-      while (i > 0 && buf[i - 1] > ' ' && buf[i - 1] != ',' && buf[i - 1] != '(' && buf[i - 1] != '?')
+      while (i > 0 && cur - i < 62 && buf[i - 1] > ' ' && buf[i - 1] != ',' && buf[i - 1] != '(' && buf[i - 1] != '?')
         i--;
       // '?' ends a word like a bracket does: "?ad" is the question mark and then "ad", so Tab
       // completes the mnemonic rather than looking up a symbol called "?ad".
       j = 0;
-      while (i + j < cur && j < 62) {
+      while (i + j < cur) {
         word[j] = buf[i + j];
         j++;
       }
@@ -236,16 +286,24 @@ public I64 RVLineEd(U8 *buf, I64 max, U8 *prompt = NULL)
       rv_led_pos = cur;
       complete = rv_led_complete_fn;
       j = complete(word, comp, 128);
-      if (j == 1 && i + StrLen(comp) >= max) {
+      if (j == 1 && n - (cur - i) + StrLen(comp) >= max) {
         RVUartPutS("\a"); //the completion would not fit in buf
         continue;
       }
       if (j == 1) {
-        // replace [i,cur) with comp
-        buf[i] = 0;
-        StrCat(buf, comp);
-        n = StrLen(buf);
-        cur = n;
+        // replace [i,cur) with comp, keeping what is right of the cursor
+        k = StrLen(comp) - (cur - i);
+        if (k > 0) {
+          for (j = n; j >= cur; j--)
+            buf[j + k] = buf[j];
+        } else if (k < 0) {
+          for (j = cur; j <= n; j++)
+            buf[j + k] = buf[j];
+        }
+        MemCpy(buf + i, comp, StrLen(comp));
+        n += k;
+        cur += k;
+        j = 1;
       }
       if (j)
         RVLedRedraw(prompt, buf, n, cur);

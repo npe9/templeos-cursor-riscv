@@ -2024,7 +2024,7 @@ also run by cross-exec-oracle):
 * **AsmRepl's full screen on x86-64, arm64 and m68k (2026-12-22).** `Compiler/StkAsmReplUi.HC`:
   registers and a window of memory stay at the top, what the last instruction changed is red, and
   the `asm> ` prompt scrolls below them with history, cursor keys and Tab over the arm's
-  mnemonics (`Kernel/RVLineEd.HC`, the rv64 REPL's editor, unchanged). `AsmRepl;` asks the
+  mnemonics (`Kernel/RVLineEd.HC`, the rv64 REPL's editor). `AsmRepl;` asks the
   terminal its size: an answer means full screen, silence means the plain mode above, with no
   escape code after the probe. `AsmRepl(0);` is always plain, `AsmRepl(1);` always full.
   `d ADDR` points the memory pane, and `d REG` follows that register; `r` redraws; a resize is
@@ -2036,8 +2036,20 @@ also run by cross-exec-oracle):
   * Gate: `tests/scripts/check_stk_asm_ui.py`, a small VT100 on a pty, run by the kernel smoke
     (25x80, 50x160, a silent terminal, one too small; control: one without a scroll region).
   * Not here: rv64's right-hand sidebar on wide terminals (it needs printed output wrapped to a
-    column), its `u`/`t`/`p` commands (disassemble, trace, practise a family), and the editor at
-    the HolyC prompt.
+    column) and its `u`/`t`/`p` commands (disassemble, trace, practise a family).
+* **The line editor at the HolyC prompt on x86-64, arm64 and m68k (2026-12-22).** Both prompts of
+  `Compiler/StkRepl.HC` read their lines with `Kernel/RVLineEd.HC`: Up/Down recall (16 lines, one
+  history for both prompts), Left/Right/Home/End, Ctrl-U, Ctrl-C, and Tab. At `> ` Tab completes
+  from the symbol table (`Kernel/RVComplete.HC`), a function defined a line earlier included; at
+  `asm> ` it completes mnemonics.
+  * It sends escape codes only in answer to an editing key, so a pipe (the smokes, `make k6-parity`)
+    sees plain text and nothing is probed at boot. The first editing key of a line asks the
+    terminal's width, and a longer line then scrolls sideways; a terminal that does not answer is
+    asked once. A typed line takes ASCII only; a source block (STX ... ETX) carries any byte.
+  * Fixed in the shared editor, so on rv64 too: Tab inside a line deleted what was right of the
+    cursor; a name after `=`, `+` or `;` was not completed; an arrow key typed while the size probe
+    waited was lost; Up after Ctrl-C started from the abandoned place in the history.
+  * Gate: `check_stk_asm_ui.py --holyc` and `--holyc-silent` in the kernel smoke; control: `--lie`.
 * **Native stepper session DONE on x86-64, arm64 and m68k (2026-12-02).** The T3 session,
   `tests/tether/<arm>.script` unchanged in its steps, runs ON the arm through the guest assembler
   and gives the same changed-register sets: 40 steps on arm64, 25 on x86-64, 24 on m68k, the
