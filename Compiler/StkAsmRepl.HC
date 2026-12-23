@@ -197,6 +197,15 @@ U0 AsmReplPage(U8 *rec)
       r = StkAsmDocNext(r);
     }
   }
+  if (!n) {
+    //nothing to type: the table says why (hlt would stop the machine)
+    StkAsmDocField(rec, 0);
+    ex = StkAsmDocFind(arch_asm_ex_raw, stk_asm_doc_buf);
+    if (ex) {
+      Print("  do not type it here:\n");
+      StkAsmDocWrap(StkAsmDocField(ex, 4), 76);
+    }
+  }
 }
 
 U0 AsmReplPractise(U8 *arg)

@@ -2,10 +2,14 @@
 # x86-64, Intel syntax; x86_64-elf-as with .intel_syntax noprefix checks every enc row. A row may use
 # GNU as pseudo-prefixes ({disp32}) to force the long form the backend emits.
 #
-# Two row kinds, TAB-separated:
+# Three row kinds, TAB-separated:
 #   doc  <mnemonic>  <also: other spellings sharing this doc, space-separated, or ->
 #        <template>  <class>  <imm range or ->  <summary>  <semantics>
 #   enc  <hex bytes, as GNU as emits them>  <GNU as text; several instructions joined by "; ">
+#   try  <spelling>  <a line to type at the asm prompt>  ok, or fault when a FAULT is what it shows
+#   try  <spelling>  -  <why it must not be typed there>
+#        What `p` and AsmDoc show for that spelling INSTEAD of its enc rows, which were chosen for their
+#        encodings and may write through a zero register, jump into the stepper or stop the CPU.
 # Rules (tests/scripts/check_isa_tables.py, `make isa-table-check`):
 #   * every enc row assembles to exactly its bytes;
 #   * every row of `holyc-riscv --encoder-catalog x86-64` appears here as an enc row, verbatim;
@@ -244,3 +248,38 @@ enc	0f93c3	setae bl
 enc	0f96c1	setbe cl
 enc	0f97c2	seta dl
 enc	0f92c0	setc al
+
+# Lines for a person to type (tools/isa_render.py unsafe() says which spellings need one).
+try	movsx	movabs rax, 0x80; mov [rbx], rax; movsx rax, byte ptr [rbx]	ok
+try	movsxd	movabs rax, 0x80000000; mov [rbx], rax; movsxd rax, dword ptr [rbx]	ok
+try	pop	movabs rax, 5; push rax; pop rdx	ok
+try	xchg	movabs rax, 5; mov rdx, rbx; xchg [rdx], rax	ok
+try	lock	movabs r11, 7; lock xchg [rbx], r11	ok
+try	div	movabs rax, 17; movabs r10, 5; xor rdx, rdx; div r10	ok
+try	idiv	movabs rax, -17; movabs r11, 5; cqo; idiv r11	ok
+try	setge	movabs rax, 2; cmp rax, 2; setge al	ok
+try	setae	movabs rax, 3; cmp rax, 2; setae al	ok
+try	jne	movabs rax, 1; cmp rax, 2; jne E; movabs rax, 9; E: add rax, 1	ok
+try	je	movabs rax, 2; cmp rax, 2; je E; movabs rax, 9; E: add rax, 1	ok
+try	jl	movabs rax, 1; cmp rax, 2; jl E; movabs rax, 9; E: add rax, 1	ok
+try	jb	movabs rax, 1; cmp rax, 2; jb E; movabs rax, 9; E: add rax, 1	ok
+try	jmp	movabs rax, 1; jmp E; movabs rax, 9; E: add rax, 1	ok
+try	call	call F; jmp E; F: movabs rax, 7; ret; E: add rax, 1	ok
+try	ret	call F; jmp E; F: movabs rax, 7; ret; E: add rax, 1	ok
+try	ud2	ud2	fault
+try	int3	int3	fault
+try	hlt	-	it halts the CPU until an interrupt, and at this prompt none comes: the machine would stay stopped
+try	cli	cli	ok
+try	sti	sti; pushfq; cli; pop rax	ok
+try	pushfq	pushfq; pop rax	ok
+try	popfq	movabs rax, 0x43; push rax; popfq	ok
+try	pause	pause	ok
+try	rdtsc	rdtsc	ok
+try	cpuid	push rbx; xor eax, eax; cpuid; pop rbx	ok
+try	invlpg	mov rax, rbx; invlpg [rax]	ok
+try	lidt	sidt [rbx]; lidt [rbx]	ok
+try	sidt	sidt [rbx]; mov rax, [rbx]	ok
+try	btc	xor eax, eax; lock btc dword ptr [rbx], eax	ok
+try	divsd	divsd xmm2, xmm1	ok
+try	in	movabs rdx, 0x80; in al, dx	ok
+try	out	movabs rdx, 0x80; out dx, al	ok

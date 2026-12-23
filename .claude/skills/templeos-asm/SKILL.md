@@ -123,6 +123,8 @@ For a person rather than a script: `AsmRepl;` at that prompt (`make m68k-repl`, 
    fails on an uncatalogued write.
 2. Add the row to `tests/isa/<isa>.tsv` with its doc spelling, then re-render with
    `python3 tools/isa_render.py <isa>`.
+   If the render says the spelling "needs a try row", its enc rows are not safe for a learner to type:
+   add `try <spelling> <line> ok|fault`, or `try <spelling> - <reason>` for one that must not run at the prompt.
 3. Gates, cheapest first:
    * `make encoder-check`
    * `make isa-table-check`: every enc row through `--asm` and GNU `as`

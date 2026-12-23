@@ -6,7 +6,9 @@
 //
 // Record format (RVExplore's): records end in ';', fields split by '|'.
 //   arch_asm_doc_raw: mnemonic|template|class|immediate||summary|semantics
-//   arch_asm_ex_raw:  mnemonic|example|example|example|motivation
+//   arch_asm_ex_raw:  mnemonic|example|example|example|reason
+// An example is typed as printed; one of several instructions has '~' for its ';' (StkAsmDocField
+// puts it back). A mnemonic nobody should type at the prompt has no example and a reason.
 // Plain text only: the prompt writes straight to the UART, so no DolDoc colour codes.
 //
 // Include after StkPubs.HC (BSPub); call StkAsmDocPubs after BSPubsInit.
@@ -42,6 +44,8 @@ U8 *StkAsmDocField(U8 *rec, I64 idx)
     rec = "";
   while (*rec && *rec != '|' && *rec != ';' && i < STK_ASM_DOC_BUF - 1) {
     stk_asm_doc_buf[i] = *rec;
+    if (*rec == '~')
+      stk_asm_doc_buf[i] = ';';
     i++;
     rec++;
   }
@@ -262,7 +266,7 @@ public U0 AsmDoc(U8 *mn)
   if (ex)
     StkAsmDocField(ex, 4);
   if (ex && *stk_asm_doc_buf) {
-    Print("\nMOTIVATION\n");
+    Print("\nNO EXAMPLE\n");
     StkAsmDocWrap(stk_asm_doc_buf, 76);
   }
   Print("\nSEE ALSO\n");

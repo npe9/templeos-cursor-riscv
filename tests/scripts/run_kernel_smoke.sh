@@ -581,6 +581,21 @@ for i in 0 1 2 3 4; do
     echo "$NAME: FAIL asm-ui ${UI_RUNS[$i]}:" >&2; sed 's/^/    /' "$OUT/asm_ui.${UI_RUNS[$i]}.log" >&2; rc=1
   fi
 done
+# EVERY LINE `p` SHOWS, typed as printed at `asm> ` in one boot with the registers carried: none may
+# stop the CPU, be refused, fault unless its try row says so, or lose the scratch register or sp.
+# The CONTROL types the arm's halt instruction and must go red naming it.
+asm_examples() {
+  python3 -I "$ROOT/tests/scripts/check_stk_asm_examples.py" "$@" "$ARCH" "$OUT/repl/kernel.elf" -- "$QEMU" "${QARGS[@]}"
+}
+asm_examples --control >"$OUT/asm_examples.control.log" 2>&1 & exctl=$!
+if ! asm_examples >"$OUT/asm_examples.log" 2>&1; then
+  echo "$NAME: FAIL asm-examples:" >&2; sed 's/^/    /' "$OUT/asm_examples.log" >&2; rc=1
+fi
+if wait "$exctl"; then
+  echo "$NAME: CONTROL FAIL asm-examples -- a session that halts the CPU passes" >&2; rc=1
+elif ! grep -Eq "FAIL no prompt after '(stop #0x2000|hlt|wfi)'" "$OUT/asm_examples.control.log"; then
+  echo "$NAME: CONTROL FAIL asm-examples -- red WITHOUT naming the halt:" >&2; sed 's/^/    /' "$OUT/asm_examples.control.log" >&2; rc=1
+fi
 # THE LINE EDITOR at the HolyC prompt (Compiler/StkRepl.HC), the same way and after the five above
 # (each session is a QEMU polling its UART, a whole CPU): arrows, Tab, a line wider than the screen,
 # Ctrl-C, a block; a terminal that never answers; and the CONTROL, one that lies about its width.

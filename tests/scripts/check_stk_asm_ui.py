@@ -269,7 +269,7 @@ def families(arch):
                encoding="utf-8").read()
     raw = {v: [r.split("|") for r in re.search(rf'  {v} = "(.*)";\n', src)[1].split(";") if r]
            for v in ("arch_asm_doc_raw", "arch_asm_ex_raw")}
-    ex = {r[0]: r[1] for r in raw["arch_asm_ex_raw"]}
+    ex = {r[0]: r[1].replace("~", ";") for r in raw["arch_asm_ex_raw"]}
     out, last = {}, None
     for r in raw["arch_asm_doc_raw"]:
         if r[1:] == last:

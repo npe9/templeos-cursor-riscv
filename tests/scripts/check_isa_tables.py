@@ -18,7 +18,11 @@ For each of arm64, arm32, m68k and x86-64:
   5. HOST ASSEMBLER AGREES. Every enc row, fed to `holyc-riscv --asm <isa>` (the asm{} `ISA`
      block assembler, section 9 T2), gives the same bytes GNU `as` gave: a row the host refuses
      or encodes differently is a failure, so the assembler covers the whole table.
-  6. RENDERED. Kernel/Arch/<isa>/ArchAsmDoc.HC equals a fresh render (it is generated AND
+  6. LINES TO TYPE. Every try row (what `p` and AsmDoc show a learner) gives the same bytes from
+     GNU `as` and from holyc-riscv --asm. That a spelling HAS a safe line, or a reason for having
+     none, is isa_render.py's (unsafe(), examples()): the render fails without one. What a line does
+     when typed is tests/scripts/check_stk_asm_examples.py's, on the arm.
+  7. RENDERED. Kernel/Arch/<isa>/ArchAsmDoc.HC equals a fresh render (it is generated AND
      tracked, so a hand edit or a forgotten re-render is a failure), it compiles for its own
      target, and check_asm_catalog.py passes on it.
 
@@ -29,7 +33,8 @@ A missing toolchain or an empty table FAILS: an arm nobody checks must not read 
 
 Controls (--self-test, on in-memory copies; nothing on disk changes): one flipped bit in an
 enc row's bytes; a deleted doc row; a deleted enc row the encoder catalog has; a `|` inside a
-summary; a stale rendering; and one flipped byte in the host assembler's answer.
+summary; a stale rendering; one flipped byte in the host assembler's answer; a try row deleted, so
+its spelling has only an unsafe line; and a try row that writes through a register it never set.
 """
 import os
 import subprocess
@@ -140,8 +145,21 @@ def check_isa(isa, text=None, rendered=None, assembled=None, catalog=None, hoste
     for i, (hx, tx, n) in enumerate(encs):
         if hosted.get(i) != hx:
             bad.append('%s.tsv:%d: %r -- %sas says %s, holyc-riscv --asm says %s' % (isa, n, tx, PREFIX[isa], hx, hosted.get(i)))
-    # 6. rendered
-    fresh = isa_render.render(isa, docs, encs)
+    # 6. lines to type
+    tries = [('', tx, n) for d in docs for rows in d['try'].values() for tx, _, n in rows if tx != '-']
+    if tries:
+        with tempfile.TemporaryDirectory() as tmp:
+            by_as = assemble_all(isa, tries, tmp)
+        by_host = host_assemble(isa, tries)
+        for i, (_, tx, n) in enumerate(tries):
+            if by_as[i] != by_host.get(i):
+                bad.append('%s.tsv:%d: try %r -- %sas says %s, holyc-riscv --asm says %s'
+                           % (isa, n, tx, PREFIX[isa], by_as[i], by_host.get(i)))
+    # 7. rendered
+    try:
+        fresh = isa_render.render(isa, docs, encs)
+    except isa_render.TableError as e:
+        return bad + [str(e)]
     path = isa_render.out_path(isa)
     if rendered is None:
         rendered = open(path, encoding='utf-8').read() if os.path.exists(path) else None
@@ -193,7 +211,10 @@ def self_test():
             m[i] = new
         return '\n'.join(m)
 
+    first_try = next(i for i, l in enumerate(lines) if l.startswith('try\tstrb\t'))
     controls = [
+        ('a deleted try row', mut(first_try, None), rendered),
+        ('a try row through a register it never set', mut(first_try, 'try\tstrb\tstrb w9, [x10]\tok'), rendered),
         ('one flipped bit', mut(first_enc, lines[first_enc].replace(hx, flipped, 1)), None),
         ('a deleted doc row', mut(first_doc, None), None),
         ('a deleted enc row the catalog has', mut(first_enc, None), None),

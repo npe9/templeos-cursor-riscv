@@ -1,10 +1,14 @@
 # tests/isa/arm64.tsv -- the arm64 instruction table (docs/SELF_HOST_PER_ISA.md section 9, T1).
 # AArch64 (A64), GNU as syntax; aarch64-elf-as checks every enc row.
 #
-# Two row kinds, TAB-separated:
+# Three row kinds, TAB-separated:
 #   doc  <mnemonic>  <also: other spellings sharing this doc, space-separated, or ->
 #        <template>  <class>  <imm range or ->  <summary>  <semantics>
 #   enc  <hex bytes, as GNU as emits them>  <GNU as text; several instructions joined by "; ">
+#   try  <spelling>  <a line to type at the asm prompt>  ok, or fault when a FAULT is what it shows
+#   try  <spelling>  -  <why it must not be typed there>
+#        What `p` and AsmDoc show for that spelling INSTEAD of its enc rows, which were chosen for their
+#        encodings and may write through a zero register, jump into the stepper or stop the CPU.
 # Rules (tests/scripts/check_isa_tables.py, `make isa-table-check`):
 #   * every enc row assembles to exactly its bytes;
 #   * every row of `holyc-riscv --encoder-catalog arm64` appears here as an enc row, verbatim;
@@ -258,3 +262,47 @@ doc	dc	-	dc cvau, Xt	cache	-	clean data cache line to the point of unification	w
 doc	fsqrt	-	fsqrt Dd, Dn	fp	-	F64 square root	Dd = sqrt(Dn), correctly rounded
 doc	fabs	-	fabs Dd, Dn	fp	-	F64 absolute value	Dd = Dn with the sign bit cleared
 doc	fneg	-	fneg Dd, Dn	fp	-	F64 negate	Dd = Dn with the sign bit flipped
+
+# Lines for a person to type (tools/isa_render.py unsafe() says which spellings need one).
+try	adr	adr x9, . + 8	ok
+try	b	movz x0, #1; b E; movz x0, #9; E: add x0, x0, #1	ok
+try	b.eq	movz x0, #7; cmp x0, #7; b.eq E; movz x0, #9; E: add x0, x0, #1	ok
+try	b.ne	movz x0, #1; cmp x0, #7; b.ne E; movz x0, #9; E: add x0, x0, #1	ok
+try	bl	bl F; b E; F: movz x0, #7; ret; E: add x0, x0, #1	ok
+try	ret	bl F; b E; F: movz x0, #7; ret; E: add x0, x0, #1	ok
+try	br	adr x10, . + 12; br x10; movz x0, #9; movz x1, #7	ok
+try	blr	adr x10, . + 12; blr x10; b E; movz x0, #7; ret; E: add x0, x0, #1	ok
+try	brk	brk #0	fault
+try	ldr	movn x0, #1; str x0, [x19]; ldr x9, [x19]	ok
+try	ldrb	movn x0, #1; str x0, [x19]; ldrb w9, [x19]	ok
+try	ldrh	movn x0, #1; str x0, [x19]; ldrh w9, [x19]	ok
+try	ldrsb	movn x0, #1; str x0, [x19]; ldrsb x9, [x19]	ok
+try	ldrsh	movn x0, #1; str x0, [x19]; ldrsh x9, [x19]	ok
+try	ldrsw	movn x0, #1; str x0, [x19]; ldrsw x9, [x19]	ok
+try	ldur	movn x0, #1; str x0, [x19]; add x10, x19, #8; ldur x9, [x10, #-8]	ok
+try	ldurb	movn x0, #1; str x0, [x19]; add x10, x19, #8; ldurb w9, [x10, #-8]	ok
+try	ldursb	movn x0, #1; str x0, [x19]; add x10, x19, #8; ldursb x9, [x10, #-8]	ok
+try	ldursh	movn x0, #1; str x0, [x19]; add x10, x19, #8; ldursh x9, [x10, #-8]	ok
+try	ldursw	movn x0, #1; str x0, [x19]; add x10, x19, #8; ldursw x9, [x10, #-8]	ok
+try	str	movz x9, #0x1234; str x9, [x19]	ok
+try	strb	movz x9, #0x41; strb w9, [x19]	ok
+try	strh	movz x9, #0x4142; strh w9, [x19, #2]	ok
+try	stur	movz x9, #0x1234; stur x9, [x19, #5]	ok
+try	sturb	movz x9, #0x41; add x10, x19, #8; sturb w9, [x10, #-8]	ok
+try	sturh	movz x9, #0x4142; sturh w9, [x19, #5]	ok
+try	ldaxr	movz x9, #7; str x9, [x19]; ldaxr x11, [x19]	ok
+try	ldaxrb	movz x9, #7; strb w9, [x19]; ldaxrb w11, [x19]	ok
+try	stlxr	movz x12, #7; ldaxr x9, [x19]; stlxr w11, x12, [x19]	ok
+try	stlxrb	movz x11, #7; ldaxrb w9, [x19]; stlxrb w13, w11, [x19]	ok
+try	stlr	stlr xzr, [x19]	ok
+try	mrs	mrs x9, currentel	ok
+try	msr	movz x10, #0x6000, lsl #16; msr nzcv, x10	ok
+try	yield	yield	ok
+try	wfi	-	it halts the CPU until an interrupt, and at this prompt none comes: the machine would stay stopped
+try	eret	-	it returns from an exception, and there is none to return from: it would jump to whatever elr_el1 holds
+try	tlbi	tlbi vaae1is, x10	ok
+try	stp	movz x0, #1; movz x1, #2; stp x0, x1, [sp, #-16]!	ok
+try	ldp	movz x0, #1; movz x1, #2; stp x0, x1, [sp, #-16]!; ldp x2, x3, [sp], #16	ok
+try	cbz	movz x0, #0; cbz x0, E; movz x0, #9; E: add x0, x0, #1	ok
+try	cbnz	movz x0, #3; cbnz x0, E; movz x0, #9; E: add x0, x0, #1	ok
+try	dc	mov x0, x19; dc cvau, x0	ok

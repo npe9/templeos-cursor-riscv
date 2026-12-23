@@ -2037,6 +2037,18 @@ also run by cross-exec-oracle):
     (25x80, 50x160, a silent terminal, one too small; control: one without a scroll region).
   * Not here: rv64's right-hand sidebar on wide terminals (it needs printed output wrapped to a
     column) and its `u`/`t` commands (disassemble, trace).
+* **Every line `p` and `doc` show is safe to type as printed (2026-12-23).** They were the table's enc
+  rows, chosen for their encodings: of 477 on the three arms, 51 faulted and 16 hung or killed the
+  guest (`stop`, `hlt`, `wfi`, `eret`; on m68k also `rts`, `jsr (%a0)`, `bsr.w . - 8`, `unlk %a6`), and many
+  wrote through a zero register into low memory. Now an enc row is shown only if `unsafe()` in
+  `tools/isa_render.py` has nothing against it, and other spellings have `try` rows in
+  `tests/isa/<isa>.tsv`: a line that sets up what it uses (several instructions and labels may share a
+  line), marked `fault` if a FAULT is the lesson, or `-` and the reason not to type it. A spelling
+  with neither fails the render.
+  Gates: `isa-table-check` (GNU `as` and the host agree on every try row), and in the kernel smoke
+  `tests/scripts/check_stk_asm_examples.py`, which works through `p` on the arm and types every line in
+  one boot without `reset`; its control types the halt instruction. Typing `stop`/`hlt`/`wfi` by hand
+  still stops the machine: nothing here interrupts it, and keys do not wake it.
 * **`p`: practise a family of instructions, on x86-64, arm64 and m68k (2026-12-22).** `p` lists the
   classes of the arm's catalog, `p shift` shows the first instruction of one and `p` the next: its
   spellings, operands, effect and up to four examples to type. One step is one doc ROW, so
@@ -2098,7 +2110,7 @@ also run by cross-exec-oracle):
   (neutral) reads the arm's rendered catalog (`Kernel/Arch/<isa>/ArchAsmDoc.HC`,
   `arch_asm_doc_raw`/`arch_asm_ex_raw`, included through `Arch/Target/`) and prints the
   RISC-V `AsmDoc`'s man-page shape in plain text (NAME, SYNOPSIS with class and immediate range,
-  DESCRIPTION, EXAMPLES from the enc rows). `AsmList;` prints one line per spelling and a
+  DESCRIPTION, EXAMPLES from the table's try and enc rows, or NO EXAMPLE and why). `AsmList;` prints one line per spelling and a
   count. Case-insensitive. The kernel smoke's repl session checks the count against the
   rendered table's record count, the first record's page (typed in upper case) and the refusal
   of an unknown mnemonic. Planted after `AsmStkPubs`, outside `BS_PUBS_KERNEL`.

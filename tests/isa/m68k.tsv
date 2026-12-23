@@ -1,10 +1,14 @@
 # tests/isa/m68k.tsv -- the m68k instruction table (docs/SELF_HOST_PER_ISA.md section 9, T1).
 # 68040, GNU (percent-register) syntax; m68k-elf-as with .cpu 68040 checks every enc row.
 #
-# Two row kinds, TAB-separated:
+# Three row kinds, TAB-separated:
 #   doc  <mnemonic>  <also: other spellings sharing this doc, space-separated, or ->
 #        <template>  <class>  <imm range or ->  <summary>  <semantics>
 #   enc  <hex bytes, as GNU as emits them>  <GNU as text; several instructions joined by "; ">
+#   try  <spelling>  <a line to type at the asm prompt>  ok, or fault when a FAULT is what it shows
+#   try  <spelling>  -  <why it must not be typed there>
+#        What `p` and AsmDoc show for that spelling INSTEAD of its enc rows, which were chosen for their
+#        encodings and may write through a zero register, jump into the stepper or stop the CPU.
 # Rules (tests/scripts/check_isa_tables.py, `make isa-table-check`):
 #   * every enc row assembles to exactly its bytes;
 #   * every row of `holyc-riscv --encoder-catalog m68k` appears here as an enc row, verbatim;
@@ -403,3 +407,94 @@ doc	movem.l	movem.w	movem.<sz> list,<ea> or movem.<sz> <ea>,list	move	-	move man
 doc	dbra	dbeq dbne	db<cc> Dn,label	branch	+/-32 KiB	decrement and branch: the loop instruction (dbra: no condition)	if cc: go on. else low16(Dn) = low16(Dn) - 1, branch unless it became -1. A count of n runs the loop n + 1 times
 doc	trap	-	trap #n	system	0..15	software trap	raise exception vector 32 + n
 doc	trapv	-	trapv	system	-	trap if V is set	if V: raise exception vector 7
+
+# Lines for a person to type (tools/isa_render.py unsafe() says which spellings need one).
+try	move.b	moveq #0x41,%d0; move.b %d0,(%a2); move.b (%a2),%d1	ok
+try	movea.w	move.w #0x1234,(%a2); movea.w (%a2),%a1	ok
+try	movec	movec %cacr,%d0	ok
+try	clr.b	moveq #-1,%d0; clr.b %d0	ok
+try	clr.w	moveq #-1,%d0; clr.w %d0	ok
+try	add.b	moveq #5,%d1; add.b %d1,(%a2); move.b (%a2),%d0	ok
+try	addq.b	addq.b #1,(%a2); move.b (%a2),%d0	ok
+try	addx.w	move.w #0xFFFF,%d0; addq.w #1,%d0; addx.w %d2,%d1	ok
+try	sub.w	moveq #9,%d3; sub.w 4(%a2),%d3	ok
+try	subq.w	moveq #9,%d0; subq.w #1,%d0	ok
+try	subx.b	moveq #0,%d0; subq.b #1,%d0; subx.b %d2,%d1	ok
+try	neg.w	moveq #5,%d0; neg.w %d0	ok
+try	negx.w	moveq #5,%d0; negx.w %d0	ok
+try	not.b	moveq #0x0F,%d0; not.b %d0	ok
+try	and.w	moveq #0x3C,%d0; moveq #0x0F,%d1; and.w %d0,%d1	ok
+try	andi.w	moveq #-1,%d0; andi.w #0x0FF0,%d0	ok
+try	or.b	moveq #0x30,%d0; moveq #0x0C,%d1; or.b %d0,%d1	ok
+try	ori.w	moveq #0,%d0; ori.w #0x0700,%d0	ok
+try	eor.w	moveq #0x3C,%d0; moveq #0x0F,%d1; eor.w %d0,%d1	ok
+try	eori.w	moveq #0,%d0; eori.w #0x2000,%d0	ok
+try	tst.b	move.b #0x80,(%a2); tst.b (%a2)	ok
+try	cas.b	moveq #0,%d0; clr.b (%a2); moveq #7,%d1; cas.b %d0,%d1,(%a2)	ok
+try	cas2.l	movea.l %a2,%a0; lea 4(%a2),%a1; cas2.l %d0:%d1,%d2:%d3,(%a0):(%a1)	ok
+try	lsr.w	moveq #0x40,%d0; lsr.w #2,%d0	ok
+try	ror.w	moveq #1,%d0; ror.w #1,%d0	ok
+try	roxl.w	moveq #0x40,%d0; roxl.w #1,%d0	ok
+try	bra.s	moveq #1,%d0; bra.s E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	bra.w	moveq #1,%d0; bra.w E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	bra.l	moveq #1,%d0; bra.l E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	bsr.w	bsr.w F; bra.s E; F: moveq #7,%d0; rts; E: addq.l #1,%d0	ok
+try	bsr.l	bsr.l F; bra.s E; F: moveq #7,%d0; rts; E: addq.l #1,%d0	ok
+try	bne.w	moveq #1,%d0; cmpi.l #2,%d0; bne.w E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	bne.l	moveq #1,%d0; cmpi.l #2,%d0; bne.l E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	bne.s	moveq #1,%d0; cmpi.l #2,%d0; bne.s E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	beq.l	moveq #2,%d0; cmpi.l #2,%d0; beq.l E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	beq.s	moveq #2,%d0; cmpi.l #2,%d0; beq.s E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	blt.w	moveq #1,%d0; cmpi.l #2,%d0; blt.w E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	bpl.w	moveq #3,%d0; cmpi.l #2,%d0; bpl.w E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	bhi.s	moveq #3,%d0; cmpi.l #2,%d0; bhi.s E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	bls.s	moveq #1,%d0; cmpi.l #2,%d0; bls.s E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	bcc.s	moveq #3,%d0; cmpi.l #2,%d0; bcc.s E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	bcs.s	moveq #1,%d0; cmpi.l #2,%d0; bcs.s E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	bvc.s	moveq #3,%d0; cmpi.l #2,%d0; bvc.s E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	bmi.s	moveq #1,%d0; cmpi.l #2,%d0; bmi.s E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	bge.s	moveq #2,%d0; cmpi.l #2,%d0; bge.s E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	bgt.s	moveq #3,%d0; cmpi.l #2,%d0; bgt.s E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	ble.s	moveq #2,%d0; cmpi.l #2,%d0; ble.s E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	bvs.s	moveq #-128,%d0; cmpi.b #1,%d0; bvs.s E; moveq #9,%d0; E: addq.l #1,%d0	ok
+try	jmp	bsr.w N; N: move.l (%sp)+,%a0; jmp 8(%a0); moveq #9,%d0; moveq #7,%d1	ok
+try	jsr	move.l #0x70074E75,(%a2); cpusha %bc; jsr (%a2)	ok
+try	rts	bsr.s F; bra.s E; F: moveq #7,%d0; rts; E: addq.l #1,%d0	ok
+try	nop	nop	ok
+try	illegal	illegal	fault
+try	stop	-	it halts the CPU until an interrupt, and at this prompt none comes: the machine would stay stopped
+try	cpusha	cpusha %bc	ok
+try	pflush	pflush (%a2)	ok
+try	fmove.d	fmove.d %fp0,(8,%a2)	ok
+try	addi.b	moveq #1,%d0; addi.b #5,%d0	ok
+try	addi.w	moveq #1,%d0; addi.w #5,%d0	ok
+try	cmp.b	moveq #1,%d2; cmp.b (%a2),%d2	ok
+try	cmpa.w	moveq #5,%d0; movea.l %d0,%a0; cmpa.w %d0,%a0	ok
+try	cmpi.b	moveq #65,%d0; cmpi.b #65,%d0	ok
+try	cmpi.l	moveq #5,%d0; cmpi.l #1000,%d0	ok
+try	cmpm.b	movea.l %a2,%a0; lea 4(%a2),%a1; cmpm.b (%a0)+,(%a1)+	ok
+try	cmpm.w	movea.l %a2,%a0; lea 4(%a2),%a1; cmpm.w (%a0)+,(%a1)+	ok
+try	cmpm.l	movea.l %a2,%a0; lea 4(%a2),%a1; cmpm.l (%a0)+,(%a1)+	ok
+try	muls.w	moveq #-3,%d0; moveq #5,%d1; muls.w %d0,%d1	ok
+try	divu.w	moveq #17,%d0; moveq #5,%d1; divu.w %d1,%d0	ok
+try	divs.w	moveq #-17,%d0; moveq #5,%d1; divs.w %d1,%d0	ok
+try	divu.l	moveq #17,%d0; moveq #5,%d1; divu.l %d1,%d0	ok
+try	divs.l	moveq #-17,%d0; moveq #5,%d1; divs.l %d1,%d0	ok
+try	divul.l	moveq #17,%d0; moveq #5,%d1; divul.l %d1,%d2:%d0	ok
+try	divsl.l	moveq #-17,%d0; moveq #5,%d1; divsl.l %d1,%d2:%d0	ok
+try	pea	pea 8(%a2); move.l (%sp)+,%a0	ok
+try	st	st %d0	ok
+try	sls	cmpi.l #1,%d0; sls %d0	ok
+try	spl	moveq #3,%d0; spl %d0	ok
+try	sle	moveq #0,%d0; sle %d0	ok
+try	exg	moveq #1,%d0; moveq #2,%d1; exg %d0,%d1	ok
+try	link.w	link.w %a6,#-8; unlk %a6	ok
+try	link.l	link.l %a6,#-16; unlk %a6	ok
+try	unlk	link.w %a6,#-8; unlk %a6	ok
+try	movem.w	moveq #1,%d0; moveq #2,%d1; movem.w %d0-%d1,(%a2); movem.w (%a2),%d2-%d3	ok
+try	dbra	moveq #3,%d0; moveq #0,%d1; L: addq.l #2,%d1; dbra %d0,L	ok
+try	dbeq	moveq #9,%d0; moveq #3,%d1; L: subq.l #1,%d1; dbeq %d0,L	ok
+try	dbne	moveq #3,%d2; moveq #0,%d1; L: tst.l %d1; dbne %d2,L	ok
+try	trap	trap #3	fault
+try	trapv	move.w #2,%ccr; trapv	fault
+try	fmove.l	moveq #5,%d0; fmove.l %d0,%fp0; fmove.l %fp0,%d1	ok
