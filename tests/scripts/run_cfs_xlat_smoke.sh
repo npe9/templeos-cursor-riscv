@@ -87,6 +87,11 @@ TO_LAB="$ROOT/vendor/TO_lab"
 # apart about which ids exist -- a disagreement the transcript could not see, because a missing
 # id simply prints nothing on both sides.
 GENDIR="$ROOT/build/cfs"
+# osconfig.h too. The OSAL gates also generate it, but they run AFTER this one: on a clean build/
+# this gate fell back to vendor/shim's stand-in (no OS_MAX_RWLOCKS) and failed; on a used one it
+# read whatever copy an earlier run had left.
+python3 "$ROOT/tools/cfs/gen_osconfig.py" "$GENDIR" >/dev/null || {
+  echo "FAIL cfs-xlat — could not generate osconfig.h" >&2; exit 1; }
 python3 "$ROOT/tools/cfs/gen_configid_table.py" "$GENDIR" || {
   echo "FAIL cfs-xlat — could not generate the config id table" >&2; exit 1; }
 # cFE's target configuration -- GLOBAL_CONFIGDATA and GLOBAL_CFE_CONFIGDATA -- is emitted per
