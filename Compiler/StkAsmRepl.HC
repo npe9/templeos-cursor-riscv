@@ -162,7 +162,8 @@ U0 AsmRepl(I64 ui = -1)
 U0 AsmReplEnter()
 {
   //The loop's first act in asm mode. Not done in AsmRepl itself: that runs inside a HolyC line's
-  //fault recovery point, and painting the memory pane arms its own.
+  //fault recovery point. There is ONE such point, and painting the memory pane arms and disarms
+  //it, so the rest of that line would run unprotected.
   asm_repl_enter = 0;
   AsmUiOpen(asm_repl_want);
   Print("asm REPL on %s: one instruction per line; ? for help, q to leave.\n", ASM_STK_ISA);

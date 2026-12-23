@@ -9,7 +9,8 @@
 - Kernel/RVVtWire.HC split out of Kernel/RVDocVT.HC (shared with rv64); Kernel/Drv/UartBack.HC.
 - Green: m68k/x86/arm64-kernel-smoke (new asm-ui sessions + control), m68k-guest-boot, 12 rv64
   targets including asm-repl-ui-smoke, kernel-vt-smoke, kernel-win-interactive, repl-unmatched-smoke.
-  kernel-vt-demo / -repl / -holyc were only built, not run (interactive). Full `make ci` not run.
+  kernel-vt-demo / -repl / -holyc were only built, not run (interactive). repl-unmatched-cpr-smoke green (the probe answered, on rv64); the asm-ui sessions
+  passed 120/120 in a loop. Full `make ci` and `make k6-parity` not run.
 
 **Next**: nothing is assigned. Candidates, for the user to choose:
 1. The same line editor (history, Tab) at the HolyC `> ` prompt on the stack arms. Recommended: it
@@ -23,6 +24,7 @@
 **Running**: nothing.
 
 **Watch out**: k6_parity.py needs `> ` right after the `HolyC prompt:` banner, so never probe at boot.
-Fault recovery points do not nest: do not arm one inside a HolyC line. Fast loop:
+There is one fault recovery point: code that arms and disarms it inside a HolyC line works (AsmStkStep
+does), but the rest of that line then runs unprotected. Fast loop:
 `bash tests/scripts/run_kernel_smoke.sh --arch m68k --build-repl`, then
 `python3 tests/scripts/check_stk_asm_ui.py --show m68k <elf> -- <qemu args>`.

@@ -2015,7 +2015,7 @@ also run by cross-exec-oracle):
 * **`AsmRepl;` for people on x86-64, arm64 and m68k (2026-12-22).** `Compiler/StkAsmRepl.HC`:
   `AsmRepl;` at the prompt switches the prompt LOOP (StkRepl.HC) to `asm> ` lines -- a mode, not a
   nested loop, so each line runs at the top level with its own recovery point. A line prints the
-  registers it changed BY NAME (flags decoded by the arm's `AsmStkFlagsPrint`), a refused line
+  registers it changed BY NAME (flags decoded by the arm's `AsmStkFlagsStr`), a refused line
   the guest assembler's own one-line reason (assembled alone first, so the compiler's report
   about the wrapper never prints), a fault its cause (`AsmStkCauseName`). Commands: `r`,
   `d [ADDR [N]]`, `list`, `doc MN`, `reset`, `q`. The engine is the stepper above, run QUIETLY
