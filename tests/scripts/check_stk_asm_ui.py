@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""Drive the full-screen AsmRepl (Compiler/StkAsmReplUi.HC) of a stack arm's prompt image.
+
+usage: check_stk_asm_ui.py [--size RxC] [--show] [--no-answer | --small | --no-region] ARCH KERNEL.ELF -- QEMU ARGS...
+
+The kernel smoke's repl session is a pipe, which never answers the size probe, so it only ever
+sees the PLAIN mode. This is the other half: QEMU on a pty whose far end is a small VT100 (cursor
+addressing, colour, a scroll region, save/restore, the ESC[6n answer), so the assertions are about
+what a person SEES -- the cells of the screen and their colour -- and not about escape codes.
+
+--no-answer is the same session on a terminal that says nothing: AsmRepl must stay plain and send
+no escape after its one probe. --small is a 12x60 terminal,
+which has no room for the panes: AsmRepl must say so and be plain. --no-region is the CONTROL: a
+terminal that ignores the scroll region, on which the prompt's text pushes the panes off, so the
+session must go red naming that. --show prints the screen after each step.
+"""
+import os
+import pty
+import re
+import select
+import subprocess
+import sys
+import time
+
+# per arm: a line that sets a register to 5 and that register; a store of it through the scratch
+# register; a line that faults; Tab: a prefix and what it completes to, then a prefix it cannot take
+# further and the names it must list
+ARMS = {
+    "m68k": dict(set5="moveq #5,%d3", reg="d3", store="move.b %d3,(%a2)", scratch="a2", sp="sp",
+                 fault="illegal", tab=("swa", "swap", "mulu.", "  mulu.l  mulu.w"), width=8),
+    "x86-64": dict(set5="movabs rcx, 5", reg="rcx", store="mov [rbx], rcx", scratch="rbx", sp="rsp",
+                   fault="ud2", tab=("cpu", "cpuid", "setg", "  setge  setg"), width=16),
+    "arm64": dict(set5="movz x1, #5", reg="x1", store="str x1, [x19]", scratch="x19", sp="sp",
+                  fault="brk #0", tab=("tlb", "tlbi", "ldurs", "  ldursb  ldursh  ldursw"), width=16),
+}
+
+
+class Term:
+    """The VT100 the guest is talking to."""
+
+    def __init__(self, rows, cols):
+        self.resize(rows, cols)
+        self.pending = b""
+        self.reply = b""
+        self.answer = True
+        self.escapes = 0
+        self.regions = True
+
+    def resize(self, rows, cols):
+        self.rows, self.cols = rows, cols
+        self.cell = [[(" ", 0)] * cols for _ in range(rows)]
+        self.r = self.c = 0
+        self.fg = 0
+        self.saved = (0, 0, 0)
+        self.top, self.bot = 0, rows - 1
+
+    def newline(self):
+        if self.r == self.bot:
+            del self.cell[self.top if self.regions else 0]
+            self.cell.insert(self.bot, [(" ", 0)] * self.cols)
+        elif self.r < self.rows - 1:
+            self.r += 1
+
+    def put(self, ch):
+        if self.c >= self.cols:
+            self.c = 0
+            self.newline()
+        self.cell[self.r][self.c] = (ch, self.fg)
+        self.c += 1
+
+    def csi(self, par, fin):
+        if par.startswith("?"):
+            return
+        n = [int(x) if x.isdigit() else 0 for x in par.split(";")] if par else []
+        if fin == "H":
+            n += [1] * (2 - len(n))
+            self.r = min(max(n[0], 1), self.rows) - 1
+            self.c = min(max(n[1], 1), self.cols) - 1
+        elif fin == "J" and n[:1] == [2]:
+            self.cell = [[(" ", 0)] * self.cols for _ in range(self.rows)]
+        elif fin == "K":
+            for c in range(min(self.c, self.cols), self.cols):
+                self.cell[self.r][c] = (" ", 0)
+        elif fin == "C":
+            self.c = min(self.c + (n[0] if n and n[0] else 1), self.cols - 1)
+        elif fin == "m":
+            for v in n or [0]:
+                if v == 0:
+                    self.fg = 0
+                elif 30 <= v <= 37 or 90 <= v <= 97:
+                    self.fg = v
+        elif fin == "r":
+            self.top, self.bot = (n[0] - 1, n[1] - 1) if len(n) == 2 else (0, self.rows - 1)
+            self.r = self.c = 0
+        elif fin == "n" and n == [6]:
+            if self.answer:
+                self.reply += b"\x1b[%d;%dR" % (self.r + 1, self.c + 1)
+        elif fin == "q":
+            pass
+        else:
+            raise SystemExit(f"unexpected escape: CSI {par!r} {fin!r}")
+
+    def feed(self, data):
+        b = self.pending + data
+        i = 0
+        while i < len(b):
+            x = b[i]
+            if x == 27:
+                if i + 1 >= len(b):
+                    break
+                k = b[i + 1]
+                if k == ord("c"):  # a full reset: the PC's firmware sends one before the kernel
+                    self.resize(self.rows, self.cols)
+                    i += 2
+                elif k == ord("7"):
+                    self.saved = (self.r, self.c, self.fg)
+                    i += 2
+                elif k == ord("8"):
+                    self.r, self.c, self.fg = self.saved
+                    i += 2
+                elif k == ord("["):
+                    m = re.compile(rb"\x1b\[([0-9;?]*) ?([@-~])").match(b, i)
+                    if not m:
+                        break
+                    self.csi(m[1].decode(), m[2].decode())
+                    i = m.end()
+                else:
+                    raise SystemExit(f"unexpected escape: ESC {k:#x}")
+                self.escapes += 1
+                continue
+            if x >= 0xC0:
+                n = 2 if x < 0xE0 else 3 if x < 0xF0 else 4
+                if i + n > len(b):
+                    break
+                self.put(b[i:i + n].decode("utf-8", "replace"))
+                i += n
+                continue
+            if x == 13:
+                self.c = 0
+            elif x == 10:
+                self.newline()
+            elif x == 8:
+                self.c = max(min(self.c, self.cols) - 1, 0)
+            elif x >= 32:
+                self.put(chr(x))
+            i += 1
+        self.pending = b[i:]
+
+    def text(self, r):
+        return "".join(ch for ch, _ in self.cell[r]).rstrip()
+
+
+class Session:
+    def __init__(self, cmd, rows, cols, show):
+        self.t = Term(rows, cols)
+        self.show = show
+        self.fd, slave = pty.openpty()
+        self.p = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+        os.close(slave)
+        self.sent = 0
+        self.fails = []
+        self.raw = b""
+
+    def pump(self, wait):
+        """Feed the terminal for up to `wait` s of silence; the bytes that arrived."""
+        got = 0
+        while select.select([self.fd], [], [], wait)[0]:
+            try:
+                d = os.read(self.fd, 4096)
+            except OSError:
+                break
+            if not d:
+                break
+            got += len(d)
+            self.raw += d
+            self.t.feed(d)
+            if self.t.reply:
+                os.write(self.fd, self.t.reply)
+                self.t.reply = b""
+        return got
+
+    def until(self, pred, secs, what):
+        end = time.time() + secs
+        while time.time() < end:
+            self.pump(0.05)
+            if pred():
+                return True
+            if self.p.poll() is not None:
+                break
+        self.fails.append(f"timed out waiting for {what}")
+        return False
+
+    def at_prompt(self, prompt):
+        return self.t.text(self.t.r) == prompt.rstrip() and self.t.c == len(prompt)
+
+    def type(self, s):
+        # one key at a time, as typed: the UART is polled
+        for ch in s.encode():
+            os.write(self.fd, bytes([ch]))
+            time.sleep(0.004)
+
+    def line(self, s, prompt="asm> ", secs=20):
+        """Type a line; wait for its answer and the next prompt. Returns the bytes received."""
+        self.type(s)
+        self.until(lambda: self.t.text(self.t.r).endswith(s.strip("\x15")[-6:].rstrip()) or not s, 5,
+                   f"the echo of {s!r}")
+        self.pump(0.1)
+        n0 = len(self.raw)
+        self.type("\r")
+        self.until(lambda: len(self.raw) > n0 + 2 and self.at_prompt(prompt), secs, f"{prompt!r} after {s!r}")
+        self.pump(0.15)
+        self.look(s)
+        return len(self.raw) - n0
+
+    def look(self, title):
+        if self.show:
+            print(f"---- {title}")
+            for r in range(self.t.rows):
+                print(f"|{self.t.text(r):<{self.t.cols}}|")
+
+    def check(self, ok, what):
+        if self.show:
+            print(("ok   " if ok else "FAIL ") + what)
+        if not ok:
+            self.fails.append(what)
+
+    def reg(self, name, width):
+        """(value text, colours of its cells) of a register in the pane."""
+        for r in range(1, self.t.top):
+            m = re.search(rf"(?:^|\s){name}\s+([0-9A-F]{{{width}}})(?:\s|$)", self.t.text(r))
+            if m:
+                return m[1], {self.t.cell[r][c][1] for c in range(m.start(1), m.end(1))}
+        return None, set()
+
+    def pane_row(self, pat):
+        for r in range(self.t.top):
+            if re.search(pat, self.t.text(r)):
+                return r
+        return None
+
+    def stop(self):
+        self.p.kill()
+        self.p.wait()
+
+
+RED, DIM = 91, 90
+
+
+def full(s, a, rows, cols):
+    t = s.t
+    w = a["width"]
+    s.line("AsmRepl;")
+    s.check(t.top > 4 and t.bot == t.rows - 1, f"the prompt scrolls below the panes (region {t.top}..{t.bot})")
+    s.check("registers" in t.text(0), "the register heading is on row 0")
+    s.check(s.reg(a["reg"], w) == ("0" * w, {DIM, 97}), f"{a['reg']} is painted, zero, calm")
+    mem = s.pane_row(r"^memory at " + a["scratch"] + r" = [0-9A-F]+")
+    s.check(mem is not None, "the memory heading names the scratch register")
+    mem = mem or 0
+    top = t.top
+
+    s.line(a["set5"])
+    v, col = s.reg(a["reg"], w)
+    s.check(v == "0" * (w - 1) + "5" and col == {RED}, f"{a['set5']}: {a['reg']} is 5 and red ({v} {col})")
+    s.check(s.reg(a["sp"], w)[1] != {RED}, "sp did not change and is not red")
+
+    n = s.line(a["store"])
+    row = t.text(mem + 1)
+    red = "".join(ch for ch, fg in t.cell[mem + 1] if fg == RED)
+    s.check(re.match(r"^[0-9A-F]{8}: ", row) and red.startswith("05"),
+            f"{a['store']}: the byte in the pane is 05 and red (red cells {red!r})")
+    s.check(s.reg(a["reg"], w)[1] == {DIM, 97}, f"{a['reg']} is calm again after a line that left it alone")
+    s.check(n < 700, f"a step repaints only what changed ({n} bytes)")
+
+    n = s.line("frob")
+    s.check("05" in "".join(ch for ch, fg in t.cell[mem + 1] if fg == RED), "a refused line keeps the red")
+    s.check(n < 200, f"a refused line repaints nothing ({n} bytes)")
+
+    # the editor: Up twice recalls the store, Down the refused line; Left edits inside a line
+    s.type("\x1b[A\x1b[A")
+    s.until(lambda: t.text(t.r) == "asm> " + a["store"], 5, "Up Up to recall the store")
+    s.type("\x1b[B")
+    s.until(lambda: t.text(t.r) == "asm> frob", 5, "Down to recall frob")
+    s.type("\x15")
+    s.until(lambda: s.at_prompt("asm> "), 5, "Ctrl-U to clear the line")
+    s.type("fob\x1b[D\x1b[Dr")
+    s.until(lambda: t.text(t.r) == "asm> frob" and t.c == 7, 5, "Left Left r to insert")
+    s.type("\x15")
+    s.until(lambda: s.at_prompt("asm> "), 5, "Ctrl-U to clear the line")
+    one, whole, many, names = a["tab"]
+    s.type(one + "\t")
+    s.until(lambda: t.text(t.r) == "asm> " + whole, 5, f"Tab to complete {one!r} to {whole!r}")
+    s.type("\x15" + many + "\t")
+    s.until(lambda: names in (t.text(r) for r in range(t.top, t.rows)) and t.text(t.r) == "asm> " + many, 5,
+            f"Tab to list {names!r} and redraw the line")
+    s.type("\x15")
+    s.until(lambda: s.at_prompt("asm> "), 5, "Ctrl-U to clear the line")
+
+    s.line("d " + a["sp"])
+    s.check(s.pane_row(r"^memory at " + a["sp"] + " = ") == mem, "d sp points the memory pane at sp")
+    s.line("d 7f000000" if w == 8 else "d 4000000000")
+    s.check("cannot read" in t.text(mem + 1), f"an unreadable address says so in the pane ({t.text(mem + 1)!r})")
+    s.line("d")
+    s.check(re.match(r"^[0-9A-F]{8}: .*\b05\b", t.text(mem + 1)), "d goes back to the scratch memory")
+
+    s.line(a["fault"])
+    s.check(any("FAULT" in t.text(r) for r in range(t.top, t.rows)), "a fault is named in the prompt's region")
+    s.check(s.reg(a["reg"], w)[0] == "0" * (w - 1) + "5", "the registers survive the fault")
+
+    before = [t.text(r) for r in range(top)]
+    s.line("list", secs=30)
+    s.check([t.text(r) for r in range(top)] == before, "a long listing scrolls below the panes, not over them")
+
+    # the terminal is dragged taller, and says so in band (mode 2048)
+    t.resize(rows + 10, cols)
+    os.write(s.fd, b"\x1b[48;%d;%d;0;0t" % (rows + 10, cols))
+    s.until(lambda: t.bot == rows + 9 and t.top >= top and s.at_prompt("asm> "), 10, "a relayout after a resize")
+    s.pump(0.2)
+    s.look("resized")
+    s.check(s.reg(a["reg"], w)[0] == "0" * (w - 1) + "5", "the panes are back after a resize")
+
+    s.line("q", prompt="> ")
+    s.check((t.top, t.bot) == (0, t.rows - 1), "q gives the whole screen back")
+    s.check(not any("registers" in t.text(r) for r in range(3)), "q takes the panes away")
+    s.line("1+2;", prompt="> ")
+    s.check(any(t.text(r) == "ans=3" for r in range(t.rows)), "HolyC answers after q")
+    s.line("AsmRepl;")
+    s.check(s.reg(a["reg"], w)[0] == "0" * (w - 1) + "5", "a second AsmRepl has the registers kept")
+
+    e = t.escapes
+    s.line("q", prompt="> ")
+    s.line("AsmRepl(0);")
+    e = t.escapes
+    s.line(a["set5"])
+    s.check(t.escapes == e and (t.top, t.bot) == (0, t.rows - 1), "AsmRepl(0) is plain on a terminal that answers")
+
+
+def plain(s, a):
+    t = s.t
+    t.answer = False
+    # typed ahead of the probe, and read by it: it must come back, in order
+    s.type("AsmRepl;\r" + a["set5"] + "\r")
+    s.until(lambda: any(t.text(r) == f"  {a['reg']}=5" for r in range(t.rows)), 20, "the typed-ahead line's answer")
+    s.until(lambda: s.at_prompt("asm> "), 10, "the plain prompt")
+    e = t.escapes
+    s.check(b"\x1b[6n" in s.raw, "the size was asked for")
+    s.check((t.top, t.bot) == (0, t.rows - 1), "no answer: no scroll region")
+    s.line(a["store"])
+    s.line("r")
+    s.check(any(re.match(rf"^.*\b{a['reg']}=5\b", t.text(r)) for r in range(t.rows)), "r prints the registers")
+    s.check(t.escapes == e, "no escape codes after the probe")
+    s.line("q", prompt="> ")
+
+
+def small(s, a):
+    t = s.t
+    s.line("AsmRepl;")
+    s.check(any("too small" in t.text(r) for r in range(t.rows)), "a small terminal is told so")
+    s.check((t.top, t.bot) == (0, t.rows - 1), "and gets no scroll region")
+    s.line(a["set5"])
+    s.check(any(t.text(r) == f"  {a['reg']}=5" for r in range(t.rows)), "and the plain mode works")
+
+
+def main():
+    av = sys.argv[1:]
+    rows, cols, show, mode, regions = 25, 80, False, "full", True
+    while av and av[0].startswith("--"):
+        o = av.pop(0)
+        if o == "--size":
+            rows, cols = map(int, av.pop(0).split("x"))
+        elif o == "--show":
+            show = True
+        elif o == "--no-answer":
+            mode = "plain"
+        elif o == "--no-region":
+            regions = False
+        elif o == "--small":
+            mode, rows, cols = "small", 12, 60
+        else:
+            raise SystemExit(__doc__)
+    if len(av) < 4 or av[2] != "--" or av[0] not in ARMS:
+        raise SystemExit(__doc__)
+    a = ARMS[av[0]]
+    s = Session([*av[3:], "-kernel", av[1]], rows, cols, show)
+    s.t.regions = regions
+    try:
+        if s.until(lambda: b"HolyC prompt:" in s.raw and s.at_prompt("> "), 60, "the HolyC prompt"):
+            full(s, a, rows, cols) if mode == "full" else {"plain": plain, "small": small}[mode](s, a)
+    finally:
+        s.stop()
+    for f in s.fails:
+        print(f"asm-ui {av[0]} {mode} {rows}x{cols}: FAIL {f}")
+    if s.fails:
+        print("---- the screen at the end")
+        for r in range(s.t.rows):
+            print("|" + s.t.text(r))
+        return 1
+    print(f"asm-ui {av[0]} {mode} {rows}x{cols}: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

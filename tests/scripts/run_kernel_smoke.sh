@@ -552,6 +552,35 @@ if python3 -I "$ROOT/tools/asm_tether.py" "$ISA_TSV" --native "$OUT/repl/kernel.
 elif ! grep -q "FAIL .*expected .*\b$NATIVE_DROP=" "$OUT/native.control.log"; then
   echo "$NAME: CONTROL FAIL T4 -- red WITHOUT naming $NATIVE_DROP:" >&2; sed 's/^/    /' "$OUT/native.control.log" >&2; rc=1
 fi
+# AsmRepl's FULL SCREEN (Compiler/StkAsmReplUi.HC), same prompt image. The repl session above is a
+# pipe, which never answers the size probe, so it only sees the plain mode; tests/scripts/
+# check_stk_asm_ui.py is a small VT100 on a pty and asserts the cells and colours a person sees. Five
+# sessions at once: 25x80, 50x160, a terminal that never answers (plain, no escapes after the
+# probe, typed-ahead input intact), one too small for the panes, and the CONTROL, a terminal that
+# ignores the scroll region: it must go red NAMING the text that ran over the panes.
+asm_ui() {
+  local log="$OUT/asm_ui.$1.log"; shift
+  python3 -I "$ROOT/tests/scripts/check_stk_asm_ui.py" "$@" "$ARCH" "$OUT/repl/kernel.elf" \
+    -- "$QEMU" "${QARGS[@]}" >"$log" 2>&1
+}
+UI_RUNS=(full wide plain small control); UI_PIDS=()
+asm_ui full & UI_PIDS+=($!)
+asm_ui wide --size 50x160 & UI_PIDS+=($!)
+asm_ui plain --no-answer & UI_PIDS+=($!)
+asm_ui small --small & UI_PIDS+=($!)
+asm_ui control --no-region & UI_PIDS+=($!)
+for i in 0 1 2 3 4; do
+  if wait "${UI_PIDS[$i]}"; then ui=0; else ui=1; fi
+  if [ "${UI_RUNS[$i]}" = control ]; then
+    if [ "$ui" = 0 ]; then
+      echo "$NAME: CONTROL FAIL asm-ui -- a terminal without a scroll region passes" >&2; rc=1
+    elif ! grep -q 'FAIL a long listing scrolls below the panes' "$OUT/asm_ui.control.log"; then
+      echo "$NAME: CONTROL FAIL asm-ui -- red WITHOUT naming the listing:" >&2; sed 's/^/    /' "$OUT/asm_ui.control.log" >&2; rc=1
+    fi
+  elif [ "$ui" != 0 ]; then
+    echo "$NAME: FAIL asm-ui ${UI_RUNS[$i]}:" >&2; sed 's/^/    /' "$OUT/asm_ui.${UI_RUNS[$i]}.log" >&2; rc=1
+  fi
+done
 # KEEP and REFUSE: what T4's script cannot see, on the same prompt image.
 # KEEP: a step that faults must hand its caller back the callee-saved registers a step without a
 # fault does. The probe Kk (KEEP_ASM, asm at the prompt) loads 0x51.. into the arm's callee-saved
@@ -758,6 +787,9 @@ if [ "$rc" = 0 ]; then
   echo "  T4: the T3 asm session (tests/tether/$ISA_TSV.script, $NATIVE_STEPS steps) ran NATIVELY through the"
   echo "  guest assembler with the same changed registers; its control (AsmStkBoot(1) drops"
   echo "  $NATIVE_DROP on store) went red naming $NATIVE_DROP"
+  echo "  asm-ui: AsmRepl's full screen on a pty VT100 (25x80 and 50x160): changed registers and memory in"
+  echo "  red, history, Tab, a resize; plain on a terminal that does not answer or is too small; its"
+  echo "  control (a terminal without a scroll region) went red for text over the panes"
   echo "  keep: a faulting step handed its caller back the $KEEP_WANT callee-saved registers a good step"
   echo "  keeps; its control (an unpark from a zeroed parked block) went red naming $KEEP_CTRL_LOST;"
   echo "  a refused line left the context unchanged and the next line ran its own text"

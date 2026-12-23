@@ -32,12 +32,14 @@ Bool RVUartPutS(U8 *st)
 Bool RVUartDataReady()
 {
   U32 *ready = CONFIG_UART_BASE + GOLDFISH_TTY_READY;
-  return *ready != 0;
+  return uart_back_n || *ready != 0;
 }
 
 I64 RVUartTryGet()
 {
   U32 *tty = CONFIG_UART_BASE;
+  if (uart_back_n)
+    return uart_back[--uart_back_n];
   if (!RVUartDataReady)
     return -1;
   tty[GOLDFISH_TTY_DATA_PTR / 4] = goldfish_tty_byte;

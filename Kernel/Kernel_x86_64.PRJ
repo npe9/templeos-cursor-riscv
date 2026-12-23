@@ -14,6 +14,7 @@ Option(OPTf_WARN_DUP_TYPES, ON);
 #define KERNEL_NO_CFG 1
 #include "Drv/X86PcConf.HH"
 #include "KernelCore.PRJ"
+#include "Drv/UartBack.HC" // bytes handed back to the input
 #include "Drv/Uart16550Pio.HC" // COM1, behind KBootRV's console interface
 #include "Arch/x86_64/ArchTimer" // ASP: GetTSC (rdtsc)
 #include "Drv/X86Tsc.HC"       // GetTSC over rdtsc, calibrated against the PIT

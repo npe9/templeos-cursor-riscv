@@ -118,8 +118,15 @@ U0 BSReplMain(I64 arg)
   while (TRUE) {
     if (asm_repl_on) {
       //AsmRepl's mode (Compiler/StkAsmRepl.HC): the line is an instruction or an asm command
-      Print("asm> ");
-      if (BSReplGetLine > 0)
+      if (asm_repl_enter)
+        AsmReplEnter;
+      if (asm_ui_on)
+        n = RVLineEd(bs_repl_buf, BS_REPL_LINE, "asm> ");
+      else {
+        Print("asm> ");
+        n = BSReplGetLine;
+      }
+      if (n > 0)
         AsmReplLine(bs_repl_buf);
       continue;
     }

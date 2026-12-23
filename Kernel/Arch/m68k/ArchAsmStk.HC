@@ -20,6 +20,8 @@
 #define ASM_STK_ISA "m68k"
 #define ASM_STK_NAMES "d0 d1 d2 d3 d4 d5 d6 d7 a0 a1 a2 a3 a4 a5 a6 sp ccr"
 #define ASM_STK_SLOTS 17
+#define ASM_STK_HEX 8
+// hex digits in a register, for the panes (Compiler/StkAsmReplUi.HC)
 #define ASM_STK_SP_SLOT 15
 #define ASM_STK_FLAGS_SLOT 16
 #define ASM_STK_FLAGS_BOOT 0
@@ -117,8 +119,8 @@ U8 *AsmStkCauseName(I64 cause)
   return "exception";
 }
 
-U0 AsmStkFlagsPrint(I64 v)
+U0 AsmStkFlagsStr(U8 *dst, I64 v)
 {
   //ccr: X N Z V C in bits 4..0
-  Print(" (%s%s%s%s%s)", Bt(&v, 4) ? "X" : "-", Bt(&v, 3) ? "N" : "-", Bt(&v, 2) ? "Z" : "-", Bt(&v, 1) ? "V" : "-", Bt(&v, 0) ? "C" : "-");
+  StrPrint(dst, "%s%s%s%s%s", Bt(&v, 4) ? "X" : "-", Bt(&v, 3) ? "N" : "-", Bt(&v, 2) ? "Z" : "-", Bt(&v, 1) ? "V" : "-", Bt(&v, 0) ? "C" : "-");
 }

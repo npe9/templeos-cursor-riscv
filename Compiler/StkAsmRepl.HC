@@ -1,18 +1,23 @@
 // StkAsmRepl.HC -- AsmRepl on the stack arms (x86-64, arm64, m68k): type an instruction, see the
 // registers it changed, by name. ISA-NEUTRAL. The engine is the native stepper
 // (Compiler/StkAsmStep.HC, run QUIETLY); the arm's half (Kernel/Arch/<isa>/ArchAsmStk.HC) names
-// the registers, a fault's cause and the flag bits. rv64's AsmRepl (Kernel/RVAsmReplUi.HC) is
-// the full-screen version of the same idea.
+// the registers, a fault's cause and the flag bits. On a terminal that answers a size probe the
+// registers and memory stay on screen above the prompt (Compiler/StkAsmReplUi.HC); on anything
+// else, and with `AsmRepl(0);`, it is the PLAIN mode: lines in, lines out, no escape codes.
+// rv64's AsmRepl (Kernel/RVAsmReplUi.HC) is the same idea over DolDoc panes.
 //
 // `AsmRepl;` at the HolyC prompt switches the PROMPT LOOP (Compiler/StkRepl.HC BSReplMain) to
 // asm lines; `q` switches it back. It is a mode of the loop and not a loop of its own, so every
 // asm line runs at the top level with its own recovery point, exactly as a HolyC line does.
 // The registers carry from line to line and across a `q` and a later `AsmRepl;`.
 //
-// Include after Compiler/StkAsmStep.HC and Compiler/StkAsmDoc.HC, before Compiler/StkRepl.HC;
+// Include after Compiler/StkAsmStep.HC and Compiler/StkAsmDoc.HC, before Compiler/StkRepl.HC (it
+// includes Compiler/StkAsmReplUi.HC itself, before the commands);
 // call StkAsmReplPubs after BSPubsInit.
 #define ASM_REPL_NAME 8
 I64 asm_repl_on = 0, asm_repl_booted = 0;
+I64 asm_repl_enter = 0, asm_repl_want = -1;
+//asm_repl_enter: AsmRepl was called, and the loop has yet to put the screen up (AsmReplEnter)
 I64 asm_repl_prev[ASM_STK_SLOTS_MAX];
 U8 asm_repl_names[ASM_STK_SLOTS_MAX * ASM_REPL_NAME];
 I64 asm_repl_d_addr = 0, asm_repl_d_n = 0, asm_repl_d_i = 0;
@@ -44,9 +49,12 @@ U0 AsmReplNamesSplit()
 
 U0 AsmReplRegPrint(I64 i)
 {
+  U8 fl[16];
   Print("%s=%X", AsmReplName(i), asm_stk_ctx[i]);
-  if (i == ASM_STK_FLAGS_SLOT)
-    AsmStkFlagsPrint(asm_stk_ctx[i]);
+  if (i == ASM_STK_FLAGS_SLOT) {
+    AsmStkFlagsStr(fl, asm_stk_ctx[i]);
+    Print(" (%s)", fl);
+  }
 }
 
 U0 AsmReplRegs()
@@ -72,33 +80,6 @@ U0 AsmReplReset()
   for (i = 0; i < ASM_STK_SLOTS_MAX; i++)
     asm_repl_prev[i] = asm_stk_ctx[i];
   asm_repl_booted = 1;
-}
-
-U0 AsmReplHelp()
-{
-  Print("  Type one %s instruction per line; it runs on this CPU and the registers it\n", ASM_STK_ISA);
-  Print("  changed are printed. Registers carry from line to line.\n");
-  Print("    r            all registers\n");
-  Print("    d [ADDR [N]] dump N bytes (default 64) at ADDR (hex, or a register name);\n");
-  Print("                 no ADDR: %s, which points at %d bytes of scratch memory\n", AsmReplName(ASM_STK_SCRATCH_SLOT),
-    ASM_STK_SCRATCH_SZ);
-  Print("    list         the instruction forms this assembler knows\n");
-  Print("    doc MN       what instruction MN does\n");
-  Print("    reset        zero the registers\n");
-  Print("    q            back to the HolyC prompt\n");
-}
-
-U0 AsmRepl()
-{
-  //Switch the prompt to asm lines (the loop reads asm_repl_on after this line returns).
-  if (!asm_repl_booted) {
-    AsmReplNamesSplit;
-    AsmReplReset;
-  }
-  asm_repl_on = 1;
-  Print("asm REPL on %s: one instruction per line; ? for help, q to leave.\n", ASM_STK_ISA);
-  Print("%s points at scratch memory (%X); %s is a stack of its own.\n", AsmReplName(ASM_STK_SCRATCH_SLOT),
-    asm_stk_ctx[ASM_STK_SCRATCH_SLOT], AsmReplName(ASM_STK_SP_SLOT));
 }
 
 U8 *AsmReplSkip(U8 *s)
@@ -144,6 +125,49 @@ U8 *AsmReplNum(U8 *s, I64 *_v)
     return NULL;
   *_v = v;
   return s;
+}
+
+#include "/Compiler/StkAsmReplUi.HC"
+U0 AsmReplHelp()
+{
+  Print("  Type one %s instruction per line; it runs on this CPU and the registers it\n", ASM_STK_ISA);
+  Print("  changed are printed. Registers carry from line to line.\n");
+  Print("    r            all registers\n");
+  Print("    d [ADDR [N]] dump N bytes (default 64) at ADDR (hex, or a register name);\n");
+  Print("                 no ADDR: %s, which points at %d bytes of scratch memory\n", AsmReplName(ASM_STK_SCRATCH_SLOT),
+    ASM_STK_SCRATCH_SZ);
+  Print("    list         the instruction forms this assembler knows\n");
+  Print("    doc MN       what instruction MN does\n");
+  Print("    reset        zero the registers\n");
+  Print("    q            back to the HolyC prompt\n");
+  if (asm_ui_on) {
+    Print("  Full screen: d ADDR points the memory pane at ADDR (a register name: it follows that\n");
+    Print("  register); r redraws. Up/Down recall lines, Tab completes a mnemonic, Ctrl-U clears.\n");
+  }
+}
+
+U0 AsmRepl(I64 ui = -1)
+{
+  //Switch the prompt to asm lines (the loop reads asm_repl_on after this line returns). ui: 0 =
+  //plain, 1 = full screen even if the terminal does not say how big it is, -1 = ask it.
+  if (!asm_repl_booted) {
+    AsmReplNamesSplit;
+    AsmReplReset;
+  }
+  asm_repl_want = ui;
+  asm_repl_on = 1;
+  asm_repl_enter = 1;
+}
+
+U0 AsmReplEnter()
+{
+  //The loop's first act in asm mode. Not done in AsmRepl itself: that runs inside a HolyC line's
+  //fault recovery point, and painting the memory pane arms its own.
+  asm_repl_enter = 0;
+  AsmUiOpen(asm_repl_want);
+  Print("asm REPL on %s: one instruction per line; ? for help, q to leave.\n", ASM_STK_ISA);
+  Print("%s points at scratch memory (%X); %s is a stack of its own.\n", AsmReplName(ASM_STK_SCRATCH_SLOT),
+    asm_stk_ctx[ASM_STK_SCRATCH_SLOT], AsmReplName(ASM_STK_SP_SLOT));
 }
 
 U0 AsmReplDump(U8 *arg)
@@ -226,28 +250,36 @@ U0 AsmReplLine(U8 *line)
     return;
   if (AsmReplWord(line, "q") || AsmReplWord(line, "quit")) {
     asm_repl_on = 0;
+    AsmUiClose;
     Print("  back to HolyC (AsmRepl; returns, with the registers kept)\n");
   } else if (AsmReplWord(line, "?") || AsmReplWord(line, "help"))
     AsmReplHelp;
-  else if (AsmReplWord(line, "r"))
-    AsmReplRegs;
-  else if (AsmReplWord(line, "d"))
-    AsmReplDump(line + 1);
-  else if (AsmReplWord(line, "list"))
+  else if (AsmReplWord(line, "r")) {
+    if (asm_ui_on)
+      AsmUiRedraw;
+    else
+      AsmReplRegs;
+  } else if (AsmReplWord(line, "d")) {
+    if (!asm_ui_on || !AsmUiMemAt(line + 1))
+      AsmReplDump(line + 1);
+  } else if (AsmReplWord(line, "list"))
     AsmList;
   else if (AsmReplWord(line, "doc"))
     AsmDoc(AsmReplSkip(line + 3));
   else if (AsmReplWord(line, "reset")) {
     AsmReplReset;
-    AsmReplRegs;
+    if (!asm_ui_on)
+      AsmReplRegs;
   } else
     AsmReplStep(line);
+  if (asm_ui_on)
+    AsmUiAfterLine;
 }
 
 I64 StkAsmReplPubs()
 {
   //Plant AsmRepl at the prompt. Returns the number planted (1).
   I64 n0 = bs_pubs_planted;
-  BSPub("U0 AsmRepl()", &AsmRepl);
+  BSPub("U0 AsmRepl(I64 ui=-1)", &AsmRepl);
   return bs_pubs_planted - n0;
 }

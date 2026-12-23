@@ -16,6 +16,8 @@
 #define ASM_STK_ISA "x86-64"
 #define ASM_STK_NAMES "rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15 rflags"
 #define ASM_STK_SLOTS 17
+#define ASM_STK_HEX 16
+// hex digits in a register, for the panes (Compiler/StkAsmReplUi.HC)
 #define ASM_STK_SP_SLOT 4
 #define ASM_STK_FLAGS_SLOT 16
 #define ASM_STK_FLAGS_BOOT 2
@@ -104,8 +106,8 @@ U8 *AsmStkCauseName(I64 cause)
   return "exception";
 }
 
-U0 AsmStkFlagsPrint(I64 v)
+U0 AsmStkFlagsStr(U8 *dst, I64 v)
 {
   //rflags: OF 11, SF 7, ZF 6, AF 4, PF 2, CF 0
-  Print(" (%s%s%s%s%s%s)", Bt(&v, 11) ? "O" : "-", Bt(&v, 7) ? "S" : "-", Bt(&v, 6) ? "Z" : "-", Bt(&v, 4) ? "A" : "-", Bt(&v, 2) ? "P" : "-", Bt(&v, 0) ? "C" : "-");
+  StrPrint(dst, "%s%s%s%s%s%s", Bt(&v, 11) ? "O" : "-", Bt(&v, 7) ? "S" : "-", Bt(&v, 6) ? "Z" : "-", Bt(&v, 4) ? "A" : "-", Bt(&v, 2) ? "P" : "-", Bt(&v, 0) ? "C" : "-");
 }

@@ -2021,9 +2021,23 @@ also run by cross-exec-oracle):
   `d [ADDR [N]]`, `list`, `doc MN`, `reset`, `q`. The engine is the stepper above, run QUIETLY
   (`asm_stk_quiet`), so the T3/T4 protocol is unchanged. Gate: the kernel smoke's repl session
   (`AsmRepl:` checks); control: suppressing the changed-register print went red on x86-64.
-  Not yet: rv64's full-screen panes and line editor (Kernel/RVAsmReplUi.HC on RVLineEd, RVDocVT,
-  RVRegPane), and an m68k encoder broad enough to teach with (no `cmp #imm`, `cmpi`, `divu`, `.b`/`.w`
-  on most ALU forms: tests/isa/m68k.tsv holds what the compiler emits).
+* **AsmRepl's full screen on x86-64, arm64 and m68k (2026-12-22).** `Compiler/StkAsmReplUi.HC`:
+  registers and a window of memory stay at the top, what the last instruction changed is red, and
+  the `asm> ` prompt scrolls below them with history, cursor keys and Tab over the arm's
+  mnemonics (`Kernel/RVLineEd.HC`, the rv64 REPL's editor, unchanged). `AsmRepl;` asks the
+  terminal its size: an answer means full screen, silence means the plain mode above, with no
+  escape code after the probe. `AsmRepl(0);` is always plain, `AsmRepl(1);` always full.
+  `d ADDR` points the memory pane, and `d REG` follows that register; `r` redraws; a resize is
+  followed. The panes are cells, not DolDoc documents (these images have no DolDoc), and only cells
+  that differ are sent: a step costs about 130 bytes.
+  * Shared with rv64: `Kernel/RVVtWire.HC` (the writer, cursor, colour, size probe), split out of
+    `Kernel/RVDocVT.HC`. `Kernel/Drv/UartBack.HC` gives the three polled consoles
+    `RVUartSoftUnget`, so what was typed ahead of the probe is not lost.
+  * Gate: `tests/scripts/check_stk_asm_ui.py`, a small VT100 on a pty, run by the kernel smoke
+    (25x80, 50x160, a silent terminal, one too small; control: one without a scroll region).
+  * Not here: rv64's right-hand sidebar on wide terminals (it needs printed output wrapped to a
+    column), its `u`/`t`/`p` commands (disassemble, trace, practise a family), and the editor at
+    the HolyC prompt.
 * **Native stepper session DONE on x86-64, arm64 and m68k (2026-12-02).** The T3 session,
   `tests/tether/<arm>.script` unchanged in its steps, runs ON the arm through the guest assembler
   and gives the same changed-register sets: 40 steps on arm64, 25 on x86-64, 24 on m68k, the
@@ -2078,8 +2092,7 @@ also run by cross-exec-oracle):
     for the stub and the stepper alike. The offset is still exact. The native stack is
     256-aligned so x86's PF row holds.
   * Not yet: a fault's own register state (both report the context from BEFORE the line, as T3),
-    FP registers, arm32 (no guest compiler), and the HolyC panes (`RVAsmReplUi.HC`); the presenter
-    is still `tools/asm_tether.py`.
+    FP registers, and arm32 (no guest compiler). The panes are `Compiler/StkAsmReplUi.HC`, above.
 
 **T5 — on boards, not just QEMU.**
 * Each port's T3/T4 smoke runs on every board in its matrix, under the no-skips rule.

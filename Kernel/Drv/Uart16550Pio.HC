@@ -30,11 +30,13 @@ Bool RVUartPutS(U8 *st)
 
 Bool RVUartDataReady()
 {
-  return PortInU8(CONFIG_UART_BASE + UART16550_LSR) & UART16550_LSR_DR;
+  return uart_back_n || PortInU8(CONFIG_UART_BASE + UART16550_LSR) & UART16550_LSR_DR;
 }
 
 I64 RVUartGetC()
 {
+  if (uart_back_n)
+    return uart_back[--uart_back_n];
   while (!RVUartDataReady)
     ;
   return PortInU8(CONFIG_UART_BASE);
@@ -42,6 +44,8 @@ I64 RVUartGetC()
 
 I64 RVUartTryGet()
 {
+  if (uart_back_n)
+    return uart_back[--uart_back_n];
   if (!RVUartDataReady)
     return -1;
   return PortInU8(CONFIG_UART_BASE);

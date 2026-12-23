@@ -110,6 +110,11 @@ with the context and prints the stub's `S`/`F` lines. The per-arm wrapper and re
 in `Kernel/Arch/<isa>/ArchAsmStk.HC`. Each step takes several seconds, because it compiles a
 ~100-line block on an emulated core. A script value can be `@sp-10`, meaning relative to sp at boot.
 
+For a person rather than a script: `AsmRepl;` at that prompt (`make m68k-repl`, `x86-repl`,
+`arm64-repl`). Registers and memory stay on screen above an `asm> ` prompt with history and Tab;
+`AsmRepl(0);` is the plain, escape-free version, which a pipe gets by itself. Checked by
+`tests/scripts/check_stk_asm_ui.py` (`--show` prints the screen after every line).
+
 ## 4. Add an instruction form
 
 1. Encode it only through a **named helper** in the backend that calls the writer (A64W, A32W,

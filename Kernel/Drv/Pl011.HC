@@ -34,12 +34,14 @@ Bool RVUartPutS(U8 *st)
 Bool RVUartDataReady()
 {
   U32 *fr = CONFIG_UART_BASE + PL011_FR;
-  return !(*fr & PL011_FR_RXFE);
+  return uart_back_n || !(*fr & PL011_FR_RXFE);
 }
 
 I64 RVUartGetC()
 {
   U32 *dr = CONFIG_UART_BASE + PL011_DR;
+  if (uart_back_n)
+    return uart_back[--uart_back_n];
   while (!RVUartDataReady)
     ;
   return *dr & 0xFF;
@@ -48,6 +50,8 @@ I64 RVUartGetC()
 I64 RVUartTryGet()
 {
   U32 *dr = CONFIG_UART_BASE + PL011_DR;
+  if (uart_back_n)
+    return uart_back[--uart_back_n];
   if (!RVUartDataReady)
     return -1;
   return *dr & 0xFF;

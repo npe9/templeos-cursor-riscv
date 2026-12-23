@@ -20,6 +20,8 @@
 #define ASM_STK_ISA "arm64"
 #define ASM_STK_NAMES "x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 sp nzcv"
 #define ASM_STK_SLOTS 33
+#define ASM_STK_HEX 16
+// hex digits in a register, for the panes (Compiler/StkAsmReplUi.HC)
 #define ASM_STK_SP_SLOT 31
 #define ASM_STK_FLAGS_SLOT 32
 #define ASM_STK_FLAGS_BOOT 0
@@ -114,8 +116,8 @@ U8 *AsmStkCauseName(I64 cause)
   return "exception";
 }
 
-U0 AsmStkFlagsPrint(I64 v)
+U0 AsmStkFlagsStr(U8 *dst, I64 v)
 {
   //nzcv: N 31, Z 30, C 29, V 28
-  Print(" (%s%s%s%s)", Bt(&v, 31) ? "N" : "-", Bt(&v, 30) ? "Z" : "-", Bt(&v, 29) ? "C" : "-", Bt(&v, 28) ? "V" : "-");
+  StrPrint(dst, "%s%s%s%s", Bt(&v, 31) ? "N" : "-", Bt(&v, 30) ? "Z" : "-", Bt(&v, 29) ? "C" : "-", Bt(&v, 28) ? "V" : "-");
 }
