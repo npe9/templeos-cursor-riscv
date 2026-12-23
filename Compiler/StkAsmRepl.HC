@@ -127,6 +127,113 @@ U8 *AsmReplNum(U8 *s, I64 *_v)
   return s;
 }
 #include "/Compiler/StkAsmReplUi.HC"
+#define ASM_REPL_P_CLASS 24
+#define ASM_REPL_P_NAMES 256
+#define ASM_REPL_P_EX    4
+U8 asm_repl_p_class[ASM_REPL_P_CLASS];
+I64 asm_repl_p_i = 0;
+//the family `p` is working through ("" = none), and the page it shows next
+U8 asm_repl_p_names[ASM_REPL_P_NAMES];
+U0 AsmReplClasses()
+{
+  //Every class of the catalog with its number of pages, four to a line.
+  U8 cls[ASM_REPL_P_CLASS];
+  U8 *rec;
+  I64 k, n = 0;
+  StkAsmDocReady;
+  Print("  families, and how many instructions each has:\n");
+  rec = arch_asm_doc_raw;
+  while (rec && *rec) {
+    StkAsmDocField(rec, 2);
+    for (k = 0; stk_asm_doc_buf[k] && k < ASM_REPL_P_CLASS - 1; k++)
+      cls[k] = stk_asm_doc_buf[k];
+    cls[k] = 0;
+    if (StkAsmDocClassNth(cls, 0) == rec) {
+      Print("  %s", cls);
+      while (k++ < 10)
+        PutChars(' ');
+      Print("%3d", StkAsmDocClassPages(cls));
+      if (!(++n & 3))
+        Print("\n");
+    }
+    rec = StkAsmDocNext(rec);
+  }
+  if (n & 3)
+    Print("\n");
+  Print("  p FAMILY works through one; p is the next instruction in it\n");
+}
+
+U0 AsmReplPage(U8 *rec)
+{
+  //One page, short enough to stay below the panes on a 25-line screen (AsmDoc's does not):
+  //the spellings, the operands, what it does, a few lines to type.
+  U8 *end = StkAsmDocPageNext(rec);
+  U8 *r = rec;
+  U8 *ex;
+  I64 i, k = 0, n = 0;
+  while (r && r != end) {
+    StkAsmDocField(r, 0);
+    if (k + StrLen(stk_asm_doc_buf) + 2 > ASM_REPL_P_NAMES)
+      break;
+    for (i = 0; stk_asm_doc_buf[i]; i++)
+      asm_repl_p_names[k++] = stk_asm_doc_buf[i];
+    asm_repl_p_names[k++] = ' ';
+    r = StkAsmDocNext(r);
+  }
+  asm_repl_p_names[k] = 0;
+  StkAsmDocWrap(asm_repl_p_names, 76);
+  StkAsmDocWrap(StkAsmDocField(rec, 1), 76);
+  StkAsmDocWrap(StkAsmDocField(rec, 6), 76);
+  //one example of each spelling before a second of any
+  for (i = 1; i <= 3; i++) {
+    r = rec;
+    while (r && r != end && n < ASM_REPL_P_EX) {
+      StkAsmDocField(r, 0);
+      ex = StkAsmDocFind(arch_asm_ex_raw, stk_asm_doc_buf);
+      if (ex && *StkAsmDocField(ex, i)) {
+        Print("  e.g. %s\n", stk_asm_doc_buf);
+        n++;
+      }
+      r = StkAsmDocNext(r);
+    }
+  }
+}
+
+U0 AsmReplPractise(U8 *arg)
+{
+  //p [CLASS]: work through a family. Each `p` shows one instruction; the person types it and
+  //watches the registers.
+  I64 k = 0, n;
+  U8 *rec;
+  arg = AsmReplSkip(arg);
+  if (*arg) {
+    while (arg[k] && arg[k] != ' ' && arg[k] != '\t' && k < ASM_REPL_P_CLASS - 1) {
+      asm_repl_p_class[k] = arg[k];
+      k++;
+    }
+    asm_repl_p_class[k] = 0;
+    asm_repl_p_i = 0;
+    if (!StkAsmDocClassPages(asm_repl_p_class)) {
+      Print("  p: no family '%s'\n", asm_repl_p_class);
+      asm_repl_p_class[0] = 0;
+    }
+  }
+  if (!asm_repl_p_class[0]) {
+    AsmReplClasses;
+    return;
+  }
+  n = StkAsmDocClassPages(asm_repl_p_class);
+  rec = StkAsmDocClassNth(asm_repl_p_class, asm_repl_p_i);
+  if (!rec) {
+    Print("  that is all %d of %s -- p lists the families\n", n, asm_repl_p_class);
+    asm_repl_p_class[0] = 0;
+    return;
+  }
+  asm_repl_p_i++;
+  Print("-- %s %d of %d: %s\n", asm_repl_p_class, asm_repl_p_i, n, StkAsmDocField(rec, 5));
+  AsmReplPage(rec);
+}
+
 U0 AsmReplHelp()
 {
   Print("  Type one %s instruction per line; it runs on this CPU and the registers it\n", ASM_STK_ISA);
@@ -136,9 +243,11 @@ U0 AsmReplHelp()
   Print("                 no ADDR: %s, which points at %d bytes of scratch memory\n", AsmReplName(ASM_STK_SCRATCH_SLOT), ASM_STK_SCRATCH_SZ);
   Print("    list         the instruction forms this assembler knows\n");
   Print("    doc MN       what instruction MN does\n");
+  Print("    p [FAMILY]   practise a family of instructions (p alu), then p for the next one;\n");
+  Print("                 p on its own lists the families\n");
   Print("    reset        zero the registers\n");
   Print("    q            back to the HolyC prompt\n");
-  Print("  Up/Down recall lines, Tab completes a mnemonic, Ctrl-U clears the line.\n");
+  Print("  Up/Down recall lines, Tab completes a mnemonic or a family, Ctrl-U clears the line.\n");
   if (asm_ui_on) {
     Print("  Full screen: d ADDR points the memory pane at ADDR (a register name: it follows that\n");
     Print("  register); r redraws.\n");
@@ -265,6 +374,8 @@ U0 AsmReplLine(U8 *line)
     AsmList;
   else if (AsmReplWord(line, "doc"))
     AsmDoc(AsmReplSkip(line + 3));
+  else if (AsmReplWord(line, "p"))
+    AsmReplPractise(line + 1);
   else if (AsmReplWord(line, "reset")) {
     AsmReplReset;
     if (!asm_ui_on)

@@ -27,16 +27,19 @@ import subprocess
 import sys
 import time
 
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 # per arm: a line that sets a register to 5 and that register; a store of it through the scratch
 # register; a line that faults; Tab: a prefix and what it completes to, then a prefix it cannot take
-# further and the names it must list
+# further and the names it must list; a shift that makes the 5 a 0x14 (arm64 has no immediate form)
 ARMS = {
     "m68k": dict(set5="moveq #5,%d3", reg="d3", store="move.b %d3,(%a2)", scratch="a2", sp="sp",
-                 fault="illegal", tab=("swa", "swap", "mulu.", "  mulu.l  mulu.w"), width=8),
+                 fault="illegal", tab=("swa", "swap", "mulu.", "  mulu.l  mulu.w"), width=8, shift="lsl.l #2,%d3"),
     "x86-64": dict(set5="movabs rcx, 5", reg="rcx", store="mov [rbx], rcx", scratch="rbx", sp="rsp",
-                   fault="ud2", tab=("cpu", "cpuid", "setg", "  setge  setg"), width=16),
+                   fault="ud2", tab=("cpu", "cpuid", "setg", "  setge  setg"), width=16, shift="shl rcx, 2"),
     "arm64": dict(set5="movz x1, #5", reg="x1", store="str x1, [x19]", scratch="x19", sp="sp",
-                  fault="brk #0", tab=("tlb", "tlbi", "ldurs", "  ldursb  ldursh  ldursw"), width=16),
+                  fault="brk #0", tab=("tlb", "tlbi", "ldurs", "  ldursb  ldursh  ldursw"), width=16,
+                  shift="movz x2, #2\nlsl x1, x1, x2"),
 }
 
 
@@ -259,7 +262,63 @@ class Session:
 RED, DIM = 91, 90
 
 
-def full(s, a, rows, cols):
+def families(arch):
+    """The arm's catalog as `p` works through it: {class: [(spellings, summary, first example)]}. One
+    page per run of records that differ only in the mnemonic."""
+    src = open(os.path.join(ROOT, "Kernel", "Arch", arch.replace("-", "_"), "ArchAsmDoc.HC"),
+               encoding="utf-8").read()
+    raw = {v: [r.split("|") for r in re.search(rf'  {v} = "(.*)";\n', src)[1].split(";") if r]
+           for v in ("arch_asm_doc_raw", "arch_asm_ex_raw")}
+    ex = {r[0]: r[1] for r in raw["arch_asm_ex_raw"]}
+    out, last = {}, None
+    for r in raw["arch_asm_doc_raw"]:
+        if r[1:] == last:
+            out[r[2]][-1][0].append(r[0])
+        else:
+            out.setdefault(r[2], []).append(([r[0]], r[5], ex[r[0]]))
+        last = r[1:]
+    return out
+
+
+def practise(s, a, arch):
+    """`p`: the families, a page at a time below the panes, and the end of one."""
+    t = s.t
+    fam = families(arch)
+
+    def seen():
+        return [t.text(r) for r in range(t.top, t.rows)]
+
+    s.line("p")
+    got = {}
+    for row in seen():
+        if re.fullmatch(r"(  \S+ +\d+)+", row):
+            got.update((k, int(n)) for k, n in re.findall(r"(\S+) +(\d+)", row))
+    s.check(got == {k: len(v) for k, v in fam.items()}, f"p lists every family and its size ({got})")
+    s.line("p nope")
+    s.check("  p: no family 'nope'" in seen(), "p refuses a family there is not")
+    pages = fam["shift"]
+    for i, (names, summary, ex) in enumerate(pages):
+        s.line("p Shift" if not i else "p")
+        rows = seen()
+        head = f"-- Shift {i + 1} of {len(pages)}: {summary}"[:t.cols]
+        s.check(head in rows, f"the heading {head!r} is still on screen when the prompt is back")
+        s.check("     " + " ".join(names) in rows, f"page {i + 1} names {names}")
+        s.check("  e.g. " + ex in rows, f"page {i + 1} shows the example {ex!r}")
+    s.line("p")
+    s.check(f"  that is all {len(pages)} of Shift -- p lists the families" in seen(), "p says when a family is done")
+    s.type("p shi\t")
+    s.until(lambda: t.text(t.r) == "asm> p shift", 5, "Tab to complete a family after p")
+    s.type("\x15")
+    s.until(lambda: s.at_prompt("asm> "), 5, "Ctrl-U to clear the line")
+    # ...and the point of it: type the instruction, watch the register
+    for ln in a["shift"].split("\n"):
+        s.line(ln)
+    want = "0" * (a["width"] - 2) + "14"
+    s.check(s.reg(a["reg"], a["width"]) == (want, {RED}), f"{ln}: {a['reg']} is 14 and red")
+    s.line(a["set5"])
+
+
+def full(s, a, arch, rows, cols):
     t = s.t
     w = a["width"]
     s.line("AsmRepl;")
@@ -322,6 +381,7 @@ def full(s, a, rows, cols):
     before = [t.text(r) for r in range(top)]
     s.line("list", secs=30)
     s.check([t.text(r) for r in range(top)] == before, "a long listing scrolls below the panes, not over them")
+    practise(s, a, arch)
 
     # the terminal is dragged taller, and says so in band (mode 2048)
     t.resize(rows + 10, cols)
@@ -347,7 +407,7 @@ def full(s, a, rows, cols):
     s.check(t.escapes == e and (t.top, t.bot) == (0, t.rows - 1), "AsmRepl(0) is plain on a terminal that answers")
 
 
-def plain(s, a):
+def plain(s, a, arch):
     t = s.t
     t.answer = False
     # typed ahead of the probe, and read by it: it must come back, in order
@@ -360,6 +420,10 @@ def plain(s, a):
     s.line(a["store"])
     s.line("r")
     s.check(any(re.match(rf"^.*\b{a['reg']}=5\b", t.text(r)) for r in range(t.rows)), "r prints the registers")
+    names, summary, ex = families(arch)["shift"][0]
+    s.line("p shift")
+    rows = [t.text(r) for r in range(t.rows)]
+    s.check("     " + " ".join(names) in rows and "  e.g. " + ex in rows, "p shows a page in the plain mode")
     s.check(t.escapes == e, "no escape codes after the probe")
     s.line("q", prompt="> ")
 
@@ -531,9 +595,11 @@ def main():
         if s.until(lambda: b"HolyC prompt:" in s.raw and s.at_prompt("> "), 60, "the HolyC prompt"):
             s.boot_escapes = s.t.escapes
             if mode == "full":
-                full(s, a, rows, cols)
+                full(s, a, av[0], rows, cols)
+            elif mode == "plain":
+                plain(s, a, av[0])
             else:
-                {"plain": plain, "small": small, "holyc": holyc, "silent": holyc_silent}[mode](s, a)
+                {"small": small, "holyc": holyc, "silent": holyc_silent}[mode](s, a)
     finally:
         s.stop()
     for f in s.fails:

@@ -237,7 +237,7 @@ U0 AsmUiPaint()
   for (c = 0; c < asm_ui_cols; c++)
     AsmUiCell(asm_ui_rows - 1, c, 2, ASM_UI_C_ZERO);
   //2 is the font's single horizontal line (RVVtPutGlyph)
-  AsmUiText(asm_ui_rows - 1, 2, " ? help   d ADDR memory   list   doc MN   q leave ", ASM_UI_C_ZERO);
+  AsmUiText(asm_ui_rows - 1, 2, " ? help   d ADDR memory   list   doc MN   p practise   q leave ", ASM_UI_C_ZERO);
   for (r = 0; r < asm_ui_rows; r++) {
     run = 0;
     for (c = 0; c < asm_ui_cols; c++) {
@@ -348,20 +348,25 @@ U0 AsmUiResized()
 I64 AsmUiComplete(U8 *word, U8 *out, I64 max)
 {
   //Tab: a mnemonic of this arm's catalog, where one is expected (the line's first word, or after
-  //`doc`). 1 = `out` replaces the word (as far as the candidates agree), 2 = they were listed.
+  //`doc`), or after `p` a class. 1 = `out` replaces the word (as far as the candidates agree), 2 = they were listed.
   U8 *rec, *s = rv_led_line;
-  I64 n = StrLen(word), hits = 0, k = 0, pass;
+  I64 n = StrLen(word), hits = 0, k = 0, pass, field = 0;
   s = AsmReplSkip(s);
   if (AsmReplWord(s, "doc"))
     s = AsmReplSkip(s + 3);
+  else if (AsmReplWord(s, "p") && s[1]) {
+    s = AsmReplSkip(s + 1);
+    field = 2;
+  }
   if (!n || s + n != rv_led_line + rv_led_pos)
     return 0;
   StkAsmDocReady;
   for (pass = 0; pass < 2; pass++) {
     rec = arch_asm_doc_raw;
     while (rec && *rec) {
-      StkAsmDocField(rec, 0);
-      if (!StrNCmp(stk_asm_doc_buf, word, n)) {
+      StkAsmDocField(rec, field);
+      //a class counts once, at its first record
+      if (!StrNCmp(stk_asm_doc_buf, word, n) && (!field || StkAsmDocClassNth(stk_asm_doc_buf, 0) == rec)) {
         if (pass)
           Print("  %s", stk_asm_doc_buf);
         else if (!hits++) {

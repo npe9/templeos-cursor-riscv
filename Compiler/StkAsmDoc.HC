@@ -53,7 +53,7 @@ Bool StkAsmDocMnEq(U8 *rec, U8 *mn)
 {
   //Field 0 of rec equals mn, ignoring case.
   while (*mn && *rec != '|' && *rec != ';' && *rec) {
-    if (StkAsmDocLower(*rec) != StkAsmDocLower(*mn))
+    if (StkAsmDocLower (*rec) != StkAsmDocLower (*mn))
       return FALSE;
     rec++;
     mn++;
@@ -87,6 +87,72 @@ U8 *StkAsmDocFind(U8 *raw, U8 *mn)
   return NULL;
 }
 
+Bool StkAsmDocClassIs(U8 *rec, U8 *cls)
+{
+  //Is the record's class (field 2) cls? Compared in place, ignoring case.
+  I64 bars = 0;
+  while (bars < 2 && *rec && *rec != ';') {
+    if (*rec == '|')
+      bars++;
+    rec++;
+  }
+  return bars == 2 && StkAsmDocMnEq(rec, cls);
+}
+
+U8 *StkAsmDocPageNext(U8 *rec)
+{
+  //The first record after rec that is another PAGE, or NULL. The spellings of one doc row
+  //(add.l add.b add.w) are neighbours that differ only in field 0.
+  U8 *next = StkAsmDocNext(rec);
+  U8 *a;
+  U8 *b;
+  while (next) {
+    a = rec;
+    b = next;
+    while (*a && *a != '|')
+      a++;
+    while (*b && *b != '|')
+      b++;
+    while (*a && *a != ';' && *a == *b) {
+      a++;
+      b++;
+    }
+    if (*a != *b)
+      return next;
+    next = StkAsmDocNext(next);
+  }
+  return NULL;
+}
+
+I64 StkAsmDocClassPages(U8 *cls)
+{
+  //How many pages the class has: 0 = there is no such class.
+  U8 *rec;
+  I64 n = 0;
+  StkAsmDocReady;
+  rec = arch_asm_doc_raw;
+  while (rec && *rec) {
+    if (StkAsmDocClassIs(rec, cls))
+      n++;
+    rec = StkAsmDocPageNext(rec);
+  }
+  return n;
+}
+
+U8 *StkAsmDocClassNth(U8 *cls, I64 i)
+{
+  //The first record of page i (from 0) of the class, or NULL. A class need not be contiguous.
+  U8 *rec;
+  StkAsmDocReady;
+  rec = arch_asm_doc_raw;
+  while (rec && *rec) {
+    if (StkAsmDocClassIs(rec, cls) && !i--)
+      return rec;
+    rec = StkAsmDocPageNext(rec);
+  }
+  return NULL;
+}
+
 U0 StkAsmDocWrap(U8 *text, I64 width)
 {
   //Print text indented five spaces, broken at spaces before width columns.
@@ -113,7 +179,7 @@ U0 StkAsmDocWrap(U8 *text, I64 width)
       col++;
     }
     while (n > 0) {
-      PutChars(*text);
+      PutChars (*text);
       text++;
       n--;
       col++;

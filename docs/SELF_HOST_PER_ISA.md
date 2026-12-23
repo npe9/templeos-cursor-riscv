@@ -2018,7 +2018,7 @@ also run by cross-exec-oracle):
   registers it changed BY NAME (flags decoded by the arm's `AsmStkFlagsStr`), a refused line
   the guest assembler's own one-line reason (assembled alone first, so the compiler's report
   about the wrapper never prints), a fault its cause (`AsmStkCauseName`). Commands: `r`,
-  `d [ADDR [N]]`, `list`, `doc MN`, `reset`, `q`. The engine is the stepper above, run QUIETLY
+  `d [ADDR [N]]`, `list`, `doc MN`, `p [FAMILY]`, `reset`, `q`. The engine is the stepper above, run QUIETLY
   (`asm_stk_quiet`), so the T3/T4 protocol is unchanged. Gate: the kernel smoke's repl session
   (`AsmRepl:` checks); control: suppressing the changed-register print went red on x86-64.
 * **AsmRepl's full screen on x86-64, arm64 and m68k (2026-12-22).** `Compiler/StkAsmReplUi.HC`:
@@ -2036,7 +2036,14 @@ also run by cross-exec-oracle):
   * Gate: `tests/scripts/check_stk_asm_ui.py`, a small VT100 on a pty, run by the kernel smoke
     (25x80, 50x160, a silent terminal, one too small; control: one without a scroll region).
   * Not here: rv64's right-hand sidebar on wide terminals (it needs printed output wrapped to a
-    column) and its `u`/`t`/`p` commands (disassemble, trace, practise a family).
+    column) and its `u`/`t` commands (disassemble, trace).
+* **`p`: practise a family of instructions, on x86-64, arm64 and m68k (2026-12-22).** `p` lists the
+  classes of the arm's catalog, `p shift` shows the first instruction of one and `p` the next: its
+  spellings, operands, effect and up to four examples to type. One step is one doc ROW, so
+  `add.l add.b add.w` is a single page (m68k `alu` is 23 steps, not 58), and a page fits below the
+  panes on a 25-line screen, which `doc MN` does not. Tab completes a family after `p `.
+  Gate: `practise()` in `tests/scripts/check_stk_asm_ui.py`, with every expectation read from
+  `ArchAsmDoc.HC`.
 * **The line editor at the HolyC prompt on x86-64, arm64 and m68k (2026-12-22).** Both prompts of
   `Compiler/StkRepl.HC` read their lines with `Kernel/RVLineEd.HC`: Up/Down recall (16 lines, one
   history for both prompts), Left/Right/Home/End, Ctrl-U, Ctrl-C, and Tab. At `> ` Tab completes

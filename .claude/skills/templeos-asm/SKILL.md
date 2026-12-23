@@ -112,6 +112,7 @@ in `Kernel/Arch/<isa>/ArchAsmStk.HC`. Each step takes several seconds, because i
 
 For a person rather than a script: `AsmRepl;` at that prompt (`make m68k-repl`, `x86-repl`,
 `arm64-repl`). Registers and memory stay on screen above an `asm> ` prompt with history and Tab;
+`p shift` works through a family of instructions, `p` shows the next one;
 `AsmRepl(0);` is the plain, escape-free version, which a pipe gets by itself. Checked by
 `tests/scripts/check_stk_asm_ui.py` (`--show` prints the screen after every line).
 
