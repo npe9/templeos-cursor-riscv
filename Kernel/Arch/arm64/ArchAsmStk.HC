@@ -95,6 +95,8 @@ _extern AsmStkUnpark U0 AsmStkUnpark(I64 *park);
 // decoded.
 U8 *AsmStkCauseName(I64 cause)
 {
+  if (cause >> 32 == 5)
+    return "timed out: the CPU was halted or still looping after 1 s";
   switch ((cause >> 26) & 0x3F) {
     case 0x00 :
     return "undefined instruction";

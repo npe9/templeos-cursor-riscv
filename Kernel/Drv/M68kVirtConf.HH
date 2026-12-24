@@ -33,6 +33,8 @@
 #define CONFIG_UART_GOLDFISH_TTY 1
 #define CONFIG_UART_BASE 0xFF008000
 #define CONFIG_RTC_BASE 0xFF006000
+// Goldfish PIC 6: the RTC is its input 0, and it interrupts at level 6 (Drv/GoldfishDog.HC)
+#define CONFIG_RTC_PIC_BASE 0xFF005000
 // The Goldfish RTC counts nanoseconds, so the board timer ticks at 1 GHz by definition of the
 // device; tests/m68k/kernel/kernel_up.hc checks it against the PIC-free wall clock it advances by.
 #define CONFIG_TIMEBASE_FREQ 1000000000

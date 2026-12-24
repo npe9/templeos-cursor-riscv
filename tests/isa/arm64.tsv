@@ -298,8 +298,8 @@ try	stlr	stlr xzr, [x19]	ok
 try	mrs	mrs x9, currentel	ok
 try	msr	movz x10, #0x6000, lsl #16; msr nzcv, x10	ok
 try	yield	yield	ok
-try	wfi	-	it halts the CPU until an interrupt, and at this prompt none comes: the machine would stay stopped
-try	eret	-	it returns from an exception, and there is none to return from: it would jump to whatever elr_el1 holds
+try	wfi	wfi	fault
+try	eret	eret	fault
 try	tlbi	tlbi vaae1is, x10	ok
 try	stp	movz x0, #1; movz x1, #2; stp x0, x1, [sp, #-16]!	ok
 try	ldp	movz x0, #1; movz x1, #2; stp x0, x1, [sp, #-16]!; ldp x2, x3, [sp], #16	ok

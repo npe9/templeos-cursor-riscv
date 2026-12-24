@@ -52,6 +52,7 @@ doc	ret	-	ret	branch	-	return	rip = pop()
 doc	ud2	-	ud2	system	-	guaranteed undefined instruction	raise #UD
 doc	int3	-	int3	system	-	breakpoint	raise #BP
 doc	hlt	-	hlt	system	-	halt until an interrupt (ring 0)	stop executing until an interrupt, NMI or reset
+doc	iretq	-	iretq	system	-	return from an interrupt or exception (ring 0)	pop rip, cs, rflags, rsp and ss, and let NMIs in again
 doc	cli	-	cli	system	-	clear the interrupt flag	RFLAGS.IF = 0
 doc	sti	-	sti	system	-	set the interrupt flag	RFLAGS.IF = 1, taking effect after the next instruction
 doc	pushfq	-	pushfq	system	-	push RFLAGS	rsp -= 8, [rsp] = RFLAGS
@@ -179,6 +180,7 @@ enc	fa	cli
 enc	fb	sti
 enc	f390	pause
 enc	f4	hlt
+enc	48cf	iretq
 enc	cc	int3
 enc	0f31	rdtsc
 enc	0fa2	cpuid
@@ -268,7 +270,8 @@ try	call	call F; jmp E; F: movabs rax, 7; ret; E: add rax, 1	ok
 try	ret	call F; jmp E; F: movabs rax, 7; ret; E: add rax, 1	ok
 try	ud2	ud2	fault
 try	int3	int3	fault
-try	hlt	-	it halts the CPU until an interrupt, and at this prompt none comes: the machine would stay stopped
+try	hlt	hlt	fault
+try	iretq	iretq	fault
 try	cli	cli	ok
 try	sti	sti; pushfq; cli; pop rax	ok
 try	pushfq	pushfq; pop rax	ok

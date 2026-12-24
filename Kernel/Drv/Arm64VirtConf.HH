@@ -32,6 +32,9 @@
 // PL011 UART0 (DR +0x00, FR +0x18), in the Device-mapped first GiB.
 #define CONFIG_UART_PL011 1
 #define CONFIG_UART_BASE 0x09000000
+// The GICv2 distributor and CPU interface (Drv/Arm64GicDog.HC).
+#define CONFIG_GICD_BASE 0x08000000
+#define CONFIG_GICC_BASE 0x08010000
 // The generic timer's CNTFRQ_EL0 on QEMU virt; tests/arm64/kernel_boot.hc checks it against
 // the register at boot.
 #define CONFIG_TIMEBASE_FREQ 62500000

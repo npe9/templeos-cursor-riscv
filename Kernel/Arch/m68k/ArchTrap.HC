@@ -19,11 +19,12 @@
 //
 // RECOVERY is setjmp/longjmp, as on RISC-V. RVTrapRecoverArm() saves its return address, the sp
 // its caller has after the rts, and a6, and returns 0. An EXCEPTION (vectors 2..23 and 32..63:
-// faults, traps, FP and MMU conditions) while armed disarms, abandons the exception frame (sp
+// faults, traps, FP and MMU conditions, and 24..31, the interrupts: only DogOn, Drv/GoldfishDog.HC,
+// lets one in) while armed disarms, abandons the exception frame (sp
 // is restored, so there is no rte; the SR stays the handler's, supervisor as before), and jumps
 // to the saved return address with d0:d1 = 1, so the RVTrapRecoverArm call returns a second
 // time with 1. d2..d7 and a2..a5 are not restored: the HolyC back end keeps nothing there.
-// Anything else (not armed, a spurious or autovectored interrupt 24..31, a user interrupt 64+)
+// Anything else (not armed, a user interrupt 64+)
 // goes to M68kTrapPanic, which prints the frame on the console and halts.
 //
 // RVTrapRecoverCause = the frame's format/offset word (format << 12 | vector * 4: an illegal
@@ -82,15 +83,9 @@ asm {
 	addq.l #1,d0
 	move.l d0,92(a0)
 	move.l 84(a0),d0
-	moveq #24,d1
-	sub.l d1,d0
-	bmi.s fault
-	subq.l #8,d0
-	bmi.s panic
-	moveq #32,d1
+	moveq #64,d1
 	sub.l d1,d0
 	bpl.s panic
-	fault:
 	move.l 28(a0),d0
 	beq.s panic
 	moveq #0,d0

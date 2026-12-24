@@ -2047,8 +2047,21 @@ also run by cross-exec-oracle):
   with neither fails the render.
   Gates: `isa-table-check` (GNU `as` and the host agree on every try row), and in the kernel smoke
   `tests/scripts/check_stk_asm_examples.py`, which works through `p` on the arm and types every line in
-  one boot without `reset`; its control types the halt instruction. Typing `stop`/`hlt`/`wfi` by hand
-  still stops the machine: nothing here interrupts it, and keys do not wake it.
+  one boot without `reset`; its control types `wheels off` and then the halt instruction.
+* **Training wheels: a line that never ends raises an exception and comes back to `asm> `
+  (2026-12-23).** Each line runs under a one-shot timer, `DogOn(ms)`/`DogOff` in `Kernel/Drv/*Dog.HC`:
+  the Goldfish RTC alarm at level 6 (m68k), the virtual timer through the GICv2 (arm64), HPET timer 0
+  as an NMI (x86-64, where `hlt` runs with IF = 0). After a second its interrupt goes through the
+  arm's trap entry and is recovered as a fault is. That covers `stop`, `hlt`, `wfi` and a loop. `eret`
+  finds an unmapped address in `elr_el1` unless the learner put one there. On m68k `stop` with a mask
+  of 6 or 7 runs in user mode (a privilege violation), and RAM below 64 KiB is filled with `illegal`,
+  so a bare `rts` or a jump through a zero register faults. A fault puts back the stepper's stack as
+  well as the registers, because the CPU pushes its frame there.
+  * `wheels off` takes all but the fault recovery away, for whoever wants to break the machine;
+    `wheels on` is the default.
+  * Not caught: a line that masks interrupts and then loops (m68k, arm64), a jump into real code, a
+    store over the kernel, sp pointed at no memory.
+  * Gate: the `KILLERS` lines of `check_stk_asm_examples.py`, each typed twice.
 * **`p`: practise a family of instructions, on x86-64, arm64 and m68k (2026-12-22).** `p` lists the
   classes of the arm's catalog, `p shift` shows the first instruction of one and `p` the next: its
   spellings, operands, effect and up to four examples to type. One step is one doc ROW, so

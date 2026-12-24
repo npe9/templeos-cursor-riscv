@@ -14,8 +14,12 @@ A page without a line must give its reason. Then the examples only AsmDoc shows 
 are typed too, and the number typed must be the number rendered. The static half, which lines may be
 shown at all, is tools/isa_render.py unsafe().
 
---control types the arm's halt instruction first, as `p system` once suggested: the session must go
-red naming it.
+Then the lines in KILLERS, which no page shows and which used to end the session, each typed twice
+(a timer or an NMI left latched shows the second time): each must FAULT, and an ordinary line after
+them must still work.
+
+--control types `wheels off` and then the arm's halt instruction: the session must go red naming it,
+so it is the training wheels (Compiler/StkAsmStep.HC) that save the others.
 """
 import os
 import re
@@ -29,6 +33,13 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import isa_render  # noqa: E402
 
 HALT = {"m68k": "stop #0x2000", "x86-64": "hlt", "arm64": "wfi"}
+KILLERS = {
+    "m68k": ["stop #0x2000", "stop #0x2700", "stop #0x0000", "L: bra.s L", "rts", "suba.l %a0,%a0; jmp (%a0)",
+             "andi.w #0xdfff,%sr"],
+    "x86-64": ["hlt", "sti; hlt", "cli; hlt", "L: jmp L", "ret", "iretq"],
+    "arm64": ["wfi", "eret", "L: b L", "movz x30, #0; ret"],
+}
+PLAIN = {"m68k": ("moveq #5,%d0", "moveq #6,%d0"), "x86-64": ("movabs rax, 5", "movabs rax, 6"), "arm64": ("movz x0, #5", "movz x0, #6")}
 STACK = 8192     # ASM_STK_STACK_SZ
 SCRATCH = 4096   # ASM_STK_SCRATCH_SZ
 
@@ -95,6 +106,7 @@ def session(arch, g, control):
             bad.append("%r leaves %s=%X, outside the stepper's stack" % (line, sp, r[sp]))
 
     if control:
+        g.cmd("wheels off")
         g.cmd(HALT[arch], 10)
     fams = dict(re.findall(r"(\S+) +(\d+)(?=  |$)", "  ".join(x for x in g.cmd("p") if re.fullmatch(r"(  \S+ +\d+)+", x))))
     if set(fams) != {d["class"] for d in docs}:
@@ -117,10 +129,22 @@ def session(arch, g, control):
     on_pages = len(typed)
     for line in sorted(want - set(typed)):
         type_it(line)
+    for line in KILLERS[arch]:
+        for _ in range(2):
+            r = regs()
+            out = " / ".join(x.strip() for x in g.cmd(line))
+            if "FAULT" not in out:
+                bad.append("%r should fault: %s" % (line, out))
+            elif regs() != r:
+                bad.append("%r faulted and changed the registers" % line)
+    g.cmd(PLAIN[arch][0])
+    out = " / ".join(x.strip() for x in g.cmd(PLAIN[arch][1]))
+    if not re.search(r"=6\b", out):
+        bad.append("after the lines that never end, %r gives %s" % (PLAIN[arch][1], out))
     if not typed or len(typed) != len(want):
         bad.append("typed %d lines, the table renders %d" % (len(typed), len(want)))
-    return bad, "%d families, %d pages, %d lines typed (%d from the pages), %d meant to fault" % (
-        len(fams), pages, len(typed), on_pages, len(faults))
+    return bad, "%d families, %d pages, %d lines typed (%d from the pages), %d meant to fault, %d that never end or run away stopped twice" % (
+        len(fams), pages, len(typed), on_pages, len(faults), len(KILLERS[arch]))
 
 
 def main():

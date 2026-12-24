@@ -21,5 +21,6 @@ Option(OPTf_WARN_DUP_TYPES, ON);
 #include "Arch/arm64/ArchTask" // the context switches (RVTaskSwitch, RVCtxSw), before KBootRV calls them
 #include "KBootRV"        // portable boot init: tables, console, MAlloc/Free over the arena
 #include "Arch/arm64/ArchTrap" // the exception vector and fault recovery
+#include "Drv/Arm64GicDog.HC" // DogOn/DogOff: a one-shot timer interrupt, recovered like a fault
 #include "KRtPort"        // HolyC bodies of the neutral C-runtime names: Yield, jiffies, UART input
 #include "KCmpStubs"      // the compiler's ISA-neutral stand-ins (HashAddAfter, CallExt*, LastFun, ...)

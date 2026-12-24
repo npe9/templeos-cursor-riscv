@@ -22,11 +22,13 @@
 //
 // RECOVERY is setjmp/longjmp, as on RISC-V. RVTrapRecoverArm() saves the return address, the
 // sp it will return to, rbp and the SysV callee-saved rbx and r12-r15 (the HolyC x86 back end
-// keeps nothing in those, but asm bodies may), and returns 0. A CPU exception (not NMI, not
-// a double fault) while armed disarms, restores them and jumps to the saved return address
-// with rax = 1, so the call returns a second time with 1. The interrupted context is abandoned,
-// never resumed, so there is no iretq: RFLAGS stay the handler's (IF = 0, as before). Anything
-// else (not armed, NMI, #DF) goes to X86TrapPanic, which prints the frame and halts.
+// keeps nothing in those, but asm bodies may), and returns 0. A CPU exception or
+// an NMI (DogOn's, Drv/X86HpetDog.HC), but not a double fault, while armed disarms, restores them
+// and returns to the saved return address with rax = 1, so the call returns a second time with 1.
+// It returns by iretq, because the CPU holds back every NMI after one until then. The frame is the
+// CPU's own, rewritten where it lies: nothing is pushed at the saved sp, below which the asm
+// stepper's parked registers are. RFLAGS become 2 (IF = 0, as the kernel runs). Anything else
+// (not armed, #DF) goes to X86TrapPanic, which prints the frame and halts.
 //
 // RVTrapRecoverCause = error code << 8 | vector, Epc = the faulting rip, Tval = CR2 (the fault
 // address of a #PF; stale for other vectors), Ra = the interrupted rsp (x86 keeps no return
@@ -88,8 +90,6 @@ asm {
 	mov rcx, [rax+80]
 	cmp rcx, 32
 	jae panic
-	cmp rcx, 2
-	je panic
 	cmp rcx, 8
 	je panic
 	mov rcx, [rax+24]
@@ -102,12 +102,17 @@ asm {
 	mov r13, [rax+112]
 	mov r14, [rax+120]
 	mov r15, [rax+128]
-	mov rsp, [rax+8]
 	mov rbp, [rax+16]
 	mov rcx, [rax]
+	mov [rsp+32], rcx
+	movabs rcx, 2
+	mov [rsp+48], rcx
+	mov rcx, [rax+8]
+	mov [rsp+56], rcx
+	add rsp, 32
 	xor eax, eax
 	add rax, 1
-	jmp rcx
+	iretq
 	panic:
 	mov rdi, rax
 	mov rcx, [rax+72]

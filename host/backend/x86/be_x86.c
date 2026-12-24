@@ -582,6 +582,7 @@ static void Popfq(U8 *b, U8 **p, I64 *r)  { U8 o[1]; o[0] = 0x9D; Eb(b, p, r, o,
 static void Cli(U8 *b, U8 **p, I64 *r)    { U8 o[1]; o[0] = 0xFA; Eb(b, p, r, o, 1); }
 static void Sti(U8 *b, U8 **p, I64 *r)    { U8 o[1]; o[0] = 0xFB; Eb(b, p, r, o, 1); }
 static void Pause(U8 *b, U8 **p, I64 *r)  { U8 o[2]; o[0] = 0xF3; o[1] = 0x90; Eb(b, p, r, o, 2); }
+static void Iretq(U8 *b, U8 **p, I64 *r)  { U8 o[2]; o[0] = 0x48; o[1] = 0xCF; Eb(b, p, r, o, 2); }
 static void Hlt(U8 *b, U8 **p, I64 *r)    { U8 o[1]; o[0] = 0xF4; Eb(b, p, r, o, 1); }
 static void Int3(U8 *b, U8 **p, I64 *r)   { U8 o[1]; o[0] = 0xCC; Eb(b, p, r, o, 1); }
 /* rdtsc: 0F 31, edx:eax. IC_GET_TSC joins the halves into rax (shl rdx,32; or rax,rdx); rdx is a
@@ -2066,6 +2067,7 @@ static int X86Catalog(void) {
   CatBegin(); Sti(CB);                                rc |= CatEnd("sti");
   CatBegin(); Pause(CB);                              rc |= CatEnd("pause");
   CatBegin(); Hlt(CB);                                rc |= CatEnd("hlt");
+  CatBegin(); Iretq(CB);                              rc |= CatEnd("iretq");
   CatBegin(); Int3(CB);                               rc |= CatEnd("int3");
   CatBegin(); Rdtsc(CB);                              rc |= CatEnd("rdtsc");
   CatBegin(); Cpuid(CB);                              rc |= CatEnd("cpuid");
@@ -2249,6 +2251,7 @@ static int X86AsmStmt(AsmText *a, char *stmt, U8 *out, char *err, int errcap) {
   else if (IS("sti", 0)) Sti(B);
   else if (IS("pause", 0)) Pause(B);
   else if (IS("hlt", 0)) Hlt(B);
+  else if (IS("iretq", 0)) Iretq(B);
   else if (IS("int3", 0)) Int3(B);
   else if (IS("rdtsc", 0)) Rdtsc(B);
   else if (IS("cpuid", 0)) Cpuid(B);

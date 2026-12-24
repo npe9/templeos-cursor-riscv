@@ -583,7 +583,9 @@ for i in 0 1 2 3 4; do
 done
 # EVERY LINE `p` SHOWS, typed as printed at `asm> ` in one boot with the registers carried: none may
 # stop the CPU, be refused, fault unless its try row says so, or lose the scratch register or sp.
-# The CONTROL types the arm's halt instruction and must go red naming it.
+# Then lines that halt, loop or run away, which must each FAULT and leave the prompt working.
+# The CONTROL takes the training wheels off (`wheels off`), types the arm's halt instruction, and must
+# go red naming it.
 asm_examples() {
   python3 -I "$ROOT/tests/scripts/check_stk_asm_examples.py" "$@" "$ARCH" "$OUT/repl/kernel.elf" -- "$QEMU" "${QARGS[@]}"
 }

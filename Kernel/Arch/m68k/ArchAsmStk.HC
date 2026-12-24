@@ -15,6 +15,13 @@
 //   P      push d2..d7, a2..a6 on the caller's stack; park = sp
 //          a0 = &ctx; sp; ccr pushed on the LINE's stack; d0..d7 and a1..a6 (move sets the
 //          flags, so ccr is popped after them); movea a0 last (movea sets none); bra.w L
+// `stop` with a mask of 6 or 7 shuts out the stepper's timer (Drv/GoldfishDog.HC), so that one line
+// runs in user mode, where the CPU answers it with a privilege violation.
+// Low memory is RAM here, and zeros are `ori.b #0,%d0`: a bare `rts`, or a jump through a zero
+// register, would run up through it into the boot code at 64 KiB. Nothing uses the RAM below that
+// (Drv/M68kVirtConf.HH; VBR points into the heap), so it is filled with `illegal` before each line.
+// All of it, not address 0 alone: a jump through a small number lands there too.
+// `wheels off` (asm_stk_wheels = 0) drops both.
 // The caller's sr is not saved: a line writes only the ccr half (move to %sr is supervisor-only,
 // and a line that does that is stepping the kernel, not a register).
 #define ASM_STK_ISA "m68k"
@@ -29,11 +36,23 @@
 // a2 points at scratch memory, as in the stub
 #define ASM_STK_CONTROL_SLOT 1
 #define ASM_STK_LINE_OFF 4
+#define ASM_STK_LOW_SZ 0x10000
+// the RAM below the boot code, kept full of `illegal`
 #define ASM_STK_PARK_BYTES 44
 // what the wrapper parks at park[0] (a6..a2, d7..d2): the stepper's control 2 overwrites it
 U0 AsmStkWrap(U8 *dst, U8 *name, U8 *line, I64 control)
 {
-  I64 i;
+  I64 i, n, halt = 0;
+  U8 err[256];
+  U8 *code = AsmTextBlock(line, 1, &n, err);
+  U16 *zero = 0;
+  if (code) {
+    halt = asm_stk_wheels && n == 4 && code[0] == 0x4E && code[1] == 0x72 && (code[2] & 7) >= 6;
+    Free(code);
+  }
+  if (asm_stk_wheels || *zero == 0x4AFC)
+    for (i = 0; i < ASM_STK_LOW_SZ / 2; i++)
+      zero[i] = asm_stk_wheels * 0x4AFC;
   StrPrint(dst, "asm {\n%s::\nISA m68k;\nbra.w AsmStkP\nAsmStkL:\n%s\n", name, line);
   CatPrint(dst, "move.w %%ccr,-(%%sp)\nmove.l %%a0,-(%%sp)\nmove.l #0x%X,%%a0\n", asm_stk_ctx);
   for (i = 0; i < 8; i++)
@@ -63,7 +82,10 @@ U0 AsmStkWrap(U8 *dst, U8 *name, U8 *line, I64 control)
     CatPrint(dst, "move.l %d(%%a0),%%d%d\n", i * 8 + 4, i);
   for (i = 1; i < 7; i++)
     CatPrint(dst, "movea.l %d(%%a0),%%a%d\n", (8 + i) * 8 + 4, i);
-  CatPrint(dst, "move.w (%%sp)+,%%ccr\nmovea.l %d(%%a0),%%a0\nbra.w AsmStkL\n}\n", 8 * 8 + 4);
+  CatPrint(dst, "move.w (%%sp)+,%%ccr\nmovea.l %d(%%a0),%%a0\n", 8 * 8 + 4);
+  if (halt)
+    StrCat(dst, "andi.w #0xdfff,%sr\n");
+  StrCat(dst, "bra.w AsmStkL\n}\n");
 }
 // After a fault in the line: recovery put back sp, fp and the return address only, so reload
 // d2..d7 and a2..a6 from where the wrapper pushed them. The argument is an I64 on the stack
@@ -113,6 +135,10 @@ U8 *AsmStkCauseName(I64 cause)
     return "line A: unimplemented opcode";
     case 11 :
     return "line F: FPU or unimplemented opcode";
+    case 14 :
+    return "format error: rte found no exception frame";
+    case 30 :
+    return "timed out: the CPU was halted or still looping after 1 s";
   }
   if (32 <= cause < 48)
     return "trap #n";

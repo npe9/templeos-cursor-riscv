@@ -255,6 +255,8 @@ U0 AsmReplHelp()
   Print("    p [FAMILY]   practise a family of instructions (p alu), then p for the next one;\n");
   Print("                 p on its own lists the families\n");
   Print("    reset        zero the registers\n");
+  Print("    wheels off   run lines bare: one that halts or loops takes the machine with it\n");
+  Print("    wheels on    stop such a line after a second and come back here (the default)\n");
   Print("    q            back to the HolyC prompt\n");
   Print("  Up/Down recall lines, Tab completes a mnemonic or a family, Ctrl-U clears the line.\n");
   if (asm_ui_on) {
@@ -359,6 +361,24 @@ U0 AsmReplStep(U8 *line)
     Print("  (no register changed)\n");
 }
 
+U0 AsmReplWheels(U8 *arg)
+{
+  //wheels [on|off]: whether a line that never ends is stopped (asm_stk_wheels, StkAsmStep.HC).
+  arg = AsmReplSkip(arg);
+  if (AsmReplWord(arg, "on"))
+    asm_stk_wheels = 1;
+  else if (AsmReplWord(arg, "off"))
+    asm_stk_wheels = 0;
+  else if (*arg) {
+    Print("  wheels: want on or off\n");
+    return;
+  }
+  if (asm_stk_wheels)
+    Print("  training wheels on: a line that halts or loops is stopped after a second\n");
+  else
+    Print("  training wheels off: a line that halts or loops takes the machine with it\n");
+}
+
 U0 AsmReplLine(U8 *line)
 {
   //One line in asm mode: a command, or an instruction.
@@ -385,6 +405,8 @@ U0 AsmReplLine(U8 *line)
     AsmDoc(AsmReplSkip(line + 3));
   else if (AsmReplWord(line, "p"))
     AsmReplPractise(line + 1);
+  else if (AsmReplWord(line, "wheels"))
+    AsmReplWheels(line + 6);
   else if (AsmReplWord(line, "reset")) {
     AsmReplReset;
     if (!asm_ui_on)

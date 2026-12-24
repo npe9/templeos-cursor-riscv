@@ -462,7 +462,7 @@ try	jsr	move.l #0x70074E75,(%a2); cpusha %bc; jsr (%a2)	ok
 try	rts	bsr.s F; bra.s E; F: moveq #7,%d0; rts; E: addq.l #1,%d0	ok
 try	nop	nop	ok
 try	illegal	illegal	fault
-try	stop	-	it halts the CPU until an interrupt, and at this prompt none comes: the machine would stay stopped
+try	stop	stop #0x2000	fault
 try	cpusha	cpusha %bc	ok
 try	pflush	pflush (%a2)	ok
 try	fmove.d	fmove.d %fp0,(8,%a2)	ok

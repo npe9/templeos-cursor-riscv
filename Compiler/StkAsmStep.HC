@@ -25,6 +25,13 @@
 // recovery restores only ra, sp and fp, so the fault path calls AsmStkUnpark (the arm's half) to
 // put the rest back from the same stack before anything else runs.
 //
+// A LINE THAT NEVER ENDS (`stop`, `hlt`, `wfi`, a branch to itself) would take the prompt with it, as
+// nothing else here interrupts. So each line runs under a one-shot timer (DogOn/DogOff, the board's
+// Kernel/Drv/*Dog.HC): after ASM_STK_DOG_MS its interrupt goes through the arm's trap entry and is
+// recovered and reported as any fault is.
+// asm_stk_wheels = 0 (`wheels off` at `asm> `) takes the timer away, for whoever wants the bare
+// machine: such a line then does what the CPU does with it, and the session is gone.
+//
 // CONTROL (the T3 control, without a rebuild): AsmStkBoot(1) has the wrapper skip storing one
 // register (ASM_STK_CONTROL_SLOT: x1 / rcx / d1), so the script must go red naming it.
 // AsmStkBoot(2), after a fault, zeroes the parked registers (ASM_STK_PARK_BYTES at park[0]) and
@@ -36,12 +43,18 @@
 #define ASM_STK_SLOTS_MAX 40
 #define ASM_STK_STACK_SZ 8192
 #define ASM_STK_SCRATCH_SZ 4096
+#define ASM_STK_DOG_MS 1000
 I64 asm_stk_ctx[ASM_STK_SLOTS_MAX];
+I64 asm_stk_before[ASM_STK_SLOTS_MAX];
+U8 asm_stk_stack_before[ASM_STK_STACK_SZ];
+// The context and the stack before the line, which a fault puts back. The stack too: the CPU (m68k,
+// x86-64) or the vector (arm64) pushes the fault's frame on it, over what the line popped, so a
+// bare `rts` typed again would return to a piece of that frame.
 I64 asm_stk_park[4];
 U8 asm_stk_stack[ASM_STK_STACK_SZ];
 U8 asm_stk_scratch[ASM_STK_SCRATCH_SZ];
 I64 asm_stk_n = 0, asm_stk_control = 0, asm_stk_addr = 0;
-I64 asm_stk_n2 = 0;
+I64 asm_stk_n2 = 0, asm_stk_wheels = 1;
 // the control-2 loop index: a global, as no local is trusted after recovery
 U8 *asm_stk_src = NULL;
 // AsmRepl (Compiler/StkAsmRepl.HC) steps QUIETLY: no protocol lines, the outcome in
@@ -103,6 +116,8 @@ U0 AsmStkStep(U8 *line)
     AsmStkState;
     return;
   }
+  MemCpy(asm_stk_before, asm_stk_ctx, sizeof(asm_stk_ctx));
+  MemCpy(asm_stk_stack_before, asm_stk_stack, ASM_STK_STACK_SZ);
   if (RVTrapRecoverArm) {
     // Unpark FIRST, before any other statement: the parked registers are below this frame's sp,
     // in stack that is dead after recovery, and a call or even an expression's temporaries (arm64
@@ -114,7 +129,10 @@ U0 AsmStkStep(U8 *line)
         asm_stk_src[asm_stk_n2] = 0;
       AsmStkUnpark(asm_stk_park);
     }
+    DogOff;
     RVTrapRecoverDisarm;
+    MemCpy(asm_stk_ctx, asm_stk_before, sizeof(asm_stk_ctx));
+    MemCpy(asm_stk_stack, asm_stk_stack_before, ASM_STK_STACK_SZ);
     asm_stk_status = ASM_STK_FAULT;
     asm_stk_cause = RVTrapRecoverCause;
     asm_stk_off = RVTrapRecoverEpc - asm_stk_addr - ASM_STK_LINE_OFF;
@@ -125,7 +143,11 @@ U0 AsmStkStep(U8 *line)
   }
   fn = asm_stk_addr;
   asm_stk_status = ASM_STK_OK;
+  if (asm_stk_wheels)
+    DogOn(ASM_STK_DOG_MS);
   fn();
+  // Still armed: a line that dropped to user mode (m68k) faults in DogOff, back in the branch above.
+  DogOff;
   RVTrapRecoverDisarm;
   AsmStkState;
 }

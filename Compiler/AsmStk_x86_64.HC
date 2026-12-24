@@ -526,7 +526,10 @@ I64 BSAAsmStmt(CAsmText *a, U8 *stmt, U8 *out)
     X86AsB(0x90);
   } else if (AsmTextEq(mn, "hlt") && !n)
     X86AsB(0xF4);
-  else if (AsmTextEq(mn, "int3") && !n)
+  else if (AsmTextEq(mn, "iretq") && !n) {
+    X86AsB(0x48);
+    X86AsB(0xCF);
+  } else if (AsmTextEq(mn, "int3") && !n)
     X86AsB(0xCC);
   else if (AsmTextEq(mn, "rdtsc") && !n) {
     X86AsB(0x0F);

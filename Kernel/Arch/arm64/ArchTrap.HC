@@ -13,12 +13,16 @@
 // `movz x2`, and cleans the lines to the point of unification before `ic iallu`.
 //
 // RECOVERY is setjmp/longjmp, as on RISC-V. RVTrapRecoverArm() saves lr/sp/fp and returns 0.
-// A SYNCHRONOUS exception at EL1 (vector 4) while armed disarms, points ELR_EL1 at that saved
-// lr, restores sp/fp and `eret`s with x0 = 1, so the RVTrapRecoverArm call returns a second
-// time with 1. x19..x28 are not restored: the HolyC back end keeps nothing there. Anything
-// else (not armed, an IRQ, an SError, a fault from EL0) goes to ArmTrapPanic, which prints the
-// frame on the console and halts.
+// A SYNCHRONOUS exception or an IRQ at EL1 (vectors 4 and 5; only DogOn, Drv/Arm64GicDog.HC, lets
+// an IRQ in) while armed disarms, stops the virtual timer, restores sp/fp and branches to that
+// saved lr with x0 = 1, so the RVTrapRecoverArm call returns a second time with 1. It is a branch,
+// not an `eret`: PSTATE stays the handler's (EL1h, everything masked, as the kernel runs), not the
+// interrupted code's. ELR_EL1 is left at 0x4000000000, an unmapped address, so a stray `eret`
+// faults there and is recovered too. x19..x28 are not restored: the HolyC back end keeps nothing
+// there. Anything else (not armed, an SError, a fault from EL0) goes to ArmTrapPanic, which prints
+// the frame on the console and halts.
 //
+// RVTrapRecoverCause is 5 << 32 for an IRQ, which has no syndrome. Otherwise
 // RVTrapRecoverCause / Epc / Tval / Ra return ESR_EL1 / ELR_EL1 / FAR_EL1 and the interrupted
 // x30 -- the arm64 meanings of RISC-V's mcause / mepc / mtval / ra.
 class CArm64Trap
@@ -70,18 +74,26 @@ asm {
 	add x1, x1, #1
 	str x1, [x0, #88]
 	cmp x2, #4
+	b.eq mine
+	cmp x2, #5
 	b.ne panic
+	mine:
 	ldr x1, [x0, #24]
 	cbz x1, panic
 	str xzr, [x0, #24]
-	ldr x1, [x0]
+	movz x1, #0
+	msr cntv_ctl_el0, x1
+	movz x1, #0x3C5
+	msr spsr_el1, x1
+	movz x1, #0x40, lsl #32
 	msr elr_el1, x1
+	isb
 	ldr x1, [x0, #8]
 	mov sp, x1
 	ldr x29, [x0, #16]
 	ldr x30, [x0]
 	movz x0, #1
-	eret
+	ret
 	panic:
 	ldr x1, [x0, #72]
 	blr x1
@@ -108,6 +120,16 @@ asm {
 	ArmSetTpidr::
 	ISA arm64;
 	msr tpidr_el1, x0
+	ret
+}
+// ArmNoReturn(): a stray `eret` goes to 0x4000000000 (unmapped) at EL1h.
+asm {
+	ArmNoReturn::
+	ISA arm64;
+	movz x0, #0x3C5
+	msr spsr_el1, x0
+	movz x0, #0x40, lsl #32
+	msr elr_el1, x0
 	ret
 }
 
@@ -146,6 +168,7 @@ _extern ArmVecSlot U0 ArmVecSlot();
 _extern ArmTrapEntry U0 ArmTrapEntry();
 _extern ArmSetTpidr U0 ArmSetTpidr(CArm64Trap *st);
 _extern ArmSetVbar U0 ArmSetVbar(U8 *vec);
+_extern ArmNoReturn U0 ArmNoReturn();
 _extern ArmGetVbar U8 *ArmGetVbar();
 _extern ArmSyncCode U0 ArmSyncCode(U8 *addr, I64 len);
 U0 ArmTrapPanic(CArm64Trap *st)
@@ -181,6 +204,7 @@ I64 RVTrapInit()
   arm64_trap_state.panic = &ArmTrapPanic;
   ArmSetTpidr(&arm64_trap_state);
   ArmSetVbar(arm64_trap_state.vec_base);
+  ArmNoReturn;
   return 0;
 }
 
@@ -192,6 +216,8 @@ I64 RVTrapRecoverDisarm()
 
 I64 RVTrapRecoverCause()
 {
+  if (arm64_trap_state.vec == 5)
+    return 5 << 32;
   return arm64_trap_state.esr;
 }
 

@@ -88,6 +88,8 @@ U8 *AsmStkCauseName(I64 cause)
     return "divide error";
     case 1 :
     return "debug";
+    case 2 :
+    return "timed out: the CPU was halted or still looping after 1 s";
     case 3 :
     return "breakpoint (int3)";
     case 4 :
