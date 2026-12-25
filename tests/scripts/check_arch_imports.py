@@ -24,6 +24,7 @@ m68k is not here: its image stops at M12 (non-zero initialised globals on a big-
 before any import trailer exists. It joins when M12 is fixed.
 """
 import os, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 UNIT = 'tests/exec/cases/kernel_repl_exepubs_demo.hc'
@@ -116,8 +117,10 @@ def main():
                 print(n)
         return 0
     bad = []
-    for arm, d in ARMS:
-        got, stubbed, err = imports(arm, d)
+    # one compile each, minutes long and independent (each in its own overlay): all at once
+    with ThreadPoolExecutor(len(ARMS)) as ex:
+        runs = list(ex.map(lambda a: imports(*a), ARMS))
+    for (arm, d), (got, stubbed, err) in zip(ARMS, runs):
         if err:
             bad.append('%s: %s' % (arm, err))
             continue
