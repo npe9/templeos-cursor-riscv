@@ -391,6 +391,7 @@ U0 AsmTraceCmd(U8 *arg, Bool over = FALSE)
   else
     AsmTraceStep;
   if (asm_stk_status == ASM_STK_FAULT) {
+    AsmConFresh;
     Print("  FAULT %X: %s -- registers as before it\n", asm_stk_cause, AsmStkCauseName(asm_stk_cause));
     if (asm_trace_epc) {
       Print("  inside the call, at\n");

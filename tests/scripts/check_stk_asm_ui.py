@@ -248,6 +248,10 @@ class Session:
                 return m[1], {self.t.cell[r][c][1] for c in range(m.start(1), m.end(1))}
         return None, set()
 
+    def text_cols(self):
+        """How many columns the prompt has."""
+        return self.t.cols
+
     def pane_row(self, pat):
         for r in range(self.t.top):
             if re.search(pat, self.t.text(r)):
@@ -318,9 +322,37 @@ def practise(s, a, arch):
     s.line(a["set5"])
 
 
+def calls_that_print(s):
+    """`n` over calls that print: the text is still on screen, on rows of its own, and the panes hold."""
+    t = s.t
+
+    def below():
+        return [t.text(r)[:s.text_cols()].rstrip() for r in range(t.top, t.rows)]
+
+    s.line("t HeyHo")
+    seen = {}
+    for _ in range(60):
+        n0 = len(s.raw)
+        s.line("n")
+        new = s.raw[n0:]
+        for word in (b"hey", b"no newline", b"many 29"):
+            if word in new:
+                seen[word.decode()] = below()
+        if b"returned" in new or s.fails:
+            break
+    s.check(b"returned" in new, "n runs HeyHo to its end")
+    for word in ("hey", "no newline", "many 29"):
+        s.check(word in seen.get(word, []), f"n over a call that prints {word!r}: it is on screen, on a row of its own")
+    s.check("registers" in t.text(0) and s.pane_row(r"memory at ") is not None,
+            "the panes are in place after calls that print")
+
+
 def full(s, a, arch, rows, cols):
     t = s.t
     w = a["width"]
+    for ln in ('U0 Hey(){Print("hey\\n");}', 'U0 Ho(){Print("no newline");}',
+               'U0 Many(){I64 i;for(i=0;i<30;i++)Print("many %d\\n",i);}', "U0 HeyHo(){Hey;Ho;Many;}"):
+        s.line(ln, prompt="> ")
     s.line("AsmRepl;")
     s.check(t.top > 4 and t.bot == t.rows - 1, f"the prompt scrolls below the panes (region {t.top}..{t.bot})")
     s.check("registers" in t.text(0), "the register heading is on row 0")
@@ -404,6 +436,9 @@ def full(s, a, arch, rows, cols):
     s.check(any(t.text(r) == "asm> n" for r in range(t.top, t.r))
             and re.match(r"^  [0-9A-F]{8}: [0-9A-F]+ +\S", t.text(t.r - 1)),
             "n shows the next instruction above the prompt")
+
+    calls_that_print(s)
+    s.line(a["set5"])
 
     # the terminal is dragged taller, and says so in band (mode 2048)
     t.resize(rows + 10, cols)

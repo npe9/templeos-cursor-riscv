@@ -44,13 +44,55 @@ I64 asm_ui_mold_a = 0, asm_ui_mold_n = 0;
 U8 asm_ui_mem[ASM_UI_MEM_MAX];
 U8 asm_ui_mold[ASM_UI_MEM_MAX];
 U8 asm_ui_mmark[ASM_UI_MEM_MAX];
+I64 asm_con_x = 0;
+//the column printed output is in
+CKeyDevEntry *asm_con_dev = NULL;
 U0 RVDolAnsiCol(I64 x)
 {
-  //The line editor tells rv64's markup translator which column it left the cursor in. There is
-  //no translator here: Print goes straight to the console.
-  no_warn x;
+  //The line editor writes past Print, and says here which column it left the cursor in.
+  asm_con_x = x;
 }
 #include "/Kernel/RVLineEd.HC"
+// THE CONSOLE HOOK: a StdOut device ahead of the UART's. It counts the column and lets the text go
+// on to the console unchanged, so a line's own output can be told from what is printed about it.
+#define ASM_CON_PRI 2
+U0 AsmConCount(I64 ch)
+{
+  if (ch == '\n' || ch == '\r')
+    asm_con_x = 0;
+  else if (ch == 9)
+    asm_con_x = (asm_con_x + 8) & ~7;
+  else if (ch >= ' ')
+    asm_con_x++;
+}
+
+Bool AsmConPutKey(I64 ch, I64 sc)
+{
+  no_warn sc;
+  AsmConCount(ch);
+  return FALSE;
+}
+
+Bool AsmConPutS(U8 *st)
+{
+  while (*st)
+    AsmConCount (*st++);
+  return FALSE;
+}
+
+U0 AsmConInstall()
+{
+  if (!asm_con_dev)
+    asm_con_dev = KeyDevAdd(&AsmConPutKey, &AsmConPutS, ASM_CON_PRI, FALSE);
+}
+
+U0 AsmConFresh()
+{
+  //What the line ran may have printed and not ended its line.
+  if (asm_con_x)
+    Print("\n");
+}
+
 U0 AsmUiCell(I64 row, I64 col, I64 ch, I64 attr)
 {
   if (0 <= row < asm_ui_rows && 0 <= col < asm_ui_cols)
@@ -237,7 +279,7 @@ U0 AsmUiPaint()
   for (c = 0; c < asm_ui_cols; c++)
     AsmUiCell(asm_ui_rows - 1, c, 2, ASM_UI_C_ZERO);
   //2 is the font's single horizontal line (RVVtPutGlyph)
-  AsmUiText(asm_ui_rows - 1, 2, " ? help  d ADDR memory  u code  t trace  list  doc MN  p practise  q leave ", ASM_UI_C_ZERO);
+  AsmUiText(asm_ui_rows - 1, 2, " ? help  d ADDR memory  u code  t n trace  list  doc MN  p practise  q leave ", ASM_UI_C_ZERO);
   for (r = 0; r < asm_ui_rows; r++) {
     run = 0;
     for (c = 0; c < asm_ui_cols; c++) {

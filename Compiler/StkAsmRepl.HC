@@ -126,22 +126,39 @@ U8 *AsmReplNum(U8 *s, I64 *_v)
   *_v = v;
   return s;
 }
+#include "/Compiler/StkAsmReplUi.HC"
+I64 AsmReplRegWidth(I64 i)
+{
+  //the columns AsmReplRegPrint takes
+  U8 buf[32];
+  I64 n;
+  StrPrint(buf, "%X", asm_stk_ctx[i]);
+  n = StrLen(AsmReplName(i)) + 1 + StrLen(buf);
+  if (i == ASM_STK_FLAGS_SLOT) {
+    AsmStkFlagsStr(buf, asm_stk_ctx[i]);
+    n += StrLen(buf) + 3;
+  }
+  return n;
+}
 
 U0 AsmReplChanged()
 {
-  //The registers that differ from asm_repl_prev, one to a line.
+  //The registers that differ from asm_repl_prev: one to a line, or on the full screen as many as
+  //fit, as a call changes a dozen and the rows below the panes should still show what it printed.
   I64 i, k = 0;
+  AsmConFresh;
   for (i = 0; i < ASM_STK_SLOTS; i++)
     if (asm_stk_ctx[i] != asm_repl_prev[i]) {
+      if (k && (!asm_ui_on || asm_con_x + 2 + AsmReplRegWidth(i) > rv_vt_term_cols))
+        Print("\n");
       Print("  ");
       AsmReplRegPrint(i);
-      Print("\n");
       k++;
     }
   if (!k)
-    Print("  (no register changed)\n");
+    Print("  (no register changed)");
+  Print("\n");
 }
-#include "/Compiler/StkAsmReplUi.HC"
 #include "/Compiler/StkAsmDis.HC"
 #define ASM_REPL_P_CLASS 24
 #define ASM_REPL_P_NAMES 256
@@ -290,6 +307,7 @@ U0 AsmRepl(I64 ui = -1)
 {
   //Switch the prompt to asm lines (the loop reads asm_repl_on after this line returns). ui: 0 =
   //plain, 1 = full screen even if the terminal does not say how big it is, -1 = ask it.
+  AsmConInstall;
   if (!asm_repl_booted) {
     AsmReplNamesSplit;
     AsmReplReset;
@@ -368,6 +386,7 @@ U0 AsmReplStep(U8 *line)
     return;
   }
   if (asm_stk_status == ASM_STK_FAULT) {
+    AsmConFresh;
     Print("  FAULT %X: %s -- registers as before the line\n", asm_stk_cause, AsmStkCauseName(asm_stk_cause));
     return;
   }
