@@ -54,6 +54,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # records, the virtio descriptors, the RV JIT's tables -- is exposed to it in exactly the same
 # way, and nothing else would say so.
 HCROOT = os.path.join(ROOT, "Kernel")
+# Read for DECLARATIONS only, never scanned: Kernel/Arch/<isa>/ArchAsm*.HC stores globals that
+# Compiler/StkAsm*.HC declares, because the prompt image is one program built from both trees.
+DECLROOT = os.path.join(ROOT, "Compiler")
 
 # `arr[...] = x;` or `*p = x;` where x is a bare lvalue -- no operators, no call.
 #
@@ -195,9 +198,9 @@ def statements(src):
     return out
 
 
-def hc_files(exts=(".HC",)):
+def hc_files(exts=(".HC",), top=HCROOT):
     out = []
-    for root, _, fs in os.walk(HCROOT):
+    for root, _, fs in os.walk(top):
         for f in sorted(fs):
             if f.endswith(exts):
                 out.append(os.path.join(root, f))
@@ -602,6 +605,10 @@ def main():
         print("FAIL cfs-structcopy — not one class was found, so nothing could be flagged",
               file=sys.stderr)
         return 1
+    # The compiler's classes count too: a type missing from `classes` reads as a scalar and passes.
+    compiler = "\n".join(strip_comments(open(p, errors="replace").read())
+                         for p in hc_files((".HC", ".HH"), DECLROOT))
+    classes |= set(CLASS_OPEN.findall(compiler))
     members = class_members(whole, classes)
     if not members:
         print("FAIL cfs-structcopy — not one class BODY was parsed, so every member access"
@@ -619,6 +626,11 @@ def main():
     # which is how a global reaches its reader.
     tree_names = {}
     collect(whole, tree_names)
+    # After the kernel's own names, so a name both trees declare still means the kernel's.
+    compiler_names = {}
+    collect(compiler, compiler_names)
+    for name, cands in compiler_names.items():
+        tree_names.setdefault(name, cands)
     constants = {}
     for name in set(DEFINE.findall(whole)) | BUILTIN:
         constants.setdefault(name, set()).add(("<not a variable>", 0))
