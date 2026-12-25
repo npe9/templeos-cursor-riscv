@@ -25,10 +25,9 @@ not because TempleOS/RV is “a QEMU OS.” Product docs and REPL Help stay boar
 **Full local gate:** `make ci` (= compliance + fmt-test + fmt-check + asm-stress + asm-prop + qemu-integration). Shellcheck/syntax are separate locally (`make lint-sh` / `make syntax-sh`).
 
 **The same gates, faster:** `make ci-parallel` ([tools/ci_parallel.py](../tools/ci_parallel.py)) runs every gate of `make ci`
-in three clean worktrees at once, in about 2h20 instead of 4-5 hours. A red gate does not stop the rest, so one run shows
+in four clean worktrees at once, and opens `cross-exec-oracle` into the gates it calls. A red gate does not stop the rest, so one run shows
 every red. It tests **HEAD**: commit first. Logs and `results.tsv` are in `build/ci-parallel/`; after a red run the worktrees
-stay, so one gate can be run again with `make -C build/ci-parallel/wtN GATE`. `ARGS="--only GATE"` runs a selection. The floor is
-`cross-exec-oracle`, about 1h50 alone.
+stay, so one gate can be run again with `make -C build/ci-parallel/wtN GATE`. `ARGS="--only GATE"` runs a selection.
 
 Semantics stress only: `make stress` (= `asm-stress` + `asm-prop` + `compiler-stress` + `compiler-prop`). See [tests/asm/](../tests/asm/README.md) and [tests/compiler/](../tests/compiler/README.md).
 

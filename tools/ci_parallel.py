@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run every gate of `make ci` in several clean worktrees at once.
 
-    make ci-parallel                         # all gates, 3 worktrees
+    make ci-parallel                         # all gates, 4 worktrees
     tools/ci_parallel.py -j 2                # fewer
     tools/ci_parallel.py --only fmt-check --only relax-test
     tools/ci_parallel.py --list              # the groups, runs nothing
@@ -14,7 +14,8 @@ What it does that `make ci` does not:
   * Each worktree has its own build/ and generated headers, so gates in different worktrees cannot
     overwrite each other's files. Inside one worktree gates run one at a time.
 
-The gate list is read from the `ci:` and `qemu-integration:` recipes, so it cannot go stale. Only the
+The gate list is read from the `ci:`, `qemu-integration:` and `cross-exec-oracle:` recipes, so it cannot
+go stale. Those three are replaced by the gates they call; any other line in them is an error. Only the
 grouping lives here: a new gate joins the group of the gate before it in the recipe.
 
 Green means every gate has exactly one result and it is rc=0. A gate with no result (its worker died)
@@ -36,17 +37,18 @@ import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RECIPES = ("ci", "qemu-integration")
+EXPAND = ("ci", "qemu-integration", "cross-exec-oracle")   # recipes that only call other gates
 
 # A group starts at each of these gates and runs to the next one, in recipe order. Gates in a group
 # may use what an earlier one built.
 STARTS = [
-    "unwired-gates-check", "cfs-xlat-smoke", "repl-arch-gap", "cross-exec-oracle", "compliance",
-    "compiler-stress", "exec-oracle", "templeos-smoke", "rv32-uart-smoke", "kernel-virtio-net-smoke",
+    "unwired-gates-check", "cfs-xlat-smoke", "repl-arch-gap", "arm-harness-check",
+    "arm64-kernel-smoke", "x86-kernel-smoke", "m68k-kernel-smoke", "m68k-guest-boot", "exec-oracle-corpus",
+    "compliance", "compiler-stress", "exec-oracle", "templeos-smoke", "rv32-uart-smoke", "kernel-virtio-net-smoke",
     "kernel-cdc-smoke", "kernel-plat-smoke", "kernel-phase3-smoke", "repl-holyc-smoke", "kernel-cfs-smoke",
 ]
-# Started first: cross-exec-oracle alone is about 1h50 and sets the length of the whole run.
-FIRST = ["cross-exec-oracle", "exec-oracle"]
+# Started first: the longest ones, so that none of them is left running alone at the end.
+FIRST = ["exec-oracle", "exec-oracle-corpus", "m68k-kernel-smoke"]
 # GATE -> run it right after this one instead. It measures the win image, which kernel-win-* builds.
 MOVE_AFTER = {"portability-seam-check": "kernel-win-serial-smoke"}
 
@@ -56,25 +58,22 @@ def die(msg):
     sys.exit(2)
 
 
-def recipe_gates(makefile):
-    """The gates the RECIPES call, in order, each once."""
-    gates = []
-    for target in RECIPES:
-        found, inside = [], False
-        for line in makefile.splitlines():
-            if re.match(rf"{re.escape(target)}:(?!=)", line):
-                inside = True
-            elif inside and line and not line.startswith(("\t", "#")):
-                break
-            elif inside and "$(MAKE)" in line and not line.lstrip().startswith("#"):
-                m = re.fullmatch(r"\t@?\$\(MAKE\) ([A-Za-z0-9_-]+)\s*", line)
-                if not m:
-                    die(f"cannot read this line of the `{target}` recipe: {line.strip()}")
-                found.append(m.group(1))
-        if not found:
-            die(f"no gates found in the `{target}` recipe")
-        gates += found
-    gates = [g for g in gates if g not in RECIPES]
+def recipe_gates(makefile, target="ci"):
+    """The gates `target` calls, in order, each once, with the EXPAND recipes opened up."""
+    gates, inside, seen = [], False, False
+    for line in makefile.splitlines():
+        if re.match(rf"{re.escape(target)}:(?!=)", line):
+            inside = seen = True
+        elif inside and line and not line.startswith(("\t", "#")):
+            break
+        elif inside and line.strip() and not line.lstrip().startswith("#"):
+            m = re.fullmatch(r"\t@?\$\(MAKE\) ([A-Za-z0-9_-]+)\s*", line)
+            if m:
+                gates += recipe_gates(makefile, m.group(1)) if m.group(1) in EXPAND else [m.group(1)]
+            elif not line.startswith("\t@chmod +x "):
+                die(f"the `{target}` recipe does something besides calling gates: {line.strip()}")
+    if not seen or not gates:
+        die(f"no gates found in the `{target}` recipe")
     return list(dict.fromkeys(gates))
 
 
@@ -245,7 +244,7 @@ class Run:
 
 def main():
     ap = argparse.ArgumentParser(description="Run every gate of `make ci` in several clean worktrees at once.")
-    ap.add_argument("-j", "--jobs", type=int, default=3, help="worktrees (default 3)")
+    ap.add_argument("-j", "--jobs", type=int, default=4, help="worktrees (default 4)")
     ap.add_argument("--only", action="append", metavar="GATE", help="run only this gate or make target; repeatable")
     ap.add_argument("--keep", action="store_true", help="keep the worktrees after a green run too")
     ap.add_argument("--out", default=os.path.join(ROOT, "build", "ci-parallel"), help="logs and worktrees")

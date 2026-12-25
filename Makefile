@@ -216,6 +216,14 @@ cross-exec-oracle:
 	@$(MAKE) fixture-literals-check
 	# Atomicity, which no value row can see: on one hart a plain load-then-store passes them all.
 	@$(MAKE) xchg-atomic-check
+	@$(MAKE) exec-oracle-corpus
+
+# The last two steps of cross-exec-oracle: the corpus on every arm, then K6 on the answers it records.
+# One target because K6 reads those answers. Everything above it in cross-exec-oracle stands alone, so
+# `make ci-parallel` runs those gates side by side.
+.PHONY: exec-oracle-corpus
+exec-oracle-corpus:
+	@chmod +x tests/scripts/run_exec_oracle.sh
 	@tests/scripts/run_exec_oracle.sh $(CASE)
 	# K6: the GUEST compiler on each stack arm, held to the answers the run above just recorded
 	# (build/execoracle/.answer.<arm>). Unfiltered corpus runs only: a CASE= run records a subset,
@@ -759,13 +767,13 @@ known-good-check:
 .PHONY: known-good-pin known-good-check
 
 # UART oracles (tests/exec), TempleOS/RISC-V QEMU smoke, REPL smoke — same as CI after compile-compliance
-# Every gate of `ci`, in three clean worktrees at once: about 2h20 instead of 4-5h, and a red gate does
+# Every gate of `ci`, in four clean worktrees at once instead of one after another, and a red gate does
 # not hide the ones after it. Tests HEAD, not uncommitted changes. ARGS="-j 2 --only fmt-check".
 .PHONY: ci-parallel ci-parallel-check
 ci-parallel:
 	@python3 tools/ci_parallel.py $(ARGS)
 
-# The runner's groups still cover the two recipes exactly. Runs no gate.
+# The runner's groups still cover the recipes exactly. Runs no gate.
 ci-parallel-check:
 	@python3 tools/ci_parallel.py --check
 
@@ -2015,7 +2023,7 @@ help:
 	@echo "Usage:"
 	@echo "  make                         # Build holyc-riscv"
 	@echo "  make ci                      # Full compliance + QEMU (like GitHub Actions)"
-	@echo "  make ci-parallel             # The same gates in 3 clean worktrees at once; tests HEAD"
+	@echo "  make ci-parallel             # The same gates in 4 clean worktrees at once; tests HEAD"
 	@echo "  make compliance              # Full compliance tests"
 	@echo "  make validate                # Validate RISC-V encoding (if validator.c present)"
 	@echo "  make test                    # Test compiler"
