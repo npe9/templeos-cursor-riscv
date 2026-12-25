@@ -18,12 +18,7 @@
 #define IOAPIC_REDIR    0x10
 #define IOAPIC_NMI      0x400
 #define IOAPIC_MASKED   0x10000
-asm {
-	X86GetCr3::
-	ISA x86-64;
-	mov rax, cr3
-	ret
-}
+// Arch/x86_64/ArchTrap.HC has it
 _extern X86GetCr3 I64 X86GetCr3();
 I64 x86_dog_pin = -1;
 // the I/O APIC input HPET timer 0 is routed to: -1 not looked for yet, -2 there is none

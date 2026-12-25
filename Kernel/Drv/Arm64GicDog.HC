@@ -10,26 +10,7 @@
 #define GICC_CTLR       0
 #define GICC_PMR        (4 / 4)
 #define GIC_VTIMER_PPI  27
-asm {
-	ArmDogArm::
-	ISA arm64;
-	msr cntv_tval_el0, x0
-	movz x0, #1
-	msr cntv_ctl_el0, x0
-	isb
-	msr daifclr, #0x2
-	ret
-}
-
-asm {
-	ArmDogStop::
-	ISA arm64;
-	msr daifset, #0x2
-	movz x0, #0
-	msr cntv_ctl_el0, x0
-	isb
-	ret
-}
+// Arch/arm64/ArchTimer.HC has both
 _extern ArmDogArm U0 ArmDogArm(I64 ticks);
 _extern ArmDogStop U0 ArmDogStop();
 I64 DogOn(I64 ms)

@@ -13,3 +13,25 @@ asm {
 	mrs x0, cntfrq_el0
 	ret
 }
+// The one-shot timer of Drv/Arm64GicDog.HC. ArmDogArm(ticks): start the virtual timer and let IRQs in;
+// ArmDogStop(): mask them and stop it.
+asm {
+	ArmDogArm::
+	ISA arm64;
+	msr cntv_tval_el0, x0
+	movz x0, #1
+	msr cntv_ctl_el0, x0
+	isb
+	msr daifclr, #0x2
+	ret
+}
+
+asm {
+	ArmDogStop::
+	ISA arm64;
+	msr daifset, #0x2
+	movz x0, #0
+	msr cntv_ctl_el0, x0
+	isb
+	ret
+}

@@ -164,6 +164,13 @@ asm {
 	mov eax, cs
 	ret
 }
+
+asm {
+	X86GetCr3::
+	ISA x86-64;
+	mov rax, cr3
+	ret
+}
 _extern X86VecSlot U0 X86VecSlot();
 _extern X86TrapEntry U0 X86TrapEntry();
 _extern RVTrapRecoverArm I64 RVTrapRecoverArm();

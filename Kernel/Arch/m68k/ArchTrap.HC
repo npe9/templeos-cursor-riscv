@@ -152,6 +152,20 @@ asm {
 	cpusha bc
 	rts
 }
+// The interrupt mask for Drv/GoldfishDog.HC: M68kIplDog lets level 6 in, M68kIplMask nothing.
+asm {
+	M68kIplDog::
+	ISA m68k;
+	move.w #0x2500,%sr
+	rts
+}
+
+asm {
+	M68kIplMask::
+	ISA m68k;
+	move.w #0x2700,%sr
+	rts
+}
 _extern M68kTrapEntry U0 M68kTrapEntry();
 _extern M68kSetVbr U0 M68kSetVbr(U8 *table);
 _extern M68kGetVbr U8 *M68kGetVbr();

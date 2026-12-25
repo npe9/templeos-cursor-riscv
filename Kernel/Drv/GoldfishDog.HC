@@ -12,19 +12,7 @@
 #define GF_RTC_CLEAR_IRQ  (0x1C / 4)
 #define GF_PIC_DISABLE    (0x0C / 4)
 #define GF_PIC_ENABLE     (0x10 / 4)
-asm {
-	M68kIplDog::
-	ISA m68k;
-	move.w #0x2500,%sr
-	rts
-}
-
-asm {
-	M68kIplMask::
-	ISA m68k;
-	move.w #0x2700,%sr
-	rts
-}
+// Arch/m68k/ArchTrap.HC has both
 _extern M68kIplDog U0 M68kIplDog();
 _extern M68kIplMask U0 M68kIplMask();
 I64 DogOn(I64 ms)
