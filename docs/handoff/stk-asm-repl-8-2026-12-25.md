@@ -7,9 +7,10 @@ User's rule: training wheels by default, but let people destroy things if they f
 - 33d6aa89: `u WHERE [N]` disassembles and `t WHERE [ARGS]` / `t` traces at `asm> ` on m68k, x86-64 and arm64.
   Compiler/StkAsmDis.HC (neutral), Kernel/Arch/<isa>/ArchAsmDis.HC (decoder) and ArchAsmTrace.HC (the CPU's own
   single step). Design and limits: docs/SELF_HOST_PER_ISA.md, "`u` (disassemble) and `t` (trace)".
-- Green on that code: the three kernel smokes (with the new check_stk_asm_dis.py and its control), m68k-guest-boot,
-  k6-parity (63/63/63, host answers of Dec 21), arch-neutral, raw-bytes, fmt-check. Green just before its last
-  small edits: encoder-check, isa-table, arch-imports, xchg-atomic, syntax-sh, lint-sh.
+- 6d3f2ba3: t puts sp back however a trace ends; extra arguments are left off with a note (`wheels off`: passed).
+- Green on the final code: the three kernel smokes (with check_stk_asm_dis.py and its control), fmt-check, syntax-sh,
+  lint-sh, isa-table, encoder-check. Green on 33d6aa89 or just before it, not rerun since: m68k-guest-boot, k6-parity
+  (63/63/63), raw-bytes, arch-imports, xchg-atomic; repl-arch-gap and arch-neutral ran between the two commits.
   Not run: rv64 gates, full `make ci`. Not tried on a board.
 
 **Next** (the user picks 2-5):
