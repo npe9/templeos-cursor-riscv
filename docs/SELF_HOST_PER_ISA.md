@@ -2048,7 +2048,7 @@ also run by cross-exec-oracle):
   Gates: `isa-table-check` (GNU `as` and the host agree on every try row), and in the kernel smoke
   `tests/scripts/check_stk_asm_examples.py`, which works through `p` on the arm and types every line in
   one boot without `reset`; its control types `wheels off` and then the halt instruction.
-* **`u` (disassemble) and `t` (trace) at `asm> ` on x86-64, arm64 and m68k (2026-12-25).**
+* **`u` (disassemble), `t` (trace) and `n` (step over) at `asm> ` on x86-64, arm64 and m68k (2026-12-25).**
   `Compiler/StkAsmDis.HC`; the arm's half is `ArchAsmDis.HC` (the decoder) and `ArchAsmTrace.HC` (the
   step) in `Kernel/Arch/<isa>/`. `u Foo`, `u a0`, `u 801234 20`, then `u` goes on. `t Foo 5` calls Foo(5) and
   stops before its first instruction; each `t` runs one, prints the registers it changed and shows the
@@ -2061,7 +2061,15 @@ also run by cross-exec-oracle):
   * Arguments beyond the function's own are left off, with a line saying so; after `wheels off` they
     are passed as typed. However a trace ends, sp goes back to where it was.
   * Limits: only the condition codes of the status register are carried between steps; an arm64
-    exclusive pair never succeeds when stepped; `wfi` steps as a no-op; there is no step OVER a call.
+    exclusive pair never succeeds when stepped; `wfi` steps as a no-op.
+  * `n` is `t` over calls: one instruction, and if it was a call, all of the call at full speed. What the
+    step did says whether it was one (the return address it left), so no decoder is asked and no
+    breakpoint is written: the call is made to return to the tail of a stepped line's wrapper. The
+    callee runs under the timer. If it faults or never ends, the message says where, the registers are
+    those before the call and the trace is still at it, so `t` goes in. Under 2 KB of stack `n` does not
+    run a call whole (`wheels off`: it does).
+  * Not caught in `n`: a callee whose recursion outgrows the stepper's 8 KB stack, as with a typed
+    call. A throw past the call ends as a FAULT.
   * Gate: `tests/scripts/check_stk_asm_dis.py` in the kernel smoke. GNU as assembles each text and
     objdump must read it as it reads the bytes: every enc row, kernel functions with every shape of
     instruction in the image, and code compiled at the prompt. A trace must return what a call does.

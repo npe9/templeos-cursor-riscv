@@ -6,6 +6,7 @@
 //         rip, cs, rflags with TF, rsp, ss.
 //   out:  rax = the state, and on the stack rcx, rax, vector, error code, then the CPU's rip, cs,
 //         rflags, rsp, ss. Store the registers, unpark, ret to the stepper.
+// AsmTraceArm(FALSE) leaves TF and the vector alone: the enter code then runs on at full speed (`n`).
 #define ASM_TRACE_ARGS 6
 #define ASM_TRACE_STK_MIN 512
 U0 AsmTraceEnterText(U8 *dst)
@@ -42,13 +43,16 @@ U0 AsmTracePatch(U8 *code, I64 n)
   no_warn code, n;
 }
 
-U0 AsmTraceArm()
+U0 AsmTraceArm(Bool step)
 {
   asm_trace_frame[1] = X86GetCs & 0xFFFF;
-  //TF on, IF off as the kernel runs
-  asm_trace_frame[2] = asm_stk_ctx[ASM_STK_FLAGS_SLOT] & ~0x200 | 0x102;
+  //IF off, as the kernel runs
+  asm_trace_frame[2] = asm_stk_ctx[ASM_STK_FLAGS_SLOT] & ~0x300 | 2;
   asm_trace_frame[3] = asm_stk_ctx[ASM_STK_SP_SLOT];
-  x86_trap_state.entry = asm_trace_trap;
+  if (step) {
+    asm_trace_frame[2] |= 0x100;
+    x86_trap_state.entry = asm_trace_trap;
+  }
 }
 
 U0 AsmTraceDisarm()
@@ -83,6 +87,26 @@ U0 AsmTraceCall(I64 *args, I64 n, I64 ret)
   sp = (asm_stk_ctx[ASM_STK_SP_SLOT] & ~15) - 8;
   *sp = ret;
   asm_stk_ctx[ASM_STK_SP_SLOT] = sp;
+}
+
+I64 AsmTraceCalled(I64 pc0, I64 sp0)
+{
+  //Was the instruction just stepped, at pc0 with sp0, a call? Its return address, or 0.
+  I64 *sp = asm_stk_ctx[ASM_STK_SP_SLOT];
+  I64 r;
+  if (sp(I64) != sp0 - 8)
+    return 0;
+  r = *sp;
+  if (r <= pc0 || r > pc0 + 15 || r == asm_trace_pc)
+    return 0;
+  return r;
+}
+
+U0 AsmTraceRetSet(I64 a)
+{
+  //The call just stepped returns to a instead.
+  I64 *sp = asm_stk_ctx[ASM_STK_SP_SLOT];
+  *sp = a;
 }
 
 I64 AsmTraceResult()

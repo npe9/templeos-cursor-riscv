@@ -400,6 +400,10 @@ def full(s, a, arch, rows, cols):
     s.check(typed in seen and first in seen[seen.index(typed):], "t shows StrLen's first instruction below the line typed")
     s.line("t")
     s.check(s.reg(a["sp"], w)[1] == {RED}, "a traced step moves sp, red in the pane")
+    s.line("n")
+    s.check(any(t.text(r) == "asm> n" for r in range(t.top, t.r))
+            and re.match(r"^  [0-9A-F]{8}: [0-9A-F]+ +\S", t.text(t.r - 1)),
+            "n shows the next instruction above the prompt")
 
     # the terminal is dragged taller, and says so in band (mode 2048)
     t.resize(rows + 10, cols)

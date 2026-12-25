@@ -1,5 +1,5 @@
-// StkAsmDis.HC -- `u` (disassemble) and `t` (trace) at `asm> ` on the stack arms (x86-64, arm64,
-// m68k). ISA-NEUTRAL. rv64 has both in Kernel/RVAsmReplUi.HC.
+// StkAsmDis.HC -- `u` (disassemble), `t` (trace) and `n` (trace, over calls) at `asm> ` on the stack
+// arms (x86-64, arm64, m68k). ISA-NEUTRAL. rv64 has `u` and `t` in Kernel/RVAsmReplUi.HC.
 //
 // THE ARM'S HALF, two files under Kernel/Arch/<isa>/:
 //   ArchAsmDis.HC    I64 ArchDis(I64 pc, U8 *dst): decode the bytes at asm_dis_buf, which came from
@@ -9,13 +9,22 @@
 //                    a function's, also goes to asm_dis_target, for the name after the line.
 //   ArchAsmTrace.HC  the single step: AsmTraceEnterText/AsmTraceTrapText (the code that goes in and
 //                    the debug exception that comes out), AsmTraceArm/AsmTraceDisarm (the vector),
-//                    AsmTraceCall (arguments and a return address), AsmTraceResult.
+//                    AsmTraceCall (arguments and a return address), AsmTraceResult; for `n`,
+//                    AsmTraceCalled (was that a call?) and AsmTraceRetSet (where it returns to).
 //
 // TRACE IS THE CPU'S OWN SINGLE STEP (m68k T1, x86-64 TF, arm64 MDSCR_EL1.SS), and the instruction
 // runs where it lies: a branch, a call and a PC-relative operand need no special case, and what
 // runs does not depend on the disassembler. Between two steps the registers live in asm_stk_ctx,
 // so `r`, `d`, the panes and an ordinary asm line see and may change them.
-// LIMITS. Of the status register only the condition codes are carried from step to step: an
+// `n` IS `t`, AND A CALL IT STEPS INTO RUNS TO ITS END AT FULL SPEED. What the instruction did says
+// whether it was a call: it left the address after itself where a return looks for it. That address
+// becomes asm_trace_land's, the tail of a stepped line's wrapper (AsmStkWrap), which stores the
+// registers and comes back here. Nothing is written into the code, and a recursive callee's inner
+// returns are its own. The callee runs under the timer and the recovery point, as a typed line does.
+// If it faults or never ends, the trace is back at the call, and `t` goes in to see why.
+// LIMITS. A callee that never returns but throws past the call ends in a FAULT too, and one whose
+// recursion outgrows the stepper's stack writes over what lies below it, as a typed call would.
+// Of the status register only the condition codes are carried from step to step: an
 // interrupt mask the code sets is gone at the next one. On arm64 an exclusive pair (ldaxr/stlxr)
 // never succeeds when stepped, as the exception between them clears the monitor.
 //
@@ -25,6 +34,8 @@
 #define ASM_DIS_LINES 10
 //fewer when the panes leave less room than that, the typed line and the next prompt (AsmDisCmd)
 #define ASM_DIS_TEXT 160
+#define ASM_TRACE_STK_CALL 2048
+//what `n` wants free before it runs a call whole: Print takes 1.6 KB
 U8 asm_dis_buf[ASM_DIS_BYTES];
 I64 asm_dis_n = 0, asm_dis_i = 0, asm_dis_addr = 0;
 //how many of asm_dis_buf's bytes could be read, and from where; global for the fault path
@@ -35,6 +46,10 @@ I64 asm_trace_frame[8];
 //[0] is the PC, in and out; the rest is the arm's
 I64 asm_trace_stop[2];
 //trapping instructions; the traced function returns to them, and reaching them ends the trace
+I64 asm_trace_land = 0, asm_trace_pc0 = 0, asm_trace_epc = 0;
+I64 asm_trace_keep[ASM_STK_SLOTS_MAX];
+//`n`: the landing, and the call's address and registers, which a fault inside it goes back to; and where
+//it faulted
 U8 *asm_trace_enter = NULL;
 U8 *asm_trace_trap = NULL;
 #include "/Kernel/Arch/Target/ArchAsmTrace"
@@ -206,6 +221,21 @@ Bool AsmTraceReady()
   return asm_trace_enter && asm_trace_trap;
 }
 
+Bool AsmTraceLandReady()
+{
+  //Build the landing, once: the wrapper of an empty line, from the line on.
+  U8 *text;
+  if (asm_trace_land)
+    return TRUE;
+  text = MAlloc(8192);
+  AsmStkWrap(text, "_AsmTraceLand", "", 0);
+  ExePutS(text);
+  Free(text);
+  if (HashFind("_AsmTraceLand", Fs->hash_table, HTT_FUN))
+    asm_trace_land = ExePutS("&_AsmTraceLand;") + ASM_STK_LINE_OFF;
+  return asm_trace_land != 0;
+}
+
 U0 AsmTraceStep()
 {
   //Run the instruction at asm_trace_pc under the CPU's single step. asm_stk_status as AsmStkStep.
@@ -213,12 +243,56 @@ U0 AsmTraceStep()
   asm_trace_frame[0] = asm_trace_pc;
   asm_stk_addr = asm_trace_enter;
   asm_stk_quiet = 1;
-  AsmTraceArm;
+  AsmTraceArm(TRUE);
   AsmStkRun;
   AsmTraceDisarm;
   asm_stk_quiet = 0;
   if (asm_stk_status == ASM_STK_OK)
     asm_trace_pc = asm_trace_frame[0];
+}
+
+U0 AsmTraceOver()
+{
+  //AsmTraceStep, and if that was a call, the rest of it.
+  I64 i, ret;
+  asm_trace_epc = 0;
+  asm_trace_pc0 = asm_trace_pc;
+  MemCpy(asm_trace_keep, asm_stk_ctx, sizeof(asm_stk_ctx));
+  if (!AsmTraceLandReady) {
+    Print("  n: no landing for a call: this is a t\n");
+    AsmTraceStep;
+    return;
+  }
+  AsmTraceStep;
+  if (asm_stk_status != ASM_STK_OK)
+    return;
+  ret = AsmTraceCalled(asm_trace_pc0, asm_trace_keep[ASM_STK_SP_SLOT]);
+  if (!ret)
+    return;
+  i = asm_stk_ctx[ASM_STK_SP_SLOT] - asm_stk_stack(I64);
+  if (asm_stk_wheels && i >= 0 && i < ASM_TRACE_STK_CALL) {
+    Print("  %d bytes of stack are left, too few to run a call at full speed: this is a t\n", i);
+    return;
+  }
+  AsmTraceRetSet(asm_trace_land);
+  asm_trace_frame[0] = asm_trace_pc;
+  asm_stk_addr = asm_trace_enter;
+  asm_stk_quiet = 1;
+  AsmTraceArm(FALSE);
+  AsmStkRun;
+  AsmTraceDisarm;
+  asm_stk_quiet = 0;
+  if (asm_stk_status == ASM_STK_OK) {
+    asm_trace_pc = ret;
+    //a register the callee returned through (x30, m68k %a1) holds the landing
+    for (i = 0; i < ASM_STK_SLOTS; i++)
+      if (asm_stk_ctx[i] == asm_trace_land)
+        asm_stk_ctx[i] = ret;
+  } else {
+    asm_trace_epc = RVTrapRecoverEpc;
+    asm_trace_pc = asm_trace_pc0;
+    MemCpy(asm_stk_ctx, asm_trace_keep, sizeof(asm_stk_ctx));
+  }
 }
 
 U0 AsmTraceEnd()
@@ -241,14 +315,19 @@ U0 AsmTraceNext()
     AsmTraceEnd;
 }
 
-U0 AsmTraceCmd(U8 *arg)
+U0 AsmTraceCmd(U8 *arg, Bool over = FALSE)
 {
   //t WHERE [ARGS]: call WHERE and stop before its first instruction. t: run one instruction.
+  //n (over): run one instruction, and all of a call.
   I64 a, i, n = 0, want = 0, args[ASM_TRACE_ARGS];
   CHashFun *f;
   arg = AsmReplSkip(arg);
   for (i = 0; i < ASM_STK_SLOTS; i++)
     asm_repl_prev[i] = asm_stk_ctx[i];
+  if (over && *arg) {
+    Print("  n takes nothing after it; t WHERE starts a trace\n");
+    return;
+  }
   if (*arg) {
     arg = AsmDisWhere(arg, &a, &f);
     if (!arg)
@@ -288,12 +367,15 @@ U0 AsmTraceCmd(U8 *arg)
     AsmTraceCall(args, n, &asm_trace_stop);
     asm_trace_pc = a;
     asm_trace_on = 1;
-    Print("  t runs the instruction shown and shows the next\n");
+    Print("  t runs the instruction shown and shows the next; n does not stop inside a call\n");
     AsmTraceNext;
     return;
   }
   if (!asm_trace_on) {
-    Print("  t: want a function's name (and its arguments, in hex) or an address\n");
+    if (over)
+      Print("  n goes on with a trace: t and a function's name start one\n");
+    else
+      Print("  t: want a function's name (and its arguments, in hex) or an address\n");
     return;
   }
   a = asm_stk_ctx[ASM_STK_SP_SLOT] - asm_stk_stack(I64);
@@ -303,10 +385,19 @@ U0 AsmTraceCmd(U8 *arg)
     AsmTraceEnd;
     return;
   }
-  AsmTraceStep;
-  if (asm_stk_status == ASM_STK_FAULT)
-    Print("  FAULT %X: %s -- registers as before it\n", asm_stk_cause, AsmStkCauseName(asm_stk_cause));
+  asm_trace_epc = 0;
+  if (over)
+    AsmTraceOver;
   else
+    AsmTraceStep;
+  if (asm_stk_status == ASM_STK_FAULT) {
+    Print("  FAULT %X: %s -- registers as before it\n", asm_stk_cause, AsmStkCauseName(asm_stk_cause));
+    if (asm_trace_epc) {
+      Print("  inside the call, at\n");
+      AsmDisLine(asm_trace_epc);
+      Print("  back at the call (t goes into it)\n");
+    }
+  } else
     AsmReplChanged;
   AsmTraceNext;
 }

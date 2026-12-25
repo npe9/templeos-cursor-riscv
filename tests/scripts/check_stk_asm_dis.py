@@ -19,6 +19,10 @@ gives, every step must be at an instruction `u` lists for that function or one i
 of a branch must be seen. Then a function that faults and one that halts: each must say FAULT and
 leave the prompt working.
 
+`n` walks the same calls and one that prints, and never shows an instruction outside the function
+itself, where `t` must (or `n` was never tested); same answers. A call that faults or never ends
+says FAULT, twice running, and leaves the trace at the call.
+
 --control judges each line's text against the NEXT line's bytes: it must go red.
 """
 import os
@@ -50,6 +54,11 @@ SOURCE = [
     "I64 Td(I64 a){F64 f=a; f=f*2.5+1.0; if (f>10.0) return f; return -1;}",
     "I64 tg=7; I64 Te(I64 a){U8 b[8]; b[1]=a; tg+=b[1]; switch (a) {case 1: return 10; case 2: return tg;} return 0;}",
     "I64 Tp(I64 *p){return *p+1;}",
+    "I64 Tn(I64 a){Print(\"n=%d\\n\",a); return Tb(a,1)+Ta(a);}",
+    "I64 Tq(I64 *p){return Tp(p)+1;}",
+    "I64 Tl(I64 a){while (a) a|=1; return a;}",
+    "I64 Tm(I64 a){return Tl(a)+1;}",
+    "I64 Tw(I64 n){U8 b[400]; b[0]=n; return Tw(n+1)+b[0];}",
     "I64 Tr(I64 n){U8 b[1500]; b[0]=n; return Tr(n+1)+b[0];}",
 ]
 CALLS = [("Ta", [5]), ("Tb", [4, 9]), ("Tc", [100, 7]), ("Td", [9]), ("Td", [1]), ("Te", [2])]
@@ -249,8 +258,8 @@ class Session:
             self.keep([r for r in got if not re.match(self.arm["data"], dump[r[1]][1])])
         self.note.append("%d kernel functions, %d instructions, %d shapes" % (len(todo), lines, len(seen)))
 
-    def trace(self, name, args):
-        """Step name(args) to its return: the answer and the (address, text) of every step."""
+    def trace(self, name, args, key="t"):
+        """Step name(args) to its return with `t` or `n`: the answer and the (address, text) of every step."""
         out = self.g.cmd("t %s %s" % (name, " ".join("%X" % a for a in args)))
         steps = []
         while len(steps) < STEPS:
@@ -258,11 +267,101 @@ class Session:
             if not m:
                 break
             steps.append((int(m[1], 16), m[3]))
-            out = self.g.cmd("t")
+            out = self.g.cmd(key)
+            self.said += [x for x in out if x.startswith("n=")]
         return out, steps
 
+    def regs(self):
+        return {k: int(v, 16) for k, v in re.findall(r"(\w+)=([0-9A-F]+)", " ".join(self.g.cmd("r")))}
+
+    def whole(self, name):
+        """The addresses of a function's instructions. m68k leaves a switch by a return's `jmp (%a1)`,
+        which the return alone has after the `lea` that drops the frame."""
+        rows, own = self.listing(name, "%s 180" % name), set()
+        for a, b in zip([None] + rows, rows):
+            own.add(b[1])
+            if re.fullmatch(self.arm["ret"], b[3]) and (b[3] != "jmp (%a1)" or a[3].startswith("lea ")):
+                break
+        return own
+
+    def overs(self, sp0):
+        """`n` stays in the function it is in, and gives the answer."""
+        left = total = 0
+        for name, args in [*CALLS, ("Tn", [3])]:
+            own = self.whole(name)
+            self.said = []
+            out, steps = self.trace(name, args, "n")
+            total += len(steps)
+            m = re.match(r"  returned ([0-9A-F]+)$", out[-1] if out else "")
+            if not m:
+                self.bad.append("n %s %s did not return after %d steps: %r" % (name, args, len(steps), out[-3:]))
+                continue
+            self.want.append((name, args, int(m[1], 16)))
+            away = {a for a, _ in steps} - own
+            if away:
+                self.bad.append("n %s stops at %X, outside it" % (name, min(away)))
+            if self.sp() != sp0:
+                self.bad.append("n %s: sp is not back after the return" % name)
+            if name == "Tn" and self.said != ["n=3"]:
+                self.bad.append("n over Print should print n=3 once: %r" % self.said)
+            if name == "Tb":
+                left = len({a for a, _ in self.trace(name, args)[1]} - own)
+        if not left:
+            self.bad.append("t Tb never leaves Tb, so n staying in it shows nothing")
+        # after the call every register is what `t`, stepping all the way through it, leaves
+        after = {}
+        for key in "nt":
+            out = self.g.cmd("t Tb 4 9")
+            m = LINE.match(out[-1])
+            while m and m[4] != "Ta":
+                out = self.g.cmd("t")
+                m = LINE.match(out[-1])
+            end = m and int(m[1], 16) + len(m[2]) // 2
+            for _ in range(1 if key == "n" else 600):
+                out = self.g.cmd(key)
+                n = LINE.match(out[-1])
+                if not n or int(n[1], 16) == end:
+                    break
+            if not n or int(n[1], 16) != end:
+                self.bad.append("%s over the call of Ta should reach the instruction after it: %r" % (key, out))
+            after[key] = self.regs()
+        diff = {k: "%X, not %X" % (v, after["t"][k]) for k, v in after["n"].items() if v != after["t"][k]}
+        if diff:
+            self.bad.append("n over the call of Ta leaves other registers than t through it: %s" % diff)
+        for name, arg, why in (("Tq", self.arm["bad"][2:], "faults"), ("Tm", "1", "never ends")):
+            out = self.g.cmd("t %s %s" % (name, arg))
+            for _ in range(60):
+                last, out = out[-1], self.g.cmd("n")
+                if any("FAULT" in x for x in out) or not LINE.match(out[-1]):
+                    break
+            r0 = self.regs()
+            for again in (out, self.g.cmd("n")):
+                if not any("FAULT" in x for x in again) or "  inside the call, at" not in again or again[-1] != last:
+                    self.bad.append("n over a call that %s should FAULT and stay at the call: %r" % (why, again))
+            if self.regs() != r0:
+                self.bad.append("n over a call that %s changes registers" % why)
+            if why == "never ends" and "timed out" not in " ".join(out):
+                self.bad.append("n over a call that never ends does not say so: %r" % out)
+            into = LINE.match(self.g.cmd("t")[-1])
+            if not into or int(into[1], 16) not in self.whole("Tp" if name == "Tq" else "Tl"):
+                self.bad.append("t after that FAULT does not go into the call: %r" % (into and into[0]))
+        # near the end of the stack a call is not run whole
+        out = self.g.cmd("t Tw 1")
+        for _ in range(600):
+            m = LINE.match(out[-1])
+            if not m or re.match(r"call|jsr|bsr|blr? ", m[3]) and int(sp0, 16) - int(self.sp(), 16) > 6144:
+                break
+            out = self.g.cmd("t")
+        out = self.g.cmd("n")
+        if "too few to run a call" not in " ".join(out):
+            self.bad.append("n with little stack left should not run the call whole: %r" % out)
+        self.g.cmd("t Ta 0")
+        if self.trace_end() != "returned" or "goes on with a trace" not in " ".join(self.g.cmd("n")):
+            self.bad.append("n with no trace under way should say how to start one")
+        self.note.append("%d steps with n" % total)
+
     def traces(self):
-        lists, self.listed = {}, set()
+        lists, self.said = {}, []
         for name in ("Ta", "Tb", "Tc", "Td", "Te"):
             lists[name] = self.to_return(name)
             self.keep(lists[name])
@@ -349,8 +448,11 @@ class Session:
         self.holyc(SOURCE + ["asm { Th:: ISA %s; %s; %s }" % (self.arch, self.arm["halt"], "rts" if self.arch == "m68k" else "ret")])
         self.g.cmd("AsmRepl(0);")
         sp0 = self.sp()
+        self.listed = set()
         self.traces()
         self.lap("traces")
+        self.overs(sp0)
+        self.lap("overs")
         # a stepped wfi is over at once: the step is an exception, and an exception wakes it
         halts = [("Th", "", "a halt")] if self.arch != "arm64" else []
         for name, arg, why in [("Tp", self.arm["bad"][2:], "a bad address"), *halts]:
@@ -371,8 +473,8 @@ class Session:
         for name, args, got in self.want:
             out = self.holyc(["%s(%s);" % (name, ",".join(map(str, args)))])
             m = re.search(r"ans=(-?\d+)", out)
-            # Te adds to a global: the call after one trace adds it once more
-            v = int(m[1]) - (args[0] if name == "Te" else 0) if m else None
+            # Te adds to a global: `t` traced it, then `n`, so each call comes two additions later
+            v = int(m[1]) - (2 * args[0] if name == "Te" else 0) if m else None
             if v is None or v & 0xFFFFFFFFFFFFFFFF != got:
                 self.bad.append("%s%s: traced %X, called %s" % (name, args, got, m and m[1]))
         self.lap("calls")

@@ -5,6 +5,7 @@
 //         (sr with T1, the PC, format 0); rte. asm_trace_frame: [0] the PC, [1] the sr.
 //   out:  the CPU's frame is sr, PC, format 2 / vector 9, the traced instruction's address: 12 bytes.
 //         Store the registers, ccr, the PC and sp above the frame; unpark; rts to the stepper.
+// AsmTraceArm(FALSE) leaves T1 and vector 9 alone: the enter code then runs on at full speed (`n`).
 // Interrupts: the mask is 5 with the training wheels on, as DogOn leaves it, else 7.
 #define ASM_TRACE_ARGS 8
 #define ASM_TRACE_STK_MIN 512
@@ -45,14 +46,17 @@ U0 AsmTracePatch(U8 *code, I64 n)
     code[n - 3] = 0x71;
 }
 
-U0 AsmTraceArm()
+U0 AsmTraceArm(Bool step)
 {
   U32 *v = m68k_trap_state.vec_base;
   I64 ipl = 0x700;
   if (asm_stk_wheels)
     ipl = 0x500;
-  asm_trace_frame[1] = 0xA000 | ipl | (asm_stk_ctx[ASM_STK_FLAGS_SLOT] & 31);
-  v[9] = asm_trace_trap;
+  asm_trace_frame[1] = 0x2000 | ipl | (asm_stk_ctx[ASM_STK_FLAGS_SLOT] & 31);
+  if (step) {
+    asm_trace_frame[1] |= 0x8000;
+    v[9] = asm_trace_trap;
+  }
 }
 
 U0 AsmTraceDisarm()
@@ -75,6 +79,26 @@ U0 AsmTraceCall(I64 *args, I64 n, I64 ret)
   sp = asm_stk_ctx[ASM_STK_SP_SLOT] - 4;
   sp[0] = ret;
   asm_stk_ctx[ASM_STK_SP_SLOT] = sp;
+}
+
+I64 AsmTraceCalled(I64 pc0, I64 sp0)
+{
+  //Was the instruction just stepped, at pc0 with sp0, a call? Its return address, or 0.
+  U32 *sp = asm_stk_ctx[ASM_STK_SP_SLOT];
+  I64 r;
+  if (sp(I64) != sp0 - 4)
+    return 0;
+  r = *sp;
+  if (r <= pc0 || r > pc0 + 12 || r == asm_trace_pc)
+    return 0;
+  return r;
+}
+
+U0 AsmTraceRetSet(I64 a)
+{
+  //The call just stepped returns to a instead.
+  U32 *sp = asm_stk_ctx[ASM_STK_SP_SLOT];
+  *sp = a;
 }
 
 I64 AsmTraceResult()

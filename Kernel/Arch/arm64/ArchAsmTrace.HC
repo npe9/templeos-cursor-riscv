@@ -8,6 +8,8 @@
 //   out:  x0 = the state, x2 = the vector, [sp] = x2, x30, x0, x1 of the traced code. Store the
 //         registers, stop stepping, put ELR back at an unmapped address (a stray `eret` must fault,
 //         ArmNoReturn), unpark, ret to the stepper.
+// AsmTraceArm(FALSE): SS stays clear and the vector as it is, so the enter code runs on at full
+// speed (`n`). asm_trace_frame[2] is what goes into MDSCR_EL1.
 // The guest assembler has no name for the two debug registers: `yield` stands for their msr and
 // AsmTracePatch writes the words, in the order the text has them.
 #define ASM_TRACE_ARGS 8
@@ -19,9 +21,9 @@ U0 AsmTraceEnterText(U8 *dst)
   I64 i;
   *dst = 0;
   AsmStkParkText(dst);
-  //oslar_el1 = 0, then mdscr_el1 = KDE | SS
-  StrCat(dst, "movz x1, #0\nyield\nmovz x2, #0x2001\nyield\nisb\n");
+  //oslar_el1 = 0, then mdscr_el1 = asm_trace_frame[2]
   AsmStkImm(dst, 0, asm_trace_frame);
+  StrCat(dst, "movz x1, #0\nyield\nldr x2, [x0, #16]\nyield\nisb\n");
   StrCat(dst, "ldr x1, [x0]\nmsr elr_el1, x1\nldr x1, [x0, #8]\nmsr spsr_el1, x1\n");
   AsmStkImm(dst, 0, asm_stk_ctx);
   CatPrint(dst, "ldr x1, [x0, #%d]\nmov sp, x1\n", ASM_STK_SP_SLOT * 8);
@@ -66,19 +68,27 @@ U0 AsmTracePatch(U8 *code, I64 n)
     }
 }
 
-U0 AsmTraceArm()
+U0 AsmTraceArm(Bool step)
 {
-  //EL1h, PSTATE.SS, D clear, A and F masked; I masked unless the training wheels need the timer
-  I64 st = 0x200145;
+  //EL1h, A and F masked; I masked unless the training wheels need the timer. To step, SS is set
+  //and D clear.
+  I64 st = 0x345;
+  asm_trace_frame[2] = 0;
+  if (step) {
+    st = 0x200145;
+    asm_trace_frame[2] = 0x2001;
+    //KDE | SS
+    arm64_trap_state.entry = asm_trace_trap;
+  }
   if (!asm_stk_wheels)
     st |= 0x80;
   asm_trace_frame[1] = st | asm_stk_ctx[ASM_STK_FLAGS_SLOT] & 0xF0000000;
-  arm64_trap_state.entry = asm_trace_trap;
 }
 
 U0 AsmTraceDisarm()
 {
   arm64_trap_state.entry = &ArmTrapEntry;
+  ArmNoReturn;
 }
 
 U0 AsmTraceCall(I64 *args, I64 n, I64 ret)
@@ -89,6 +99,22 @@ U0 AsmTraceCall(I64 *args, I64 n, I64 ret)
     asm_stk_ctx[i] = args[i];
   asm_stk_ctx[30] = ret;
   asm_stk_ctx[ASM_STK_SP_SLOT] &= ~15;
+}
+
+I64 AsmTraceCalled(I64 pc0, I64 sp0)
+{
+  //Was the instruction just stepped, at pc0, a call? Its return address, or 0. x30 may have held
+  //that address already: a call in a loop.
+  no_warn sp0;
+  if (asm_stk_ctx[30] != pc0 + 4 || asm_trace_pc == pc0 + 4)
+    return 0;
+  return pc0 + 4;
+}
+
+U0 AsmTraceRetSet(I64 a)
+{
+  //The call just stepped returns to a instead.
+  asm_stk_ctx[30] = a;
 }
 
 I64 AsmTraceResult()

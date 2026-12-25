@@ -270,6 +270,7 @@ U0 AsmReplHelp()
   Print("                 name, a register or a hex address; then u goes on from there\n");
   Print("    t WHERE [ARG..] call a function (t Foo 5) and stop before its first instruction;\n");
   Print("                 t on its own runs one instruction and shows the next\n");
+  Print("    n            as t, but it does not stop inside a call: the call runs to its end\n");
   Print("    list         the instruction forms this assembler knows\n");
   Print("    doc MN       what instruction MN does\n");
   Print("    p [FAMILY]   practise a family of instructions (p alu), then p for the next one;\n");
@@ -415,6 +416,8 @@ U0 AsmReplLine(U8 *line)
     AsmDisCmd(line + 1);
   else if (AsmReplWord(line, "t"))
     AsmTraceCmd(line + 1);
+  else if (AsmReplWord(line, "n"))
+    AsmTraceCmd(line + 1, TRUE);
   else if (AsmReplWord(line, "list"))
     AsmList;
   else if (AsmReplWord(line, "doc"))
