@@ -11,6 +11,8 @@ User's rule: training wheels by default, but let people destroy things if they f
 - Green on the final code: the three kernel smokes, m68k-guest-boot, k6-parity (63 agree, 3 known, on each arm), arch-imports, raw-bytes,
   asm-placement, isa-table, arch-neutral, fmt-check, syntax-sh, lint-sh.
   Not run: rv64 gates, full `make ci`. Not tried on a board.
+  k6-parity compared with host answers of Dec 21 (build/execoracle/.answer.*); host/ last changed Dec 23, so they are
+  due a refresh by cross-exec-oracle. `n` over a call that prints was not looked at on the full screen, only in plain mode.
 
 **Next** (the user picks):
 1. The right-hand sidebar on wide terminals; needs printed output wrapped to a column.

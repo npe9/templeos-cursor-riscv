@@ -62,6 +62,7 @@ SOURCE = [
     "I64 Tr(I64 n){U8 b[1500]; b[0]=n; return Tr(n+1)+b[0];}",
 ]
 CALLS = [("Ta", [5]), ("Tb", [4, 9]), ("Tc", [100, 7]), ("Td", [9]), ("Td", [1]), ("Te", [2])]
+CALL = r"call|jsr|bsr|blr? "
 STEPS = 6000
 
 
@@ -313,17 +314,20 @@ class Session:
         for key in "nt":
             out = self.g.cmd("t Tb 4 9")
             m = LINE.match(out[-1])
-            while m and m[4] != "Ta":
+            # the code makes a call through a register, so no name is on it: the first call is Ta's
+            while m and not re.match(CALL, m[3]):
                 out = self.g.cmd("t")
                 m = LINE.match(out[-1])
             end = m and int(m[1], 16) + len(m[2]) // 2
-            for _ in range(1 if key == "n" else 600):
+            for k in range(1 if key == "n" else 3000):
                 out = self.g.cmd(key)
                 n = LINE.match(out[-1])
                 if not n or int(n[1], 16) == end:
                     break
             if not n or int(n[1], 16) != end:
                 self.bad.append("%s over the call of Ta should reach the instruction after it: %r" % (key, out))
+            elif key == "t" and not k:
+                self.bad.append("t is past the call of Ta in one step: that was no call")
             after[key] = self.regs()
         diff = {k: "%X, not %X" % (v, after["t"][k]) for k, v in after["n"].items() if v != after["t"][k]}
         if diff:
@@ -349,7 +353,7 @@ class Session:
         out = self.g.cmd("t Tw 1")
         for _ in range(600):
             m = LINE.match(out[-1])
-            if not m or re.match(r"call|jsr|bsr|blr? ", m[3]) and int(sp0, 16) - int(self.sp(), 16) > 6144:
+            if not m or re.match(CALL, m[3]) and int(sp0, 16) - int(self.sp(), 16) > 6144:
                 break
             out = self.g.cmd("t")
         out = self.g.cmd("n")

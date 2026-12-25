@@ -2070,6 +2070,7 @@ also run by cross-exec-oracle):
     run a call whole (`wheels off`: it does).
   * Not caught in `n`: a callee whose recursion outgrows the stepper's 8 KB stack, as with a typed
     call. A throw past the call ends as a FAULT.
+    A callee that takes over a second, one waiting for a key say, counts as never ending; `wheels off` waits.
   * Gate: `tests/scripts/check_stk_asm_dis.py` in the kernel smoke. GNU as assembles each text and
     objdump must read it as it reads the bytes: every enc row, kernel functions with every shape of
     instruction in the image, and code compiled at the prompt. A trace must return what a call does.
