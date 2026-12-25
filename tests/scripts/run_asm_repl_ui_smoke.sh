@@ -190,12 +190,14 @@ feed() {
 # 120x40 screen (--first): the reply sits in the UART queue until the probe reads it, and a
 # smoke that never answers would only ever exercise the 80x25 default.
 feed > "$T/items"
-out="$($TIMEOUT 600 python3 -I "$ROOT/tools/guest/feed_prompted.py" "$T/items" --first '\x1b[40;120R' \
-  -- "$QEMU" -M virt -m 128M -bios none -kernel "$T/kp.elf" -nographic 2>"$T/feed.err" | LC_ALL=C tr -d '\r')"
+raw="$($TIMEOUT 600 python3 -I "$ROOT/tools/guest/feed_prompted.py" "$T/items" --first '\x1b[40;120R' \
+  -- "$QEMU" -M virt -m 128M -bios none -kernel "$T/kp.elf" -nographic 2>"$T/feed.err" | LC_ALL=C tr -d '\000')"
+# The replay below needs the carriage returns (the line editor redraws with them); the greps do not.
+out="$(printf '%s' "$raw" | LC_ALL=C tr -d '\r')"
 
 # Keep the raw stream: when an assertion about a pane fails, the only way to see why is to
 # replay it by hand.
-printf '%s' "$out" > "$OUTDIR/asm_repl_ui.out"
+printf '%s' "$raw" > "$OUTDIR/asm_repl_ui.out"
 cp "$T/feed.err" "$OUTDIR/asm_repl_ui.feed"
 
 # Reconstruct the terminal from the escape stream. The renderer only sends cells that CHANGED,
@@ -206,7 +208,7 @@ cp "$T/feed.err" "$OUTDIR/asm_repl_ui.feed"
 # Needed because a later Cls legitimately blanks the screen — assertions about earlier panes have
 # to look at the screen as it was before the clear.
 screen() {
-  printf '%s' "$out" | STOP="${1:-}" python3 -c '
+  printf '%s' "$raw" | STOP="${1:-}" python3 -c '
 import sys, os
 # binary + replace: a boot line can carry a non-UTF-8 byte, and sys.stdin.read() would raise
 # UnicodeDecodeError — which silently produced an EMPTY screen and failed every assertion.
@@ -238,6 +240,11 @@ while i < len(d):
             if d[j] == "J" and d[i+2:j] in ("2", "3"):
                 scr = [[" "]*COLS for _ in range(ROWS)]
                 r = c = 0
+            if d[j] == "K" and 0 <= r < ROWS:
+                for k in range(min(c, COLS), COLS):
+                    scr[r][k] = " "
+            if d[j] == "C":
+                c = min(c + int(d[i+2:j] or 1), COLS-1)
             if d[j] == "r":
                 a = d[i+2:j].split(";")
                 try:
@@ -274,6 +281,8 @@ while i < len(d):
         c = 0
     elif ch == "\r":
         c = 0
+    elif ch == "\b":
+        c = max(c-1, 0)
     elif ch >= " " and 0 <= r < ROWS and 0 <= c < COLS:
         scr[r][c] = ch; c += 1
     i += 1
