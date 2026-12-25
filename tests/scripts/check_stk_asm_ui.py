@@ -14,7 +14,7 @@ session checks after every line that the rule is whole and the column left of it
 or printed may run into the sidebar, and what scrolled it away must have been repaired. --narrow is
 25x102, where the text has about fifty columns: words move to the next row whole. --no-erase is the
 sidebar's CONTROL: a terminal that ignores ESC[K keeps the scrolled leftovers, and the session must go red
-naming the listing.
+naming the line on a full screen (not the listing: that scrolls every leftover off the top).
 
 --no-answer is the same session on a terminal that says nothing: AsmRepl must stay plain and send
 no escape after its one probe. --small is a 12x60 terminal,
@@ -38,15 +38,19 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 # per arm: a line that sets a register to 5 and that register; a store of it through the scratch
 # register; a line that faults; Tab: a prefix and what it completes to, then a prefix it cannot take
-# further and the names it must list; a shift that makes the 5 a 0x14 (arm64 has no immediate form)
+# further and the names it must list; a shift that makes the 5 a 0x14 (arm64 has no immediate form);
+# repaint: the bytes a line may cost on a full 50x160 screen, where the whole sidebar is sent again (about a
+# sixth over what it costs)
 ARMS = {
     "m68k": dict(set5="moveq #5,%d3", reg="d3", store="move.b %d3,(%a2)", scratch="a2", sp="sp",
-                 fault="illegal", tab=("swa", "swap", "mulu.", "  mulu.l  mulu.w"), width=8, shift="lsl.l #2,%d3"),
+                 fault="illegal", tab=("swa", "swap", "mulu.", "  mulu.l  mulu.w"), width=8, shift="lsl.l #2,%d3",
+                 repaint=2500),
     "x86-64": dict(set5="movabs rcx, 5", reg="rcx", store="mov [rbx], rcx", scratch="rbx", sp="rsp",
-                   fault="ud2", tab=("cpu", "cpuid", "setg", "  setge  setg"), width=16, shift="shl rcx, 2"),
+                   fault="ud2", tab=("cpu", "cpuid", "setg", "  setge  setg"), width=16, shift="shl rcx, 2",
+                   repaint=2800),
     "arm64": dict(set5="movz x1, #5", reg="x1", store="str x1, [x19]", scratch="x19", sp="sp",
                   fault="brk #0", tab=("tlb", "tlbi", "ldurs", "  ldursb  ldursh  ldursw"), width=16,
-                  shift="movz x2, #2\nlsl x1, x1, x2"),
+                  shift="movz x2, #2\nlsl x1, x1, x2", repaint=3600),
 }
 
 
@@ -422,7 +426,7 @@ def full(s, a, arch, rows, cols):
     s.check(re.match(r"^[0-9A-F]{8}: ", row) and red.startswith("05"),
             f"{a['store']}: the byte in the pane is 05 and red (red cells {red!r})")
     s.check(s.reg(a["reg"], w)[1] == {DIM, 97}, f"{a['reg']} is calm again after a line that left it alone")
-    s.check(n < (700 if side is None else 7000), f"a step repaints only what changed ({n} bytes)")
+    s.check(n < 700 or side is not None, f"a step repaints only what changed ({n} bytes)")
 
     n = s.line("frob")
     s.check("05" in "".join(ch for ch, fg in t.cell[mem + 1] if fg == RED), "a refused line keeps the red")
@@ -462,6 +466,11 @@ def full(s, a, arch, rows, cols):
     before = s.panes()
     s.line("list", secs=30)
     s.check(s.panes() == before, "a long listing scrolls below the panes, not over them")
+    # the prompt is on the last row now, so every line scrolls a sidebar away: what a step costs from here on
+    n = s.line(a["set5"])
+    s.check(s.panes() == before, "a line on a full screen leaves the panes as they were")
+    most = 700 if side is None else a["repaint"]
+    s.check(t.r == t.rows - 1 and n < most, f"a step on a full screen sends under {most} bytes ({n}, prompt on row {t.r})")
     practise(s, a, arch)
 
     # u and t: a function's name by Tab, its code below the panes, a step in the register pane

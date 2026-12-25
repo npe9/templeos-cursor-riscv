@@ -2039,8 +2039,11 @@ also run by cross-exec-oracle):
   * **A sidebar on a wide terminal (2026-12-25)**, as on rv64: where the panes on the right leave the text
     at least 50 columns (from 97 columns on m68k, 98 on arm64, 102 on x86-64, given the rows), the prompt has
     every row. A terminal cannot pin a column, so output scrolls the sidebar away and it is erased and
-    sent again at each prompt: up to 5 KB a step, about 0.4 s at 115200 baud, against 130 bytes with the
-    panes above. Printed text is kept out of it by a StdOut hook (`AsmConPutS`) that breaks lines between
+    sent again at each prompt. At 50x160 with a full screen that is 2.1 KB a line on m68k, 2.4 KB on x86-64
+    and 3.1 KB on arm64 (0.19, 0.21 and 0.27 s at 115200 baud, computed from the bytes, not timed on a wire),
+    against about 30 bytes with the panes above. The painter jumps the cursor once a row and sends short gaps
+    as spaces; with a cursor address for every word it was twice that. The gate holds the bytes per arm
+    (`repaint`). Repainting only what scrolled would not help: on a full screen every line scrolls. Printed text is kept out of it by a StdOut hook (`AsmConPutS`) that breaks lines between
     words, typed text by the line editor. A narrower or lower terminal has the panes above.
   * A call changes a dozen registers, so on the full screen the changed ones share lines, and what
     `n` ran is still on screen above them.

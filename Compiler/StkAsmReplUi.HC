@@ -166,7 +166,10 @@ U0 AsmConFresh()
 
 U0 AsmUiCell(I64 row, I64 col, I64 ch, I64 attr)
 {
+  //All cells have one background, so a space has no colour: it never costs a colour code.
   col += asm_ui_in;
+  if (ch == ' ')
+    attr = ASM_UI_C_TEXT;
   if (0 <= row < asm_ui_rows && 0 <= col < asm_ui_cols)
     asm_ui_want[row * ASM_UI_COLS + col] = (ch & 255) + (attr << 8);
 }
@@ -390,12 +393,46 @@ U0 AsmUiFillFoot()
   //2 is the font's single horizontal line (RVVtPutGlyph)
   AsmUiText(r, 2, " ? help  d ADDR memory  u code  t n trace  list  doc MN  p practise  q leave ", ASM_UI_C_ZERO);
 }
+#define ASM_UI_BRIDGE 7
+//a cursor address is 6 to 9 bytes, so a gap up to this wide is cheaper to send again
+U0 AsmUiInk(I64 fg)
+{
+  //The next cells' colour. AsmUiPaint has sent the background, so the foreground alone will do,
+  //unless RVVtSgr would change the pair.
+  if (!rv_vt_color || rv_vt_theme || rv_vt_min_contrast) {
+    RVVtSgr(fg, 0, 0);
+    return;
+  }
+  RVVtCsi;
+  RVVtPutNum(RVVtSgrColor(fg));
+  RVVtPut('m');
+  rv_vt_fg = fg;
+}
 
-U0 AsmUiPaint()
+Bool AsmUiBridge(I64 r, I64 from, I64 to, I64 attr)
+{
+  //Move the cursor right over cells the terminal already shows by sending them again. FALSE, and
+  //nothing sent: the gap is too wide, or it holds text in another colour than the current one.
+  I64 c, cell;
+  if (to - from > ASM_UI_BRIDGE)
+    return FALSE;
+  for (c = from; c < to; c++) {
+    cell = asm_ui_shown[r * ASM_UI_COLS + c];
+    if ((cell & 255) != ' ' && cell >> 8 != attr)
+      return FALSE;
+  }
+  for (c = from; c < to; c++)
+    RVVtPutGlyph(asm_ui_shown[r * ASM_UI_COLS + c]);
+  return TRUE;
+}
+
+U0 AsmUiPaint(Bool wipe)
 {
   //Fill the wanted cells and send the ones the terminal does not already show. The prompt's
-  //cursor and colour are put back; when nothing differs, nothing is sent.
-  I64 r, c, i, cell, attr = -1, run, saved = 0;
+  //cursor and colour are put back; when nothing differs, nothing is sent. wipe: what the terminal
+  //shows is not known, so each row is erased first, from the panes' first column to the edge.
+  I64 r, c, i, cell, attr = ASM_UI_C_TEXT, at, saved = 0;
+  //at: the pane column the terminal's cursor is in, -1 if it is not on this row
   for (r = 0; r < asm_ui_rows; r++)
     for (c = 0; c < asm_ui_cols; c++)
       AsmUiCell(r, c - asm_ui_in, ' ', ASM_UI_C_TEXT);
@@ -403,28 +440,36 @@ U0 AsmUiPaint()
   AsmUiFillMem;
   AsmUiFillFoot;
   for (r = 0; r < asm_ui_rows; r++) {
-    run = 0;
+    at = -1;
     for (c = 0; c < asm_ui_cols; c++) {
       i = r * ASM_UI_COLS + c;
       cell = asm_ui_want[i];
-      if (cell == asm_ui_shown[i])
-        run = 0;
-      else {
+      if (wipe || cell != asm_ui_shown[i]) {
         if (!saved) {
           RVVtSaveCur;
           RVVtCursor(0);
+          RVVtSgr(ASM_UI_C_TEXT, 0, 0);
           saved = 1;
         }
-        if (!run) {
-          RVVtGoto(r, asm_ui_x + c);
-          run = 1;
+        if (wipe && !c) {
+          RVVtGoto(r, asm_ui_x);
+          RVVtCsi;
+          RVVtPut('K');
+          at = 0;
         }
-        if (cell >> 8 != attr) {
+        if (wipe)
+          asm_ui_shown[i] = ' ' + (ASM_UI_C_TEXT << 8);
+      }
+      if (cell != asm_ui_shown[i]) {
+        if (at < 0 || !AsmUiBridge(r, at, c, attr))
+          RVVtGoto(r, asm_ui_x + c);
+        if ((cell & 255) != ' ' && cell >> 8 != attr) {
           attr = cell >> 8;
-          RVVtSgr(attr & 15, attr >> 4, 0);
+          AsmUiInk(attr);
         }
         RVVtPutGlyph(cell);
         asm_ui_shown[i] = cell;
+        at = c + 1;
       }
     }
   }
@@ -477,22 +522,13 @@ U0 AsmUiErase()
   RVVtRestoreCur;
 }
 
-U0 AsmUiSidePaint()
-{
-  //Output has scrolled the sidebar up by some rows: erase it and send its characters again. The red
-  //is not lost, as what changed was latched at the step.
-  I64 i;
-  AsmUiErase;
-  for (i = 0; i < ASM_UI_ROWS * ASM_UI_COLS; i++)
-    asm_ui_shown[i] = ' ' + (ASM_UI_C_TEXT << 8);
-  AsmUiPaint;
-}
-
 U0 AsmUiPrePrompt()
 {
-  //RVLineEd calls this before every prompt, the HolyC one's too.
+  //RVLineEd calls this before every prompt, the HolyC one's too. Output has scrolled the sidebar up
+  //by some rows: erase it and send it again. The red is not lost, as what changed was latched at
+  //the step.
   if (asm_ui_on && asm_ui_side)
-    AsmUiSidePaint;
+    AsmUiPaint(TRUE);
 }
 
 U0 AsmUiScreen()
@@ -503,7 +539,7 @@ U0 AsmUiScreen()
     AsmUiRegion(0, 0);
     AsmUiSgrOff;
     RVVtClear;
-    AsmUiSidePaint;
+    AsmUiPaint(TRUE);
     RVVtGoto(0, 0);
     RVVtFlush;
     AsmUiWrap(asm_ui_text);
@@ -514,7 +550,7 @@ U0 AsmUiScreen()
   AsmUiRegion(0, 0);
   AsmUiSgrOff;
   RVVtClear;
-  AsmUiPaint;
+  AsmUiPaint(FALSE);
   AsmUiRegion(asm_ui_rows + 1, rv_vt_term_rows);
   RVVtGoto(asm_ui_rows, 0);
   RVVtFlush;
@@ -687,6 +723,6 @@ U0 AsmUiAfterLine()
     AsmUiMemLatch;
   }
   if (!asm_ui_side)
-    AsmUiPaint;
+    AsmUiPaint(FALSE);
   //a sidebar is painted by the prompt that comes next
 }

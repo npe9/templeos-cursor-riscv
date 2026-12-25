@@ -558,7 +558,7 @@ fi
 # sessions at once: 25x80 (panes above), 50x160 (a sidebar), 25x102 (a sidebar and a narrow text column), a terminal that never answers (plain, no escapes after the
 # probe, typed-ahead input intact), one too small for the panes, and two CONTROLS, a terminal that
 # ignores the scroll region and, for the sidebar, one that ignores the erase to end of line: each must go
-# red NAMING the text that ran over the panes.
+# red NAMING what broke the panes: the listing, and for the sidebar a line on a full screen.
 asm_ui() {
   local log="$OUT/asm_ui.$1.log"; shift
   python3 -I "$ROOT/tests/scripts/check_stk_asm_ui.py" "$@" "$ARCH" "$OUT/repl/kernel.elf" \
@@ -575,10 +575,12 @@ asm_ui control-side --size 50x160 --no-erase & UI_PIDS+=($!)
 for i in 0 1 2 3 4 5 6; do
   if wait "${UI_PIDS[$i]}"; then ui=0; else ui=1; fi
   if [[ "${UI_RUNS[$i]}" = control* ]]; then
+    want='a long listing scrolls below the panes'
+    [ "${UI_RUNS[$i]}" = control-side ] && want='a line on a full screen leaves the panes as they were'
     if [ "$ui" = 0 ]; then
       echo "$NAME: CONTROL FAIL asm-ui ${UI_RUNS[$i]} -- a terminal without a scroll region, or without an erase, passes" >&2; rc=1
-    elif ! grep -q 'FAIL a long listing scrolls below the panes' "$OUT/asm_ui.${UI_RUNS[$i]}.log"; then
-      echo "$NAME: CONTROL FAIL asm-ui ${UI_RUNS[$i]} -- red WITHOUT naming the listing:" >&2; sed 's/^/    /' "$OUT/asm_ui.${UI_RUNS[$i]}.log" >&2; rc=1
+    elif ! grep -q "FAIL $want" "$OUT/asm_ui.${UI_RUNS[$i]}.log"; then
+      echo "$NAME: CONTROL FAIL asm-ui ${UI_RUNS[$i]} -- red WITHOUT naming '$want':" >&2; sed 's/^/    /' "$OUT/asm_ui.${UI_RUNS[$i]}.log" >&2; rc=1
     fi
   elif [ "$ui" != 0 ]; then
     echo "$NAME: FAIL asm-ui ${UI_RUNS[$i]}:" >&2; sed 's/^/    /' "$OUT/asm_ui.${UI_RUNS[$i]}.log" >&2; rc=1
