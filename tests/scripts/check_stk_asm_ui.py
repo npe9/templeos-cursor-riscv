@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 """Drive the line editor and the full-screen AsmRepl of a stack arm's prompt image, as a person does.
 
-usage: check_stk_asm_ui.py [--size RxC] [--show] [--no-answer | --small | --no-region | --holyc
-                           | --holyc-silent | --lie] ARCH KERNEL.ELF -- QEMU ARGS...
+usage: check_stk_asm_ui.py [--size RxC] [--show] [--no-answer | --small | --narrow | --no-region | --no-erase
+                           | --holyc | --holyc-silent | --lie] ARCH KERNEL.ELF -- QEMU ARGS...
 
 The kernel smoke's repl session is a pipe, which never answers the size probe, so it only ever
 sees the PLAIN mode. This is the other half: QEMU on a pty whose far end is a small VT100 (cursor
 addressing, colour, a scroll region, save/restore, the ESC[6n answer), so the assertions are about
 what a person SEES -- the cells of the screen and their colour -- and not about escape codes.
+
+On a terminal wide enough (--size 50x160) the panes are a SIDEBAR, right of a vertical rule, and the same
+session checks after every line that the rule is whole and the column left of it empty: nothing typed
+or printed may run into the sidebar, and what scrolled it away must have been repaired. --narrow is
+25x102, where the text has about fifty columns: words move to the next row whole. --no-erase is the
+sidebar's CONTROL: a terminal that ignores ESC[K keeps the scrolled leftovers, and the session must go red
+naming the listing.
 
 --no-answer is the same session on a terminal that says nothing: AsmRepl must stay plain and send
 no escape after its one probe. --small is a 12x60 terminal,
@@ -54,6 +61,7 @@ class Term:
         self.escapes = 0
         self.regions = True
         self.lie = 0
+        self.erases = True
 
     def resize(self, rows, cols):
         self.rows, self.cols = rows, cols
@@ -94,6 +102,8 @@ class Term:
                 self.cell[r] = [(" ", 0)] * self.cols
         elif fin == "A":
             self.r = max(self.r - (n[0] if n and n[0] else 1), 0)
+        elif fin == "K" and not self.erases:
+            pass
         elif fin == "K":
             for c in range(min(self.c, self.cols), self.cols):
                 self.cell[self.r][c] = (" ", 0)
@@ -162,8 +172,24 @@ class Term:
             i += 1
         self.pending = b[i:]
 
+    def row(self, r):
+        return "".join(ch for ch, _ in self.cell[r])
+
+    def side(self):
+        """The column of the sidebar's rule, None without a sidebar."""
+        m = re.search(r"\u2502 \S+ registers ", self.row(0))
+        return m.start() if m else None
+
     def text(self, r):
-        return "".join(ch for ch, _ in self.cell[r]).rstrip()
+        """A row of the prompt's part of the screen (of all of it, where the panes are above)."""
+        return self.row(r)[:self.side()].rstrip()
+
+    def pane(self, r):
+        """(text, its first column) of a row of the panes; ("", 0) if it is the prompt's."""
+        x = self.side()
+        if x is None:
+            return (self.row(r).rstrip(), 0) if r < self.top else ("", 0)
+        return self.row(r)[x + 2:].rstrip(), x + 2
 
 
 class Session:
@@ -176,6 +202,7 @@ class Session:
         self.sent = 0
         self.fails = []
         self.raw = b""
+        self.side_rows = 0
 
     def pump(self, wait):
         """Feed the terminal for up to `wait` s of silence; the bytes that arrived."""
@@ -226,13 +253,14 @@ class Session:
         self.until(lambda: len(self.raw) > n0 + 2 and self.at_prompt(prompt), secs, f"{prompt!r} after {s!r}")
         self.pump(0.15)
         self.look(s)
+        self.sidebar(s)
         return len(self.raw) - n0
 
     def look(self, title):
         if self.show:
             print(f"---- {title}")
             for r in range(self.t.rows):
-                print(f"|{self.t.text(r):<{self.t.cols}}|")
+                print(f"|{self.t.row(r)}|")
 
     def check(self, ok, what):
         if self.show:
@@ -240,21 +268,36 @@ class Session:
         if not ok:
             self.fails.append(what)
 
+    def sidebar(self, after):
+        """Where there is a sidebar: its rule is whole, and nothing touches it from the left."""
+        t = self.t
+        x = t.side()
+        if x is None:
+            return
+        rule = [r for r in range(t.rows) if t.cell[r][x][0] == "\u2502"]
+        want = self.side_rows or len(rule)
+        self.side_rows = want
+        if rule != list(range(want)) or want < 10:
+            self.check(False, f"the sidebar's rule is whole after {after[:40]!r} (rows {rule} of {want})")
+        touch = [r for r in range(t.rows) if t.cell[r][x - 1][0] != " "]
+        if touch:
+            self.check(False, f"the column left of the sidebar is empty after {after[:40]!r} (rows {touch})")
+
+    def panes(self):
+        return [self.t.pane(r)[0] for r in range(self.t.rows)]
+
     def reg(self, name, width):
         """(value text, colours of its cells) of a register in the pane."""
-        for r in range(1, self.t.top):
-            m = re.search(rf"(?:^|\s){name}\s+([0-9A-F]{{{width}}})(?:\s|$)", self.t.text(r))
+        for r in range(1, self.t.rows):
+            row, x = self.t.pane(r)
+            m = re.search(rf"(?:^|\s){name}\s+([0-9A-F]{{{width}}})(?:\s|$)", row)
             if m:
-                return m[1], {self.t.cell[r][c][1] for c in range(m.start(1), m.end(1))}
+                return m[1], {self.t.cell[r][x + c][1] for c in range(m.start(1), m.end(1))}
         return None, set()
 
-    def text_cols(self):
-        """How many columns the prompt has."""
-        return self.t.cols
-
     def pane_row(self, pat):
-        for r in range(self.t.top):
-            if re.search(pat, self.t.text(r)):
+        for r, row in enumerate(self.panes()):
+            if re.search(pat, row):
                 return r
         return None
 
@@ -327,7 +370,7 @@ def calls_that_print(s):
     t = s.t
 
     def below():
-        return [t.text(r)[:s.text_cols()].rstrip() for r in range(t.top, t.rows)]
+        return [t.text(r) for r in range(t.top, t.rows)]
 
     s.line("t HeyHo")
     seen = {}
@@ -343,7 +386,7 @@ def calls_that_print(s):
     s.check(b"returned" in new, "n runs HeyHo to its end")
     for word in ("hey", "no newline", "many 29"):
         s.check(word in seen.get(word, []), f"n over a call that prints {word!r}: it is on screen, on a row of its own")
-    s.check("registers" in t.text(0) and s.pane_row(r"memory at ") is not None,
+    s.check("registers" in t.pane(0)[0] and s.pane_row(r"memory at ") is not None,
             "the panes are in place after calls that print")
 
 
@@ -354,8 +397,14 @@ def full(s, a, arch, rows, cols):
                'U0 Many(){I64 i;for(i=0;i<30;i++)Print("many %d\\n",i);}', "U0 HeyHo(){Hey;Ho;Many;}"):
         s.line(ln, prompt="> ")
     s.line("AsmRepl;")
-    s.check(t.top > 4 and t.bot == t.rows - 1, f"the prompt scrolls below the panes (region {t.top}..{t.bot})")
-    s.check("registers" in t.text(0), "the register heading is on row 0")
+    side = t.side()
+    if cols >= 104:
+        s.check(side is not None and side >= 51 and (t.top, t.bot) == (0, t.rows - 1),
+                f"a wide terminal has the panes in a sidebar (rule at {side}, region {t.top}..{t.bot})")
+    else:
+        s.check(side is None and t.top > 4 and t.bot == t.rows - 1,
+                f"the prompt scrolls below the panes (region {t.top}..{t.bot})")
+    s.check("registers" in t.pane(0)[0], "the register heading is on row 0")
     s.check(s.reg(a["reg"], w) == ("0" * w, {DIM, 97}), f"{a['reg']} is painted, zero, calm")
     mem = s.pane_row(r"^memory at " + a["scratch"] + r" = [0-9A-F]+")
     s.check(mem is not None, "the memory heading names the scratch register")
@@ -368,16 +417,16 @@ def full(s, a, arch, rows, cols):
     s.check(s.reg(a["sp"], w)[1] != {RED}, "sp did not change and is not red")
 
     n = s.line(a["store"])
-    row = t.text(mem + 1)
+    row = t.pane(mem + 1)[0]
     red = "".join(ch for ch, fg in t.cell[mem + 1] if fg == RED)
     s.check(re.match(r"^[0-9A-F]{8}: ", row) and red.startswith("05"),
             f"{a['store']}: the byte in the pane is 05 and red (red cells {red!r})")
     s.check(s.reg(a["reg"], w)[1] == {DIM, 97}, f"{a['reg']} is calm again after a line that left it alone")
-    s.check(n < 700, f"a step repaints only what changed ({n} bytes)")
+    s.check(n < (700 if side is None else 7000), f"a step repaints only what changed ({n} bytes)")
 
     n = s.line("frob")
     s.check("05" in "".join(ch for ch, fg in t.cell[mem + 1] if fg == RED), "a refused line keeps the red")
-    s.check(n < 200, f"a refused line repaints nothing ({n} bytes)")
+    s.check(n < 200 or side is not None, f"a refused line repaints nothing ({n} bytes)")
 
     # the editor: Up twice recalls the store, Down the refused line; Left edits inside a line
     s.type("\x1b[A\x1b[A")
@@ -402,21 +451,21 @@ def full(s, a, arch, rows, cols):
     s.line("d " + a["sp"])
     s.check(s.pane_row(r"^memory at " + a["sp"] + " = ") == mem, "d sp points the memory pane at sp")
     s.line("d 7f000000" if w == 8 else "d 4000000000")
-    s.check("cannot read" in t.text(mem + 1), f"an unreadable address says so in the pane ({t.text(mem + 1)!r})")
+    s.check("cannot read" in t.pane(mem + 1)[0], f"an unreadable address says so in the pane ({t.pane(mem + 1)[0]!r})")
     s.line("d")
-    s.check(re.match(r"^[0-9A-F]{8}: .*\b05\b", t.text(mem + 1)), "d goes back to the scratch memory")
+    s.check(re.match(r"^[0-9A-F]{8}: .*\b05\b", t.pane(mem + 1)[0]), "d goes back to the scratch memory")
 
     s.line(a["fault"])
     s.check(any("FAULT" in t.text(r) for r in range(t.top, t.rows)), "a fault is named in the prompt's region")
     s.check(s.reg(a["reg"], w)[0] == "0" * (w - 1) + "5", "the registers survive the fault")
 
-    before = [t.text(r) for r in range(top)]
+    before = s.panes()
     s.line("list", secs=30)
-    s.check([t.text(r) for r in range(top)] == before, "a long listing scrolls below the panes, not over them")
+    s.check(s.panes() == before, "a long listing scrolls below the panes, not over them")
     practise(s, a, arch)
 
     # u and t: a function's name by Tab, its code below the panes, a step in the register pane
-    before = [t.text(r) for r in range(top)]
+    before = s.panes()
     s.type("u StrLe\t")
     s.until(lambda: t.text(t.r) == "asm> u StrLen", 5, "Tab to complete a function after u")
     s.line("")
@@ -424,7 +473,7 @@ def full(s, a, arch, rows, cols):
     want = min(10, t.rows - t.top - 2)
     s.check(len(code) == want and any(t.text(r) == "asm> u StrLen" for r in range(t.top, t.rows)),
             f"u StrLen shows {want} instructions, all still on screen under the line typed ({len(code)})")
-    s.check([t.text(r) for r in range(top)] == before, "u leaves the panes alone")
+    s.check(s.panes() == before, "u leaves the panes alone")
     first = t.text(code[0]) if code else "?"
     s.line("t StrLen " + a["scratch"])
     seen = [t.text(r) for r in range(t.top, t.rows)]
@@ -440,7 +489,20 @@ def full(s, a, arch, rows, cols):
     calls_that_print(s)
     s.line(a["set5"])
 
+    if side is not None:
+        # dragged narrow, the sidebar becomes panes above the prompt; dragged back, a sidebar again
+        for r1, c1 in ((35, 80), (rows, cols)):
+            t.resize(r1, c1)
+            os.write(s.fd, b"\x1b[48;%d;%d;0;0t" % (r1, c1))
+            s.until(lambda: t.bot == r1 - 1 and (t.top > 4) == (c1 == 80) and s.at_prompt("asm> ")
+                    and (t.side() is None) == (c1 == 80) and s.reg(a["reg"], w)[0] == "0" * (w - 1) + "5", 10,
+                    f"a relayout at {r1}x{c1}")
+            s.pump(0.2)
+            s.look(f"{r1}x{c1}")
+            s.side_rows = 0
+            s.line("frob")
     # the terminal is dragged taller, and says so in band (mode 2048)
+    s.side_rows = 0
     t.resize(rows + 10, cols)
     os.write(s.fd, b"\x1b[48;%d;%d;0;0t" % (rows + 10, cols))
     s.until(lambda: t.bot == rows + 9 and t.top >= top and s.at_prompt("asm> "), 10, "a relayout after a resize")
@@ -450,7 +512,7 @@ def full(s, a, arch, rows, cols):
 
     s.line("q", prompt="> ")
     s.check((t.top, t.bot) == (0, t.rows - 1), "q gives the whole screen back")
-    s.check(not any("registers" in t.text(r) for r in range(3)), "q takes the panes away")
+    s.check(not any(" registers   " in t.row(r) or "\u2502" in t.row(r) for r in range(t.rows)), "q takes the panes away")
     s.line("1+2;", prompt="> ")
     s.check(any(t.text(r) == "ans=3" for r in range(t.rows)), "HolyC answers after q")
     s.line("AsmRepl;")
@@ -609,6 +671,40 @@ def holyc_silent(s, a):
     s.check(s.raw.count(b"\x1b[6n") == 1, "a terminal that does not answer is asked once")
 
 
+def narrow(s, a):
+    """A sidebar that leaves the text about fifty columns."""
+    t = s.t
+    s.line("AsmRepl;")
+    x = t.side()
+    s.check(x is not None and 51 <= x < 60, f"25x102 has a sidebar (rule at {x})")
+    x = x or 50
+    s.line(a["set5"])
+    s.check(s.reg(a["reg"], a["width"]) == ("0" * (a["width"] - 1) + "5", {RED}), f"{a['reg']} is 5 and red")
+    before = s.panes()
+    s.line("?")
+    rows = [t.text(r) for r in range(t.rows)]
+    s.check("  Up/Down recall lines, Tab completes a mnemonic or a family, Ctrl-U clears the line."
+            in re.sub(r"\n    (?=\S)", " ", "\n".join(rows)).split("\n"), "the help breaks its lines between words")
+    s.line("list", secs=30)
+    s.line("p shift")
+    s.check(s.panes() == before, "a long listing scrolls beside the panes, not over them")
+    # a list of candidates scrolls the sidebar too, and no new prompt follows it
+    s.type("s\t")
+    s.until(lambda: t.text(t.r) == "asm> s" and s.panes() == before, 5, "the sidebar repaired after Tab's list")
+    s.sidebar("Tab")
+    s.type("\x15" + "z" * 60)
+    s.until(lambda: t.text(t.r).endswith("zzzz") and t.c == x - 2, 5, "a long line to scroll inside its column")
+    s.sidebar("a long line")
+    s.type("\x15")
+    s.until(lambda: s.at_prompt("asm> "), 5, "Ctrl-U to clear the line")
+    s.type("\x03")
+    s.pump(0.3)
+    s.check(s.panes() == before, "Ctrl-C keeps the sidebar")
+    s.line("q", prompt="> ")
+    s.line('"0123456789012345678901234567890123456789012345678901234567890123456789\\n";', prompt="> ")
+    s.check(any(t.text(r) == "0123456789" * 7 for r in range(t.rows)), "after q a line has the whole width again")
+
+
 def small(s, a):
     t = s.t
     s.line("AsmRepl;")
@@ -620,7 +716,7 @@ def small(s, a):
 
 def main():
     av = sys.argv[1:]
-    rows, cols, show, mode, regions = 25, 80, False, "full", True
+    rows, cols, show, mode, regions, erases = 25, 80, False, "full", True, True
     lie = 0
     while av and av[0].startswith("--"):
         o = av.pop(0)
@@ -632,6 +728,10 @@ def main():
             mode = "plain"
         elif o == "--no-region":
             regions = False
+        elif o == "--no-erase":
+            erases = False
+        elif o == "--narrow":
+            mode, rows, cols = "narrow", 25, 102
         elif o == "--holyc":
             mode = "holyc"
         elif o == "--lie":
@@ -648,6 +748,7 @@ def main():
     s = Session([*av[3:], "-kernel", av[1]], rows, cols, show)
     s.t.regions = regions
     s.t.lie = lie
+    s.t.erases = erases
     try:
         if s.until(lambda: b"HolyC prompt:" in s.raw and s.at_prompt("> "), 60, "the HolyC prompt"):
             s.boot_escapes = s.t.escapes
@@ -656,7 +757,7 @@ def main():
             elif mode == "plain":
                 plain(s, a, av[0])
             else:
-                {"small": small, "holyc": holyc, "silent": holyc_silent}[mode](s, a)
+                {"small": small, "narrow": narrow, "holyc": holyc, "silent": holyc_silent}[mode](s, a)
     finally:
         s.stop()
     for f in s.fails:
@@ -664,7 +765,7 @@ def main():
     if s.fails:
         print("---- the screen at the end")
         for r in range(s.t.rows):
-            print("|" + s.t.text(r))
+            print("|" + s.t.row(r).rstrip())
         return 1
     print(f"asm-ui {av[0]} {mode} {rows}x{cols}: ok")
     return 0

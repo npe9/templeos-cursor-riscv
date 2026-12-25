@@ -73,9 +73,11 @@ I64 RVLedParam(U8 *seq, I64 i)
   }
   return v;
 }
-// Redraw the whole line: \r, the prompt, as much of the text as the column holds, then erase to
-// end and put the cursor back. When the line is longer than the column it scrolls sideways so
-// that the cursor is always on screen — the same thing a shell does in a narrow window.
+// Redraw the whole line: \r, the prompt, as much of the text as the column holds, then blank the
+// rest of the column and put the cursor back. Where the column is the whole terminal that is an
+// erase to end of line; beside a sidebar it is spaces, as the erase would take the sidebar's row
+// too. When the line is longer than the column it scrolls sideways so that the cursor is always
+// on screen — the same thing a shell does in a narrow window.
 U0 RVLedRedraw(U8 *prompt, U8 *buf, I64 n, I64 cur)
 {
   I64 i, plen = 0, avail, start = 0, last;
@@ -103,10 +105,17 @@ U0 RVLedRedraw(U8 *prompt, U8 *buf, I64 n, I64 cur)
     RVLedPutC(buf[i]);
     i++;
   }
-  RVVtCsi;
-  RVVtPut('K');
-  RVVtFlush;
   i = last;
+  if (rv_led_wrap && rv_led_wrap < rv_vt_term_cols) {
+    while (plen + i - start < rv_led_wrap) {
+      RVLedPutC(' ');
+      i++;
+    }
+  } else {
+    RVVtCsi;
+    RVVtPut('K');
+    RVVtFlush;
+  }
   while (i > cur) {
     RVLedPutC(8);
     i--;

@@ -159,7 +159,7 @@ U0 AsmDisCmd(U8 *arg)
   I64 a = asm_dis_next, n = ASM_DIS_LINES, k;
   CHashFun *f = NULL;
   U8 *e;
-  k = rv_vt_term_rows - asm_ui_rows - 2;
+  k = rv_vt_term_rows - asm_ui_top - 2;
   if (asm_ui_on && k < n)
     n = k;
   arg = AsmReplSkip(arg);

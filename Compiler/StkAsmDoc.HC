@@ -14,6 +14,9 @@
 // Include after StkPubs.HC (BSPub); call StkAsmDocPubs after BSPubsInit.
 #include "/Kernel/Arch/Target/ArchAsmDoc"
 #define STK_ASM_DOC_BUF 1024
+#define STK_ASM_DOC_COLS 76
+I64 stk_asm_doc_cols = STK_ASM_DOC_COLS;
+//how wide a paragraph is; AsmRepl's sidebar leaves less
 U8 stk_asm_doc_buf[STK_ASM_DOC_BUF];
 Bool stk_asm_doc_ready = FALSE;
 U0 StkAsmDocReady()
@@ -245,13 +248,13 @@ public U0 AsmDoc(U8 *mn)
   if (*stk_asm_doc_buf)
     Print(" - %s", stk_asm_doc_buf);
   Print("\n\nSYNOPSIS\n");
-  StkAsmDocWrap(StkAsmDocField(rec, 1), 76);
+  StkAsmDocWrap(StkAsmDocField(rec, 1), stk_asm_doc_cols);
   Print("     class %s", StkAsmDocField(rec, 2));
   StkAsmDocField(rec, 3);
   if (*stk_asm_doc_buf)
     Print(", immediate %s", stk_asm_doc_buf);
   Print("\n\nDESCRIPTION\n");
-  StkAsmDocWrap(StkAsmDocField(rec, 6), 76);
+  StkAsmDocWrap(StkAsmDocField(rec, 6), stk_asm_doc_cols);
   ex = StkAsmDocFind(arch_asm_ex_raw, mn);
   if (ex)
     StkAsmDocField(ex, 1);
@@ -267,7 +270,7 @@ public U0 AsmDoc(U8 *mn)
     StkAsmDocField(ex, 4);
   if (ex && *stk_asm_doc_buf) {
     Print("\nNO EXAMPLE\n");
-    StkAsmDocWrap(stk_asm_doc_buf, 76);
+    StkAsmDocWrap(stk_asm_doc_buf, stk_asm_doc_cols);
   }
   Print("\nSEE ALSO\n");
   Print("     AsmList (the whole catalog)   AsmStkBoot; AsmStkStep(\"<line>\"); (run one line)\n");

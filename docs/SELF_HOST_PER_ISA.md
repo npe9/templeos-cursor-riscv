@@ -2034,9 +2034,16 @@ also run by cross-exec-oracle):
     `Kernel/RVDocVT.HC`. `Kernel/Drv/UartBack.HC` gives the three polled consoles
     `RVUartSoftUnget`, so what was typed ahead of the probe is not lost.
   * Gate: `tests/scripts/check_stk_asm_ui.py`, a small VT100 on a pty, run by the kernel smoke
-    (25x80, 50x160, a silent terminal, one too small; control: one without a scroll region).
-  * Not here: rv64's right-hand sidebar on wide terminals (it needs printed output wrapped to a
-    column) and its `u`/`t` commands (disassemble, trace).
+    (25x80, 50x160, 25x102, a silent terminal, one too small; controls: one without a scroll region,
+    one without an erase to end of line).
+  * **A sidebar on a wide terminal (2026-12-25)**, as on rv64: where the panes on the right leave the text
+    at least 50 columns (from 97 columns on m68k, 98 on arm64, 102 on x86-64, given the rows), the prompt has
+    every row. A terminal cannot pin a column, so output scrolls the sidebar away and it is erased and
+    sent again at each prompt: up to 5 KB a step, about 0.4 s at 115200 baud, against 130 bytes with the
+    panes above. Printed text is kept out of it by a StdOut hook (`AsmConPutS`) that breaks lines between
+    words, typed text by the line editor. A narrower or lower terminal has the panes above.
+  * A call changes a dozen registers, so on the full screen the changed ones share lines, and what
+    `n` ran is still on screen above them.
 * **Every line `p` and `doc` show is safe to type as printed (2026-12-23).** They were the table's enc
   rows, chosen for their encodings: of 477 on the three arms, 51 faulted and 16 hung or killed the
   guest (`stop`, `hlt`, `wfi`, `eret`; on m68k also `rts`, `jsr (%a0)`, `bsr.w . - 8`, `unlk %a6`), and many

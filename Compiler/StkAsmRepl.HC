@@ -149,7 +149,7 @@ U0 AsmReplChanged()
   AsmConFresh;
   for (i = 0; i < ASM_STK_SLOTS; i++)
     if (asm_stk_ctx[i] != asm_repl_prev[i]) {
-      if (k && (!asm_ui_on || asm_con_x + 2 + AsmReplRegWidth(i) > rv_vt_term_cols))
+      if (k && (!asm_ui_on || asm_con_x + 2 + AsmReplRegWidth(i) > asm_ui_text))
         Print("\n");
       Print("  ");
       AsmReplRegPrint(i);
@@ -214,9 +214,9 @@ U0 AsmReplPage(U8 *rec)
     r = StkAsmDocNext(r);
   }
   asm_repl_p_names[k] = 0;
-  StkAsmDocWrap(asm_repl_p_names, 76);
-  StkAsmDocWrap(StkAsmDocField(rec, 1), 76);
-  StkAsmDocWrap(StkAsmDocField(rec, 6), 76);
+  StkAsmDocWrap(asm_repl_p_names, stk_asm_doc_cols);
+  StkAsmDocWrap(StkAsmDocField(rec, 1), stk_asm_doc_cols);
+  StkAsmDocWrap(StkAsmDocField(rec, 6), stk_asm_doc_cols);
   //one example of each spelling before a second of any
   for (i = 1; i <= 3; i++) {
     r = rec;
@@ -236,7 +236,7 @@ U0 AsmReplPage(U8 *rec)
     ex = StkAsmDocFind(arch_asm_ex_raw, stk_asm_doc_buf);
     if (ex) {
       Print("  do not type it here:\n");
-      StkAsmDocWrap(StkAsmDocField(ex, 4), 76);
+      StkAsmDocWrap(StkAsmDocField(ex, 4), stk_asm_doc_cols);
     }
   }
 }

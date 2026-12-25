@@ -8,9 +8,12 @@
 // compared with what the terminal already shows and only the difference is sent, so a step that
 // changes one register sends a few dozen bytes.
 //
-// The panes sit above a scroll region (DECSTBM), so the terminal keeps them still by itself and
-// nothing is repainted at a prompt. rv64's right-hand sidebar on wide terminals is not here: a
-// sidebar needs printed output wrapped to a column, and nothing on these images does that.
+// STACKED: the panes sit above a scroll region (DECSTBM), so the terminal keeps them still by itself
+// and nothing is repainted at a prompt.
+// SIDEBAR, where the terminal is wide enough to leave the text ASM_UI_TEXT_MIN columns: the panes are
+// a column on the right and the prompt has every row. A terminal cannot pin a column, so output
+// scrolls the sidebar away and it is painted again at the next prompt (AsmUiPrePrompt), as rv64's
+// is. Printed text is kept out of it by the console hook below, typed text by RVLineEdWrap.
 //
 // WHAT CHANGED is latched at the step (asm_repl_prev for registers, asm_ui_mmark for memory), so
 // a repaint for any other reason (a resize, `r`) keeps the red.
@@ -24,6 +27,8 @@
 #define ASM_UI_PROMPT_MIN 6
 #define ASM_UI_PROMPT     12
 //the prompt never gets fewer rows than _MIN; memory takes rows only beyond _PROMPT (but two always)
+#define ASM_UI_TEXT_MIN 50
+//rv64's ASMUI_MIN_TEXT
 #define ASM_UI_PROBE_MS 500
 //the first answer from a real serial terminal takes tens of milliseconds
 #define ASM_UI_C_TEXT  0x0F
@@ -34,6 +39,9 @@
 #define ASM_UI_C_HEAD  0x0B
 I64 asm_ui_on = 0, asm_ui_rows, asm_ui_cols;
 //asm_ui_rows: the panes' rows, the rule under them included
+I64 asm_ui_side = 0, asm_ui_x = 0, asm_ui_in = 0, asm_ui_top = 0, asm_ui_text = 80;
+//a sidebar?; the terminal column the panes start at; the columns its rule takes there; the rows above
+//the prompt's; the columns the prompt has
 I64 asm_ui_name_w, asm_ui_per, asm_ui_reg_rows, asm_ui_mem_rows, asm_ui_mem_per;
 U32 asm_ui_want[ASM_UI_ROWS * ASM_UI_COLS];
 U32 asm_ui_shown[ASM_UI_ROWS * ASM_UI_COLS];
@@ -55,7 +63,13 @@ U0 RVDolAnsiCol(I64 x)
 #include "/Kernel/RVLineEd.HC"
 // THE CONSOLE HOOK: a StdOut device ahead of the UART's. It counts the column and lets the text go
 // on to the console unchanged, so a line's own output can be told from what is printed about it.
-#define ASM_CON_PRI 2
+// Beside a sidebar (asm_con_wrap) it writes the text itself, broken to the prompt's columns: before a
+// word that does not fit, or inside one longer than ASM_CON_WORD. One Print is one string here,
+// so a word is seen whole unless it was printed in pieces.
+#define ASM_CON_PRI    2
+#define ASM_CON_WORD   40
+#define ASM_CON_INDENT 4
+I64 asm_con_wrap = 0;
 U0 AsmConCount(I64 ch)
 {
   if (ch == '\n' || ch == '\r')
@@ -66,15 +80,72 @@ U0 AsmConCount(I64 ch)
     asm_con_x++;
 }
 
+U0 AsmConBreak(I64 indent)
+{
+  RVUartPutS("\n\r");
+  for (asm_con_x = 0; asm_con_x < indent; asm_con_x++)
+    RVLedPutC(' ');
+}
+
+U0 AsmConWrapCh(I64 ch)
+{
+  //One character, inside the prompt's columns.
+  if (ch == '\n') {
+    AsmConBreak(0);
+    return;
+  }
+  if (ch == 9) {
+    //as spaces: a tab moves by the terminal's stops and could end inside the sidebar
+    do
+      AsmConWrapCh(' ');
+    while (asm_con_x & 7 && asm_con_x < asm_con_wrap);
+    return;
+  }
+  if (ch >= ' ' && asm_con_x >= asm_con_wrap) {
+    if (ch == ' ')
+      return;
+    //a space at the edge is where the line breaks
+    AsmConBreak(ASM_CON_INDENT);
+  }
+  RVLedPutC(ch);
+  AsmConCount(ch);
+}
+
 Bool AsmConPutKey(I64 ch, I64 sc)
 {
+  if (asm_con_wrap && ch) {
+    AsmConWrapCh(ch);
+    return TRUE;
+  }
   no_warn sc;
   AsmConCount(ch);
   return FALSE;
 }
 
+U0 AsmConWrapS(U8 *st)
+{
+  I64 n, last = ' ';
+  while (*st) {
+    if (last == ' ' && *st > ' ') {
+      n = 1;
+      while (st[n] > ' ')
+        n++;
+      if (n <= ASM_CON_WORD && asm_con_x > ASM_CON_INDENT && asm_con_x + n > asm_con_wrap)
+        AsmConBreak(ASM_CON_INDENT);
+    }
+    last = *st++;
+    AsmConWrapCh(last);
+    if (last < ' ')
+      last = ' ';
+  }
+}
+
 Bool AsmConPutS(U8 *st)
 {
+  if (asm_con_wrap) {
+    AsmConWrapS(st);
+    return TRUE;
+  }
   while (*st)
     AsmConCount (*st++);
   return FALSE;
@@ -95,6 +166,7 @@ U0 AsmConFresh()
 
 U0 AsmUiCell(I64 row, I64 col, I64 ch, I64 attr)
 {
+  col += asm_ui_in;
   if (0 <= row < asm_ui_rows && 0 <= col < asm_ui_cols)
     asm_ui_want[row * ASM_UI_COLS + col] = (ch & 255) + (attr << 8);
 }
@@ -132,14 +204,38 @@ I64 AsmUiMemRow()
   //the memory heading's row
   return 1 + asm_ui_reg_rows;
 }
+#define ASM_UI_SIDE_FOOT 3
+Bool AsmUiSideLayout(I64 reg_w)
+{
+  //A sidebar, if the terminal has the columns and the rows for one. reg_w: a register's columns.
+  I64 w;
+  //two 64-bit registers to a row, three 32-bit ones
+  asm_ui_per = 2;
+  if (ASM_STK_HEX <= 8)
+    asm_ui_per = 3;
+  asm_ui_mem_per = 8;
+  w = asm_ui_per * (reg_w + 2) - 2;
+  if (w < 11 + asm_ui_mem_per * 4)
+    w = 11 + asm_ui_mem_per * 4;
+  asm_ui_in = 2;
+  asm_ui_cols = w + asm_ui_in;
+  //the last column stays empty (a cell there makes some terminals wrap), and so does the one
+  //between the text and the rule
+  asm_ui_x = rv_vt_term_cols - asm_ui_cols - 1;
+  asm_ui_text = asm_ui_x - 1;
+  asm_ui_top = 0;
+  asm_ui_reg_rows = (ASM_STK_SLOTS + asm_ui_per - 1) / asm_ui_per;
+  asm_ui_mem_rows = rv_vt_term_rows - asm_ui_reg_rows - 2 - ASM_UI_SIDE_FOOT;
+  if (asm_ui_mem_rows > ASM_UI_MEM_MAX / asm_ui_mem_per)
+    asm_ui_mem_rows = ASM_UI_MEM_MAX / asm_ui_mem_per;
+  asm_ui_rows = asm_ui_reg_rows + asm_ui_mem_rows + 2 + ASM_UI_SIDE_FOOT;
+  return asm_ui_text >= ASM_UI_TEXT_MIN && asm_ui_mem_rows >= 2 && asm_ui_rows <= ASM_UI_ROWS;
+}
 
 Bool AsmUiLayout()
 {
-  //Divide the terminal's rows. FALSE: it is too small to hold the panes and a prompt.
+  //Divide the terminal. FALSE: it is too small to hold the panes and a prompt.
   I64 i, n;
-  asm_ui_cols = rv_vt_term_cols;
-  if (asm_ui_cols > ASM_UI_COLS)
-    asm_ui_cols = ASM_UI_COLS;
   asm_ui_name_w = 0;
   for (i = 0; i < ASM_STK_SLOTS; i++) {
     n = StrLen(AsmReplName(i));
@@ -147,6 +243,15 @@ Bool AsmUiLayout()
       asm_ui_name_w = n;
   }
   n = asm_ui_name_w + 1 + ASM_STK_HEX;
+  asm_ui_side = AsmUiSideLayout(n);
+  if (asm_ui_side)
+    return TRUE;
+  asm_ui_x = 0;
+  asm_ui_in = 0;
+  asm_ui_text = rv_vt_term_cols;
+  asm_ui_cols = rv_vt_term_cols;
+  if (asm_ui_cols > ASM_UI_COLS)
+    asm_ui_cols = ASM_UI_COLS;
   //two columns between registers, none after the last
   asm_ui_per = (asm_ui_cols + 2) / (n + 2);
   if (asm_ui_per > 8)
@@ -162,6 +267,7 @@ Bool AsmUiLayout()
     asm_ui_mem_rows = ASM_UI_MEM_ROWS;
   asm_ui_rows = asm_ui_reg_rows + asm_ui_mem_rows + 3;
   //the two headings and the rule
+  asm_ui_top = asm_ui_rows;
   return asm_ui_rows <= ASM_UI_ROWS && asm_ui_rows + ASM_UI_PROMPT_MIN <= rv_vt_term_rows;
 }
 
@@ -178,7 +284,7 @@ U0 AsmUiMemLatch()
     MemCpy(asm_ui_mold, asm_ui_mem, asm_ui_mem_n);
   }
   if (asm_ui_mem_slot >= 0)
-    asm_ui_mem_a = asm_stk_ctx[asm_ui_mem_slot] & ~15;
+    asm_ui_mem_a = asm_stk_ctx[asm_ui_mem_slot] & ~(asm_ui_mem_per - 1);
   else
     asm_ui_mem_a = asm_ui_mem_fix;
   asm_ui_mem_n = asm_ui_mem_rows * asm_ui_mem_per;
@@ -212,7 +318,8 @@ U0 AsmUiFillRegs()
     attr = ASM_UI_C_MOVED;
   col = AsmUiText(0, col, "flags ", ASM_UI_C_NAME);
   col = AsmUiText(0, col, fl, attr);
-  AsmUiText(0, col, "   red = just changed", ASM_UI_C_ZERO);
+  if (!asm_ui_side)
+    AsmUiText(0, col, "   red = just changed", ASM_UI_C_ZERO);
   for (i = 0; i < ASM_STK_SLOTS; i++) {
     row = 1 + i / asm_ui_per;
     col = i % asm_ui_per * (asm_ui_name_w + 1 + ASM_STK_HEX + 2);
@@ -266,6 +373,24 @@ U0 AsmUiFillMem()
   }
 }
 
+U0 AsmUiFillFoot()
+{
+  I64 r = asm_ui_rows - 1, c;
+  if (asm_ui_side) {
+    AsmUiText(r - 2, 0, "red = just changed    ? help    q leave", ASM_UI_C_ZERO);
+    AsmUiText(r - 1, 0, "d ADDR memory    u code    t n trace", ASM_UI_C_ZERO);
+    AsmUiText(r, 0, "list    doc MN    p practise", ASM_UI_C_ZERO);
+    for (r = 0; r < asm_ui_rows; r++)
+      AsmUiCell(r, -asm_ui_in, 4, ASM_UI_C_ZERO);
+    //4 is the font's single vertical line
+    return;
+  }
+  for (c = 0; c < asm_ui_cols; c++)
+    AsmUiCell(r, c, 2, ASM_UI_C_ZERO);
+  //2 is the font's single horizontal line (RVVtPutGlyph)
+  AsmUiText(r, 2, " ? help  d ADDR memory  u code  t n trace  list  doc MN  p practise  q leave ", ASM_UI_C_ZERO);
+}
+
 U0 AsmUiPaint()
 {
   //Fill the wanted cells and send the ones the terminal does not already show. The prompt's
@@ -273,13 +398,10 @@ U0 AsmUiPaint()
   I64 r, c, i, cell, attr = -1, run, saved = 0;
   for (r = 0; r < asm_ui_rows; r++)
     for (c = 0; c < asm_ui_cols; c++)
-      AsmUiCell(r, c, ' ', ASM_UI_C_TEXT);
+      AsmUiCell(r, c - asm_ui_in, ' ', ASM_UI_C_TEXT);
   AsmUiFillRegs;
   AsmUiFillMem;
-  for (c = 0; c < asm_ui_cols; c++)
-    AsmUiCell(asm_ui_rows - 1, c, 2, ASM_UI_C_ZERO);
-  //2 is the font's single horizontal line (RVVtPutGlyph)
-  AsmUiText(asm_ui_rows - 1, 2, " ? help  d ADDR memory  u code  t n trace  list  doc MN  p practise  q leave ", ASM_UI_C_ZERO);
+  AsmUiFillFoot;
   for (r = 0; r < asm_ui_rows; r++) {
     run = 0;
     for (c = 0; c < asm_ui_cols; c++) {
@@ -294,7 +416,7 @@ U0 AsmUiPaint()
           saved = 1;
         }
         if (!run) {
-          RVVtGoto(r, c);
+          RVVtGoto(r, asm_ui_x + c);
           run = 1;
         }
         if (cell >> 8 != attr) {
@@ -331,10 +453,62 @@ U0 AsmUiSgrOff()
   RVVtPut('m');
 }
 
+U0 AsmUiWrap(I64 cols)
+{
+  //Keep the prompt's text out of the sidebar: what is typed, printed and laid out in paragraphs.
+  RVLineEdWrap(asm_ui_text);
+  asm_con_wrap = cols;
+  stk_asm_doc_cols = STK_ASM_DOC_COLS;
+  if (cols && cols < STK_ASM_DOC_COLS)
+    stk_asm_doc_cols = cols;
+}
+
+U0 AsmUiErase()
+{
+  //Empty the panes' part of the screen, whatever is there: from their first column to the edge.
+  I64 r;
+  RVVtSaveCur;
+  AsmUiSgrOff;
+  for (r = 0; r < asm_ui_rows; r++) {
+    RVVtGoto(r, asm_ui_x);
+    RVVtCsi;
+    RVVtPut('K');
+  }
+  RVVtRestoreCur;
+}
+
+U0 AsmUiSidePaint()
+{
+  //Output has scrolled the sidebar up by some rows: erase it and send its characters again. The red
+  //is not lost, as what changed was latched at the step.
+  I64 i;
+  AsmUiErase;
+  for (i = 0; i < ASM_UI_ROWS * ASM_UI_COLS; i++)
+    asm_ui_shown[i] = ' ' + (ASM_UI_C_TEXT << 8);
+  AsmUiPaint;
+}
+
+U0 AsmUiPrePrompt()
+{
+  //RVLineEd calls this before every prompt, the HolyC one's too.
+  if (asm_ui_on && asm_ui_side)
+    AsmUiSidePaint;
+}
+
 U0 AsmUiScreen()
 {
   //The whole screen from nothing: panes, the prompt's scroll region, the cursor at its top.
   I64 i;
+  if (asm_ui_side) {
+    AsmUiRegion(0, 0);
+    AsmUiSgrOff;
+    RVVtClear;
+    AsmUiSidePaint;
+    RVVtGoto(0, 0);
+    RVVtFlush;
+    AsmUiWrap(asm_ui_text);
+    return;
+  }
   for (i = 0; i < ASM_UI_ROWS * ASM_UI_COLS; i++)
     asm_ui_shown[i] = 0;
   AsmUiRegion(0, 0);
@@ -344,27 +518,22 @@ U0 AsmUiScreen()
   AsmUiRegion(asm_ui_rows + 1, rv_vt_term_rows);
   RVVtGoto(asm_ui_rows, 0);
   RVVtFlush;
-  RVLineEdWrap(rv_vt_term_cols);
+  AsmUiWrap(0);
 }
 
 U0 AsmUiClose()
 {
   //Back to an ordinary terminal: the panes go, what the prompt printed stays.
-  I64 r;
   if (!asm_ui_on)
     return;
   asm_ui_on = 0;
   RVVtResizeReports(FALSE);
   RVVtSaveCur;
   AsmUiRegion(0, 0);
-  AsmUiSgrOff;
-  for (r = 0; r < asm_ui_rows; r++) {
-    RVVtGoto(r, 0);
-    RVVtCsi;
-    RVVtPut('K');
-  }
   RVVtRestoreCur;
+  AsmUiErase;
   RVVtFlush;
+  AsmUiWrap(0);
   RVLineEdWrap(0);
 }
 
@@ -387,9 +556,9 @@ U0 AsmUiResized()
   AsmUiScreen;
 }
 extern I64 RVHashComplete(U8 *word, U8 *out, I64 max);
-I64 AsmUiComplete(U8 *word, U8 *out, I64 max)
+I64 AsmUiCandidates(U8 *word, U8 *out, I64 max)
 {
-  //Tab: a mnemonic of this arm's catalog, where one is expected (the line's first word, or after
+  //A mnemonic of this arm's catalog, where one is expected (the line's first word, or after
   //`doc`), after `p` a class, after `u` or `t` a function. 1 = `out` replaces the word (as far as the candidates agree), 2 = they were listed.
   U8 *rec, *s = rv_led_line;
   I64 n = StrLen(word), hits = 0, k = 0, pass, field = 0;
@@ -438,6 +607,15 @@ I64 AsmUiComplete(U8 *word, U8 *out, I64 max)
   return 2;
 }
 
+I64 AsmUiComplete(U8 *word, U8 *out, I64 max)
+{
+  //Tab. A list of candidates scrolls a sidebar, and the line goes on without a new prompt.
+  I64 res = AsmUiCandidates(word, out, max);
+  if (res == 2)
+    AsmUiPrePrompt;
+  return res;
+}
+
 U0 AsmUiOpen(I64 want)
 {
   //Put the full screen up, if it is wanted and the terminal can. want: AsmRepl's argument. A
@@ -460,6 +638,7 @@ U0 AsmUiOpen(I64 want)
   AsmUiMemLatch;
   AsmUiScreen;
   RVVtOnResize(&AsmUiResized);
+  RVLineEdPrePrompt(&AsmUiPrePrompt);
   RVVtResizeReports(TRUE);
 }
 
@@ -507,5 +686,7 @@ U0 AsmUiAfterLine()
     asm_ui_steps = asm_stk_n;
     AsmUiMemLatch;
   }
-  AsmUiPaint;
+  if (!asm_ui_side)
+    AsmUiPaint;
+  //a sidebar is painted by the prompt that comes next
 }

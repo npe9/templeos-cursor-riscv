@@ -554,28 +554,31 @@ elif ! grep -q "FAIL .*expected .*\b$NATIVE_DROP=" "$OUT/native.control.log"; th
 fi
 # AsmRepl's FULL SCREEN (Compiler/StkAsmReplUi.HC), same prompt image. The repl session above is a
 # pipe, which never answers the size probe, so it only sees the plain mode; tests/scripts/
-# check_stk_asm_ui.py is a small VT100 on a pty and asserts the cells and colours a person sees. Five
-# sessions at once: 25x80, 50x160, a terminal that never answers (plain, no escapes after the
-# probe, typed-ahead input intact), one too small for the panes, and the CONTROL, a terminal that
-# ignores the scroll region: it must go red NAMING the text that ran over the panes.
+# check_stk_asm_ui.py is a small VT100 on a pty and asserts the cells and colours a person sees. Seven
+# sessions at once: 25x80 (panes above), 50x160 (a sidebar), 25x102 (a sidebar and a narrow text column), a terminal that never answers (plain, no escapes after the
+# probe, typed-ahead input intact), one too small for the panes, and two CONTROLS, a terminal that
+# ignores the scroll region and, for the sidebar, one that ignores the erase to end of line: each must go
+# red NAMING the text that ran over the panes.
 asm_ui() {
   local log="$OUT/asm_ui.$1.log"; shift
   python3 -I "$ROOT/tests/scripts/check_stk_asm_ui.py" "$@" "$ARCH" "$OUT/repl/kernel.elf" \
     -- "$QEMU" "${QARGS[@]}" >"$log" 2>&1
 }
-UI_RUNS=(full wide plain small control); UI_PIDS=()
+UI_RUNS=(full wide plain small narrow control control-side); UI_PIDS=()
 asm_ui full & UI_PIDS+=($!)
 asm_ui wide --size 50x160 & UI_PIDS+=($!)
 asm_ui plain --no-answer & UI_PIDS+=($!)
 asm_ui small --small & UI_PIDS+=($!)
+asm_ui narrow --narrow & UI_PIDS+=($!)
 asm_ui control --no-region & UI_PIDS+=($!)
-for i in 0 1 2 3 4; do
+asm_ui control-side --size 50x160 --no-erase & UI_PIDS+=($!)
+for i in 0 1 2 3 4 5 6; do
   if wait "${UI_PIDS[$i]}"; then ui=0; else ui=1; fi
-  if [ "${UI_RUNS[$i]}" = control ]; then
+  if [[ "${UI_RUNS[$i]}" = control* ]]; then
     if [ "$ui" = 0 ]; then
-      echo "$NAME: CONTROL FAIL asm-ui -- a terminal without a scroll region passes" >&2; rc=1
-    elif ! grep -q 'FAIL a long listing scrolls below the panes' "$OUT/asm_ui.control.log"; then
-      echo "$NAME: CONTROL FAIL asm-ui -- red WITHOUT naming the listing:" >&2; sed 's/^/    /' "$OUT/asm_ui.control.log" >&2; rc=1
+      echo "$NAME: CONTROL FAIL asm-ui ${UI_RUNS[$i]} -- a terminal without a scroll region, or without an erase, passes" >&2; rc=1
+    elif ! grep -q 'FAIL a long listing scrolls below the panes' "$OUT/asm_ui.${UI_RUNS[$i]}.log"; then
+      echo "$NAME: CONTROL FAIL asm-ui ${UI_RUNS[$i]} -- red WITHOUT naming the listing:" >&2; sed 's/^/    /' "$OUT/asm_ui.${UI_RUNS[$i]}.log" >&2; rc=1
     fi
   elif [ "$ui" != 0 ]; then
     echo "$NAME: FAIL asm-ui ${UI_RUNS[$i]}:" >&2; sed 's/^/    /' "$OUT/asm_ui.${UI_RUNS[$i]}.log" >&2; rc=1
@@ -616,7 +619,7 @@ if wait "$exctl"; then
 elif ! grep -Eq "FAIL no prompt after '(stop #0x2000|hlt|wfi)'" "$OUT/asm_examples.control.log"; then
   echo "$NAME: CONTROL FAIL asm-examples -- red WITHOUT naming the halt:" >&2; sed 's/^/    /' "$OUT/asm_examples.control.log" >&2; rc=1
 fi
-# THE LINE EDITOR at the HolyC prompt (Compiler/StkRepl.HC), the same way and after the five above
+# THE LINE EDITOR at the HolyC prompt (Compiler/StkRepl.HC), the same way and after the seven above
 # (each session is a QEMU polling its UART, a whole CPU): arrows, Tab, a line wider than the screen,
 # Ctrl-C, a block; a terminal that never answers; and the CONTROL, one that lies about its width.
 UI_RUNS=(holyc silent lie); UI_PIDS=()
