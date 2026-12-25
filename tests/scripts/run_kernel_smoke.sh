@@ -184,7 +184,7 @@ rm -rf "$OUT" && mkdir -p "$OUT" || exit 1
 build() {
   local n="$1" u="$2" d="$OUT/$1"
   mkdir -p "$d"
-  ( cd "$ROOT" && HOLYC_QUIET=1 HOLYC_INCLUDE_ROOT="$ROOT" HOLYC_PROTOS="$d/protos.txt" \
+  ( cd "$ROOT" && HOLYC_QUIET=1 HOLYC_INCLUDE_ROOT="$ROOT" HOLYC_PROTOS="$d/protos.txt" HOLYC_MAP="$d/map.txt" \
       ./holyc-riscv "$u" --target "$ARCH" -o "$d/blob.bin" ) >"$d/compile.log" 2>&1 || { echo "COMPILE FAILED" >"$OUT/$n.log"; return 1; }
   # shellcheck disable=SC2086 # LDFLAGS is one or two words
   ( cd "$d" && "${PFX}objcopy" -I binary -O "$OBJFMT" blob.bin blob_in.o \
@@ -590,8 +590,26 @@ asm_examples() {
   python3 -I "$ROOT/tests/scripts/check_stk_asm_examples.py" "$@" "$ARCH" "$OUT/repl/kernel.elf" -- "$QEMU" "${QARGS[@]}"
 }
 asm_examples --control >"$OUT/asm_examples.control.log" 2>&1 & exctl=$!
+# `u` AND `t` (Compiler/StkAsmDis.HC): GNU as and objdump judge every line `u` prints, for the table
+# rows, for kernel functions with every shape of instruction in the image, and for code compiled at the
+# prompt; `t` steps functions to the answer a call gives. The CONTROL judges each text against another
+# line's bytes and must go red saying what the bytes are.
+asm_dis() {
+  python3 -I "$ROOT/tests/scripts/check_stk_asm_dis.py" "$@" "$ARCH" "$OUT/repl/kernel.elf" "$OUT/repl/map.txt" \
+    -- "$QEMU" "${QARGS[@]}"
+}
+asm_dis >"$OUT/asm_dis.log" 2>&1 & dis=$!
+asm_dis --control >"$OUT/asm_dis.control.log" 2>&1 & disctl=$!
 if ! asm_examples >"$OUT/asm_examples.log" 2>&1; then
   echo "$NAME: FAIL asm-examples:" >&2; sed 's/^/    /' "$OUT/asm_examples.log" >&2; rc=1
+fi
+if ! wait "$dis"; then
+  echo "$NAME: FAIL asm-dis:" >&2; sed 's/^/    /' "$OUT/asm_dis.log" >&2; rc=1
+fi
+if wait "$disctl"; then
+  echo "$NAME: CONTROL FAIL asm-dis -- texts judged against other instructions' bytes pass" >&2; rc=1
+elif ! grep -q "FAIL .*[0-9A-F]: [0-9A-F]* is '.*\`u\` says" "$OUT/asm_dis.control.log"; then
+  echo "$NAME: CONTROL FAIL asm-dis -- red WITHOUT naming an instruction:" >&2; sed 's/^/    /' "$OUT/asm_dis.control.log" >&2; rc=1
 fi
 if wait "$exctl"; then
   echo "$NAME: CONTROL FAIL asm-examples -- a session that halts the CPU passes" >&2; rc=1

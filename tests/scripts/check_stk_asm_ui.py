@@ -383,6 +383,21 @@ def full(s, a, arch, rows, cols):
     s.check([t.text(r) for r in range(top)] == before, "a long listing scrolls below the panes, not over them")
     practise(s, a, arch)
 
+    # u and t: a function's name by Tab, its code below the panes, a step in the register pane
+    before = [t.text(r) for r in range(top)]
+    s.type("u StrLe\t")
+    s.until(lambda: t.text(t.r) == "asm> u StrLen", 5, "Tab to complete a function after u")
+    s.line("")
+    code = [r for r in range(t.top, t.rows) if re.match(r"^  [0-9A-F]{8}: [0-9A-F]+ +\S", t.text(r))]
+    want = min(10, t.rows - t.top - 2)
+    s.check(len(code) == want and any(t.text(r) == "asm> u StrLen" for r in range(t.top, t.rows)),
+            f"u StrLen shows {want} instructions, all still on screen under the line typed ({len(code)})")
+    s.check([t.text(r) for r in range(top)] == before, "u leaves the panes alone")
+    s.line("t StrLen " + a["scratch"])
+    s.check(any(re.match(r"^  [0-9A-F]{8}: ", t.text(r)) for r in range(t.top, t.rows)), "t shows the first instruction")
+    s.line("t")
+    s.check(s.reg(a["sp"], w)[1] == {RED}, "a traced step moves sp, red in the pane")
+
     # the terminal is dragged taller, and says so in band (mode 2048)
     t.resize(rows + 10, cols)
     os.write(s.fd, b"\x1b[48;%d;%d;0;0t" % (rows + 10, cols))

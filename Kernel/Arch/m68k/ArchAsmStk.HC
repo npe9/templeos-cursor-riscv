@@ -40,6 +40,29 @@
 // the RAM below the boot code, kept full of `illegal`
 #define ASM_STK_PARK_BYTES 44
 // what the wrapper parks at park[0] (a6..a2, d7..d2): the stepper's control 2 overwrites it
+U0 AsmStkUnparkText(U8 *dst)
+{
+  //Append: the caller's sp and registers back, and return to it.
+  I64 i;
+  CatPrint(dst, "move.l #0x%X,%%a0\nmove.l 4(%%a0),%%sp\n", asm_stk_park);
+  for (i = 6; i >= 2; i--)
+    CatPrint(dst, "move.l (%%sp)+,%%a%d\n", i);
+  for (i = 7; i >= 2; i--)
+    CatPrint(dst, "move.l (%%sp)+,%%d%d\n", i);
+  StrCat(dst, "rts\n");
+}
+
+U0 AsmStkParkText(U8 *dst)
+{
+  //Append: park the caller's registers on its stack and its sp in asm_stk_park.
+  I64 i;
+  for (i = 2; i < 8; i++)
+    CatPrint(dst, "move.l %%d%d,-(%%sp)\n", i);
+  for (i = 2; i < 7; i++)
+    CatPrint(dst, "move.l %%a%d,-(%%sp)\n", i);
+  CatPrint(dst, "move.l #0x%X,%%a0\nmove.l %%sp,4(%%a0)\n", asm_stk_park);
+}
+
 U0 AsmStkWrap(U8 *dst, U8 *name, U8 *line, I64 control)
 {
   I64 i, n, halt = 0;
@@ -64,17 +87,9 @@ U0 AsmStkWrap(U8 *dst, U8 *name, U8 *line, I64 control)
   CatPrint(dst, "move.l (%%sp)+,%%d0\nmove.l %%d0,%d(%%a0)\n", 8 * 8 + 4);
   CatPrint(dst, "move.w (%%sp)+,%%d0\nmove.w %%d0,%d(%%a0)\n", ASM_STK_FLAGS_SLOT * 8 + 6);
   CatPrint(dst, "move.l %%sp,%d(%%a0)\n", ASM_STK_SP_SLOT * 8 + 4);
-  CatPrint(dst, "move.l #0x%X,%%a0\nmove.l 4(%%a0),%%sp\n", asm_stk_park);
-  for (i = 6; i >= 2; i--)
-    CatPrint(dst, "move.l (%%sp)+,%%a%d\n", i);
-  for (i = 7; i >= 2; i--)
-    CatPrint(dst, "move.l (%%sp)+,%%d%d\n", i);
-  StrCat(dst, "rts\nAsmStkP:\n");
-  for (i = 2; i < 8; i++)
-    CatPrint(dst, "move.l %%d%d,-(%%sp)\n", i);
-  for (i = 2; i < 7; i++)
-    CatPrint(dst, "move.l %%a%d,-(%%sp)\n", i);
-  CatPrint(dst, "move.l #0x%X,%%a0\nmove.l %%sp,4(%%a0)\n", asm_stk_park);
+  AsmStkUnparkText(dst);
+  StrCat(dst, "AsmStkP:\n");
+  AsmStkParkText(dst);
   CatPrint(dst, "move.l #0x%X,%%a0\n", asm_stk_ctx);
   CatPrint(dst, "move.l %d(%%a0),%%sp\n", ASM_STK_SP_SLOT * 8 + 4);
   CatPrint(dst, "move.w %d(%%a0),%%d0\nmove.w %%d0,-(%%sp)\n", ASM_STK_FLAGS_SLOT * 8 + 6);

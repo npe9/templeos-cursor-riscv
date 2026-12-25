@@ -37,6 +37,20 @@ U8 *AsmStkReg(I64 n)
   return s;
 }
 
+U0 AsmStkUnparkText(U8 *dst)
+{
+  //Append: the caller's rsp, rflags and registers back, and return to it.
+  CatPrint(dst, "movabs rax, 0x%X\nmov rsp, [rax]\npopfq\n", asm_stk_park);
+  StrCat(dst, "pop r15\npop r14\npop r13\npop r12\npop rbp\npop rbx\nret\n");
+}
+
+U0 AsmStkParkText(U8 *dst)
+{
+  //Append: park the caller's registers on its stack and its rsp in asm_stk_park.
+  StrCat(dst, "push rbx\npush rbp\npush r12\npush r13\npush r14\npush r15\npushfq\n");
+  CatPrint(dst, "movabs rax, 0x%X\nmov [rax], rsp\n", asm_stk_park);
+}
+
 U0 AsmStkWrap(U8 *dst, U8 *name, U8 *line, I64 control)
 {
   I64 i;
@@ -48,10 +62,9 @@ U0 AsmStkWrap(U8 *dst, U8 *name, U8 *line, I64 control)
   // CONTROL: rcx is never stored, so its change is lost
   CatPrint(dst, "pop rcx\nmov [rax+%d], rcx\npop rcx\nmov [rax], rcx\n", ASM_STK_FLAGS_SLOT * 8);
   CatPrint(dst, "mov [rax+%d], rsp\n", ASM_STK_SP_SLOT * 8);
-  CatPrint(dst, "movabs rax, 0x%X\nmov rsp, [rax]\npopfq\n", asm_stk_park);
-  StrCat(dst, "pop r15\npop r14\npop r13\npop r12\npop rbp\npop rbx\nret\nAsmStkP:\n");
-  StrCat(dst, "push rbx\npush rbp\npush r12\npush r13\npush r14\npush r15\npushfq\n");
-  CatPrint(dst, "movabs rax, 0x%X\nmov [rax], rsp\n", asm_stk_park);
+  AsmStkUnparkText(dst);
+  StrCat(dst, "AsmStkP:\n");
+  AsmStkParkText(dst);
   CatPrint(dst, "movabs rax, 0x%X\n", asm_stk_ctx);
   CatPrint(dst, "mov rsp, [rax+%d]\n", ASM_STK_SP_SLOT * 8);
   CatPrint(dst, "mov rcx, [rax+%d]\npush rcx\npopfq\n", ASM_STK_FLAGS_SLOT * 8);

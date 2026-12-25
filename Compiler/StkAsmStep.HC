@@ -93,29 +93,12 @@ U0 AsmStkBoot(I64 control = 0)
   AsmStkState;
 }
 
-U0 AsmStkStep(U8 *line)
+U0 AsmStkRun()
 {
-  //Assemble `line` (the guest assembler), run it with the context, print the context after it.
-  //Everything the fault path needs is in globals: after recovery, only sp/fp/ra are trusted.
-  U8 name[32];
+  //Call the code at asm_stk_addr, which parks the caller, runs one instruction or line with the
+  //context and unparks, with the recovery point and the timer around it. `t` comes here too
+  //(Compiler/StkAsmDis.HC).
   U0 (*fn)();
-  asm_stk_n++;
-  StrPrint(name, "_AsmStk%d", asm_stk_n);
-  asm_stk_src = MAlloc(StrLen(line) + 8192);
-  AsmStkWrap(asm_stk_src, name, line, asm_stk_control & 1);
-  ExePutS(asm_stk_src);
-  StrPrint(asm_stk_src, "&%s;", name);
-  asm_stk_addr = 0;
-  if (HashFind(name, Fs->hash_table, HTT_FUN))
-    asm_stk_addr = ExePutS(asm_stk_src);
-  Free(asm_stk_src);
-  if (!asm_stk_addr) {
-    asm_stk_status = ASM_STK_REFUSED;
-    if (!asm_stk_quiet)
-      Print("A refused\n");
-    AsmStkState;
-    return;
-  }
   MemCpy(asm_stk_before, asm_stk_ctx, sizeof(asm_stk_ctx));
   MemCpy(asm_stk_stack_before, asm_stk_stack, ASM_STK_STACK_SZ);
   if (RVTrapRecoverArm) {
@@ -150,6 +133,31 @@ U0 AsmStkStep(U8 *line)
   DogOff;
   RVTrapRecoverDisarm;
   AsmStkState;
+}
+
+U0 AsmStkStep(U8 *line)
+{
+  //Assemble `line` (the guest assembler), run it with the context, print the context after it.
+  //Everything the fault path needs is in globals: after recovery, only sp/fp/ra are trusted.
+  U8 name[32];
+  asm_stk_n++;
+  StrPrint(name, "_AsmStk%d", asm_stk_n);
+  asm_stk_src = MAlloc(StrLen(line) + 8192);
+  AsmStkWrap(asm_stk_src, name, line, asm_stk_control & 1);
+  ExePutS(asm_stk_src);
+  StrPrint(asm_stk_src, "&%s;", name);
+  asm_stk_addr = 0;
+  if (HashFind(name, Fs->hash_table, HTT_FUN))
+    asm_stk_addr = ExePutS(asm_stk_src);
+  Free(asm_stk_src);
+  if (!asm_stk_addr) {
+    asm_stk_status = ASM_STK_REFUSED;
+    if (!asm_stk_quiet)
+      Print("A refused\n");
+    AsmStkState;
+    return;
+  }
+  AsmStkRun;
 }
 
 I64 AsmStkPubs()

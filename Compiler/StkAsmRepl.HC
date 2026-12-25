@@ -126,7 +126,23 @@ U8 *AsmReplNum(U8 *s, I64 *_v)
   *_v = v;
   return s;
 }
+
+U0 AsmReplChanged()
+{
+  //The registers that differ from asm_repl_prev, one to a line.
+  I64 i, k = 0;
+  for (i = 0; i < ASM_STK_SLOTS; i++)
+    if (asm_stk_ctx[i] != asm_repl_prev[i]) {
+      Print("  ");
+      AsmReplRegPrint(i);
+      Print("\n");
+      k++;
+    }
+  if (!k)
+    Print("  (no register changed)\n");
+}
 #include "/Compiler/StkAsmReplUi.HC"
+#include "/Compiler/StkAsmDis.HC"
 #define ASM_REPL_P_CLASS 24
 #define ASM_REPL_P_NAMES 256
 #define ASM_REPL_P_EX    4
@@ -250,6 +266,10 @@ U0 AsmReplHelp()
   Print("    r            all registers\n");
   Print("    d [ADDR [N]] dump N bytes (default 64) at ADDR (hex, or a register name);\n");
   Print("                 no ADDR: %s, which points at %d bytes of scratch memory\n", AsmReplName(ASM_STK_SCRATCH_SLOT), ASM_STK_SCRATCH_SZ);
+  Print("    u [WHERE [N]] disassemble N instructions (hex; 10, or what fits) at a function's\n");
+  Print("                 name, a register or a hex address; then u goes on from there\n");
+  Print("    t WHERE [ARG..] call a function (t Foo 5) and stop before its first instruction;\n");
+  Print("                 t on its own runs one instruction and shows the next\n");
   Print("    list         the instruction forms this assembler knows\n");
   Print("    doc MN       what instruction MN does\n");
   Print("    p [FAMILY]   practise a family of instructions (p alu), then p for the next one;\n");
@@ -330,7 +350,7 @@ U0 AsmReplStep(U8 *line)
   //Run one instruction and print what it changed. The line goes through the guest assembler
   //on its own first, so a line it refuses gets the assembler's one-line reason and not the
   //compiler's error report about the wrapper block.
-  I64 i, k = 0, n;
+  I64 i, n;
   U8 err[256], *code = AsmTextBlock(line, 1, &n, err);
   if (!code) {
     Print("  ? %s\n", err);
@@ -350,15 +370,7 @@ U0 AsmReplStep(U8 *line)
     Print("  FAULT %X: %s -- registers as before the line\n", asm_stk_cause, AsmStkCauseName(asm_stk_cause));
     return;
   }
-  for (i = 0; i < ASM_STK_SLOTS; i++)
-    if (asm_stk_ctx[i] != asm_repl_prev[i]) {
-      Print("  ");
-      AsmReplRegPrint(i);
-      Print("\n");
-      k++;
-    }
-  if (!k)
-    Print("  (no register changed)\n");
+  AsmReplChanged;
 }
 
 U0 AsmReplWheels(U8 *arg)
@@ -399,7 +411,11 @@ U0 AsmReplLine(U8 *line)
   } else if (AsmReplWord(line, "d")) {
     if (!asm_ui_on || !AsmUiMemAt(line + 1))
       AsmReplDump(line + 1);
-  } else if (AsmReplWord(line, "list"))
+  } else if (AsmReplWord(line, "u"))
+    AsmDisCmd(line + 1);
+  else if (AsmReplWord(line, "t"))
+    AsmTraceCmd(line + 1);
+  else if (AsmReplWord(line, "list"))
     AsmList;
   else if (AsmReplWord(line, "doc"))
     AsmDoc(AsmReplSkip(line + 3));

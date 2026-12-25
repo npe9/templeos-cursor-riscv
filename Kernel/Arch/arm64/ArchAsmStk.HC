@@ -40,6 +40,28 @@ U0 AsmStkImm(U8 *dst, I64 r, I64 v)
   CatPrint(dst, "movk x%d, #0x%X, lsl #48\n", r, (v >> 48) & 0xFFFF);
 }
 
+U0 AsmStkUnparkText(U8 *dst)
+{
+  //Append: the caller's sp and registers back, and return to it.
+  I64 i;
+  AsmStkImm(dst, 9, asm_stk_park);
+  StrCat(dst, "ldr x10, [x9]\nmov sp, x10\nldp x29, x30, [sp], #16\n");
+  for (i = 27; i >= 19; i -= 2)
+    CatPrint(dst, "ldp x%d, x%d, [sp], #16\n", i, i + 1);
+  StrCat(dst, "ret\n");
+}
+
+U0 AsmStkParkText(U8 *dst)
+{
+  //Append: park the caller's registers on its stack and its sp in asm_stk_park.
+  I64 i;
+  for (i = 19; i <= 27; i += 2)
+    CatPrint(dst, "stp x%d, x%d, [sp, #-16]!\n", i, i + 1);
+  StrCat(dst, "stp x29, x30, [sp, #-16]!\n");
+  AsmStkImm(dst, 9, asm_stk_park);
+  StrCat(dst, "mov x10, sp\nstr x10, [x9]\n");
+}
+
 U0 AsmStkWrap(U8 *dst, U8 *name, U8 *line, I64 control)
 {
   I64 i;
@@ -54,16 +76,9 @@ U0 AsmStkWrap(U8 *dst, U8 *name, U8 *line, I64 control)
     StrCat(dst, "str x3, [x0, #8]\n");
   // CONTROL: x1 is never stored, so its change is lost
   CatPrint(dst, "mov x1, sp\nstr x1, [x0, #%d]\n", ASM_STK_SP_SLOT * 8);
-  AsmStkImm(dst, 9, asm_stk_park);
-  StrCat(dst, "ldr x10, [x9]\nmov sp, x10\nldp x29, x30, [sp], #16\n");
-  for (i = 27; i >= 19; i -= 2)
-    CatPrint(dst, "ldp x%d, x%d, [sp], #16\n", i, i + 1);
-  StrCat(dst, "ret\nAsmStkP:\n");
-  for (i = 19; i <= 27; i += 2)
-    CatPrint(dst, "stp x%d, x%d, [sp, #-16]!\n", i, i + 1);
-  StrCat(dst, "stp x29, x30, [sp, #-16]!\n");
-  AsmStkImm(dst, 9, asm_stk_park);
-  StrCat(dst, "mov x10, sp\nstr x10, [x9]\n");
+  AsmStkUnparkText(dst);
+  StrCat(dst, "AsmStkP:\n");
+  AsmStkParkText(dst);
   AsmStkImm(dst, 0, asm_stk_ctx);
   CatPrint(dst, "ldr x1, [x0, #%d]\nmsr nzcv, x1\n", ASM_STK_FLAGS_SLOT * 8);
   CatPrint(dst, "ldr x1, [x0, #%d]\nmov sp, x1\n", ASM_STK_SP_SLOT * 8);

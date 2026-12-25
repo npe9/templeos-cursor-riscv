@@ -237,7 +237,7 @@ U0 AsmUiPaint()
   for (c = 0; c < asm_ui_cols; c++)
     AsmUiCell(asm_ui_rows - 1, c, 2, ASM_UI_C_ZERO);
   //2 is the font's single horizontal line (RVVtPutGlyph)
-  AsmUiText(asm_ui_rows - 1, 2, " ? help   d ADDR memory   list   doc MN   p practise   q leave ", ASM_UI_C_ZERO);
+  AsmUiText(asm_ui_rows - 1, 2, " ? help  d ADDR memory  u code  t trace  list  doc MN  p practise  q leave ", ASM_UI_C_ZERO);
   for (r = 0; r < asm_ui_rows; r++) {
     run = 0;
     for (c = 0; c < asm_ui_cols; c++) {
@@ -344,14 +344,16 @@ U0 AsmUiResized()
   AsmUiMemLatch;
   AsmUiScreen;
 }
-
+extern I64 RVHashComplete(U8 *word, U8 *out, I64 max);
 I64 AsmUiComplete(U8 *word, U8 *out, I64 max)
 {
   //Tab: a mnemonic of this arm's catalog, where one is expected (the line's first word, or after
-  //`doc`), or after `p` a class. 1 = `out` replaces the word (as far as the candidates agree), 2 = they were listed.
+  //`doc`), after `p` a class, after `u` or `t` a function. 1 = `out` replaces the word (as far as the candidates agree), 2 = they were listed.
   U8 *rec, *s = rv_led_line;
   I64 n = StrLen(word), hits = 0, k = 0, pass, field = 0;
   s = AsmReplSkip(s);
+  if ((*s == 'u' || *s == 't') && s[1] == ' ')
+    return RVHashComplete(word, out, max);
   if (AsmReplWord(s, "doc"))
     s = AsmReplSkip(s + 3);
   else if (AsmReplWord(s, "p") && s[1]) {

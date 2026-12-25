@@ -2048,6 +2048,21 @@ also run by cross-exec-oracle):
   Gates: `isa-table-check` (GNU `as` and the host agree on every try row), and in the kernel smoke
   `tests/scripts/check_stk_asm_examples.py`, which works through `p` on the arm and types every line in
   one boot without `reset`; its control types `wheels off` and then the halt instruction.
+* **`u` (disassemble) and `t` (trace) at `asm> ` on x86-64, arm64 and m68k (2026-12-25).**
+  `Compiler/StkAsmDis.HC`; the arm's half is `ArchAsmDis.HC` (the decoder) and `ArchAsmTrace.HC` (the
+  step) in `Kernel/Arch/<isa>/`. `u Foo`, `u a0`, `u 801234 20`, then `u` goes on. `t Foo 5` calls Foo(5) and
+  stops before its first instruction; each `t` runs one, prints the registers it changed and shows the
+  next, to `returned V`. Tab completes a function's name after either.
+  * The text is the assembler's syntax, with a branch or a PC-relative operand as the address it
+    reaches and the function there by name. What a decoder does not know is `.byte`.
+  * The step is the CPU's own (m68k T1, x86-64 TF, arm64 MDSCR_EL1.SS), on the code where it lies, so
+    branches, calls and PC-relative operands are exact and nothing depends on the decoder. rv64's `t`
+    runs the disassembled TEXT and decides branches itself.
+  * Limits: only the condition codes of the status register are carried between steps; an arm64
+    exclusive pair never succeeds when stepped; `wfi` steps as a no-op; there is no step OVER a call.
+  * Gate: `tests/scripts/check_stk_asm_dis.py` in the kernel smoke. GNU as assembles each text and
+    objdump must read it as it reads the bytes: every enc row, kernel functions with every shape of
+    instruction in the image, and code compiled at the prompt. A trace must return what a call does.
 * **Training wheels: a line that never ends raises an exception and comes back to `asm> `
   (2026-12-23).** Each line runs under a one-shot timer, `DogOn(ms)`/`DogOff` in `Kernel/Drv/*Dog.HC`:
   the Goldfish RTC alarm at level 6 (m68k), the virtual timer through the GICv2 (arm64), HPET timer 0
