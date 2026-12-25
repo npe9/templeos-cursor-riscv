@@ -440,6 +440,7 @@ ci: $(COMPILER_BIN)
 	# actually reachable". Three gates added in one session were defined, .PHONY and
 	# described in `make help` while being invoked by nothing.
 	@$(MAKE) unwired-gates-check
+	@$(MAKE) ci-parallel-check
 	@$(MAKE) psp-reserve-check
 	@$(MAKE) cfs-backend-wired-check
 	@$(MAKE) probe-lint
@@ -758,6 +759,16 @@ known-good-check:
 .PHONY: known-good-pin known-good-check
 
 # UART oracles (tests/exec), TempleOS/RISC-V QEMU smoke, REPL smoke — same as CI after compile-compliance
+# Every gate of `ci`, in three clean worktrees at once: about 2h20 instead of 4-5h, and a red gate does
+# not hide the ones after it. Tests HEAD, not uncommitted changes. ARGS="-j 2 --only fmt-check".
+.PHONY: ci-parallel ci-parallel-check
+ci-parallel:
+	@python3 tools/ci_parallel.py $(ARGS)
+
+# The runner's groups still cover the two recipes exactly. Runs no gate.
+ci-parallel-check:
+	@python3 tools/ci_parallel.py --check
+
 qemu-integration: $(COMPILER_BIN)
 	@$(MAKE) asm-stress
 	@$(MAKE) compiler-stress
@@ -2004,6 +2015,7 @@ help:
 	@echo "Usage:"
 	@echo "  make                         # Build holyc-riscv"
 	@echo "  make ci                      # Full compliance + QEMU (like GitHub Actions)"
+	@echo "  make ci-parallel             # The same gates in 3 clean worktrees at once; tests HEAD"
 	@echo "  make compliance              # Full compliance tests"
 	@echo "  make validate                # Validate RISC-V encoding (if validator.c present)"
 	@echo "  make test                    # Test compiler"

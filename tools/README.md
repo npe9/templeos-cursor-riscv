@@ -4,6 +4,7 @@
 |------|------|
 | `pack_tosb.c` / `pack_tosb` | Pack TempleOS-style blobs |
 | `mk_redsea_seed_img.py` | Pack host files into a RedSea raw image (phase3 virtio `Compiler.BIN` + `Kernel.BIN` seeds) |
+| `ci_parallel.py` | `make ci-parallel`: every gate of `make ci` in several clean worktrees at once; `--list`, `--only GATE`, `-j N` |
 | `gen_cmp_imports.py` | Generate `Kernel/RVCmpImports.HC` |
 | `gen_host_bin_embed.py` | Embed host bins for guest |
 | `gen_adam_lite_embed.py` | Emits `Kernel/RVAdamLiteMenuSrc.HC` from in-tree `Adam/Menu_RV_Guest.HC` (nested guest `#include`; no full Menu U8[]) |
