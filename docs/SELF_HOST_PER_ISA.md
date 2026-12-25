@@ -2058,6 +2058,8 @@ also run by cross-exec-oracle):
   * The step is the CPU's own (m68k T1, x86-64 TF, arm64 MDSCR_EL1.SS), on the code where it lies, so
     branches, calls and PC-relative operands are exact and nothing depends on the decoder. rv64's `t`
     runs the disassembled TEXT and decides branches itself.
+  * Arguments beyond the function's own are left off, with a line saying so; after `wheels off` they
+    are passed as typed. However a trace ends, sp goes back to where it was.
   * Limits: only the condition codes of the status register are carried between steps; an arm64
     exclusive pair never succeeds when stepped; `wfi` steps as a no-op; there is no step OVER a call.
   * Gate: `tests/scripts/check_stk_asm_dis.py` in the kernel smoke. GNU as assembles each text and

@@ -221,17 +221,24 @@ U0 AsmTraceStep()
     asm_trace_pc = asm_trace_frame[0];
 }
 
+U0 AsmTraceEnd()
+{
+  //However a trace ends, the stepper has its stack pointer back, or each one would leave less stack.
+  if (asm_trace_on)
+    asm_stk_ctx[ASM_STK_SP_SLOT] = asm_trace_sp;
+  asm_trace_on = 0;
+}
+
 U0 AsmTraceNext()
 {
   //Show the instruction the next `t` runs, or end the trace.
   if (asm_trace_pc == &asm_trace_stop) {
-    asm_trace_on = 0;
-    asm_stk_ctx[ASM_STK_SP_SLOT] = asm_trace_sp;
+    AsmTraceEnd;
     Print("  returned %X\n", AsmTraceResult);
     return;
   }
   if (!AsmDisLine(asm_trace_pc))
-    asm_trace_on = 0;
+    AsmTraceEnd;
 }
 
 U0 AsmTraceCmd(U8 *arg)
@@ -251,8 +258,8 @@ U0 AsmTraceCmd(U8 *arg)
     arg = AsmReplSkip(arg);
     while (*arg) {
       if (n == ASM_TRACE_ARGS) {
-        Print("  t: at most %d arguments\n", ASM_TRACE_ARGS);
-        return;
+        Print("  t passes at most %d arguments: the rest are left off\n", ASM_TRACE_ARGS);
+        break;
       }
       arg = AsmReplNum(arg, &args[n]);
       if (!arg || *arg && *arg != ' ' && *arg != '\t') {
@@ -262,20 +269,21 @@ U0 AsmTraceCmd(U8 *arg)
       n++;
       arg = AsmReplSkip(arg);
     }
-    if (f) {
-      //m68k finds its arguments by how many there are, so a call passes exactly the function's
+    if (f && asm_stk_wheels) {
+      //m68k finds its arguments by how many there are, so a call passes exactly the function's; with
+      //the wheels off it passes what was typed
       want = BSPubArgs(f);
-      if (n > want || want > ASM_TRACE_ARGS) {
-        Print("  t: %s takes %d argument(s), and t passes at most %d\n", f->str, want, ASM_TRACE_ARGS);
-        return;
+      if (n > want)
+        Print("  %s takes %d argument(s): the rest are left off (`wheels off` passes them)\n", f->str, want);
+      if (want > ASM_TRACE_ARGS) {
+        Print("  %s takes %d arguments and t passes only %d\n", f->str, want, ASM_TRACE_ARGS);
+        want = ASM_TRACE_ARGS;
       }
       n = want;
     }
     if (!AsmTraceReady)
       return;
-    if (asm_trace_on)
-      //one trace left for another: its stack goes back first
-      asm_stk_ctx[ASM_STK_SP_SLOT] = asm_trace_sp;
+    AsmTraceEnd;
     asm_trace_sp = asm_stk_ctx[ASM_STK_SP_SLOT];
     AsmTraceCall(args, n, &asm_trace_stop);
     asm_trace_pc = a;
@@ -289,9 +297,10 @@ U0 AsmTraceCmd(U8 *arg)
     return;
   }
   a = asm_stk_ctx[ASM_STK_SP_SLOT] - asm_stk_stack(I64);
-  if (0 <= a < ASM_TRACE_STK_MIN) {
+  //below the stack too: one instruction can make a frame bigger than what is left
+  if (-0x10000 <= a < ASM_TRACE_STK_MIN) {
     Print("  t: the stepper's stack (%d bytes) is full; the trace ends here\n", ASM_STK_STACK_SZ);
-    asm_trace_on = 0;
+    AsmTraceEnd;
     return;
   }
   AsmTraceStep;

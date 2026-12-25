@@ -50,6 +50,7 @@ SOURCE = [
     "I64 Td(I64 a){F64 f=a; f=f*2.5+1.0; if (f>10.0) return f; return -1;}",
     "I64 tg=7; I64 Te(I64 a){U8 b[8]; b[1]=a; tg+=b[1]; switch (a) {case 1: return 10; case 2: return tg;} return 0;}",
     "I64 Tp(I64 *p){return *p+1;}",
+    "I64 Tr(I64 n){U8 b[1500]; b[0]=n; return Tr(n+1)+b[0];}",
 ]
 CALLS = [("Ta", [5]), ("Tb", [4, 9]), ("Tc", [100, 7]), ("Td", [9]), ("Td", [1]), ("Te", [2])]
 STEPS = 6000
@@ -298,6 +299,41 @@ class Session:
                     self.bad.append("t Ta leaves the straight line at an instruction that is no branch")
         self.note.append("%d steps traced" % total)
 
+    def sp(self):
+        name = "rsp" if self.arch == "x86-64" else "sp"
+        return re.search(r"\b%s=([0-9A-F]+)" % name, " ".join(self.g.cmd("r")))[1]
+
+    def leaks(self, sp0):
+        """sp is where it was after every way a trace ends but a return: left for another, a frame
+        too big for the stack; and an argument too many is left off, or passed with the wheels off."""
+        for c in ("t Tb 4 9", "t", "t", "t", "t Ta 0"):
+            self.g.cmd(c)
+        if self.trace_end() != "returned" or self.sp() != sp0:
+            self.bad.append("sp is not back after one trace is left for another (%s, was %s)" % (self.sp(), sp0))
+        self.g.cmd("t Tr 1")
+        if self.trace_end() != "full" or self.sp() != sp0:
+            self.bad.append("sp is not back after the stack ran out (%s, was %s)" % (self.sp(), sp0))
+        out = self.g.cmd("t Ta 1 2")
+        if "Ta takes 1 argument(s): the rest are left off" not in " ".join(out) or not LINE.match(out[-1]):
+            self.bad.append("t Ta 1 2 should say what it leaves off and start: %r" % out)
+        self.g.cmd("wheels off")
+        out = self.g.cmd("t Ta 1 2")
+        if "left off" in " ".join(out) or not LINE.match(out[-1]):
+            self.bad.append("t Ta 1 2 with the wheels off should just start: %r" % out)
+        self.g.cmd("wheels on")
+        self.g.cmd("t Ta 0")
+        if self.trace_end() != "returned" or self.sp() != sp0:
+            self.bad.append("sp is not back after the wheels were off (%s, was %s)" % (self.sp(), sp0))
+
+    def trace_end(self):
+        """Step the trace under way to its end: how it ended."""
+        for _ in range(600):
+            t = " ".join(self.g.cmd("t"))
+            for w in ("returned", "full", "FAULT", "cannot read", "want a function"):
+                if w in t:
+                    return w
+        return "still going"
+
     def lap(self, what):
         if os.environ.get("ASM_DIS_TIMES"):
             print("%-7s %5.1f s %s" % (what, time.time() - self.t0, self.note), flush=True)
@@ -312,6 +348,7 @@ class Session:
         self.back()
         self.holyc(SOURCE + ["asm { Th:: ISA %s; %s; %s }" % (self.arch, self.arm["halt"], "rts" if self.arch == "m68k" else "ret")])
         self.g.cmd("AsmRepl(0);")
+        sp0 = self.sp()
         self.traces()
         self.lap("traces")
         # a stepped wfi is over at once: the step is an exception, and an exception wakes it
@@ -325,8 +362,9 @@ class Session:
                     break
             if not any("FAULT" in x for x in out) or out[-1] != last:
                 self.bad.append("t %s: %s should FAULT and stay at the instruction: %r" % (name, why, out[-2:]))
-        r = " ".join(self.g.cmd("t Nope") + self.g.cmd("t Ta 1 2") + self.g.cmd("u zz") + self.g.cmd("u 7FFFFFFFFFF0" if self.arch != "m68k" else "u 60000000"))
-        for w in ("no function, register or hex address 'Nope'", "Ta takes 1 argument", "address 'zz'", "cannot read"):
+        self.leaks(sp0)
+        r = " ".join(self.g.cmd("t Nope") + self.g.cmd("u zz") + self.g.cmd("u 7FFFFFFFFFF0" if self.arch != "m68k" else "u 60000000"))
+        for w in ("no function, register or hex address 'Nope'", "address 'zz'", "cannot read"):
             if w not in r:
                 self.bad.append("no %r in %r" % (w, r))
         self.back()

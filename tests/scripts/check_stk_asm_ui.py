@@ -393,8 +393,11 @@ def full(s, a, arch, rows, cols):
     s.check(len(code) == want and any(t.text(r) == "asm> u StrLen" for r in range(t.top, t.rows)),
             f"u StrLen shows {want} instructions, all still on screen under the line typed ({len(code)})")
     s.check([t.text(r) for r in range(top)] == before, "u leaves the panes alone")
+    first = t.text(code[0]) if code else "?"
     s.line("t StrLen " + a["scratch"])
-    s.check(any(re.match(r"^  [0-9A-F]{8}: ", t.text(r)) for r in range(t.top, t.rows)), "t shows the first instruction")
+    seen = [t.text(r) for r in range(t.top, t.rows)]
+    typed = "asm> t StrLen " + a["scratch"]
+    s.check(typed in seen and first in seen[seen.index(typed):], "t shows StrLen's first instruction below the line typed")
     s.line("t")
     s.check(s.reg(a["sp"], w)[1] == {RED}, "a traced step moves sp, red in the pane")
 
